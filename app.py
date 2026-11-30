@@ -2306,16 +2306,20 @@ def genetics_frozen_stock():
 @permission_required("perm_genetics")
 def genetics_recipients():
     status = (request.values.get("status") or "all").strip().lower()
+    grade = (request.values.get("grade") or "all").strip()
     query = (request.values.get("q") or "").strip()
     if status not in {"all", "awaiting", "in_calf", "calved", "loss"}:
         status = "all"
+    if grade not in {"all", "1", "2"}:
+        grade = "all"
     with get_session() as session:
-        implants = list_implants(session, status=status, query=query)
+        implants = list_implants(session, status=status, query=query, grade=grade)
     return render_template(
         "genetics/recipients.html",
         **_page_context(active_nav="genetics_recipients", page_heading="Implanted Embryos"),
         implants=implants,
         status=status,
+        grade=grade,
         query=query,
     )
 
@@ -2324,9 +2328,12 @@ def genetics_recipients():
 @permission_required("perm_genetics")
 def genetics_implant_edit(implant_id: int):
     status = (request.values.get("status") or "all").strip().lower()
+    grade = (request.values.get("grade") or "all").strip()
     query = (request.values.get("q") or "").strip()
     if status not in {"all", "awaiting", "in_calf", "calved", "loss"}:
         status = "all"
+    if grade not in {"all", "1", "2"}:
+        grade = "all"
     if request.method == "POST":
         message = _embryo_action(
             lambda session: update_implant(session, implant_id, request.form),
@@ -2334,19 +2341,20 @@ def genetics_implant_edit(implant_id: int):
         )
         if message:
             flash(message, "success")
-            return redirect(url_for("genetics_recipients", status=status, q=query))
-        return redirect(url_for("genetics_implant_edit", implant_id=implant_id, status=status, q=query))
+            return redirect(url_for("genetics_recipients", status=status, grade=grade, q=query))
+        return redirect(url_for("genetics_implant_edit", implant_id=implant_id, status=status, grade=grade, q=query))
     try:
         with get_session() as session:
             implant = get_implant(session, implant_id)
     except ValueError as exc:
         flash(str(exc), "error")
-        return redirect(url_for("genetics_recipients", status=status, q=query))
+        return redirect(url_for("genetics_recipients", status=status, grade=grade, q=query))
     return render_template(
         "genetics/implant_edit.html",
         **_page_context(active_nav="genetics_recipients", page_heading="Edit implanted embryo"),
         implant=implant,
         status=status,
+        grade=grade,
         query=query,
         pd_choices=PD_CHOICES,
         outcome_choices=OUTCOME_CHOICES,

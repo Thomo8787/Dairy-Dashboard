@@ -11,6 +11,7 @@
     <section class="embryo-panel">
       <form class="embryo-form two" method="post">
         <input type="hidden" name="status" value="{{ status }}">
+        <input type="hidden" name="grade" value="{{ grade }}">
         <input type="hidden" name="q" value="{{ query }}">
         <label class="embryo-field">
           <span>Recipient</span>
@@ -90,7 +91,7 @@
         <p class="embryo-note wide embryo-field">Dam and sire belong to the flush, so a change here shows on every embryo from that flush. A PD or calving already in the herd events fills this row, and a later calving, abortion, or death replaces an earlier pregnancy result.</p>
         <div class="embryo-actions wide embryo-field">
           <button class="btn" type="submit">Save</button>
-          <a class="btn ghost" href="{{ url_for('genetics_recipients', status=status, q=query) }}">Back</a>
+          <a class="btn ghost" href="{{ url_for('genetics_recipients', status=status, grade=grade, q=query) }}">Back</a>
         </div>
       </form>
     </section>

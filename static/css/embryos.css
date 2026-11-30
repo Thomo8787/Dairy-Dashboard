@@ -213,6 +213,44 @@
   align-items: center;
 }
 
+.btn.is-implanted,
+.btn.is-implanted:disabled {
+  background: #9a6b2f;
+  color: #fff;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.grade-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.grade-choice legend {
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--muted);
+  margin-bottom: 0.28rem;
+}
+
+.grade-choice label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 3rem;
+  margin-top: 0.4rem;
+  padding: 0.55rem 0.75rem;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  font-weight: 650;
+}
+
+.grade-choice input {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
 .embryo-table-wrap {
   overflow-x: auto;
 }

@@ -194,15 +194,32 @@ def _frozen_remaining(batch: EmbryoBatch) -> tuple[int, int]:
     return max(0, left_1), max(0, left_2)
 
 
-def _next_fresh_grade(batch: EmbryoBatch) -> int:
+def _fresh_remaining(batch: EmbryoBatch) -> tuple[int, int]:
+    if not _grades_recorded(batch):
+        return 0, 0
+    fresh = _implants_of(batch, fresh=True)
+    left_1 = max(0, int(batch.grade_1 or 0) - _grade_used(fresh, 1))
+    left_2 = max(0, int(batch.grade_2 or 0) - _grade_used(fresh, 2))
+    return left_1, left_2
+
+
+def _chosen_fresh_grade(batch: EmbryoBatch, form: Any) -> int:
+    """Use the only grade still free, or the grade the user picked when both remain."""
     if not _grades_recorded(batch):
         raise ValueError("Enter the grade 1, grade 2, and unfertilised counts first.")
-    fresh = _implants_of(batch, fresh=True)
-    if _grade_used(fresh, 1) < int(batch.grade_1 or 0):
-        return 1
-    if _grade_used(fresh, 2) < int(batch.grade_2 or 0):
-        return 2
-    raise ValueError("Every grade 1 and grade 2 embryo from this flush is already implanted.")
+    left_1, left_2 = _fresh_remaining(batch)
+    available = {grade for grade, left in ((1, left_1), (2, left_2)) if left}
+    if not available:
+        raise ValueError("Every grade 1 and grade 2 embryo from this flush is already implanted.")
+    if len(available) == 1:
+        return next(iter(available))
+    raw = _clean(form.get("grade"))
+    if raw not in {"1", "2"}:
+        raise ValueError("Choose grade 1 or grade 2.")
+    grade = int(raw)
+    if grade not in available:
+        raise ValueError("That grade is already fully implanted.")
+    return grade
 
 
 def _next_frozen_grade(batch: EmbryoBatch) -> int:
@@ -242,18 +259,13 @@ def _load_batch(session: Session, batch_id: int) -> EmbryoBatch:
     return batch
 
 
-def _shrink_frozen_for_fresh_implant(batch: EmbryoBatch) -> str | None:
+def _shrink_frozen_for_fresh_implant(batch: EmbryoBatch, grade: int) -> str | None:
     """Keep frozen counts inside what is left after one more fresh implant."""
     if not batch.freeze_confirmed:
         return None
     fresh = _implants_of(batch, fresh=True)
-    fresh_g1 = _grade_used(fresh, 1)
-    fresh_g2 = _grade_used(fresh, 2)
-    next_grade = 1 if fresh_g1 < int(batch.grade_1 or 0) else 2
-    if next_grade == 1:
-        fresh_g1 += 1
-    else:
-        fresh_g2 += 1
+    fresh_g1 = _grade_used(fresh, 1) + (1 if grade == 1 else 0)
+    fresh_g2 = _grade_used(fresh, 2) + (1 if grade == 2 else 0)
     max_1 = max(0, int(batch.grade_1 or 0) - fresh_g1)
     max_2 = max(0, int(batch.grade_2 or 0) - fresh_g2)
     frozen_used = _implants_of(batch, fresh=False)
@@ -345,8 +357,8 @@ def add_fresh_recipient(session: Session, batch_id: int, form: Any) -> str | Non
     recipient_id = _clean(form.get("recipient_id"))
     if not recipient_id:
         raise ValueError("Enter the recipient ID.")
-    notice = _shrink_frozen_for_fresh_implant(batch)
-    grade = _next_fresh_grade(batch)
+    grade = _chosen_fresh_grade(batch, form)
+    notice = _shrink_frozen_for_fresh_implant(batch, grade)
     _assert_recipient_free(session, recipient_id)
     session.add(
         EmbryoImplant(
@@ -689,6 +701,7 @@ def _batch_dict(
     fresh = _implants_of(batch, fresh=True)
     grades_recorded = _grades_recorded(batch)
     viable = (int(batch.grade_1 or 0) + int(batch.grade_2 or 0)) if grades_recorded else None
+    fresh_left_1, fresh_left_2 = _fresh_remaining(batch)
     return {
         "id": batch.id,
         "kind": batch.kind,
@@ -707,6 +720,10 @@ def _batch_dict(
         "unfertilised": batch.unfertilised,
         "grades_recorded": grades_recorded,
         "viable": viable,
+        "all_implanted": grades_recorded and viable is not None and len(fresh) == viable,
+        "fresh_left_1": fresh_left_1,
+        "fresh_left_2": fresh_left_2,
+        "pick_fresh_grade": fresh_left_1 > 0 and fresh_left_2 > 0,
         "frozen_grade_1": int(batch.frozen_grade_1 or 0),
         "frozen_grade_2": int(batch.frozen_grade_2 or 0),
         "freeze_confirmed": bool(batch.freeze_confirmed),
@@ -920,14 +937,23 @@ def get_implant(session: Session, implant_id: int) -> dict[str, Any]:
     return item
 
 
-def list_implants(session: Session, *, status: str = "all", query: str = "") -> list[dict[str, Any]]:
+def list_implants(
+    session: Session,
+    *,
+    status: str = "all",
+    query: str = "",
+    grade: str = "all",
+) -> list[dict[str, Any]]:
     sync_implants_from_events(session)
     wanted = (status or "all").strip().lower()
+    wanted_grade = (grade or "all").strip()
     needle = _clean(query).casefold()
     rows: list[dict[str, Any]] = []
     for batch in _load_batches(session):
         for implant in reversed(list(batch.implants)):
             item = _implant_dict(implant, batch)
+            if wanted_grade in {"1", "2"} and item["grade"] != int(wanted_grade):
+                continue
             if needle and needle not in " ".join(
                 [item["recipient_id"], item["dam"], item["sire_label"], item["calf_id"]]
             ).casefold():

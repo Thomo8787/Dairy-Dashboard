@@ -86,9 +86,17 @@
           <h2>Recipients</h2>
           <p>{{ flush.fresh_count }} implanted fresh{% if flush.viable is not none %} of {{ flush.viable }} grade 1 and grade 2{% endif %}</p>
         </div>
-        {% if flush.grades_recorded %}
-          <button class="btn" type="button" id="openRecip">Add recipient</button>
-        {% endif %}
+        <div class="embryo-actions">
+          {% if flush.grades_recorded %}
+            <button
+              class="btn{% if flush.all_implanted %} is-implanted{% endif %}"
+              type="button"
+              id="openRecip"
+              {% if flush.all_implanted %}disabled aria-disabled="true" title="All embryos are implanted"{% endif %}
+            >Add recipient</button>
+          {% endif %}
+          <a class="btn" href="{{ url_for('genetics_flushes') }}">Save</a>
+        </div>
       </div>
       {% if not flush.grades_recorded %}
         <p class="embryo-note">Save the embryo counts, then add recipient IDs.</p>
@@ -120,7 +128,7 @@
         <p class="embryo-note">
           Suggested from the embryos not implanted today:
           {{ flush.freeze_suggest_1 }} grade 1 and {{ flush.freeze_suggest_2 }} grade 2.
-          Grade 1 is used for the fresh implants first. Change either number if one was discarded.
+          Change either number if one was discarded.
         </p>
         <form class="embryo-form two" method="post" style="margin-top: 0.8rem;">
           <input type="hidden" name="action" value="freeze">
@@ -148,7 +156,7 @@
   </div>
 
   {% if flush.grades_recorded %}
-    <dialog class="embryo-dialog" id="recipDialog" {% if add_recipient %}open{% endif %}>
+    <dialog class="embryo-dialog" id="recipDialog" {% if add_recipient and not flush.all_implanted %}open{% endif %}>
       <h2>Add recipient</h2>
       <p class="embryo-note">{{ flush.dam }} · {{ flush.sire_label }}</p>
       <form class="embryo-form" method="post">
@@ -157,6 +165,16 @@
           <span>Recipient ID</span>
           <input class="touch-input" name="recipient_id" inputmode="numeric" autocomplete="off" required autofocus>
         </label>
+        {% if flush.pick_fresh_grade %}
+          <fieldset class="embryo-field grade-choice">
+            <legend>Grade</legend>
+            <label><input type="radio" name="grade" value="1" required> Grade 1</label>
+            <label><input type="radio" name="grade" value="2" required> Grade 2</label>
+          </fieldset>
+        {% else %}
+          <input type="hidden" name="grade" value="{{ 1 if flush.fresh_left_1 else 2 }}">
+          <p class="embryo-note">Grade {{ 1 if flush.fresh_left_1 else 2 }}</p>
+        {% endif %}
         <div class="embryo-actions">
           <button class="btn" type="submit">Add</button>
           <button class="btn ghost" type="button" data-close>Close</button>
@@ -166,7 +184,7 @@
     <script>
       const dialog = document.getElementById("recipDialog");
       const opener = document.getElementById("openRecip");
-      if (opener && dialog.showModal) {
+      if (opener && !opener.disabled && dialog.showModal) {
         opener.addEventListener("click", () => dialog.showModal());
       }
       const closer = dialog.querySelector("[data-close]");
