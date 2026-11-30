@@ -116,8 +116,11 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 100%;
       gap: 0.35rem;
+    }
+    #accruals-table th .sales-toggle.is-compact {
+      gap: 0.2rem;
+      white-space: nowrap;
     }
     #accruals-table th .sales-toggle:hover { text-decoration: underline; }
     #accruals-table th .sales-toggle .chevron {
@@ -244,6 +247,7 @@
     const DEFAULT_MONTH_SPAN = 12;
     const SALES_REASONS = ["CULL", "TB", "OFS", "Beef", "Dairy"];
     const BEEF_SALES_REASONS = ["Beef", "TB", "OFS"];
+    const AGE_BAND_SALES_REASONS = ["CULL", "TB", "OFS", "Dairy"];
     const COW_SALES_REASONS = ["CULL", "TB", "OFS"];
     const PURCHASE_SOURCE_ORDER = ["ALH", "BNK", "SFR", "PRK", "COF", "OUTSIDE"];
     const STOCK_GROUP_LABELS = {
@@ -291,7 +295,7 @@
     }
 
     function showFreshHeifersColumn(stockGroup) {
-      return stockGroup !== "beef";
+      return stockGroup !== "beef" && stockGroup !== "ys_0_12" && stockGroup !== "ys_12_plus";
     }
 
     function stockGroupLabel(stockGroup) {
@@ -411,10 +415,15 @@
       }
     }
 
-    function salesToggleButton(expanded, compact) {
+    function salesReasonHeading(reason) {
+      return reason === "CULL" ? "CULLS" : reason;
+    }
+
+    function salesToggleButton(expanded, compact, label) {
       const chevron = expanded ? "▾" : "▸";
       if (compact) {
-        return `<button type="button" class="sales-toggle" aria-expanded="${expanded}" title="Collapse sales breakdown"><span class="chevron">${chevron}</span></button>`;
+        const text = label ? escapeHtml(label) : "";
+        return `<button type="button" class="sales-toggle is-compact" aria-expanded="${expanded}" title="Collapse sales breakdown"><span class="chevron">${chevron}</span>${text}</button>`;
       }
       return `<button type="button" class="sales-toggle" aria-expanded="${expanded}" title="Expand sales breakdown">Sales <span class="chevron">${chevron}</span></button>`;
     }
@@ -478,14 +487,25 @@
       }).join("");
     }
 
+    function isYoungstockAgeBand(stockGroup) {
+      return stockGroup === "ys_0_12" || stockGroup === "ys_12_plus";
+    }
+
     function salesReasonsFor(stockGroup) {
-      return stockGroup === "beef" ? BEEF_SALES_REASONS : SALES_REASONS;
+      if (stockGroup === "beef") return BEEF_SALES_REASONS;
+      if (isYoungstockAgeBand(stockGroup)) return AGE_BAND_SALES_REASONS;
+      return SALES_REASONS;
     }
 
     function displayedSaleCount(stockGroup, sales, reason) {
       const counts = sales || {};
-      if (stockGroup !== "beef" || reason !== "Beef") return counts[reason] || 0;
-      return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
+      if (stockGroup === "beef" && reason === "Beef") {
+        return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
+      }
+      if (isYoungstockAgeBand(stockGroup) && reason === "CULL") {
+        return (counts.CULL || 0) + (counts.Beef || 0);
+      }
+      return counts[reason] || 0;
     }
 
     function salesHeaderCells(rows, stockGroup) {
@@ -499,9 +519,9 @@
           return `<th>${dairyToggleButton()}</th>${destHeaderCells(dests)}`;
         }
         if (idx === 0) {
-          return `<th>${salesToggleButton(true, true)} ${reason}</th>`;
+          return `<th>${salesToggleButton(true, true, salesReasonHeading(reason))}</th>`;
         }
-        return `<th>${reason}</th>`;
+        return `<th>${salesReasonHeading(reason)}</th>`;
       }).join("");
     }
 
@@ -621,8 +641,8 @@
         return `<th>${salesToggleButton(false, false)}</th>`;
       }
       return COW_SALES_REASONS.map((reason, idx) => {
-        if (idx === 0) return `<th>${salesToggleButton(true, true)} ${reason}</th>`;
-        return `<th>${reason}</th>`;
+        if (idx === 0) return `<th>${salesToggleButton(true, true, salesReasonHeading(reason))}</th>`;
+        return `<th>${salesReasonHeading(reason)}</th>`;
       }).join("");
     }
 
