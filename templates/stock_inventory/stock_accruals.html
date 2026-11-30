@@ -237,6 +237,8 @@
   <script>
     const DEFAULT_MONTH_SPAN = 12;
     const SALES_REASONS = ["CULL", "TB", "OFS", "Beef", "Dairy"];
+    const COW_SALES_REASONS = ["CULL", "TB", "OFS"];
+    const PURCHASE_SOURCE_ORDER = ["ALH", "BNK", "SFR", "PRK", "COF", "OUTSIDE"];
     const STOCK_GROUP_LABELS = {
       cows: "Cows",
       youngstock: "Youngstock total",
@@ -250,6 +252,7 @@
     let initialBoundsSynced = false;
     let salesExpanded = false;
     let dairyExpanded = false;
+    let purchasesExpanded = false;
     let cachedRows = [];
     let cachedStockGroup = "cows";
     let salesToggleBound = false;
@@ -425,10 +428,32 @@
       return ordered;
     }
 
-    function dairyToggleButton() {
+    function dairyToggleButton(label) {
       const chevron = dairyExpanded ? "▾" : "▸";
       const title = dairyExpanded ? "Collapse dairy sale remarks" : "Expand dairy sale remarks";
-      return `<button type="button" class="sales-toggle dairy-toggle" aria-expanded="${dairyExpanded}" title="${title}"><span class="chevron">${chevron}</span> Dairy</button>`;
+      return `<button type="button" class="sales-toggle dairy-toggle" aria-expanded="${dairyExpanded}" title="${title}"><span class="chevron">${chevron}</span> ${label || "Dairy"}</button>`;
+    }
+
+    function purchasesToggleButton() {
+      const chevron = purchasesExpanded ? "▾" : "▸";
+      const title = purchasesExpanded ? "Collapse where purchases came from" : "Expand where purchases came from";
+      return `<button type="button" class="sales-toggle purchases-toggle" aria-expanded="${purchasesExpanded}" title="${title}"><span class="chevron">${chevron}</span> Purchases</button>`;
+    }
+
+    function purchaseSourceColumns(rows) {
+      const names = new Set();
+      for (const row of rows || []) {
+        for (const [name, count] of Object.entries(row.purchase_sources || {})) {
+          if (count) names.add(name);
+        }
+      }
+      const ordered = PURCHASE_SOURCE_ORDER.filter(name => names.has(name));
+      const rest = [...names].filter(name => !PURCHASE_SOURCE_ORDER.includes(name)).sort((a, b) => a.localeCompare(b, "en-GB"));
+      return ordered.concat(rest);
+    }
+
+    function cowSalesAmount(row) {
+      return (row.sales_total || 0) - (row.sales?.Dairy || 0);
     }
 
     function destHeaderCells(dests) {
@@ -565,6 +590,115 @@
         `Mean of (opening + closing) ÷ 2 across ${stats.monthsWithClosing.toLocaleString("en-GB")} month${stats.monthsWithClosing === 1 ? "" : "s"}`;
     }
 
+    function cowSalesHeaderCells() {
+      if (!salesExpanded) {
+        return `<th>${salesToggleButton(false, false)}</th>`;
+      }
+      return COW_SALES_REASONS.map((reason, idx) => {
+        if (idx === 0) return `<th>${salesToggleButton(true, true)} ${reason}</th>`;
+        return `<th>${reason}</th>`;
+      }).join("");
+    }
+
+    function cowSalesBodyCells(row) {
+      if (!salesExpanded) {
+        return `<td>${cowSalesAmount(row).toLocaleString("en-GB")}</td>`;
+      }
+      return COW_SALES_REASONS.map(reason => `<td>${(row.sales?.[reason] || 0).toLocaleString("en-GB")}</td>`).join("");
+    }
+
+    function sourceCells(row, sources) {
+      return sources.map(name => {
+        const count = row.purchase_sources?.[name] || 0;
+        return `<td class="dest-col">${count.toLocaleString("en-GB")}</td>`;
+      }).join("");
+    }
+
+    function renderCowTable(rows) {
+      const dests = dairyExpanded ? dairyDestColumns(rows) : [];
+      const sources = purchasesExpanded ? purchaseSourceColumns(rows) : [];
+      document.getElementById("table-head").innerHTML = `
+        <tr>
+          <th>Month</th>
+          <th>Opening</th>
+          ${cowSalesHeaderCells()}
+          <th>Deaths</th>
+          <th>${dairyToggleButton("Dairy Sales")}</th>
+          ${destHeaderCells(dests)}
+          <th>Fresh Heifers</th>
+          <th>${purchasesToggleButton()}</th>
+          ${sources.map(name => `<th class="dest-col">${escapeHtml(name)}</th>`).join("")}
+          <th>Closing</th>
+        </tr>
+      `;
+      document.getElementById("table-body").innerHTML = rows.map(row => `
+        <tr class="${row.warning ? "warn-row" : ""}">
+          <td>${row.event_month}</td>
+          <td>${row.opening.toLocaleString("en-GB")}</td>
+          ${cowSalesBodyCells(row)}
+          <td>${row.deaths.toLocaleString("en-GB")}</td>
+          <td>${(row.sales?.Dairy || 0).toLocaleString("en-GB")}</td>
+          ${destBodyCells(row, dests)}
+          <td>${row.calvings.toLocaleString("en-GB")}</td>
+          <td>${row.purchases.toLocaleString("en-GB")}</td>
+          ${sourceCells(row, sources)}
+          <td>${row.closing.toLocaleString("en-GB")}</td>
+        </tr>
+      `).join("");
+
+      const stats = computeTableStats(rows);
+      const foot = document.getElementById("table-foot");
+      if (!stats) {
+        foot.innerHTML = "";
+        renderSummaryPanel(null);
+        return;
+      }
+      const n = stats.monthCount;
+      const dairyTotal = stats.sales.Dairy || 0;
+      const salesTotal = stats.sales_total - dairyTotal;
+      const sourceTotals = {};
+      for (const name of sources) {
+        sourceTotals[name] = rows.reduce((sum, row) => sum + (row.purchase_sources?.[name] || 0), 0);
+      }
+      const totalSourceCells = sources.map(name => `<td class="dest-col">${formatTotal(sourceTotals[name] || 0)}</td>`).join("");
+      const avgSourceCells = sources.map(name => `<td class="dest-col">${formatAverage((sourceTotals[name] || 0) / n)}</td>`).join("");
+      const salesTotalCells = salesExpanded
+        ? COW_SALES_REASONS.map(reason => `<td>${formatTotal(stats.sales[reason] || 0)}</td>`).join("")
+        : `<td>${formatTotal(salesTotal)}</td>`;
+      const salesAvgCells = salesExpanded
+        ? COW_SALES_REASONS.map(reason => `<td>${formatAverage(stats.sales_avg[reason] || 0)}</td>`).join("")
+        : `<td>${formatAverage(salesTotal / n)}</td>`;
+      const destTotalCells = dests.map(name => `<td class="dest-col">${formatTotal(stats.destinations[name] || 0)}</td>`).join("");
+      const destAvgCells = dests.map(name => `<td class="dest-col">${formatAverage(stats.dest_avg[name] || 0)}</td>`).join("");
+      foot.innerHTML = `
+        <tr class="total-row">
+          <td>Total</td>
+          <td>—</td>
+          ${salesTotalCells}
+          <td>${formatTotal(stats.deaths)}</td>
+          <td>${formatTotal(dairyTotal)}</td>
+          ${destTotalCells}
+          <td>${formatTotal(stats.calvings)}</td>
+          <td>${formatTotal(stats.purchases)}</td>
+          ${totalSourceCells}
+          <td>—</td>
+        </tr>
+        <tr class="average-row">
+          <td>Average</td>
+          <td>—</td>
+          ${salesAvgCells}
+          <td>${formatAverage(stats.deaths_avg)}</td>
+          <td>${formatAverage(dairyTotal / n)}</td>
+          ${destAvgCells}
+          <td>${formatAverage(stats.calvings_avg)}</td>
+          <td>${formatAverage(stats.purchases_avg)}</td>
+          ${avgSourceCells}
+          <td>—</td>
+        </tr>
+      `;
+      renderSummaryPanel(stats);
+    }
+
     function renderTableFoot(rows, stockGroup) {
       const foot = document.getElementById("table-foot");
       const stats = computeTableStats(rows);
@@ -612,6 +746,11 @@
           renderTable(cachedRows, cachedStockGroup);
           return;
         }
+        if (event.target.closest(".purchases-toggle")) {
+          purchasesExpanded = !purchasesExpanded;
+          renderTable(cachedRows, cachedStockGroup);
+          return;
+        }
         const btn = event.target.closest(".sales-toggle");
         if (!btn) return;
         salesExpanded = !salesExpanded;
@@ -637,6 +776,10 @@
     }
 
     function renderTable(rows, stockGroup) {
+      if (stockGroup === "cows") {
+        renderCowTable(rows);
+        return;
+      }
       const body = document.getElementById("table-body");
       const dests = dairyExpanded ? dairyDestColumns(rows) : [];
       renderTableHead(stockGroup, rows);

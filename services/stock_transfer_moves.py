@@ -292,6 +292,7 @@ def derive_transfer_adjustments(
             used_sales.add(sale["id"])
             used_purchases.add(id(purchase))
             transfers.add((from_farm, to_farm))
+            purchase["source_farm"] = from_farm
             entry = purchase["edat"]
             sold = sale["event_date"]
             moved_out = _leaving_pen_date(from_farm, by_farm[from_farm], entry, sold)

@@ -57,7 +57,10 @@ _ZERO_SALES = {reason: 0 for reason in SALES_TABLE_REASON_ORDER}
 _BASELINE_FISCAL_YEARS = 3
 ACCRUAL_LOGIC_VERSION = "transfer-move-v4"
 DAIRY_DEST_OTHER = "Other"
+OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
+PURCHASE_SOURCE_SETTING = "stock_purchases.source_version"
+PURCHASE_SOURCE_VERSION = "v1"
 
 
 def _month_start(value: dt.date) -> dt.date:
@@ -156,6 +159,67 @@ def _join_sale_moves(query):
 
 def _purchase_accrual_date():
     return func.coalesce(StockPurchaseAnimal.accrual_date, StockPurchaseAnimal.edat)
+
+
+def _ensure_purchase_sources(db: Session) -> None:
+    """Stamp the farm a purchase came from. One rebuild, then later imports keep it."""
+    row = db.scalar(select(AppSetting).where(AppSetting.key == PURCHASE_SOURCE_SETTING))
+    if row is not None and row.value == PURCHASE_SOURCE_VERSION:
+        return
+    rebuild_stock_purchases(db)
+    if row is None:
+        db.add(AppSetting(key=PURCHASE_SOURCE_SETTING, value=PURCHASE_SOURCE_VERSION))
+    else:
+        row.value = PURCHASE_SOURCE_VERSION
+    db.flush()
+
+
+def _fetch_purchase_sources_by_month(
+    db: Session,
+    *,
+    farms: list[str],
+    month_from: dt.date,
+    month_to: dt.date,
+) -> dict[tuple[int, int], dict[str, int]]:
+    """Cow purchases by the dashboard farm she left, or OUTSIDE."""
+    joined = _purchase_accrual_date()
+    source = func.coalesce(StockPurchaseAnimal.source_farm, OUTSIDE_PURCHASE)
+    rows = db.execute(
+        select(
+            extract("year", joined),
+            extract("month", joined),
+            source,
+            func.count(),
+        )
+        .where(StockPurchaseAnimal.farm.in_(farms))
+        .where(StockPurchaseAnimal.stock_group == STOCK_GROUP_COWS)
+        .where(joined >= month_from)
+        .where(joined <= month_to)
+        .group_by(extract("year", joined), extract("month", joined), source)
+    ).all()
+    pivot: dict[tuple[int, int], dict[str, int]] = {}
+    for year, month, src, count in rows:
+        if year is None or month is None or not src:
+            continue
+        bucket = pivot.setdefault((int(year), int(month)), {})
+        bucket[str(src)] = int(count)
+    return pivot
+
+
+def _attach_purchase_sources(
+    db: Session,
+    *,
+    farms: list[str],
+    rows: list[dict[str, Any]],
+    month_from: dt.date,
+    month_to: dt.date,
+) -> None:
+    sources = _fetch_purchase_sources_by_month(
+        db, farms=farms, month_from=month_from, month_to=month_to
+    )
+    for row in rows:
+        month = dt.date.fromisoformat(row["month_start"])
+        row["purchase_sources"] = dict(sources.get((month.year, month.month), {}))
 
 
 def _apply_cow_event_stock_group(query, stock_group: str, on_date=None):
@@ -1343,6 +1407,7 @@ def build_stock_accruals_report(
 
     ensure_stock_purchases(db)
     _ensure_accrual_logic_version(db)
+    _ensure_purchase_sources(db)
 
     baselines = list(
         db.scalars(
@@ -1402,6 +1467,15 @@ def build_stock_accruals_report(
             for farm in selected_farms
         ]
         rows = _merge_farm_rows(per_farm)
+
+    if group == STOCK_GROUP_COWS:
+        _attach_purchase_sources(
+            db,
+            farms=selected_farms,
+            rows=rows,
+            month_from=effective_from,
+            month_to=_last_day_of_month(effective_to),
+        )
 
     return {
         "rows": rows,

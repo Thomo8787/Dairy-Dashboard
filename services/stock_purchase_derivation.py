@@ -157,6 +157,7 @@ def rebuild_stock_purchases(db: Session) -> dict[str, Any]:
                 "cbrd": row.cbrd,
                 "gndr": row.gndr,
                 "stock_group": stock_group,
+                "source_farm": None,
                 "import_timestamp": import_time,
             }
         )

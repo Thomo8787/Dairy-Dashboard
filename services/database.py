@@ -533,6 +533,8 @@ class StockPurchaseAnimal(Base):
     stock_group = Column(String(16), nullable=False, index=True)
     # Stock Accruals month. EDAT stays the DairyComp entry date for CTS and BCMS.
     accrual_date = Column(Date)
+    # Dashboard farm she was sold from. Empty means a purchase from outside.
+    source_farm = Column(String(8))
     import_timestamp = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -1402,10 +1404,18 @@ def _ensure_stock_purchase_columns(engine) -> None:
     if "stock_purchase_animals" not in inspector.get_table_names():
         return
     existing = {col["name"] for col in inspector.get_columns("stock_purchase_animals")}
-    if "accrual_date" in existing:
+    statements = []
+    if "accrual_date" not in existing:
+        statements.append("ALTER TABLE stock_purchase_animals ADD COLUMN accrual_date DATE")
+    if "source_farm" not in existing:
+        statements.append(
+            "ALTER TABLE stock_purchase_animals ADD COLUMN source_farm VARCHAR(8)"
+        )
+    if not statements:
         return
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE stock_purchase_animals ADD COLUMN accrual_date DATE"))
+        for ddl in statements:
+            conn.execute(text(ddl))
 
 
 def init_db():
