@@ -148,6 +148,7 @@ from services.embryos import (
     list_stock,
     save_flush_counts,
     save_frozen_counts,
+    same_day_recipient_message,
     update_flush_plan,
     update_implant,
 )
@@ -2182,7 +2183,7 @@ def genetics_flush_day(batch_id: int):
                 lambda session: add_fresh_recipient(session, batch_id, request.form),
                 "Recipient added.",
             )
-            reopen = message is not None
+            reopen = True
         elif action == "freeze":
             message = _embryo_action(
                 lambda session: save_frozen_counts(session, batch_id, request.form),
@@ -2205,7 +2206,12 @@ def genetics_flush_day(batch_id: int):
             flash(message, "success")
         target = url_for("genetics_flush_day", batch_id=batch_id)
         if reopen:
+            from urllib.parse import quote
+
+            recipient_id = (request.form.get("recipient_id") or "").strip()
             target = f"{target}?add=1"
+            if message is None and recipient_id:
+                target = f"{target}&recipient={quote(recipient_id)}"
         return redirect(target)
     try:
         with get_session() as session:
@@ -2219,7 +2225,25 @@ def genetics_flush_day(batch_id: int):
         flush=flush,
         add_recipient=request.args.get("add") == "1",
         edit_open=request.args.get("edit") == "1",
+        recipient_prefill=request.args.get("recipient") or "",
     )
+
+
+@app.route("/genetics/api/recipient-day")
+def genetics_api_recipient_day():
+    _user, error = _genetics_json_user()
+    if error:
+        return error
+    batch_id = request.args.get("batch_id", type=int) or 0
+    recipient_id = request.args.get("recipient_id") or ""
+    try:
+        with get_session() as session:
+            flush = get_flush(session, batch_id)
+            on_date = datetime.fromisoformat(flush["event_date"]).date() if flush["event_date"] else None
+            message = same_day_recipient_message(session, recipient_id, on_date) if on_date else None
+    except ValueError as exc:
+        return jsonify({"blocked": False, "message": str(exc)})
+    return jsonify({"blocked": bool(message), "message": message or ""})
 
 
 @app.route("/genetics/flushes/<int:batch_id>/edit", methods=["GET", "POST"])

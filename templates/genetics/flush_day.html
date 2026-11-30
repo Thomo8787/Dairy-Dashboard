@@ -163,8 +163,9 @@
         <input type="hidden" name="action" value="recipient">
         <label class="embryo-field">
           <span>Recipient ID</span>
-          <input class="touch-input" name="recipient_id" inputmode="numeric" autocomplete="off" required autofocus>
+          <input class="touch-input" name="recipient_id" inputmode="numeric" autocomplete="off" required autofocus value="{{ recipient_prefill }}">
         </label>
+        <p class="recipient-day" id="recipientDay" hidden></p>
         {% if flush.pick_fresh_grade %}
           <fieldset class="embryo-field grade-choice">
             <legend>Grade</legend>
@@ -184,6 +185,39 @@
     <script>
       const dialog = document.getElementById("recipDialog");
       const opener = document.getElementById("openRecip");
+      const recipientInput = dialog.querySelector("[name=recipient_id]");
+      const recipientDay = document.getElementById("recipientDay");
+      const addButton = dialog.querySelector("button[type=submit]");
+      let dayTimer = null;
+      async function checkRecipientDay() {
+        const recipientId = recipientInput.value.trim();
+        if (!recipientId) {
+          recipientDay.hidden = true;
+          recipientDay.textContent = "";
+          addButton.disabled = false;
+          return;
+        }
+        const params = new URLSearchParams({
+          batch_id: "{{ flush.id }}",
+          recipient_id: recipientId,
+        });
+        const response = await fetch(`{{ url_for('genetics_api_recipient_day') }}?${params}`);
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.blocked) {
+          recipientDay.hidden = false;
+          recipientDay.textContent = data.message;
+          addButton.disabled = true;
+          return;
+        }
+        recipientDay.hidden = true;
+        recipientDay.textContent = "";
+        addButton.disabled = false;
+      }
+      recipientInput.addEventListener("input", () => {
+        clearTimeout(dayTimer);
+        dayTimer = setTimeout(checkRecipientDay, 250);
+      });
       if (opener && !opener.disabled && dialog.showModal) {
         opener.addEventListener("click", () => dialog.showModal());
       }
@@ -192,6 +226,7 @@
       if (dialog.hasAttribute("open") && dialog.showModal) {
         dialog.close();
         dialog.showModal();
+        if (recipientInput.value.trim()) checkRecipientDay();
       }
     </script>
   {% endif %}

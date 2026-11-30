@@ -16,6 +16,7 @@ from services.database import (
     EmbryoBatch,
     EmbryoImplant,
     GenomicResult,
+    HerdInventory,
     _clean_bull_name,
 )
 
@@ -87,6 +88,80 @@ def format_date(value: dt.date | None) -> str:
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _id_key(value: Any) -> str:
+    return _clean(value).casefold()
+
+
+def _tag_key(value: Any) -> str:
+    return "".join(_clean(value).split()).casefold()
+
+
+def _keys_from_pair(cow_id: Any, etag: Any) -> set[str]:
+    keys: set[str] = set()
+    if _id_key(cow_id):
+        keys.add("id:" + _id_key(cow_id))
+    if _tag_key(etag):
+        keys.add("tag:" + _tag_key(etag))
+    return keys
+
+
+def _recipient_animal_keys(session: Session, recipient_id: str) -> set[str]:
+    """ID and ear tag keys for the typed recipient, including the herd animal they match."""
+    keys = _keys_from_pair(recipient_id, recipient_id)
+    key = _id_key(recipient_id)
+    tag = _tag_key(recipient_id)
+    rows: list[Any] = []
+    if key:
+        rows = session.execute(
+            select(HerdInventory.cow_id, HerdInventory.etag).where(
+                func.lower(func.trim(HerdInventory.cow_id)) == key
+            )
+        ).all()
+    if not rows and tag:
+        tag_expr = func.lower(func.replace(func.trim(HerdInventory.etag), " ", ""))
+        rows = session.execute(
+            select(HerdInventory.cow_id, HerdInventory.etag).where(tag_expr == tag)
+        ).all()
+    for cow_id, etag in rows:
+        keys |= _keys_from_pair(cow_id, etag)
+    return keys
+
+
+def _flush_used_label(batch: EmbryoBatch) -> str:
+    when = format_date(batch.event_date) or "unknown date"
+    sire = sire_label(batch.sire_1, batch.sire_2) or "unknown sire"
+    if batch.kind == "flush":
+        return f"flush {batch.dam} on {when}, served to {sire}"
+    kind = _KIND_LABELS.get(batch.kind, "stock")
+    return f"{kind} {batch.dam} on {when}, served to {sire}"
+
+
+def same_day_recipient_message(session: Session, recipient_id: str, on_date: dt.date) -> str | None:
+    """Name the flush when this animal was already a recipient on that day."""
+    keys = _recipient_animal_keys(session, recipient_id)
+    if not keys:
+        return None
+    rows = session.scalars(
+        select(EmbryoImplant)
+        .where(EmbryoImplant.implant_date == on_date)
+        .options(selectinload(EmbryoImplant.batch))
+    ).all()
+    labels: list[str] = []
+    seen: set[int] = set()
+    for row in rows:
+        if not (keys & _keys_from_pair(row.recipient_id, row.recipient_id)):
+            continue
+        batch = row.batch
+        if batch is None or batch.id in seen:
+            continue
+        seen.add(batch.id)
+        labels.append(_flush_used_label(batch))
+    if not labels:
+        return None
+    where = "; ".join(labels)
+    return f"Recipient {recipient_id} was already used that day on {where}."
 
 
 def _parse_date(value: Any, label: str) -> dt.date:
@@ -357,6 +432,9 @@ def add_fresh_recipient(session: Session, batch_id: int, form: Any) -> str | Non
     recipient_id = _clean(form.get("recipient_id"))
     if not recipient_id:
         raise ValueError("Enter the recipient ID.")
+    used = same_day_recipient_message(session, recipient_id, batch.event_date)
+    if used:
+        raise ValueError(used)
     grade = _chosen_fresh_grade(batch, form)
     notice = _shrink_frozen_for_fresh_implant(batch, grade)
     _assert_recipient_free(session, recipient_id)

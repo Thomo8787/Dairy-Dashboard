@@ -251,6 +251,12 @@
   height: 1.15rem;
 }
 
+.recipient-day {
+  margin: 0;
+  color: var(--error);
+  font-weight: 700;
+}
+
 .embryo-table-wrap {
   overflow-x: auto;
 }
