@@ -289,6 +289,10 @@
       return stockGroup === "ys_0_12" || stockGroup === "ys_12_plus";
     }
 
+    function showFreshHeifersColumn(stockGroup) {
+      return stockGroup !== "beef";
+    }
+
     function stockGroupLabel(stockGroup) {
       return STOCK_GROUP_LABELS[stockGroup] || "Cows";
     }
@@ -715,6 +719,7 @@
       }
       const showBirths = showBirthsColumn(stockGroup);
       const showTurned = showTurned12Column(stockGroup);
+      const showFresh = showFreshHeifersColumn(stockGroup);
       const dests = dairyExpanded ? dairyDestColumns(rows) : [];
       foot.innerHTML = `
         <tr class="total-row">
@@ -723,7 +728,7 @@
           ${salesFooterCells(stats, false, dests)}
           <td>${formatTotal(stats.deaths)}</td>
           ${showBirths ? `<td>${formatTotal(stats.births)}</td>` : ""}
-          <td>${formatTotal(stats.calvings)}</td>
+          ${showFresh ? `<td>${formatTotal(stats.calvings)}</td>` : ""}
           <td>${formatTotal(stats.purchases)}</td>
           ${showTurned ? `<td>${formatTotal(stats.turned12)}</td>` : ""}
           <td>—</td>
@@ -734,7 +739,7 @@
           ${salesFooterCells(stats, true, dests)}
           <td>${formatAverage(stats.deaths_avg)}</td>
           ${showBirths ? `<td>${formatAverage(stats.births_avg)}</td>` : ""}
-          <td>${formatAverage(stats.calvings_avg)}</td>
+          ${showFresh ? `<td>${formatAverage(stats.calvings_avg)}</td>` : ""}
           <td>${formatAverage(stats.purchases_avg)}</td>
           ${showTurned ? `<td>${formatAverage(stats.turned12_avg)}</td>` : ""}
           <td>—</td>
@@ -766,6 +771,7 @@
 
     function renderTableHead(stockGroup, rows) {
       const showBirths = showBirthsColumn(stockGroup);
+      const showFresh = showFreshHeifersColumn(stockGroup);
       document.getElementById("table-head").innerHTML = `
         <tr>
           <th>Month</th>
@@ -773,7 +779,7 @@
           ${salesHeaderCells(rows)}
           <th>Deaths</th>
           ${showBirths ? "<th>Births</th>" : ""}
-          <th>Fresh Heifers</th>
+          ${showFresh ? "<th>Fresh Heifers</th>" : ""}
           <th>Purchases</th>
           ${showTurned12Column(stockGroup) ? "<th>Turned 12</th>" : ""}
           <th>Closing</th>
@@ -791,6 +797,7 @@
       renderTableHead(stockGroup, rows);
       const showBirths = showBirthsColumn(stockGroup);
       const showTurned = showTurned12Column(stockGroup);
+      const showFresh = showFreshHeifersColumn(stockGroup);
       body.innerHTML = rows.map(row => `
         <tr class="${row.warning ? "warn-row" : ""}">
           <td>${row.event_month}</td>
@@ -798,7 +805,7 @@
           ${salesBodyCells(row, dests)}
           <td>${row.deaths.toLocaleString("en-GB")}</td>
           ${showBirths ? `<td>${row.births.toLocaleString("en-GB")}</td>` : ""}
-          <td>${row.calvings.toLocaleString("en-GB")}</td>
+          ${showFresh ? `<td>${row.calvings.toLocaleString("en-GB")}</td>` : ""}
           <td>${row.purchases.toLocaleString("en-GB")}</td>
           ${showTurned ? `<td>${(row.turned_12 || 0).toLocaleString("en-GB")}</td>` : ""}
           <td>${row.closing.toLocaleString("en-GB")}</td>
