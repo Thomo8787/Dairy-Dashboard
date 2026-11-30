@@ -514,6 +514,31 @@ class StockAccrualSnapshot(Base):
     warning = Column(Boolean, nullable=False, default=False)
 
 
+class StockDcompCount(Base):
+    """Animals in the DairyComp inventory file on the 1st of a month.
+
+    Later inventory loads replace the live herd file. These rows stay, so the
+    DComp column on Stock Accruals still shows that morning's count.
+    """
+
+    __tablename__ = "stock_dcomp_counts"
+    __table_args__ = (
+        UniqueConstraint(
+            "farm",
+            "stock_group",
+            "month_start",
+            name="uq_stock_dcomp_farm_group_month",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False, index=True)
+    month_start = Column(Date, nullable=False, index=True)
+    animal_count = Column(Integer, nullable=False)
+    captured_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class StockPurchaseAnimal(Base):
     """Purchased animals derived from cow events (EDAT != BDAT), rebuilt on herd import."""
 

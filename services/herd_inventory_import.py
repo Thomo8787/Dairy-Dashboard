@@ -6,12 +6,14 @@ import datetime as dt
 import gc
 import logging
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from services.database import HerdInventory, StockAccrualSnapshot, StockOpeningBaseline
+from services.stock_accruals import capture_stock_dcomp
 from services.herd_import_utils import (
     FP_INVENTORY,
     SHARED_HERD_SOURCE_FARM,
@@ -35,10 +37,27 @@ logger = logging.getLogger(__name__)
 
 # Bump this when inventory processing or ALH/BNK BNAME split changes.
 _INVENTORY_PROCESSOR = "category-months-bname-v1"
+_LONDON = ZoneInfo("Europe/London")
 
 
 def inventory_source_fingerprint(source_file: str, last_modified: str) -> str:
     return source_fingerprint(source_file, last_modified, processor=_INVENTORY_PROCESSOR)
+
+
+def inventory_file_date(last_modified: str) -> dt.date | None:
+    """Calendar date of the inventory file in UK time. The 1st is a DComp day."""
+    text = (last_modified or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(_LONDON).date()
 
 
 def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[dict[str, Any]]:
@@ -215,6 +234,9 @@ def import_herd_inventory(db: Session, *, force: bool = True) -> dict[str, Any]:
         rows_imported += rows
         imported_farms = list(rows_by_farm) or [farm]
         store_split_source_fingerprints(db, FP_INVENTORY, fingerprint, imported_farms)
+        file_date = inventory_file_date(last_modified)
+        if file_date is not None and file_date.day == 1:
+            capture_stock_dcomp(db, imported_farms, file_date)
         farms_imported.extend(imported_farms)
         if (
             farm == SHARED_HERD_SOURCE_FARM

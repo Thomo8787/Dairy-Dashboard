@@ -24,6 +24,7 @@ from services.database import (
     HerdInventory,
     StockAccrualEventAdjustment,
     StockAccrualSnapshot,
+    StockDcompCount,
     StockOpeningBaseline,
     StockPurchaseAnimal,
 )
@@ -970,9 +971,9 @@ def _movement_totals(
     }
 
 
-def _inventory_count(db: Session, farm: str, stock_group: str) -> int:
+def _inventory_count(db: Session, farm: str, stock_group: str, on_date: dt.date | None = None) -> int:
     if stock_group in (STOCK_GROUP_YOUNGSTOCK_0_12, STOCK_GROUP_YOUNGSTOCK_12_PLUS):
-        return _youngstock_age_inventory_count(db, farm, stock_group)
+        return _youngstock_age_inventory_count(db, farm, stock_group, on_date)
     if stock_group == STOCK_GROUP_DAIRY_BULL:
         return (
             db.scalar(
@@ -995,9 +996,11 @@ def _inventory_count(db: Session, farm: str, stock_group: str) -> int:
     return db.scalar(query) or 0
 
 
-def _youngstock_age_inventory_count(db: Session, farm: str, stock_group: str) -> int:
+def _youngstock_age_inventory_count(
+    db: Session, farm: str, stock_group: str, on_date: dt.date | None = None
+) -> int:
     """Current dairy heifers split at the 12-month birthday."""
-    today = dt.date.today()
+    as_of = on_date or dt.date.today()
     rows = db.execute(
         select(HerdInventory.bdat, HerdInventory.months_old)
         .where(HerdInventory.farm == farm)
@@ -1007,7 +1010,7 @@ def _youngstock_age_inventory_count(db: Session, farm: str, stock_group: str) ->
     count = 0
     for bdat, months_old in rows:
         if bdat is not None:
-            age = _completed_months(bdat, today)
+            age = _completed_months(bdat, as_of)
         elif months_old is not None:
             age = int(months_old)
         else:
@@ -1536,6 +1539,72 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     }
 
 
+def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) -> int:
+    """Save the 1st-of-month inventory count. A later file does not remove it."""
+    if inventory_date.day != 1 or not farms:
+        return 0
+    month = inventory_date.replace(day=1)
+    captured_at = dt.datetime.now(dt.timezone.utc)
+    written = 0
+    for farm in farms:
+        for stock_group in STOCK_GROUP_OPTIONS:
+            count = _inventory_count(db, farm, stock_group, on_date=inventory_date)
+            existing = db.scalar(
+                select(StockDcompCount).where(
+                    StockDcompCount.farm == farm,
+                    StockDcompCount.stock_group == stock_group,
+                    StockDcompCount.month_start == month,
+                )
+            )
+            if existing is None:
+                db.add(
+                    StockDcompCount(
+                        farm=farm,
+                        stock_group=stock_group,
+                        month_start=month,
+                        animal_count=count,
+                        captured_at=captured_at,
+                    )
+                )
+            else:
+                existing.animal_count = count
+                existing.captured_at = captured_at
+            written += 1
+    return written
+
+
+def _attach_dcomp(
+    db: Session,
+    *,
+    farms: list[str],
+    stock_group: str,
+    rows: list[dict[str, Any]],
+) -> None:
+    """Put the saved 1st inventory on each month. Missing farms leave the cell blank."""
+    if not rows or not farms:
+        return
+    months = [dt.date.fromisoformat(row["month_start"]) for row in rows]
+    saved = db.execute(
+        select(
+            StockDcompCount.farm,
+            StockDcompCount.month_start,
+            StockDcompCount.animal_count,
+        )
+        .where(StockDcompCount.farm.in_(farms))
+        .where(StockDcompCount.stock_group == stock_group)
+        .where(StockDcompCount.month_start.in_(months))
+    ).all()
+    by_farm_month = {
+        (str(farm), month): int(count) for farm, month, count in saved
+    }
+    for row in rows:
+        month = dt.date.fromisoformat(row["month_start"])
+        if any((farm, month) not in by_farm_month for farm in farms):
+            row["dcomp"] = None
+            continue
+        row["dcomp"] = sum(by_farm_month[(farm, month)] for farm in farms)
+
+
 def _empty_report(stock_group: str, fiscal_year: int | None) -> dict[str, Any]:
     return {
         "rows": [],
@@ -1633,6 +1702,7 @@ def build_stock_accruals_report(
             month_from=effective_from,
             month_to=_last_day_of_month(effective_to),
         )
+    _attach_dcomp(db, farms=selected_farms, stock_group=group, rows=rows)
 
     return {
         "rows": rows,

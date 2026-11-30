@@ -647,6 +647,11 @@
         `Mean of (opening + closing) ÷ 2 across ${stats.monthsWithClosing.toLocaleString("en-GB")} month${stats.monthsWithClosing === 1 ? "" : "s"}`;
     }
 
+    function dcompCell(value) {
+      if (value == null || value === "") return "<td>—</td>";
+      return `<td>${Number(value).toLocaleString("en-GB")}</td>`;
+    }
+
     function cowSalesHeaderCells(rows) {
       if (!salesExpanded) {
         return `<th>${salesToggleButton(false, false)}</th>`;
@@ -686,6 +691,7 @@
           <th>${purchasesToggleButton()}</th>
           ${sources.map(name => `<th class="dest-col">${escapeHtml(name)}</th>`).join("")}
           <th>Closing</th>
+          <th>DComp</th>
         </tr>
       `;
       document.getElementById("table-body").innerHTML = rows.map(row => `
@@ -700,6 +706,7 @@
           <td>${row.purchases.toLocaleString("en-GB")}</td>
           ${sourceCells(row, sources)}
           <td>${row.closing.toLocaleString("en-GB")}</td>
+          ${dcompCell(row.dcomp)}
         </tr>
       `).join("");
 
@@ -740,6 +747,7 @@
           <td>${formatTotal(stats.purchases)}</td>
           ${totalSourceCells}
           <td>—</td>
+          <td>—</td>
         </tr>
         <tr class="average-row">
           <td>Average</td>
@@ -751,6 +759,7 @@
           <td>${formatAverage(stats.calvings_avg)}</td>
           <td>${formatAverage(stats.purchases_avg)}</td>
           ${avgSourceCells}
+          <td>—</td>
           <td>—</td>
         </tr>
       `;
@@ -780,6 +789,7 @@
           <td>${formatTotal(stats.purchases)}</td>
           ${showTurned ? `<td>${formatTotal(stats.turned12)}</td>` : ""}
           <td>—</td>
+          <td>—</td>
         </tr>
         <tr class="average-row">
           <td>Average</td>
@@ -790,6 +800,7 @@
           ${showFresh ? `<td>${formatAverage(stats.calvings_avg)}</td>` : ""}
           <td>${formatAverage(stats.purchases_avg)}</td>
           ${showTurned ? `<td>${formatAverage(stats.turned12_avg)}</td>` : ""}
+          <td>—</td>
           <td>—</td>
         </tr>
       `;
@@ -831,6 +842,7 @@
           <th>Purchases</th>
           ${showTurned12Column(stockGroup) ? "<th>Turned 12</th>" : ""}
           <th>Closing</th>
+          <th>DComp</th>
         </tr>
       `;
     }
@@ -857,6 +869,7 @@
           <td>${row.purchases.toLocaleString("en-GB")}</td>
           ${showTurned ? `<td>${(row.turned_12 || 0).toLocaleString("en-GB")}</td>` : ""}
           <td>${row.closing.toLocaleString("en-GB")}</td>
+          ${dcompCell(row.dcomp)}
         </tr>
       `).join("");
       renderTableFoot(rows, stockGroup);
