@@ -53,7 +53,8 @@ LEAVING_PEN_DAYS_BEFORE = 30
 LEAVING_PEN_DAYS_AFTER = 30
 ADJUST_SALE_MOVED = "sale_moved"
 ADJUST_FRESH_IGNORED = "fresh_ignored"
-ADJUST_FRESH_BEFORE_ARRIVAL = "fresh_before_arrival"
+# kind is varchar(16). "fresh_before_arrival" does not fit and the rebuild rolls back.
+ADJUST_FRESH_BEFORE_ARRIVAL = "fresh_before"
 _EXIT_EVENTS = ("SOLD", "DIED")
 _LEAVING_PEN_FARMS = frozenset({"ALH", "BNK"})
 _MOVE_TO_LEAVING_PEN = re.compile(r"^F\d{3}T(027|140|150)$")
