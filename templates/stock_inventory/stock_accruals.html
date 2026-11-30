@@ -243,6 +243,7 @@
   <script>
     const DEFAULT_MONTH_SPAN = 12;
     const SALES_REASONS = ["CULL", "TB", "OFS", "Beef", "Dairy"];
+    const BEEF_SALES_REASONS = ["Beef", "TB", "OFS"];
     const COW_SALES_REASONS = ["CULL", "TB", "OFS"];
     const PURCHASE_SOURCE_ORDER = ["ALH", "BNK", "SFR", "PRK", "COF", "OUTSIDE"];
     const STOCK_GROUP_LABELS = {
@@ -477,12 +478,23 @@
       }).join("");
     }
 
-    function salesHeaderCells(rows) {
+    function salesReasonsFor(stockGroup) {
+      return stockGroup === "beef" ? BEEF_SALES_REASONS : SALES_REASONS;
+    }
+
+    function displayedSaleCount(stockGroup, sales, reason) {
+      const counts = sales || {};
+      if (stockGroup !== "beef" || reason !== "Beef") return counts[reason] || 0;
+      return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
+    }
+
+    function salesHeaderCells(rows, stockGroup) {
       if (!salesExpanded) {
         return `<th>${salesToggleButton(false, false)}</th>`;
       }
-      const dests = dairyExpanded ? dairyDestColumns(rows) : [];
-      return SALES_REASONS.map((reason, idx) => {
+      const reasons = salesReasonsFor(stockGroup);
+      const dests = stockGroup === "beef" || !dairyExpanded ? [] : dairyDestColumns(rows);
+      return reasons.map((reason, idx) => {
         if (reason === "Dairy") {
           return `<th>${dairyToggleButton()}</th>${destHeaderCells(dests)}`;
         }
@@ -493,14 +505,16 @@
       }).join("");
     }
 
-    function salesBodyCells(row, dests) {
+    function salesBodyCells(row, dests, stockGroup) {
       if (!salesExpanded) {
         return `<td>${(row.sales_total || 0).toLocaleString("en-GB")}</td>`;
       }
-      return SALES_REASONS.map(reason => {
-        const cell = `<td>${(row.sales?.[reason] || 0).toLocaleString("en-GB")}</td>`;
-        if (reason !== "Dairy" || !dairyExpanded) return cell;
-        return cell + destBodyCells(row, dests);
+      const shownDests = stockGroup === "beef" ? [] : dests;
+      return salesReasonsFor(stockGroup).map(reason => {
+        const count = displayedSaleCount(stockGroup, row.sales, reason);
+        const cell = `<td>${count.toLocaleString("en-GB")}</td>`;
+        if (reason !== "Dairy" || !dairyExpanded || stockGroup === "beef") return cell;
+        return cell + destBodyCells(row, shownDests);
       }).join("");
     }
 
@@ -512,16 +526,18 @@
       return n.toLocaleString("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     }
 
-    function salesFooterCells(stats, isAverage, dests) {
+    function salesFooterCells(stats, isAverage, dests, stockGroup) {
       const fmt = isAverage ? formatAverage : formatTotal;
       if (!salesExpanded) {
         const value = isAverage ? stats.sales_total_avg : stats.sales_total;
         return `<td>${fmt(value)}</td>`;
       }
-      return SALES_REASONS.map(reason => {
-        const value = isAverage ? stats.sales_avg[reason] : stats.sales[reason];
+      const n = stats.monthCount;
+      return salesReasonsFor(stockGroup).map(reason => {
+        const total = displayedSaleCount(stockGroup, stats.sales, reason);
+        const value = isAverage ? total / n : total;
         let cells = `<td>${fmt(value)}</td>`;
-        if (reason === "Dairy" && dairyExpanded) {
+        if (reason === "Dairy" && dairyExpanded && stockGroup !== "beef") {
           cells += dests.map(name => {
             const destValue = isAverage ? stats.dest_avg[name] : stats.destinations[name];
             return `<td class="dest-col">${fmt(destValue || 0)}</td>`;
@@ -725,7 +741,7 @@
         <tr class="total-row">
           <td>Total</td>
           <td>—</td>
-          ${salesFooterCells(stats, false, dests)}
+          ${salesFooterCells(stats, false, dests, stockGroup)}
           <td>${formatTotal(stats.deaths)}</td>
           ${showBirths ? `<td>${formatTotal(stats.births)}</td>` : ""}
           ${showFresh ? `<td>${formatTotal(stats.calvings)}</td>` : ""}
@@ -736,7 +752,7 @@
         <tr class="average-row">
           <td>Average</td>
           <td>—</td>
-          ${salesFooterCells(stats, true, dests)}
+          ${salesFooterCells(stats, true, dests, stockGroup)}
           <td>${formatAverage(stats.deaths_avg)}</td>
           ${showBirths ? `<td>${formatAverage(stats.births_avg)}</td>` : ""}
           ${showFresh ? `<td>${formatAverage(stats.calvings_avg)}</td>` : ""}
@@ -776,7 +792,7 @@
         <tr>
           <th>Month</th>
           <th>Opening</th>
-          ${salesHeaderCells(rows)}
+          ${salesHeaderCells(rows, stockGroup)}
           <th>Deaths</th>
           ${showBirths ? "<th>Births</th>" : ""}
           ${showFresh ? "<th>Fresh Heifers</th>" : ""}
@@ -802,7 +818,7 @@
         <tr class="${row.warning ? "warn-row" : ""}">
           <td>${row.event_month}</td>
           <td>${row.opening.toLocaleString("en-GB")}</td>
-          ${salesBodyCells(row, dests)}
+          ${salesBodyCells(row, dests, stockGroup)}
           <td>${row.deaths.toLocaleString("en-GB")}</td>
           ${showBirths ? `<td>${row.births.toLocaleString("en-GB")}</td>` : ""}
           ${showFresh ? `<td>${row.calvings.toLocaleString("en-GB")}</td>` : ""}
