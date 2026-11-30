@@ -28,10 +28,11 @@ from services.database import (
     StockPurchaseAnimal,
 )
 from services.events_common import (
+    SALES_BEEF_REMARKS,
     SALES_TABLE_REASON_ORDER,
+    SALES_TB_REMARKS,
     _fiscal_year_calendar_bounds,
     _iter_month_starts,
-    _sales_reason_expression,
     dairy_remark_clause,
     dairy_remark_farm_expr,
     death_report_event_clause,
@@ -56,10 +57,26 @@ from services.stock_transfer_moves import (
 
 _ZERO_SALES = {reason: 0 for reason in SALES_TABLE_REASON_ORDER}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "transfer-move-v4"
+ACCRUAL_LOGIC_VERSION = "beef-sale-remark-v5"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
+# Cull remarks that are a beef sale only when CBRD is a beef breed (105 and above).
+# A blank remark is included. CAR16, BLADE, DRAYTON and WARREN stay Beef for every breed.
+ACCRUAL_BEEF_BREED_REMARKS: tuple[str, ...] = (
+    "WARREN ISO",
+    "MALC",
+    "WOODWARD",
+    "MBRASS",
+    "MOLD",
+    "DRAYTON ORANGE",
+    "WARREN.",
+    "CT",
+    "ELLWOOD",
+    "BRASS",
+    "CULL",
+    "JAMES",
+)
 
 
 def _month_start(value: dt.date) -> dt.date:
@@ -273,6 +290,37 @@ def _apply_cow_event_stock_group(query, stock_group: str, on_date=None):
     )
 
 
+def _beef_breed_clause():
+    """Breed code 105 and above. A blank breed is not a beef breed."""
+    return and_(CowEvent.cbrd.isnot(None), CowEvent.cbrd >= BEEF_CBREED_MIN)
+
+
+def _dairy_breed_clause():
+    """Breed code below 105. A blank breed is not a dairy breed."""
+    return and_(CowEvent.cbrd.isnot(None), CowEvent.cbrd < BEEF_CBREED_MIN)
+
+
+def _accrual_sales_reason_expression(stock_group: str):
+    """Sale column for Stock Accruals.
+
+    CAR16, BLADE, DRAYTON and WARREN are Beef for every breed. On the beef
+    table, the buyer remarks and a dairy remark are Beef when the breed code
+    is 105 or above. Dairy Sales are dairy breeds only. A blank breed stays Cull.
+    """
+    remark = func.upper(func.trim(func.coalesce(CowEvent.remark, "")))
+    buyer_remark = or_(remark == "", remark.in_(ACCRUAL_BEEF_BREED_REMARKS))
+    conditions = [
+        (or_(ofs_sales_clause(), died_cert_clause()), literal("OFS")),
+        (CowEvent.remark.in_(list(SALES_TB_REMARKS)), literal("TB")),
+        (CowEvent.remark.in_(list(SALES_BEEF_REMARKS)), literal("Beef")),
+    ]
+    if stock_group == STOCK_GROUP_BEEF:
+        conditions.append((and_(buyer_remark, _beef_breed_clause()), literal("Beef")))
+        conditions.append((and_(dairy_remark_clause(), _beef_breed_clause()), literal("Beef")))
+    conditions.append((and_(dairy_remark_clause(), _dairy_breed_clause()), literal("Dairy")))
+    return case(*conditions, else_=literal("CULL"))
+
+
 def _fetch_sales_by_month(
     db: Session,
     *,
@@ -281,7 +329,7 @@ def _fetch_sales_by_month(
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], dict[str, int]]:
-    reason_expr = _sales_reason_expression()
+    reason_expr = _accrual_sales_reason_expression(stock_group)
     sale_date = _sale_accrual_date()
     query = _join_sale_moves(
         select(
@@ -345,6 +393,7 @@ def _fetch_dairy_dest_by_month(
         query.where(sales_classified_event_clause())
         .where(~or_(ofs_sales_clause(), died_cert_clause()))
         .where(dairy_remark_clause())
+        .where(_dairy_breed_clause())
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.farm == farm)
         .where(sale_date >= month_from)
