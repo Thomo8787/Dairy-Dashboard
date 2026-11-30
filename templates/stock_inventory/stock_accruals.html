@@ -248,7 +248,7 @@
     const SALES_REASONS = ["CULL", "TB", "OFS", "Beef", "Dairy"];
     const BEEF_SALES_REASONS = ["Beef", "TB", "OFS", "Transfer"];
     const AGE_BAND_SALES_REASONS = ["CULL", "TB", "OFS", "Dairy"];
-    const DAIRY_BULL_SALES_REASONS = ["CULL", "TB", "OFS", "Beef"];
+    const DAIRY_BULL_SALES_REASONS = ["Beef", "TB", "OFS"];
     const COW_SALES_REASONS = ["CULL", "TB", "OFS"];
     const SALE_COUNT_KEYS = ["CULL", "TB", "OFS", "Beef", "Dairy", "Transfer"];
     const PURCHASE_SOURCE_ORDER = ["ALH", "BNK", "SFR", "PRK", "COF", "OUTSIDE"];
@@ -516,8 +516,8 @@
       if (stockGroup === "beef" && reason === "Beef") {
         return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
       }
-      if (stockGroup === "dairy_bull" && reason === "CULL") {
-        return (counts.CULL || 0) + (counts.Dairy || 0);
+      if (stockGroup === "dairy_bull" && reason === "Beef") {
+        return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
       }
       if (isYoungstockAgeBand(stockGroup) && reason === "CULL") {
         return (counts.CULL || 0) + (counts.Beef || 0);
