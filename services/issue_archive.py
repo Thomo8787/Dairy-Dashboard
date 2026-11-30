@@ -1,14 +1,16 @@
 """Issues parked off the current Home list while a fix works through.
 
-A parked issue stays hidden only while that same farm, measure, and name are
-still being raised. Once it clears, the note is dropped, so a later return
-shows on the current list again.
+Fertility stays parked for 30 days. Every other issue stays parked for 7.
+The clock starts on the day it is archived. A tile that stops being raised
+stays in the archive until that period ends, so it can be seen as cleared.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,10 +19,20 @@ from services.database import AppSetting
 
 _SETTING_KEY = "home.issues.archive"
 _MAX_KEYS = 200
+_UK = ZoneInfo("Europe/London")
+_FERTILITY_METRICS = frozenset(
+    {"farm_conception", "sire_conception", "technician_conception"}
+)
+_FERTILITY_DAYS = 30
+_OTHER_DAYS = 7
 
 
 def issue_key(farm: str, metric: str, label: str) -> str:
     return "|".join([farm.strip(), metric.strip(), label.strip()])
+
+
+def _today() -> dt.date:
+    return dt.datetime.now(_UK).date()
 
 
 def _clean_key(value: Any) -> str | None:
@@ -35,52 +47,99 @@ def _clean_key(value: Any) -> str | None:
     return issue_key(farm, metric, label)
 
 
+def _park_days(key: str) -> int:
+    metric = key.split("|", 2)[1]
+    if metric in _FERTILITY_METRICS:
+        return _FERTILITY_DAYS
+    return _OTHER_DAYS
+
+
+def _parse_since(value: Any, today: dt.date) -> dt.date:
+    if isinstance(value, str):
+        try:
+            return dt.date.fromisoformat(value[:10])
+        except ValueError:
+            return today
+    return today
+
+
+def _notes_from_stored(parsed: Any, today: dt.date) -> tuple[list[dict[str, str]], bool]:
+    """Return parked notes and whether the saved shape should be rewritten."""
+    if not isinstance(parsed, list):
+        return [], False
+    notes: list[dict[str, str]] = []
+    seen: set[str] = set()
+    rewrite = False
+    for item in parsed:
+        if isinstance(item, str):
+            key = _clean_key(item)
+            since = today
+            rewrite = True
+        elif isinstance(item, dict):
+            key = _clean_key(item.get("key"))
+            since = _parse_since(item.get("since"), today)
+            if item.get("since") != since.isoformat():
+                rewrite = True
+        else:
+            rewrite = True
+            continue
+        if key is None or key in seen:
+            rewrite = True
+            continue
+        seen.add(key)
+        notes.append({"key": key, "since": since.isoformat()})
+    return notes, rewrite
+
+
+def _current(notes: list[dict[str, str]], today: dt.date) -> list[dict[str, str]]:
+    kept: list[dict[str, str]] = []
+    for note in notes:
+        since = dt.date.fromisoformat(note["since"])
+        if (today - since).days < _park_days(note["key"]):
+            kept.append(note)
+    return kept
+
+
 def apply_archive(
-    keys: list[str],
+    notes: list[dict[str, str]],
     *,
+    today: dt.date,
     key: str | None = None,
     archived: bool | None = None,
     remove: list[str] | None = None,
-) -> list[str]:
-    """Return the archive after one add, one restore, and any cleared keys removed."""
-    kept: list[str] = []
-    seen: set[str] = set()
-    for item in keys:
-        cleaned = _clean_key(item)
-        if cleaned is None or cleaned in seen:
-            continue
-        seen.add(cleaned)
-        kept.append(cleaned)
+) -> list[dict[str, str]]:
+    """Return the archive after one add, one restore, and expired notes removed."""
+    kept = _current(notes, today)
+    seen = {note["key"] for note in kept}
     if remove:
         drop = {cleaned for item in remove if (cleaned := _clean_key(item))}
-        kept = [item for item in kept if item not in drop]
-        seen = set(kept)
+        kept = [note for note in kept if note["key"] not in drop]
+        seen = {note["key"] for note in kept}
     cleaned_key = _clean_key(key) if key else None
     if cleaned_key is not None and archived is True and cleaned_key not in seen:
-        kept.append(cleaned_key)
+        kept.append({"key": cleaned_key, "since": today.isoformat()})
     elif cleaned_key is not None and archived is False:
-        kept = [item for item in kept if item != cleaned_key]
+        kept = [note for note in kept if note["key"] != cleaned_key]
     return kept[:_MAX_KEYS]
 
 
-def _load(db: Session) -> tuple[AppSetting | None, list[str]]:
+def _load(db: Session) -> tuple[AppSetting | None, list[dict[str, str]], bool]:
     query = select(AppSetting).where(AppSetting.key == _SETTING_KEY)
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         query = query.with_for_update()
     row = db.scalar(query)
     if row is None or not (row.value or "").strip():
-        return row, []
+        return row, [], False
     try:
         parsed = json.loads(row.value)
     except json.JSONDecodeError:
-        return row, []
-    if not isinstance(parsed, list):
-        return row, []
-    return row, [item for item in parsed if isinstance(item, str)]
+        return row, [], False
+    notes, rewrite = _notes_from_stored(parsed, _today())
+    return row, notes, rewrite
 
 
-def _save(db: Session, row: AppSetting | None, keys: list[str]) -> None:
-    text = json.dumps(keys)
+def _save(db: Session, row: AppSetting | None, notes: list[dict[str, str]]) -> None:
+    text = json.dumps(notes)
     if row is None:
         db.add(AppSetting(key=_SETTING_KEY, value=text))
     else:
@@ -88,9 +147,17 @@ def _save(db: Session, row: AppSetting | None, keys: list[str]) -> None:
     db.flush()
 
 
+def _keys(notes: list[dict[str, str]]) -> list[str]:
+    return [note["key"] for note in notes]
+
+
 def load_issue_archive(db: Session) -> list[str]:
-    _row, keys = _load(db)
-    return apply_archive(keys)
+    row, notes, rewrite = _load(db)
+    today = _today()
+    current = _current(notes, today)
+    if rewrite or len(current) != len(notes):
+        _save(db, row, current)
+    return _keys(current)
 
 
 def update_issue_archive(
@@ -100,7 +167,13 @@ def update_issue_archive(
     archived: bool | None = None,
     remove: list[str] | None = None,
 ) -> list[str]:
-    row, keys = _load(db)
-    updated = apply_archive(keys, key=key, archived=archived, remove=remove)
+    row, notes, _rewrite = _load(db)
+    updated = apply_archive(
+        notes,
+        today=_today(),
+        key=key,
+        archived=archived,
+        remove=remove,
+    )
     _save(db, row, updated)
-    return updated
+    return _keys(updated)

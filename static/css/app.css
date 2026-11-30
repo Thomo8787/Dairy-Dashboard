@@ -711,6 +711,24 @@ html, body {
   margin-top: 0.75rem;
 }
 
+.home-issue.is-clear {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.home-issue.is-clear .home-issue-comment {
+  color: #166534;
+}
+
+#home-issues .home-widget.status-green {
+  background: #d1fae5;
+  border-color: #34d399;
+}
+
+#home-issues .home-widget.status-green .widget-sub {
+  color: #166534;
+}
+
 #home-issues .home-widget.status-red {
   background: #fecaca;
   border-color: #ef4444;

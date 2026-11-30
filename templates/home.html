@@ -828,7 +828,7 @@
   let archived = new Set();
   let archiveReady = false;
   let showArchived = false;
-  const droppedArchive = new Set();
+  const fertilityMetrics = new Set(["farm_conception", "sire_conception", "technician_conception"]);
   const issueGroups = [
     ["Production", "milk"],
     ["Fertility", "fertility"],
@@ -854,6 +854,41 @@
       });
     });
     return { current, parked };
+  }
+
+  function clearedIssues() {
+    const cleared = { milk: [], fertility: [], health: [] };
+    if (!ready.milk || !ready.fertility) return cleared;
+    const live = new Set(issuesIn(["milk", "fertility", "health"]).map(issueKey));
+    archived.forEach((key) => {
+      if (live.has(key)) return;
+      const partsOfKey = String(key).split("|");
+      if (partsOfKey.length !== 3) return;
+      const [farm, metric, label] = partsOfKey;
+      const fertility = fertilityMetrics.has(metric);
+      if (fertility && failed.fertility) return;
+      if (!fertility && failed.milk) return;
+      let href = `/milk-quality/collections?farm=${encodeURIComponent(farm)}`;
+      if (metric === "sire_conception") href = "/fertility/sire";
+      else if (metric === "technician_conception") href = "/fertility/technician";
+      else if (metric === "farm_conception") {
+        href = farm === "Youngstock" ? "/events/breedings" : `/fertility/monthly?farm=${encodeURIComponent(farm)}`;
+      }
+      const group = fertility ? "fertility" : "milk";
+      cleared[group].push({
+        farm,
+        metric,
+        label,
+        value_text: "Clear",
+        baseline_text: "Fixed",
+        value_title: "This is no longer being raised",
+        baseline_title: "It has cleared since it was archived",
+        comment: "No longer an issue.",
+        href,
+        cleared: true,
+      });
+    });
+    return cleared;
   }
 
   function speechSupported() {
@@ -978,8 +1013,12 @@
     if (loading) loading.hidden = true;
     if (!list) return;
     const { current, parked } = splitIssues();
+    const cleared = clearedIssues();
+    issueGroups.forEach(([, name]) => {
+      parked[name] = parked[name].concat(cleared[name] || []);
+    });
     const currentRows = issuesIn(["milk", "fertility", "health"]).filter((issue) => !archived.has(issueKey(issue)));
-    const parkedRows = issuesIn(["milk", "fertility", "health"]).filter((issue) => archived.has(issueKey(issue)));
+    const parkedRows = issueGroups.flatMap(([, name]) => parked[name]);
     if (count) {
       count.hidden = !currentRows.length;
       count.textContent = currentRows.length ? String(currentRows.length) : "";
@@ -1010,9 +1049,9 @@
 
   function renderIssueRow(issue, actionLabel, archiveOn) {
     const row = document.createElement("article");
-    row.className = "home-issue";
+    row.className = issue.cleared ? "home-issue is-clear" : "home-issue";
     const link = document.createElement("a");
-    link.className = "home-widget status-red";
+    link.className = issue.cleared ? "home-widget status-green" : "home-widget status-red";
     link.href = issue.href || "/milk-quality/collections";
     const farm = issue.farm || "";
     const label = issue.label || "";
@@ -1044,22 +1083,7 @@
   function publishIssues() {
     if (!ready.milk || !ready.fertility || !archiveReady) return;
     const rows = issuesIn(["milk", "fertility", "health"]);
-    // A restart can return one list and fail the other. Do not treat the
-    // missing side as cleared, or every parked issue on that side is deleted.
-    if (failed.milk || failed.fertility) {
-      renderIssueList(rows.length ? undefined : "Couldn't load issues.");
-      return;
-    }
-    const liveKeys = new Set(rows.map(issueKey));
-    const stale = [...archived].filter((key) => !liveKeys.has(key) && !droppedArchive.has(key));
-    if (stale.length) {
-      stale.forEach((key) => {
-        archived.delete(key);
-        droppedArchive.add(key);
-      });
-      saveArchive({ remove: stale });
-    }
-    renderIssueList();
+    renderIssueList(!rows.length && (failed.milk || failed.fertility) ? "Couldn't load issues." : undefined);
   }
 
   function saveArchive(body) {
