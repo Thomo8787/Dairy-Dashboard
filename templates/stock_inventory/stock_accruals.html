@@ -84,14 +84,18 @@
       border: 1px solid var(--line);
       border-radius: 8px;
     }
-    #accruals-table { width: 100%; border-collapse: collapse; }
+    #accruals-table {
+      width: max-content;
+      min-width: 100%;
+      border-collapse: collapse;
+    }
     #accruals-table th, #accruals-table td {
-      padding: 0.45rem 0.55rem;
-      text-align: right;
+      padding: 0.5rem 0.75rem;
+      min-width: 8.5rem;
+      text-align: center;
       white-space: nowrap;
       border-bottom: 1px solid var(--line);
     }
-    #accruals-table th:first-child, #accruals-table td:first-child { text-align: left; }
     #accruals-table thead th {
       background: #1e3a5f;
       color: #fff;
@@ -111,6 +115,8 @@
       padding: 0;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
+      width: 100%;
       gap: 0.35rem;
     }
     #accruals-table th .sales-toggle:hover { text-decoration: underline; }

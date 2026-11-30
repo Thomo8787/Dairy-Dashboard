@@ -51,6 +51,7 @@ from services.stock_transfer_moves import (
     ADJUST_FRESH_BEFORE_ARRIVAL,
     ADJUST_FRESH_IGNORED,
     ADJUST_SALE_MOVED,
+    etag_key,
 )
 
 _ZERO_SALES = {reason: 0 for reason in SALES_TABLE_REASON_ORDER}
@@ -59,8 +60,6 @@ ACCRUAL_LOGIC_VERSION = "transfer-move-v4"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
-PURCHASE_SOURCE_SETTING = "stock_purchases.source_version"
-PURCHASE_SOURCE_VERSION = "v1"
 
 
 def _month_start(value: dt.date) -> dt.date:
@@ -161,17 +160,45 @@ def _purchase_accrual_date():
     return func.coalesce(StockPurchaseAnimal.accrual_date, StockPurchaseAnimal.edat)
 
 
-def _ensure_purchase_sources(db: Session) -> None:
-    """Stamp the farm a purchase came from. One rebuild, then later imports keep it."""
-    row = db.scalar(select(AppSetting).where(AppSetting.key == PURCHASE_SOURCE_SETTING))
-    if row is not None and row.value == PURCHASE_SOURCE_VERSION:
-        return
-    rebuild_stock_purchases(db)
-    if row is None:
-        db.add(AppSetting(key=PURCHASE_SOURCE_SETTING, value=PURCHASE_SOURCE_VERSION))
-    else:
-        row.value = PURCHASE_SOURCE_VERSION
-    db.flush()
+def _event_farms_by_etag(db: Session) -> dict[str, dict[str, dt.date | None]]:
+    """Latest event date on each farm for every ear tag in the event files."""
+    found: dict[str, dict[str, dt.date | None]] = {}
+    rows = db.execute(
+        select(CowEvent.farm, CowEvent.etag, func.max(CowEvent.event_date))
+        .where(CowEvent.etag.isnot(None))
+        .group_by(CowEvent.farm, CowEvent.etag)
+    ).all()
+    for farm, etag, last_day in rows:
+        key = etag_key(etag)
+        if not key:
+            continue
+        by_farm = found.setdefault(key, {})
+        current = by_farm.get(str(farm))
+        if current is None or (last_day is not None and last_day > current):
+            by_farm[str(farm)] = last_day
+    return found
+
+
+def _purchase_source_heading(
+    purchase_farm: str,
+    arrived: dt.date | None,
+    events_by_farm: dict[str, dt.date | None],
+) -> str:
+    """Farm that already has her ear tag, or OUTSIDE when no other farm does."""
+    others = {
+        farm: day for farm, day in events_by_farm.items() if farm != purchase_farm
+    }
+    if not others:
+        return OUTSIDE_PURCHASE
+    if len(others) == 1:
+        return next(iter(others))
+
+    def rank(item: tuple[str, dt.date | None]) -> tuple[bool, dt.date, str]:
+        farm, day = item
+        on_or_before = bool(day is not None and arrived is not None and day <= arrived)
+        return (on_or_before, day or dt.date.min, farm)
+
+    return max(others.items(), key=rank)[0]
 
 
 def _fetch_purchase_sources_by_month(
@@ -181,28 +208,31 @@ def _fetch_purchase_sources_by_month(
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], dict[str, int]]:
-    """Cow purchases by the dashboard farm she left, or OUTSIDE."""
+    """Cow purchases by a farm that has her ear tag, or OUTSIDE when none does.
+
+    The stored source farm is ignored. An outside purchase is an ear tag with
+    no events on any other farm's DairyComp event file.
+    """
     joined = _purchase_accrual_date()
-    source = func.coalesce(StockPurchaseAnimal.source_farm, OUTSIDE_PURCHASE)
-    rows = db.execute(
-        select(
-            extract("year", joined),
-            extract("month", joined),
-            source,
-            func.count(),
-        )
+    purchases = db.execute(
+        select(StockPurchaseAnimal.farm, StockPurchaseAnimal.etag, joined)
         .where(StockPurchaseAnimal.farm.in_(farms))
         .where(StockPurchaseAnimal.stock_group == STOCK_GROUP_COWS)
         .where(joined >= month_from)
         .where(joined <= month_to)
-        .group_by(extract("year", joined), extract("month", joined), source)
     ).all()
+    events = _event_farms_by_etag(db)
     pivot: dict[tuple[int, int], dict[str, int]] = {}
-    for year, month, src, count in rows:
-        if year is None or month is None or not src:
+    for purchase_farm, etag, arrived in purchases:
+        if arrived is None:
             continue
-        bucket = pivot.setdefault((int(year), int(month)), {})
-        bucket[str(src)] = int(count)
+        source = _purchase_source_heading(
+            str(purchase_farm),
+            arrived,
+            events.get(etag_key(etag), {}),
+        )
+        bucket = pivot.setdefault((arrived.year, arrived.month), {})
+        bucket[source] = bucket.get(source, 0) + 1
     return pivot
 
 
@@ -1407,7 +1437,6 @@ def build_stock_accruals_report(
 
     ensure_stock_purchases(db)
     _ensure_accrual_logic_version(db)
-    _ensure_purchase_sources(db)
 
     baselines = list(
         db.scalars(
