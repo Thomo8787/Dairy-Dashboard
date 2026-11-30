@@ -89,7 +89,11 @@
 
     <div class="main-wrap">
       <header class="topbar">
-        <button class="menu-toggle" type="button" id="menuToggle" aria-label="Toggle menu">Menu</button>
+        <button class="menu-toggle" type="button" id="menuToggle" aria-label="Hide menu" aria-expanded="true" aria-controls="sidebar">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+        </button>
         <h1 class="page-title">{% block page_title %}{% block page_heading %}{{ app_name }}{% endblock %}{% endblock %}</h1>
         {% if current_user %}
           <div class="topbar-actions">
@@ -143,8 +147,44 @@
   <script>
     const toggle = document.getElementById("menuToggle");
     const sidebar = document.getElementById("sidebar");
-    if (toggle && sidebar) {
-      toggle.addEventListener("click", () => sidebar.classList.toggle("is-open"));
+    const shell = document.querySelector(".app-shell");
+    const NAV_KEY = "dairyDashboard.navHidden";
+    const mobileNav = window.matchMedia("(max-width: 900px)");
+
+    function setMenuButton(open) {
+      if (!toggle) return;
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.setAttribute("aria-label", open ? "Hide menu" : "Show menu");
+    }
+
+    if (toggle && sidebar && shell) {
+      if (mobileNav.matches) {
+        setMenuButton(false);
+      } else if (localStorage.getItem(NAV_KEY) === "1") {
+        shell.classList.add("is-nav-hidden");
+        setMenuButton(false);
+      }
+      toggle.addEventListener("click", () => {
+        if (mobileNav.matches) {
+          const open = sidebar.classList.toggle("is-open");
+          setMenuButton(open);
+          return;
+        }
+        const hidden = shell.classList.toggle("is-nav-hidden");
+        localStorage.setItem(NAV_KEY, hidden ? "1" : "0");
+        setMenuButton(!hidden);
+      });
+      mobileNav.addEventListener("change", () => {
+        if (mobileNav.matches) {
+          shell.classList.remove("is-nav-hidden");
+          setMenuButton(sidebar.classList.contains("is-open"));
+          return;
+        }
+        sidebar.classList.remove("is-open");
+        const hidden = localStorage.getItem(NAV_KEY) === "1";
+        shell.classList.toggle("is-nav-hidden", hidden);
+        setMenuButton(!hidden);
+      });
     }
 
     if (sidebar) {

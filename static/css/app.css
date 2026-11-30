@@ -316,13 +316,36 @@ html, body {
 }
 
 .menu-toggle {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
   border: 1px solid var(--line);
   background: var(--panel);
   border-radius: 10px;
-  padding: 0.55rem 0.8rem;
-  font: inherit;
+  padding: 0;
+  color: var(--ink);
   cursor: pointer;
+}
+
+.menu-toggle svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  display: block;
+}
+
+.app-shell.is-nav-hidden {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.app-shell.is-nav-hidden .sidebar {
+  visibility: hidden;
+  overflow: hidden;
+  width: 0;
+  min-width: 0;
+  padding: 0;
 }
 
 .page-title {
@@ -1528,8 +1551,16 @@ body.me-trend-open {
     transform: translateX(0);
   }
 
-  .menu-toggle {
-    display: inline-flex;
+  .app-shell.is-nav-hidden {
+    grid-template-columns: 1fr;
+  }
+
+  .app-shell.is-nav-hidden .sidebar {
+    visibility: visible;
+    overflow: auto;
+    width: min(280px, 86vw);
+    min-width: 0;
+    padding: 1.5rem 1rem 1rem;
   }
 
   .me-layout {
