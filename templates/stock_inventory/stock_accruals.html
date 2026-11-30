@@ -246,9 +246,10 @@
   <script>
     const DEFAULT_MONTH_SPAN = 12;
     const SALES_REASONS = ["CULL", "TB", "OFS", "Beef", "Dairy"];
-    const BEEF_SALES_REASONS = ["Beef", "TB", "OFS"];
+    const BEEF_SALES_REASONS = ["Beef", "TB", "OFS", "Transfer"];
     const AGE_BAND_SALES_REASONS = ["CULL", "TB", "OFS", "Dairy"];
     const COW_SALES_REASONS = ["CULL", "TB", "OFS"];
+    const SALE_COUNT_KEYS = ["CULL", "TB", "OFS", "Beef", "Dairy", "Transfer"];
     const PURCHASE_SOURCE_ORDER = ["ALH", "BNK", "SFR", "PRK", "COF", "OUTSIDE"];
     const STOCK_GROUP_LABELS = {
       cows: "Cows",
@@ -491,10 +492,20 @@
       return stockGroup === "ys_0_12" || stockGroup === "ys_12_plus";
     }
 
-    function salesReasonsFor(stockGroup) {
+    function rowsHaveTransfer(rows) {
+      return (rows || []).some(row => (row.sales?.Transfer || 0) > 0);
+    }
+
+    function salesReasonsFor(stockGroup, rows) {
       if (stockGroup === "beef") return BEEF_SALES_REASONS;
-      if (isYoungstockAgeBand(stockGroup)) return AGE_BAND_SALES_REASONS;
-      return SALES_REASONS;
+      const reasons = isYoungstockAgeBand(stockGroup) ? AGE_BAND_SALES_REASONS : SALES_REASONS;
+      if (rowsHaveTransfer(rows)) return reasons.concat(["Transfer"]);
+      return reasons;
+    }
+
+    function cowSalesReasons(rows) {
+      if (rowsHaveTransfer(rows)) return COW_SALES_REASONS.concat(["Transfer"]);
+      return COW_SALES_REASONS;
     }
 
     function displayedSaleCount(stockGroup, sales, reason) {
@@ -512,7 +523,7 @@
       if (!salesExpanded) {
         return `<th>${salesToggleButton(false, false)}</th>`;
       }
-      const reasons = salesReasonsFor(stockGroup);
+      const reasons = salesReasonsFor(stockGroup, rows);
       const dests = stockGroup === "beef" || !dairyExpanded ? [] : dairyDestColumns(rows);
       return reasons.map((reason, idx) => {
         if (reason === "Dairy") {
@@ -530,7 +541,7 @@
         return `<td>${(row.sales_total || 0).toLocaleString("en-GB")}</td>`;
       }
       const shownDests = stockGroup === "beef" ? [] : dests;
-      return salesReasonsFor(stockGroup).map(reason => {
+      return salesReasonsFor(stockGroup, cachedRows).map(reason => {
         const count = displayedSaleCount(stockGroup, row.sales, reason);
         const cell = `<td>${count.toLocaleString("en-GB")}</td>`;
         if (reason !== "Dairy" || !dairyExpanded || stockGroup === "beef") return cell;
@@ -553,7 +564,7 @@
         return `<td>${fmt(value)}</td>`;
       }
       const n = stats.monthCount;
-      return salesReasonsFor(stockGroup).map(reason => {
+      return salesReasonsFor(stockGroup, cachedRows).map(reason => {
         const total = displayedSaleCount(stockGroup, stats.sales, reason);
         const value = isAverage ? total / n : total;
         let cells = `<td>${fmt(value)}</td>`;
@@ -573,7 +584,7 @@
 
       const stats = {
         sales_total: 0,
-        sales: Object.fromEntries(SALES_REASONS.map(r => [r, 0])),
+        sales: Object.fromEntries(SALE_COUNT_KEYS.map(r => [r, 0])),
         deaths: 0,
         births: 0,
         calvings: 0,
@@ -586,7 +597,7 @@
 
       for (const row of rows) {
         stats.sales_total += row.sales_total || 0;
-        for (const reason of SALES_REASONS) {
+        for (const reason of SALE_COUNT_KEYS) {
           stats.sales[reason] += row.sales?.[reason] || 0;
         }
         stats.deaths += row.deaths || 0;
@@ -607,7 +618,7 @@
         ...stats,
         sales_total_avg: stats.sales_total / n,
         sales_avg: Object.fromEntries(
-          SALES_REASONS.map(r => [r, stats.sales[r] / n])
+          SALE_COUNT_KEYS.map(r => [r, stats.sales[r] / n])
         ),
         deaths_avg: stats.deaths / n,
         births_avg: stats.births / n,
@@ -636,21 +647,21 @@
         `Mean of (opening + closing) ÷ 2 across ${stats.monthsWithClosing.toLocaleString("en-GB")} month${stats.monthsWithClosing === 1 ? "" : "s"}`;
     }
 
-    function cowSalesHeaderCells() {
+    function cowSalesHeaderCells(rows) {
       if (!salesExpanded) {
         return `<th>${salesToggleButton(false, false)}</th>`;
       }
-      return COW_SALES_REASONS.map((reason, idx) => {
+      return cowSalesReasons(rows).map((reason, idx) => {
         if (idx === 0) return `<th>${salesToggleButton(true, true, salesReasonHeading(reason))}</th>`;
         return `<th>${salesReasonHeading(reason)}</th>`;
       }).join("");
     }
 
-    function cowSalesBodyCells(row) {
+    function cowSalesBodyCells(row, rows) {
       if (!salesExpanded) {
         return `<td>${cowSalesAmount(row).toLocaleString("en-GB")}</td>`;
       }
-      return COW_SALES_REASONS.map(reason => `<td>${(row.sales?.[reason] || 0).toLocaleString("en-GB")}</td>`).join("");
+      return cowSalesReasons(rows).map(reason => `<td>${(row.sales?.[reason] || 0).toLocaleString("en-GB")}</td>`).join("");
     }
 
     function sourceCells(row, sources) {
@@ -667,7 +678,7 @@
         <tr>
           <th>Month</th>
           <th>Opening</th>
-          ${cowSalesHeaderCells()}
+          ${cowSalesHeaderCells(rows)}
           <th>Deaths</th>
           <th>${dairyToggleButton("Dairy Sales")}</th>
           ${destHeaderCells(dests)}
@@ -681,7 +692,7 @@
         <tr class="${row.warning ? "warn-row" : ""}">
           <td>${row.event_month}</td>
           <td>${row.opening.toLocaleString("en-GB")}</td>
-          ${cowSalesBodyCells(row)}
+          ${cowSalesBodyCells(row, rows)}
           <td>${row.deaths.toLocaleString("en-GB")}</td>
           <td>${(row.sales?.Dairy || 0).toLocaleString("en-GB")}</td>
           ${destBodyCells(row, dests)}
@@ -708,11 +719,12 @@
       }
       const totalSourceCells = sources.map(name => `<td class="dest-col">${formatTotal(sourceTotals[name] || 0)}</td>`).join("");
       const avgSourceCells = sources.map(name => `<td class="dest-col">${formatAverage((sourceTotals[name] || 0) / n)}</td>`).join("");
+      const cowReasons = cowSalesReasons(rows);
       const salesTotalCells = salesExpanded
-        ? COW_SALES_REASONS.map(reason => `<td>${formatTotal(stats.sales[reason] || 0)}</td>`).join("")
+        ? cowReasons.map(reason => `<td>${formatTotal(stats.sales[reason] || 0)}</td>`).join("")
         : `<td>${formatTotal(salesTotal)}</td>`;
       const salesAvgCells = salesExpanded
-        ? COW_SALES_REASONS.map(reason => `<td>${formatAverage(stats.sales_avg[reason] || 0)}</td>`).join("")
+        ? cowReasons.map(reason => `<td>${formatAverage(stats.sales_avg[reason] || 0)}</td>`).join("")
         : `<td>${formatAverage(salesTotal / n)}</td>`;
       const destTotalCells = dests.map(name => `<td class="dest-col">${formatTotal(stats.destinations[name] || 0)}</td>`).join("");
       const destAvgCells = dests.map(name => `<td class="dest-col">${formatAverage(stats.dest_avg[name] || 0)}</td>`).join("");

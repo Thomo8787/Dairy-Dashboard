@@ -55,9 +55,11 @@ from services.stock_transfer_moves import (
     etag_key,
 )
 
-_ZERO_SALES = {reason: 0 for reason in SALES_TABLE_REASON_ORDER}
+# Transfer is a Stock Accruals column only. Cattle sales keeps its own reason list.
+ACCRUAL_SALES_REASONS: tuple[str, ...] = tuple(SALES_TABLE_REASON_ORDER) + ("Transfer",)
+_ZERO_SALES = {reason: 0 for reason in ACCRUAL_SALES_REASONS}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "beef-sale-remark-v5"
+ACCRUAL_LOGIC_VERSION = "beef-transfer-v6"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
@@ -300,20 +302,95 @@ def _dairy_breed_clause():
     return and_(CowEvent.cbrd.isnot(None), CowEvent.cbrd < BEEF_CBREED_MIN)
 
 
-def _accrual_sales_reason_expression(stock_group: str):
+def _sale_accrual_day(event_date: dt.date | None, adjustment_day: dt.date | None) -> dt.date | None:
+    return adjustment_day or event_date
+
+
+def _beef_transfer_sale_ids(db: Session) -> set[int]:
+    """Leaving-farm sales for beef purchases that came from another dashboard farm.
+
+    The purchase and the sale share one accrual date. Each purchase keeps one sale,
+    so the Transfer count matches those purchases.
+    """
+    cached = db.info.get("beef_transfer_sale_ids")
+    if cached is not None:
+        return cached
+
+    purchases = db.execute(
+        select(
+            StockPurchaseAnimal.source_farm,
+            StockPurchaseAnimal.etag,
+            func.coalesce(StockPurchaseAnimal.accrual_date, StockPurchaseAnimal.edat),
+        )
+        .where(StockPurchaseAnimal.stock_group == STOCK_GROUP_BEEF)
+        .where(StockPurchaseAnimal.source_farm.isnot(None))
+    ).all()
+    if not purchases:
+        db.info["beef_transfer_sale_ids"] = set()
+        return set()
+
+    source_farms = {str(farm) for farm, _etag, _day in purchases if farm}
+    sales = db.execute(
+        select(CowEvent.id, CowEvent.farm, CowEvent.etag, CowEvent.event_date)
+        .where(CowEvent.event == "SOLD")
+        .where(CowEvent.farm.in_(source_farms))
+        .where(CowEvent.event_date.isnot(None))
+    ).all()
+    adjustments = {
+        event_id: accrual_day
+        for event_id, accrual_day in db.execute(
+            select(
+                StockAccrualEventAdjustment.cow_event_id,
+                StockAccrualEventAdjustment.accrual_date,
+            ).where(StockAccrualEventAdjustment.kind == ADJUST_SALE_MOVED)
+        ).all()
+    }
+    by_animal: dict[tuple[str, str], list[tuple[int, dt.date | None]]] = {}
+    for event_id, farm, etag, event_date in sales:
+        key = (str(farm), etag_key(etag))
+        if not key[1]:
+            continue
+        by_animal.setdefault(key, []).append(
+            (int(event_id), _sale_accrual_day(event_date, adjustments.get(event_id)))
+        )
+
+    chosen: set[int] = set()
+    used: set[int] = set()
+    for source_farm, etag, arrived in purchases:
+        if source_farm is None or arrived is None:
+            continue
+        candidates = [
+            (event_id, day)
+            for event_id, day in by_animal.get((str(source_farm), etag_key(etag)), [])
+            if event_id not in used and day == arrived
+        ]
+        if not candidates:
+            continue
+        event_id = candidates[0][0]
+        used.add(event_id)
+        chosen.add(event_id)
+    db.info["beef_transfer_sale_ids"] = chosen
+    return chosen
+
+
+def _accrual_sales_reason_expression(stock_group: str, transfer_sale_ids: set[int] | None = None):
     """Sale column for Stock Accruals.
 
     CAR16, BLADE, DRAYTON and WARREN are Beef for every breed. On the beef
     table, the buyer remarks and a dairy remark are Beef when the breed code
     is 105 or above. Dairy Sales are dairy breeds only. A blank breed stays Cull.
+    A sale that is the leaving side of a beef purchase from another farm is Transfer.
     """
     remark = func.upper(func.trim(func.coalesce(CowEvent.remark, "")))
     buyer_remark = or_(remark == "", remark.in_(ACCRUAL_BEEF_BREED_REMARKS))
-    conditions = [
+    conditions = []
+    if transfer_sale_ids:
+        conditions.append((CowEvent.id.in_(sorted(transfer_sale_ids)), literal("Transfer")))
+    conditions.extend([
         (or_(ofs_sales_clause(), died_cert_clause()), literal("OFS")),
         (CowEvent.remark.in_(list(SALES_TB_REMARKS)), literal("TB")),
         (CowEvent.remark.in_(list(SALES_BEEF_REMARKS)), literal("Beef")),
-    ]
+    ])
     if stock_group == STOCK_GROUP_BEEF:
         conditions.append((and_(buyer_remark, _beef_breed_clause()), literal("Beef")))
         conditions.append((and_(dairy_remark_clause(), _beef_breed_clause()), literal("Beef")))
@@ -329,7 +406,9 @@ def _fetch_sales_by_month(
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], dict[str, int]]:
-    reason_expr = _accrual_sales_reason_expression(stock_group)
+    reason_expr = _accrual_sales_reason_expression(
+        stock_group, _beef_transfer_sale_ids(db)
+    )
     sale_date = _sale_accrual_date()
     query = _join_sale_moves(
         select(
@@ -1219,7 +1298,7 @@ def _merge_farm_rows(farm_rows: list[list[dict[str, Any]]]) -> list[dict[str, An
             merged["turned_12"] += row.get("turned_12", 0)
             merged["closing"] += row["closing"]
             merged["warning"] = merged["warning"] or row["warning"]
-            for reason in SALES_TABLE_REASON_ORDER:
+            for reason in ACCRUAL_SALES_REASONS:
                 merged["sales"][reason] += row["sales"].get(reason, 0)
             for dest, count in (row.get("dairy_destinations") or {}).items():
                 merged["dairy_destinations"][dest] = (
@@ -1300,7 +1379,7 @@ def _snapshot_from_farm_month(
     stock_group: str,
     row: dict[str, Any],
 ) -> StockAccrualSnapshot:
-    sales = {reason: int(row["sales"].get(reason, 0)) for reason in SALES_TABLE_REASON_ORDER}
+    sales = {reason: int(row["sales"].get(reason, 0)) for reason in ACCRUAL_SALES_REASONS}
     return StockAccrualSnapshot(
         anchor_import_timestamp=anchor_ts,
         farm=farm,
@@ -1460,7 +1539,7 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
 def _empty_report(stock_group: str, fiscal_year: int | None) -> dict[str, Any]:
     return {
         "rows": [],
-        "sales_reasons": list(SALES_TABLE_REASON_ORDER),
+        "sales_reasons": list(ACCRUAL_SALES_REASONS),
         "stock_group": stock_group,
         "date_bounds": None,
         "fiscal_year_options": [],
@@ -1557,7 +1636,7 @@ def build_stock_accruals_report(
 
     return {
         "rows": rows,
-        "sales_reasons": list(SALES_TABLE_REASON_ORDER),
+        "sales_reasons": list(ACCRUAL_SALES_REASONS),
         "stock_group": group,
         "date_bounds": {
             "min": max(slider_min, bounds_min).isoformat(),
