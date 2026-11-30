@@ -19,6 +19,13 @@ the same day on both farms) do not count as the leaving farm's own.
 
 A first-lactation fresh on both farms within 7 days counts once, on the farm she
 left. The farm she joined then books her as a cow purchase.
+
+Her arrival is the pen 27, 140 or 150 move. A first-lactation fresh on the farm
+she joins after that move is a calving there. A fresh before that move, or on
+the same day when the farm she left has a calf born that day, happened before
+she arrived. Stock Accruals leaves that fresh out and books a cow purchase on
+the move date. The birth file has no dam, so the same-day check is any calf
+born on the farm she left.
 """
 
 from __future__ import annotations
@@ -31,7 +38,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from services.database import STOCK_GROUP_COWS, STOCK_GROUP_YOUNGSTOCK, CowEvent, HerdInventory
+from services.database import (
+    STOCK_GROUP_COWS,
+    STOCK_GROUP_YOUNGSTOCK,
+    CowEvent,
+    HerdBirth,
+    HerdInventory,
+)
 from services.farms import FARMS_BY_CODE
 
 GAP_DAYS = 14
@@ -40,6 +53,7 @@ LEAVING_PEN_DAYS_BEFORE = 30
 LEAVING_PEN_DAYS_AFTER = 30
 ADJUST_SALE_MOVED = "sale_moved"
 ADJUST_FRESH_IGNORED = "fresh_ignored"
+ADJUST_FRESH_BEFORE_ARRIVAL = "fresh_before_arrival"
 _EXIT_EVENTS = ("SOLD", "DIED")
 _LEAVING_PEN_FARMS = frozenset({"ALH", "BNK"})
 _MOVE_TO_LEAVING_PEN = re.compile(r"^F\d{3}T(027|140|150)$")
@@ -139,6 +153,50 @@ def _transfer_candidates(
     return candidates
 
 
+def _birth_days(db: Session) -> set[tuple[str, dt.date]]:
+    """Farms and dates that have at least one calf in the birth file."""
+    return {
+        (str(farm), bdat)
+        for farm, bdat in db.execute(
+            select(HerdBirth.farm, HerdBirth.bdat)
+            .where(HerdBirth.bdat.isnot(None))
+            .distinct()
+        ).all()
+        if bdat is not None
+    }
+
+
+def _fresh_calved_before_arrival(
+    to_events: list[dict[str, Any]],
+    moved_out: dt.date,
+    from_farm: str,
+    birth_days: set[tuple[str, dt.date]],
+) -> dict[str, Any] | None:
+    """The joining farm's first fresh, when she had already calved by the pen move.
+
+    A fresh after the move is a calving on the farm she joined. A fresh earlier
+    in the 30 days before the move is a calving before she arrived. On the move
+    day itself, a calf born on the farm she left means the same.
+    """
+    earliest = moved_out - dt.timedelta(days=LEAVING_PEN_DAYS_BEFORE)
+    freshes = [
+        event
+        for event in to_events
+        if event["event"] == "FRESH"
+        and event.get("lact") == 1
+        and event.get("event_date") is not None
+        and earliest <= event["event_date"] <= moved_out
+    ]
+    if not freshes:
+        return None
+    fresh = max(freshes, key=lambda event: event["event_date"])
+    if fresh["event_date"] < moved_out:
+        return fresh
+    if (from_farm, moved_out) in birth_days:
+        return fresh
+    return None
+
+
 def _leaving_pen_date(
     from_farm: str, from_events: list[dict[str, Any]], entry: dt.date, sold: dt.date
 ) -> dt.date | None:
@@ -208,8 +266,14 @@ def derive_transfer_adjustments(
         purchase_by_farm_key[(purchase["farm"], etag_key(purchase["etag"]))] = purchase
 
     adjustments: list[dict[str, Any]] = []
-    summary = {"sales_moved": 0, "purchases_moved": 0, "freshes_ignored": 0}
+    summary = {
+        "sales_moved": 0,
+        "purchases_moved": 0,
+        "freshes_ignored": 0,
+        "freshes_before_arrival": 0,
+    }
     inventory_keys = _fetch_inventory_keys(db)
+    birth_days = _birth_days(db)
 
     for key, events in _fetch_cross_group_events(db).items():
         by_farm: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -248,6 +312,25 @@ def derive_transfer_adjustments(
                         }
                     )
                     summary["sales_moved"] += 1
+                calved_before = _fresh_calved_before_arrival(
+                    by_farm[to_farm], moved_out, from_farm, birth_days
+                )
+                if calved_before is not None:
+                    if purchase["stock_group"] == STOCK_GROUP_YOUNGSTOCK:
+                        purchase["stock_group"] = STOCK_GROUP_COWS
+                    adjustments.append(
+                        {
+                            "cow_event_id": calved_before["id"],
+                            "kind": ADJUST_FRESH_BEFORE_ARRIVAL,
+                            "farm": to_farm,
+                            "other_farm": from_farm,
+                            "etag": calved_before["etag"],
+                            "event_date": calved_before["event_date"],
+                            "accrual_date": moved_out,
+                            "import_timestamp": import_time,
+                        }
+                    )
+                    summary["freshes_before_arrival"] += 1
                 continue
             if entry == sold:
                 continue
@@ -275,7 +358,12 @@ def derive_transfer_adjustments(
             (e for e in events if e["event"] == "FRESH" and e["lact"] == 1 and e["event_date"]),
             key=lambda e: e["event_date"],
         )
-        ignored: set[int] = set()
+        ignored: set[int] = {
+            adjustment["cow_event_id"]
+            for adjustment in adjustments
+            if adjustment["kind"] == ADJUST_FRESH_BEFORE_ARRIVAL
+            and etag_key(adjustment["etag"]) == key
+        }
         for index, first in enumerate(freshes):
             for second in freshes[index + 1 :]:
                 if (second["event_date"] - first["event_date"]).days > FRESH_MATCH_DAYS:

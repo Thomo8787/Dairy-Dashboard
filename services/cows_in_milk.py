@@ -24,8 +24,11 @@ does not count.
 A cow who changes DairyComp uses the same move date as Stock Accruals on
 both farms, so she is not in milk on both farms, or on neither, while the
 sale and the entry date disagree. A first-lactation fresh copied onto the
-farm she joined is left out there. She is matched across farms by ear tag,
-because cow numbers can change between DairyComps.
+farm she joined is left out there. When that fresh is before the pen 27, 140
+or 150 move, or on the same day and the farm she left has a calf born, she
+is in milk there from the calving until the move, then on the farm she joins.
+She is matched across farms by ear tag, because cow numbers can change
+between DairyComps.
 """
 
 from __future__ import annotations
@@ -47,7 +50,11 @@ from services.database import (
     StockPurchaseAnimal,
 )
 from services.duplicate_animals import ear_tag_key
-from services.stock_transfer_moves import ADJUST_FRESH_IGNORED, ADJUST_SALE_MOVED
+from services.stock_transfer_moves import (
+    ADJUST_FRESH_BEFORE_ARRIVAL,
+    ADJUST_FRESH_IGNORED,
+    ADJUST_SALE_MOVED,
+)
 
 _TRACKED_EVENTS = ("FRESH", "DRY", "SOLD", "DIED")
 _PEN_HISTORY_EVENTS = ("FRESH", "ABORT", "DRY", "SOLD", "DIED", "MOVE")
@@ -73,6 +80,9 @@ class TransferDates:
     # Farm she left -> move date before its sold date. She had gone by then, so
     # that farm's later lines are copies or tidy-up moves, not her.
     left_before_sale: dict[tuple[str, str], dt.date] = field(default_factory=dict)
+    # She calved before the pen 27, 140 or 150 move. Each row is the farm she
+    # left, her ear tag, the calving, and the move.
+    calved_before_arrival: tuple[tuple[str, str, dt.date, dt.date], ...] = ()
 
     def left_farm_by(self, farm: str, key: str, day: dt.date) -> bool:
         moved = self.left_before_sale.get((farm, key))
@@ -98,6 +108,7 @@ def load_transfer_dates(db: Session) -> TransferDates:
             StockAccrualEventAdjustment.etag,
             StockAccrualEventAdjustment.event_date,
             StockAccrualEventAdjustment.accrual_date,
+            StockAccrualEventAdjustment.other_farm,
         )
     ).all()
     return transfer_dates_from(purchases, adjustments)
@@ -115,7 +126,10 @@ def transfer_dates_from(
     sale_dates: dict[int, dt.date] = {}
     ignored: set[int] = set()
     left_before_sale: dict[tuple[str, str], dt.date] = {}
-    for event_id, kind, farm, etag, event_date, accrual_date in adjustments:
+    calved_before: list[tuple[str, str, dt.date, dt.date]] = []
+    for row in adjustments:
+        event_id, kind, farm, etag, event_date, accrual_date = row[:6]
+        other_farm = row[6] if len(row) > 6 else None
         key = (str(farm), ear_tag_key(etag))
         if kind == ADJUST_SALE_MOVED and accrual_date is not None:
             sale_dates[int(event_id)] = accrual_date
@@ -126,7 +140,22 @@ def transfer_dates_from(
             entry = entry_dates.get(key)
             if entry is None or event_date is None or event_date < entry:
                 ignored.add(int(event_id))
-    return TransferDates(sale_dates, frozenset(ignored), entry_dates, left_before_sale)
+        elif (
+            kind == ADJUST_FRESH_BEFORE_ARRIVAL
+            and other_farm
+            and event_date is not None
+            and accrual_date is not None
+        ):
+            calved_before.append(
+                (str(other_farm), ear_tag_key(etag), event_date, accrual_date)
+            )
+    return TransferDates(
+        sale_dates,
+        frozenset(ignored),
+        entry_dates,
+        left_before_sale,
+        tuple(calved_before),
+    )
 
 
 def _transfer_event(
@@ -882,6 +911,27 @@ def _shared_history_counts(
             )
         )
 
+    # A calving recorded on the farm she joined, before the pen move, was on
+    # ALH or BNK. Count her in milk there until she moves.
+    for leaving_farm, key, fresh_day, arrived in transfers.calved_before_arrival:
+        if leaving_farm not in SHARED_HERD_FARMS or fresh_day > date_max:
+            continue
+        if fresh_day >= arrived:
+            continue
+        if any(event.name == "FRESH" and event.date == fresh_day for event in by_cow.get(key, ())):
+            continue
+        fresh_dates_by_cow[key].add(fresh_day)
+        by_cow[key].append(
+            _HistoryEvent(
+                date=fresh_day,
+                order=-1,
+                name="FRESH",
+                remark="",
+                fdat=fresh_day,
+                lact=1,
+            )
+        )
+
     arrivals = _arrival_on_other_farm(db, moved_cows) if moved_cows else {}
     caps_by_key: dict[str, dt.date] = {}
     for cow_id, row in moved_cows.items():
@@ -894,6 +944,7 @@ def _shared_history_counts(
         "BNK": defaultdict(int),
     }
     for key, cow_events in by_cow.items():
+        cow_events.sort(key=lambda event: (event.date, event.order))
         entry = (
             transfers.entry_dates.get(("ALH", key))
             or transfers.entry_dates.get(("BNK", key))

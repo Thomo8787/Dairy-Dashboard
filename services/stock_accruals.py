@@ -47,11 +47,15 @@ from services.stock_purchase_derivation import (
     ensure_stock_purchases,
     rebuild_stock_purchases,
 )
-from services.stock_transfer_moves import ADJUST_FRESH_IGNORED, ADJUST_SALE_MOVED
+from services.stock_transfer_moves import (
+    ADJUST_FRESH_BEFORE_ARRIVAL,
+    ADJUST_FRESH_IGNORED,
+    ADJUST_SALE_MOVED,
+)
 
 _ZERO_SALES = {reason: 0 for reason in SALES_TABLE_REASON_ORDER}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "transfer-move-v3"
+ACCRUAL_LOGIC_VERSION = "transfer-move-v4"
 DAIRY_DEST_OTHER = "Other"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
 
@@ -300,7 +304,9 @@ def _fetch_event_count_by_month(
         query = query.where(
             ~CowEvent.id.in_(
                 select(StockAccrualEventAdjustment.cow_event_id).where(
-                    StockAccrualEventAdjustment.kind == ADJUST_FRESH_IGNORED
+                    StockAccrualEventAdjustment.kind.in_(
+                        (ADJUST_FRESH_IGNORED, ADJUST_FRESH_BEFORE_ARRIVAL)
+                    )
                 )
             )
         )
