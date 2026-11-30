@@ -19,6 +19,7 @@ from services.database import (
     HerdInventory,
     _clean_bull_name,
 )
+from services.farms import FARMS_BY_CODE
 
 _UK = ZoneInfo("Europe/London")
 
@@ -98,6 +99,26 @@ def _tag_key(value: Any) -> str:
     return "".join(_clean(value).split()).casefold()
 
 
+def _digits(value: Any) -> str:
+    return "".join(ch for ch in _clean(value) if ch.isdigit())
+
+
+def _tag_tail(value: Any) -> str:
+    """Last 6 digits of an ear tag. Shorter values are not a 6-digit tag number."""
+    digits = _digits(value)
+    if len(digits) < 6:
+        return ""
+    return digits[-6:]
+
+
+def _leading_digit_core(value: Any) -> str:
+    """DairyComp ID hidden behind one extra leading digit, such as 634255 -> 34255."""
+    digits = _digits(value)
+    if len(digits) != 6:
+        return ""
+    return digits[1:].lstrip("0") or "0"
+
+
 def _keys_from_pair(cow_id: Any, etag: Any) -> set[str]:
     keys: set[str] = set()
     if _id_key(cow_id):
@@ -107,26 +128,139 @@ def _keys_from_pair(cow_id: Any, etag: Any) -> set[str]:
     return keys
 
 
+def _inventory_rows(session: Session) -> list[Any]:
+    return list(
+        session.execute(
+            select(HerdInventory.cow_id, HerdInventory.etag, HerdInventory.farm).order_by(
+                HerdInventory.farm, HerdInventory.cow_id
+            )
+        ).all()
+    )
+
+
+def _herd_matches(session: Session, recipient_id: str) -> tuple[str, list[Any]]:
+    """Match a typed recipient to inventory by cow ID, ear tag, then the tag's last 6 digits."""
+    return _match_inventory(_inventory_rows(session), recipient_id)
+
+
+def _match_inventory(rows: list[Any], recipient_id: str) -> tuple[str, list[Any]]:
+    key = _id_key(recipient_id)
+    tag = _tag_key(recipient_id)
+    tail = _tag_tail(recipient_id) if len(_digits(recipient_id)) == 6 else ""
+    core = _leading_digit_core(recipient_id)
+    if key:
+        hits = [row for row in rows if _id_key(row[0]) == key]
+        if hits:
+            return "id", hits
+    if tag:
+        hits = [row for row in rows if _tag_key(row[1]) == tag]
+        if hits:
+            return "etag", hits
+    if tail:
+        hits = [row for row in rows if _tag_tail(row[1]) == tail]
+        if hits:
+            return "etag", hits
+    if core and core != key:
+        hits = [row for row in rows if (_digits(row[0]).lstrip("0") or "0") == core]
+        if hits:
+            return "id", hits
+    return "", []
+
+
+def _farm_name(code: Any) -> str:
+    farm = FARMS_BY_CODE.get(_clean(code).upper())
+    return farm.name if farm else _clean(code)
+
+
 def _recipient_animal_keys(session: Session, recipient_id: str) -> set[str]:
     """ID and ear tag keys for the typed recipient, including the herd animal they match."""
     keys = _keys_from_pair(recipient_id, recipient_id)
-    key = _id_key(recipient_id)
-    tag = _tag_key(recipient_id)
-    rows: list[Any] = []
-    if key:
-        rows = session.execute(
-            select(HerdInventory.cow_id, HerdInventory.etag).where(
-                func.lower(func.trim(HerdInventory.cow_id)) == key
-            )
-        ).all()
-    if not rows and tag:
-        tag_expr = func.lower(func.replace(func.trim(HerdInventory.etag), " ", ""))
-        rows = session.execute(
-            select(HerdInventory.cow_id, HerdInventory.etag).where(tag_expr == tag)
-        ).all()
-    for cow_id, etag in rows:
+    _matched_by, rows = _herd_matches(session, recipient_id)
+    for cow_id, etag, _farm in rows:
         keys |= _keys_from_pair(cow_id, etag)
     return keys
+
+
+def _remember(bucket: dict[str, list[str]], key: str, cow_id: str) -> None:
+    if not key:
+        return
+    found = bucket.setdefault(key, [])
+    if cow_id not in found:
+        found.append(cow_id)
+
+
+def _dairycomp_index(session: Session) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[str]]]:
+    """Cow IDs keyed by DairyComp ID, full ear tag, the tag's last 6 digits, and the ID without one leading digit."""
+    by_id: dict[str, list[str]] = {}
+    by_tag: dict[str, list[str]] = {}
+    by_tail: dict[str, list[str]] = {}
+    by_core: dict[str, list[str]] = {}
+    rows = session.execute(select(HerdInventory.cow_id, HerdInventory.etag)).all()
+    for cow_id, etag in rows:
+        dc = _clean(cow_id)
+        if not dc:
+            continue
+        _remember(by_id, _id_key(dc), dc)
+        _remember(by_core, _digits(dc).lstrip("0") or "0", dc)
+        _remember(by_tag, _tag_key(etag), dc)
+        _remember(by_tail, _tag_tail(etag), dc)
+    return by_id, by_tag, by_tail, by_core
+
+
+def dairycomp_id_for(
+    recipient_id: str,
+    by_id: dict[str, list[str]],
+    by_tag: dict[str, list[str]],
+    by_tail: dict[str, list[str]],
+    by_core: dict[str, list[str]],
+) -> str:
+    """DairyComp ID once the recipient matches inventory."""
+    key = _id_key(recipient_id)
+    tag = _tag_key(recipient_id)
+    found = by_id.get(key, []) if key else []
+    if not found and tag:
+        found = by_tag.get(tag, [])
+    tail = _tag_tail(recipient_id) if len(_digits(recipient_id)) == 6 else ""
+    if not found and tail:
+        found = by_tail.get(tail, [])
+    core = _leading_digit_core(recipient_id)
+    if not found and core and core != key:
+        found = by_core.get(core, [])
+    return ", ".join(found)
+
+
+def recipient_inventory_status(session: Session, recipient_id: str) -> dict[str, Any]:
+    """Say whether the typed recipient is a cow ID or ear tag in the current herd."""
+    text = _clean(recipient_id)
+    if not text:
+        return {"found": False, "message": ""}
+    matched_by, rows = _herd_matches(session, text)
+    if not rows:
+        return {
+            "found": False,
+            "message": f"No animal with ID or ear tag {text} is in inventory.",
+        }
+    parts: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for cow_id, etag, farm in rows:
+        ident = (_id_key(cow_id), _tag_key(etag), _clean(farm).upper())
+        if ident in seen:
+            continue
+        seen.add(ident)
+        detail = [f"cow {_clean(cow_id)}"]
+        if _clean(etag):
+            detail.append(f"ear tag {_clean(etag)}")
+        if _farm_name(farm):
+            detail.append(_farm_name(farm))
+        parts.append(", ".join(detail))
+        if len(parts) >= 4:
+            break
+    listed = "; ".join(parts)
+    if matched_by == "etag":
+        message = f"Found in inventory by ear tag: {listed}."
+    else:
+        message = f"Found in inventory: {listed}."
+    return {"found": True, "message": message}
 
 
 def _flush_used_label(batch: EmbryoBatch) -> str:
@@ -1026,14 +1160,22 @@ def list_implants(
     wanted = (status or "all").strip().lower()
     wanted_grade = (grade or "all").strip()
     needle = _clean(query).casefold()
+    by_id, by_tag, by_tail, by_core = _dairycomp_index(session)
     rows: list[dict[str, Any]] = []
     for batch in _load_batches(session):
         for implant in reversed(list(batch.implants)):
             item = _implant_dict(implant, batch)
+            item["dairycomp_id"] = dairycomp_id_for(item["recipient_id"], by_id, by_tag, by_tail, by_core)
             if wanted_grade in {"1", "2"} and item["grade"] != int(wanted_grade):
                 continue
             if needle and needle not in " ".join(
-                [item["recipient_id"], item["dam"], item["sire_label"], item["calf_id"]]
+                [
+                    item["recipient_id"],
+                    item["dairycomp_id"],
+                    item["dam"],
+                    item["sire_label"],
+                    item["calf_id"],
+                ]
             ).casefold():
                 continue
             if wanted == "awaiting" and item["pd_result"]:

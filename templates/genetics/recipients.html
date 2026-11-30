@@ -19,7 +19,7 @@
         <div class="embryo-search">
           <input type="hidden" name="status" value="{{ status }}">
           <input type="hidden" name="grade" value="{{ grade }}">
-          <input name="q" value="{{ query }}" placeholder="Recipient, dam, sire, or calf">
+          <input name="q" value="{{ query }}" placeholder="Recipient, DairyComp ID, dam, sire, or calf">
           <button class="btn" type="submit">Search</button>
         </div>
       </form>
@@ -32,6 +32,7 @@
             <thead>
               <tr>
                 <th>Recipient</th>
+                <th>DairyComp ID</th>
                 <th>Dam</th>
                 <th>Sire</th>
                 <th>Type</th>
@@ -48,6 +49,7 @@
               {% for row in implants %}
                 <tr>
                   <td>{{ row.recipient_id }}</td>
+                  <td>{{ row.dairycomp_id }}</td>
                   <td>{{ row.dam }}</td>
                   <td>{{ row.sire_label }}</td>
                   <td>{{ row.fresh_label }}</td>

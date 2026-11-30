@@ -251,10 +251,19 @@
   height: 1.15rem;
 }
 
+.recipient-herd,
 .recipient-day {
   margin: 0;
-  color: var(--error);
   font-weight: 700;
+}
+
+.recipient-herd.is-found {
+  color: var(--success);
+}
+
+.recipient-herd.is-missing,
+.recipient-day {
+  color: var(--error);
 }
 
 .embryo-table-wrap {

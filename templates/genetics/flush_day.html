@@ -165,6 +165,7 @@
           <span>Recipient ID</span>
           <input class="touch-input" name="recipient_id" inputmode="numeric" autocomplete="off" required autofocus value="{{ recipient_prefill }}">
         </label>
+        <p class="recipient-herd" id="recipientHerd" hidden></p>
         <p class="recipient-day" id="recipientDay" hidden></p>
         {% if flush.pick_fresh_grade %}
           <fieldset class="embryo-field grade-choice">
@@ -186,12 +187,28 @@
       const dialog = document.getElementById("recipDialog");
       const opener = document.getElementById("openRecip");
       const recipientInput = dialog.querySelector("[name=recipient_id]");
+      const recipientHerd = document.getElementById("recipientHerd");
       const recipientDay = document.getElementById("recipientDay");
       const addButton = dialog.querySelector("button[type=submit]");
       let dayTimer = null;
+      let dayCheck = 0;
+      function showHerd(data) {
+        if (!data.inventory) {
+          recipientHerd.hidden = true;
+          recipientHerd.textContent = "";
+          recipientHerd.className = "recipient-herd";
+          return;
+        }
+        recipientHerd.hidden = false;
+        recipientHerd.textContent = data.inventory;
+        recipientHerd.className = data.found ? "recipient-herd is-found" : "recipient-herd is-missing";
+      }
       async function checkRecipientDay() {
         const recipientId = recipientInput.value.trim();
+        const check = ++dayCheck;
         if (!recipientId) {
+          recipientHerd.hidden = true;
+          recipientHerd.textContent = "";
           recipientDay.hidden = true;
           recipientDay.textContent = "";
           addButton.disabled = false;
@@ -202,8 +219,10 @@
           recipient_id: recipientId,
         });
         const response = await fetch(`{{ url_for('genetics_api_recipient_day') }}?${params}`);
-        if (!response.ok) return;
+        if (!response.ok || check !== dayCheck) return;
         const data = await response.json();
+        if (check !== dayCheck) return;
+        showHerd(data);
         if (data.blocked) {
           recipientDay.hidden = false;
           recipientDay.textContent = data.message;

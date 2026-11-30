@@ -148,6 +148,7 @@ from services.embryos import (
     list_stock,
     save_flush_counts,
     save_frozen_counts,
+    recipient_inventory_status,
     same_day_recipient_message,
     update_flush_plan,
     update_implant,
@@ -2241,9 +2242,15 @@ def genetics_api_recipient_day():
             flush = get_flush(session, batch_id)
             on_date = datetime.fromisoformat(flush["event_date"]).date() if flush["event_date"] else None
             message = same_day_recipient_message(session, recipient_id, on_date) if on_date else None
+            inventory = recipient_inventory_status(session, recipient_id)
     except ValueError as exc:
-        return jsonify({"blocked": False, "message": str(exc)})
-    return jsonify({"blocked": bool(message), "message": message or ""})
+        return jsonify({"blocked": False, "message": str(exc), "found": False, "inventory": ""})
+    return jsonify({
+        "blocked": bool(message),
+        "message": message or "",
+        "found": bool(inventory["found"]),
+        "inventory": inventory["message"],
+    })
 
 
 @app.route("/genetics/flushes/<int:batch_id>/edit", methods=["GET", "POST"])
