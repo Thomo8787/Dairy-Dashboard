@@ -248,6 +248,7 @@
     const SALES_REASONS = ["CULL", "TB", "OFS", "Beef", "Dairy"];
     const BEEF_SALES_REASONS = ["Beef", "TB", "OFS", "Transfer"];
     const AGE_BAND_SALES_REASONS = ["CULL", "TB", "OFS", "Dairy"];
+    const DAIRY_BULL_SALES_REASONS = ["CULL", "TB", "OFS", "Beef"];
     const COW_SALES_REASONS = ["CULL", "TB", "OFS"];
     const SALE_COUNT_KEYS = ["CULL", "TB", "OFS", "Beef", "Dairy", "Transfer"];
     const PURCHASE_SOURCE_ORDER = ["ALH", "BNK", "SFR", "PRK", "COF", "OUTSIDE"];
@@ -296,7 +297,7 @@
     }
 
     function showFreshHeifersColumn(stockGroup) {
-      return stockGroup !== "beef" && stockGroup !== "ys_0_12";
+      return stockGroup !== "beef" && stockGroup !== "ys_0_12" && stockGroup !== "dairy_bull";
     }
 
     function stockGroupLabel(stockGroup) {
@@ -498,7 +499,9 @@
 
     function salesReasonsFor(stockGroup, rows) {
       if (stockGroup === "beef") return BEEF_SALES_REASONS;
-      const reasons = isYoungstockAgeBand(stockGroup) ? AGE_BAND_SALES_REASONS : SALES_REASONS;
+      let reasons = SALES_REASONS;
+      if (stockGroup === "dairy_bull") reasons = DAIRY_BULL_SALES_REASONS;
+      else if (isYoungstockAgeBand(stockGroup)) reasons = AGE_BAND_SALES_REASONS;
       if (rowsHaveTransfer(rows)) return reasons.concat(["Transfer"]);
       return reasons;
     }
@@ -513,6 +516,9 @@
       if (stockGroup === "beef" && reason === "Beef") {
         return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
       }
+      if (stockGroup === "dairy_bull" && reason === "CULL") {
+        return (counts.CULL || 0) + (counts.Dairy || 0);
+      }
       if (isYoungstockAgeBand(stockGroup) && reason === "CULL") {
         return (counts.CULL || 0) + (counts.Beef || 0);
       }
@@ -524,7 +530,7 @@
         return `<th>${salesToggleButton(false, false)}</th>`;
       }
       const reasons = salesReasonsFor(stockGroup, rows);
-      const dests = stockGroup === "beef" || !dairyExpanded ? [] : dairyDestColumns(rows);
+      const dests = stockGroup === "beef" || stockGroup === "dairy_bull" || !dairyExpanded ? [] : dairyDestColumns(rows);
       return reasons.map((reason, idx) => {
         if (reason === "Dairy") {
           return `<th>${dairyToggleButton()}</th>${destHeaderCells(dests)}`;
@@ -540,11 +546,11 @@
       if (!salesExpanded) {
         return `<td>${(row.sales_total || 0).toLocaleString("en-GB")}</td>`;
       }
-      const shownDests = stockGroup === "beef" ? [] : dests;
+      const shownDests = stockGroup === "beef" || stockGroup === "dairy_bull" ? [] : dests;
       return salesReasonsFor(stockGroup, cachedRows).map(reason => {
         const count = displayedSaleCount(stockGroup, row.sales, reason);
         const cell = `<td>${count.toLocaleString("en-GB")}</td>`;
-        if (reason !== "Dairy" || !dairyExpanded || stockGroup === "beef") return cell;
+        if (reason !== "Dairy" || !dairyExpanded || stockGroup === "beef" || stockGroup === "dairy_bull") return cell;
         return cell + destBodyCells(row, shownDests);
       }).join("");
     }
@@ -568,7 +574,7 @@
         const total = displayedSaleCount(stockGroup, stats.sales, reason);
         const value = isAverage ? total / n : total;
         let cells = `<td>${fmt(value)}</td>`;
-        if (reason === "Dairy" && dairyExpanded && stockGroup !== "beef") {
+        if (reason === "Dairy" && dairyExpanded && stockGroup !== "beef" && stockGroup !== "dairy_bull") {
           cells += dests.map(name => {
             const destValue = isAverage ? stats.dest_avg[name] : stats.destinations[name];
             return `<td class="dest-col">${fmt(destValue || 0)}</td>`;
