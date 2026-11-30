@@ -116,6 +116,16 @@ def _sire_name(remark: str | None) -> str:
     return code.upper()
 
 
+def _remark_semen(remark: str | None) -> str:
+    """Beef or dairy from a breeding remark ending .b or .s. Otherwise blank."""
+    lower = (remark or "").strip().lower()
+    if lower.endswith(".b"):
+        return "beef"
+    if lower.endswith(".s"):
+        return "dairy"
+    return ""
+
+
 def _tech_name(value: str | None) -> str:
     return (value or "").strip()
 
@@ -193,8 +203,8 @@ def _outcome_after(
 def lactation_services(
     events: list[tuple[dt.date, str, str | None, str | None]],
     fdat: dt.date | None,
-) -> list[tuple[dt.date, str, str, str]]:
-    """Services on one lactation: (date, sire, technician, outcome)."""
+) -> list[tuple[dt.date, str, str, str, str]]:
+    """Services on one lactation: (date, sire, technician, outcome, semen suffix)."""
     if fdat is not None and not any(name == "FRESH" for _day, name, _remark, _tech in events):
         events = [(fdat, "FRESH", None, None), *events]
     ordered = sorted(events, key=lambda item: (item[0], _EVENT_SORT.get(item[1], 9)))
@@ -207,7 +217,7 @@ def lactation_services(
         ),
         None,
     )
-    services: list[tuple[dt.date, str, str, str]] = []
+    services: list[tuple[dt.date, str, str, str, str]] = []
     index = 0
     last = len(ordered)
     while index < last:
@@ -222,6 +232,7 @@ def lactation_services(
             index += 1
             continue
         sire = _sire_name(remark)
+        semen = _remark_semen(remark)
         technician = _tech_name(tech)
         nxt = index + 1
         while nxt < last and ordered[nxt][0] == day and ordered[nxt][1] == "BRED":
@@ -229,10 +240,11 @@ def lactation_services(
             extra_tech = _tech_name(ordered[nxt][3])
             if extra_sire:
                 sire = extra_sire
+                semen = _remark_semen(ordered[nxt][2])
             if extra_tech:
                 technician = extra_tech
             nxt += 1
-        services.append((day, sire, technician, _outcome_after(ordered, nxt, day)))
+        services.append((day, sire, technician, _outcome_after(ordered, nxt, day), semen))
         index = nxt
     return services
 
@@ -368,9 +380,9 @@ def _build_cube(db: Session) -> dict[str, Any]:
 
     cow_cuts, youngstock_cut = _pd_cutoffs(db)
     by_month: dict[tuple[str, str, str], Counts] = {}
-    by_sire: dict[tuple[str, str, str, str], Counts] = {}
+    by_sire: dict[tuple[str, str, str, str, str], Counts] = {}
     by_tech: dict[tuple[str, str, str, str], Counts] = {}
-    by_sire_recent: dict[tuple[str, str, str], Counts] = {}
+    by_sire_recent: dict[tuple[str, str, str, str], Counts] = {}
     by_tech_recent: dict[tuple[str, str, str], Counts] = {}
     seen_months: set[str] = set()
     for key, events in grouped.items():
@@ -378,21 +390,21 @@ def _build_cube(db: Session) -> dict[str, Any]:
         parity = "youngstock" if key[2] == 0 else "cows"
         cut_off = youngstock_cut if parity == "youngstock" else cow_cuts[farm]
         recent_start = cut_off - dt.timedelta(days=_RECENT_CONCEPTION_DAYS - 1)
-        for day, sire, technician, outcome in lactation_services(events, fresh_dates.get(key)):
+        for day, sire, technician, outcome, semen in lactation_services(events, fresh_dates.get(key)):
             if day > cut_off:
                 continue
             month = _month_key(day)
             seen_months.add(month)
             by_month[(farm, parity, month)] = _add(by_month.get((farm, parity, month), _ZERO), outcome)
-            by_sire[(farm, parity, month, sire)] = _add(
-                by_sire.get((farm, parity, month, sire), _ZERO), outcome
+            by_sire[(farm, parity, month, semen, sire)] = _add(
+                by_sire.get((farm, parity, month, semen, sire), _ZERO), outcome
             )
             by_tech[(farm, parity, month, technician)] = _add(
                 by_tech.get((farm, parity, month, technician), _ZERO), outcome
             )
             if day >= recent_start:
-                by_sire_recent[(farm, parity, sire)] = _add(
-                    by_sire_recent.get((farm, parity, sire), _ZERO), outcome
+                by_sire_recent[(farm, parity, semen, sire)] = _add(
+                    by_sire_recent.get((farm, parity, semen, sire), _ZERO), outcome
                 )
                 by_tech_recent[(farm, parity, technician)] = _add(
                     by_tech_recent.get((farm, parity, technician), _ZERO), outcome
@@ -507,10 +519,7 @@ def _chosen(requested: list[str] | None, allowed: tuple[str, ...]) -> list[str]:
 
 
 def sire_class_map(db: Session) -> dict[str, str]:
-    """Saved Breedings classification, keyed by the uppercased sire code.
-
-    The .b and .s remark suffixes are not used.
-    """
+    """Saved manual Breedings classification, keyed by the uppercased sire code."""
     mapped: dict[str, str] = {}
     for code, semen in load_sire_overrides(db).items():
         key = (normalize_sire_code(code) or code).strip().upper()
@@ -519,11 +528,69 @@ def sire_class_map(db: Session) -> dict[str, str]:
     return mapped
 
 
-def allows_semen(name: str, selected: set[str], classes: dict[str, str]) -> bool:
-    """Both types include sires with no saved classification. One type does not."""
+def suffix_classes(cube: dict[str, Any]) -> dict[str, set[str]]:
+    """Beef or dairy seen on a sire from a remark ending .b or .s."""
+    found: dict[str, set[str]] = {}
+    for key in cube.get("sire") or {}:
+        suffix, name = key[-2], key[-1]
+        if name and suffix in _SEMEN:
+            found.setdefault(name, set()).add(suffix)
+    return found
+
+
+def match_group_classes(
+    records: list[tuple[str, str]],
+    classes: dict[str, str],
+    suffixes: dict[str, set[str]],
+) -> dict[str, str]:
+    """One class for a matched group when its bulls agree on beef or dairy.
+
+    A bull is classed from a saved manual row or from a .b or .s remark.
+    When the group has only one of those classes, every bull matched to it
+    uses that class.
+    """
+    groups: dict[str, set[str]] = {}
+    for name, display in records:
+        members = groups.setdefault(display, set())
+        members.add(name)
+        members.add(display)
+    agreed: dict[str, str] = {}
+    for display, members in groups.items():
+        kinds: set[str] = set()
+        for member in members:
+            manual = classes.get(member.upper())
+            if manual in _SEMEN:
+                kinds.add(manual)
+            kinds.update(suffixes.get(member, ()))
+        if len(kinds) == 1:
+            agreed[display] = next(iter(kinds))
+    return agreed
+
+
+def service_semen(
+    name: str,
+    suffix: str,
+    classes: dict[str, str],
+    aliases: dict[str, str],
+    group_classes: dict[str, str],
+) -> str:
+    """Breedings class for one sire's services, shared across a matched group."""
+    display = aliases.get(name, name)
+    agreed = group_classes.get(display)
+    if agreed in _SEMEN:
+        return agreed
+    if suffix in _SEMEN:
+        return suffix
+    manual = classes.get(name.upper()) if name else None
+    if manual in _SEMEN:
+        return manual
+    return "unknown"
+
+
+def allows_semen(kind: str, selected: set[str]) -> bool:
+    """Both types include a sire with no class. One type does not."""
     if selected >= set(_SEMEN):
         return True
-    kind = classes.get(name.upper(), "unknown") if name else "unknown"
     return kind in selected
 
 
@@ -593,12 +660,16 @@ def conception_tables(
             )
 
     window = set(_months_between(start, end))
+    sire_matches = load_matches(db, "sire")
+    sire_aliases = match_map(sire_matches)
+    group_classes = match_group_classes(sire_matches, classes, suffix_classes(cube))
     sire_counts: dict[str, Counts] = {}
     tech_counts: dict[str, Counts] = {}
-    for (farm, parity, month, name), counts in cube["sire"].items():
+    for (farm, parity, month, suffix, name), counts in cube["sire"].items():
         if farm not in selected or parity not in chosen_parities or month not in window:
             continue
-        if not allows_semen(name, chosen_semen, classes):
+        kind = service_semen(name, suffix, classes, sire_aliases, group_classes)
+        if not allows_semen(kind, chosen_semen):
             continue
         sire_counts[name] = _sum([sire_counts.get(name, _ZERO), counts])
     for (farm, parity, month, name), counts in cube["technician"].items():
@@ -606,7 +677,6 @@ def conception_tables(
             continue
         tech_counts[name] = _sum([tech_counts.get(name, _ZERO), counts])
 
-    sire_matches = load_matches(db, "sire")
     tech_matches = load_matches(db, "technician")
 
     def named_rows(bucket: dict[str, Counts], records: list[tuple[str, str]]) -> list[tuple[str, Counts]]:
