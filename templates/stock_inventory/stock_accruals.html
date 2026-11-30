@@ -423,6 +423,92 @@
       return reason;
     }
 
+    const OUR_FARM_DESTS = new Set(["ALH", "BNK", "SFR", "COF", "PKS", "PRK"]);
+
+    function groupsWithDairyColumn(stockGroup) {
+      return stockGroup === "cows" || stockGroup === "youngstock" || stockGroup === "ys_0_12" || stockGroup === "ys_12_plus";
+    }
+
+    function dairySplit(row) {
+      const dairy = row?.sales?.Dairy || 0;
+      let ours = 0;
+      const ourFarms = {};
+      for (const [name, count] of Object.entries(row?.dairy_destinations || {})) {
+        const n = count || 0;
+        if (n <= 0 || !OUR_FARM_DESTS.has(name)) continue;
+        ours += n;
+        ourFarms[name] = (ourFarms[name] || 0) + n;
+      }
+      if (ours > dairy) ours = dairy;
+      return { ours, elsewhere: dairy - ours, ourFarms };
+    }
+
+    function shownCount(stockGroup, row, reason) {
+      const counts = row?.sales || {};
+      if (stockGroup === "beef" && reason === "Beef") {
+        return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
+      }
+      if (stockGroup === "dairy_bull" && reason === "Beef") {
+        return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
+      }
+      if (isYoungstockAgeBand(stockGroup) && reason === "CULL") {
+        return (counts.CULL || 0) + (counts.Beef || 0);
+      }
+      if (reason === "Dairy" && groupsWithDairyColumn(stockGroup)) {
+        return dairySplit(row).elsewhere;
+      }
+      if (reason === "Transfer" && groupsWithDairyColumn(stockGroup) && stockGroup !== "cows") {
+        return (counts.Transfer || 0) + dairySplit(row).ours;
+      }
+      return counts[reason] || 0;
+    }
+
+    function baseSalesReasons(stockGroup) {
+      let reasons;
+      if (stockGroup === "beef") reasons = BEEF_SALES_REASONS.slice();
+      else if (stockGroup === "dairy_bull") reasons = DAIRY_BULL_SALES_REASONS.slice();
+      else if (stockGroup === "cows") reasons = ["CULL", "TB", "OFS", "Beef", "Dairy", "Transfer"];
+      else if (isYoungstockAgeBand(stockGroup)) reasons = AGE_BAND_SALES_REASONS.slice();
+      else reasons = SALES_REASONS.slice();
+      if (!reasons.includes("Transfer")) reasons.push("Transfer");
+      if (groupsWithDairyColumn(stockGroup) && !reasons.includes("Dairy")) reasons.push("Dairy");
+      return reasons;
+    }
+
+    function visibleSalesReasons(stockGroup, rows) {
+      return baseSalesReasons(stockGroup).filter(reason =>
+        (rows || []).some(row => shownCount(stockGroup, row, reason) > 0)
+      );
+    }
+
+    function ourFarmColumns(rows) {
+      const names = new Set();
+      for (const row of rows || []) {
+        for (const [name, count] of Object.entries(dairySplit(row).ourFarms)) {
+          if (count) names.add(name);
+        }
+      }
+      const order = ["ALH", "BNK", "SFR", "PRK", "PKS", "COF"];
+      const ordered = order.filter(name => names.has(name));
+      const rest = [...names].filter(name => !order.includes(name)).sort((a, b) => a.localeCompare(b, "en-GB"));
+      return ordered.concat(rest);
+    }
+
+    function rowsHaveOurFarmDairy(rows) {
+      return (rows || []).some(row => dairySplit(row).ours > 0);
+    }
+
+    function collapsedSalesCount(stockGroup, row) {
+      if (stockGroup === "cows") return (row.sales_total || 0) - dairySplit(row).ours;
+      return row.sales_total || 0;
+    }
+
+    function transferOffExpandable(stockGroup, rows) {
+      if (stockGroup === "cows" || !groupsWithDairyColumn(stockGroup)) return false;
+      if (!ourFarmColumns(rows).length) return false;
+      return !(rows || []).some(row => (row.sales?.Transfer || 0) > 0);
+    }
+
     function salesToggleButton(expanded, compact, label) {
       const chevron = expanded ? "▾" : "▸";
       if (compact) {
@@ -454,39 +540,111 @@
 
     function dairyToggleButton(label) {
       const chevron = dairyExpanded ? "▾" : "▸";
-      const title = dairyExpanded ? "Collapse dairy sale remarks" : "Expand dairy sale remarks";
-      return `<button type="button" class="sales-toggle dairy-toggle" aria-expanded="${dairyExpanded}" title="${title}"><span class="chevron">${chevron}</span> ${label || "Dairy"}</button>`;
+      const title = dairyExpanded ? "Collapse farms" : "Expand farms";
+      const text = label == null ? "Dairy" : label;
+      const word = text ? ` ${escapeHtml(text)}` : "";
+      return `<button type="button" class="sales-toggle dairy-toggle" aria-expanded="${dairyExpanded}" title="${title}"><span class="chevron">${chevron}</span>${word}</button>`;
     }
 
     function purchasesToggleButton() {
       const chevron = purchasesExpanded ? "▾" : "▸";
-      const title = purchasesExpanded ? "Collapse where purchases came from" : "Expand where purchases came from";
-      return `<button type="button" class="sales-toggle purchases-toggle" aria-expanded="${purchasesExpanded}" title="${title}"><span class="chevron">${chevron}</span> Purchases</button>`;
+      const title = purchasesExpanded ? "Collapse where they came from" : "Expand where they came from";
+      return `<button type="button" class="sales-toggle purchases-toggle" aria-expanded="${purchasesExpanded}" title="${title}"><span class="chevron">${chevron}</span> Transfer On</button>`;
     }
 
-    function purchaseSourceColumns(rows) {
+    function transferOnCount(row) {
+      let total = 0;
+      for (const [name, count] of Object.entries(row?.purchase_sources || {})) {
+        if (name !== "OUTSIDE") total += count || 0;
+      }
+      return total;
+    }
+
+    function outsidePurchaseCount(row) {
+      return Math.max(0, (row?.purchases || 0) - transferOnCount(row));
+    }
+
+    function rowsHaveTransferOn(rows) {
+      return (rows || []).some(row => transferOnCount(row) > 0);
+    }
+
+    function rowsHaveOutsidePurchase(rows) {
+      return (rows || []).some(row => outsidePurchaseCount(row) > 0);
+    }
+
+    function transferOnFarms(rows) {
       const names = new Set();
       for (const row of rows || []) {
         for (const [name, count] of Object.entries(row.purchase_sources || {})) {
-          if (count) names.add(name);
+          if (name !== "OUTSIDE" && count) names.add(name);
         }
       }
-      const ordered = PURCHASE_SOURCE_ORDER.filter(name => names.has(name));
+      const ordered = PURCHASE_SOURCE_ORDER.filter(name => name !== "OUTSIDE" && names.has(name));
       const rest = [...names].filter(name => !PURCHASE_SOURCE_ORDER.includes(name)).sort((a, b) => a.localeCompare(b, "en-GB"));
       return ordered.concat(rest);
     }
 
+    function purchaseHeaderCells(rows) {
+      let html = "";
+      if (rowsHaveTransferOn(rows)) {
+        html += `<th>${purchasesToggleButton()}</th>`;
+        if (purchasesExpanded) {
+          html += transferOnFarms(rows).map(name => `<th class="dest-col">${escapeHtml(name)}</th>`).join("");
+        }
+      }
+      if (rowsHaveOutsidePurchase(rows)) html += `<th>Purchase</th>`;
+      return html;
+    }
+
+    function purchaseBodyCells(row, rows) {
+      let html = "";
+      if (rowsHaveTransferOn(rows)) {
+        html += `<td>${transferOnCount(row).toLocaleString("en-GB")}</td>`;
+        if (purchasesExpanded) {
+          html += transferOnFarms(rows).map(name => {
+            const count = row.purchase_sources?.[name] || 0;
+            return `<td class="dest-col">${count.toLocaleString("en-GB")}</td>`;
+          }).join("");
+        }
+      }
+      if (rowsHaveOutsidePurchase(rows)) {
+        html += `<td>${outsidePurchaseCount(row).toLocaleString("en-GB")}</td>`;
+      }
+      return html;
+    }
+
+    function purchaseFooterCells(rows, isAverage) {
+      const n = rows.length || 1;
+      const fmt = isAverage ? formatAverage : formatTotal;
+      let html = "";
+      if (rowsHaveTransferOn(rows)) {
+        const total = rows.reduce((sum, row) => sum + transferOnCount(row), 0);
+        html += `<td>${fmt(isAverage ? total / n : total)}</td>`;
+        if (purchasesExpanded) {
+          html += transferOnFarms(rows).map(name => {
+            const farmTotal = rows.reduce((sum, row) => sum + (row.purchase_sources?.[name] || 0), 0);
+            return `<td class="dest-col">${fmt(isAverage ? farmTotal / n : farmTotal)}</td>`;
+          }).join("");
+        }
+      }
+      if (rowsHaveOutsidePurchase(rows)) {
+        const total = rows.reduce((sum, row) => sum + outsidePurchaseCount(row), 0);
+        html += `<td>${fmt(isAverage ? total / n : total)}</td>`;
+      }
+      return html;
+    }
+
     function cowSalesAmount(row) {
-      return (row.sales_total || 0) - (row.sales?.Dairy || 0);
+      return (row.sales_total || 0) - dairySplit(row).ours;
     }
 
     function destHeaderCells(dests) {
       return dests.map(name => `<th class="dest-col">${escapeHtml(name)}</th>`).join("");
     }
 
-    function destBodyCells(row, dests) {
-      return dests.map(name => {
-        const count = row.dairy_destinations?.[name] || 0;
+    function countCells(row, names, lookup) {
+      return names.map(name => {
+        const count = lookup(row, name) || 0;
         return `<td class="dest-col">${count.toLocaleString("en-GB")}</td>`;
       }).join("");
     }
@@ -495,65 +653,37 @@
       return stockGroup === "ys_0_12" || stockGroup === "ys_12_plus";
     }
 
-    function rowsHaveTransfer(rows) {
-      return (rows || []).some(row => (row.sales?.Transfer || 0) > 0);
-    }
-
-    function salesReasonsFor(stockGroup, rows) {
-      if (stockGroup === "beef") return BEEF_SALES_REASONS;
-      let reasons = SALES_REASONS;
-      if (stockGroup === "dairy_bull") reasons = DAIRY_BULL_SALES_REASONS;
-      else if (isYoungstockAgeBand(stockGroup)) reasons = AGE_BAND_SALES_REASONS;
-      if (rowsHaveTransfer(rows)) return reasons.concat(["Transfer"]);
-      return reasons;
-    }
-
-    function cowSalesReasons(rows) {
-      if (rowsHaveTransfer(rows)) return COW_SALES_REASONS.concat(["Transfer"]);
-      return COW_SALES_REASONS;
-    }
-
-    function displayedSaleCount(stockGroup, sales, reason) {
-      const counts = sales || {};
-      if (stockGroup === "beef" && reason === "Beef") {
-        return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
-      }
-      if (stockGroup === "dairy_bull" && reason === "Beef") {
-        return (counts.Beef || 0) + (counts.CULL || 0) + (counts.Dairy || 0);
-      }
-      if (isYoungstockAgeBand(stockGroup) && reason === "CULL") {
-        return (counts.CULL || 0) + (counts.Beef || 0);
-      }
-      return counts[reason] || 0;
-    }
-
     function salesHeaderCells(rows, stockGroup) {
       if (!salesExpanded) {
         return `<th>${salesToggleButton(false, false)}</th>`;
       }
-      const reasons = salesReasonsFor(stockGroup, rows);
-      const dests = stockGroup === "beef" || stockGroup === "dairy_bull" || !dairyExpanded ? [] : dairyDestColumns(rows);
+      const reasons = visibleSalesReasons(stockGroup, rows);
+      if (!reasons.length) return `<th>${salesToggleButton(true, true, "Sales")}</th>`;
+      const farms = transferOffExpandable(stockGroup, rows) ? ourFarmColumns(rows) : [];
       return reasons.map((reason, idx) => {
-        if (reason === "Dairy") {
-          return `<th>${dairyToggleButton()}</th>${destHeaderCells(dests)}`;
-        }
-        if (idx === 0) {
-          return `<th>${salesToggleButton(true, true, salesReasonHeading(reason))}</th>`;
-        }
-        return `<th>${salesReasonHeading(reason)}</th>`;
+        const heading = salesReasonHeading(reason);
+        const expandFarms = reason === "Transfer" && farms.length > 0;
+        let label;
+        if (idx === 0 && expandFarms) label = `${salesToggleButton(true, true, heading)}${dairyToggleButton("")}`;
+        else if (idx === 0) label = salesToggleButton(true, true, heading);
+        else if (expandFarms) label = dairyToggleButton(heading);
+        else label = heading;
+        const dests = expandFarms && dairyExpanded ? destHeaderCells(farms) : "";
+        return `<th>${label}</th>${dests}`;
       }).join("");
     }
 
-    function salesBodyCells(row, dests, stockGroup) {
+    function salesBodyCells(row, stockGroup) {
       if (!salesExpanded) {
-        return `<td>${(row.sales_total || 0).toLocaleString("en-GB")}</td>`;
+        return `<td>${collapsedSalesCount(stockGroup, row).toLocaleString("en-GB")}</td>`;
       }
-      const shownDests = stockGroup === "beef" || stockGroup === "dairy_bull" ? [] : dests;
-      return salesReasonsFor(stockGroup, cachedRows).map(reason => {
-        const count = displayedSaleCount(stockGroup, row.sales, reason);
-        const cell = `<td>${count.toLocaleString("en-GB")}</td>`;
-        if (reason !== "Dairy" || !dairyExpanded || stockGroup === "beef" || stockGroup === "dairy_bull") return cell;
-        return cell + destBodyCells(row, shownDests);
+      const reasons = visibleSalesReasons(stockGroup, cachedRows);
+      if (!reasons.length) return `<td>0</td>`;
+      const farms = transferOffExpandable(stockGroup, cachedRows) ? ourFarmColumns(cachedRows) : [];
+      return reasons.map(reason => {
+        const cell = `<td>${shownCount(stockGroup, row, reason).toLocaleString("en-GB")}</td>`;
+        if (reason !== "Transfer" || !dairyExpanded || !farms.length) return cell;
+        return cell + countCells(row, farms, (item, name) => dairySplit(item).ourFarms[name]);
       }).join("");
     }
 
@@ -565,21 +695,23 @@
       return n.toLocaleString("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     }
 
-    function salesFooterCells(stats, isAverage, dests, stockGroup) {
+    function salesFooterCells(rows, isAverage, stockGroup) {
       const fmt = isAverage ? formatAverage : formatTotal;
+      const n = rows.length || 1;
       if (!salesExpanded) {
-        const value = isAverage ? stats.sales_total_avg : stats.sales_total;
-        return `<td>${fmt(value)}</td>`;
+        const total = rows.reduce((sum, row) => sum + collapsedSalesCount(stockGroup, row), 0);
+        return `<td>${fmt(isAverage ? total / n : total)}</td>`;
       }
-      const n = stats.monthCount;
-      return salesReasonsFor(stockGroup, cachedRows).map(reason => {
-        const total = displayedSaleCount(stockGroup, stats.sales, reason);
-        const value = isAverage ? total / n : total;
-        let cells = `<td>${fmt(value)}</td>`;
-        if (reason === "Dairy" && dairyExpanded && stockGroup !== "beef" && stockGroup !== "dairy_bull") {
-          cells += dests.map(name => {
-            const destValue = isAverage ? stats.dest_avg[name] : stats.destinations[name];
-            return `<td class="dest-col">${fmt(destValue || 0)}</td>`;
+      const reasons = visibleSalesReasons(stockGroup, rows);
+      if (!reasons.length) return `<td>${fmt(0)}</td>`;
+      const farms = transferOffExpandable(stockGroup, rows) ? ourFarmColumns(rows) : [];
+      return reasons.map(reason => {
+        const total = rows.reduce((sum, row) => sum + shownCount(stockGroup, row, reason), 0);
+        let cells = `<td>${fmt(isAverage ? total / n : total)}</td>`;
+        if (reason === "Transfer" && dairyExpanded && farms.length) {
+          cells += farms.map(name => {
+            const farmTotal = rows.reduce((sum, row) => sum + (dairySplit(row).ourFarms[name] || 0), 0);
+            return `<td class="dest-col">${fmt(isAverage ? farmTotal / n : farmTotal)}</td>`;
           }).join("");
         }
         return cells;
@@ -661,43 +793,51 @@
     }
 
     function cowSalesHeaderCells(rows) {
-      if (!salesExpanded) {
-        return `<th>${salesToggleButton(false, false)}</th>`;
-      }
-      return cowSalesReasons(rows).map((reason, idx) => {
-        if (idx === 0) return `<th>${salesToggleButton(true, true, salesReasonHeading(reason))}</th>`;
-        return `<th>${salesReasonHeading(reason)}</th>`;
-      }).join("");
+      return salesHeaderCells(rows, "cows");
     }
 
-    function cowSalesBodyCells(row, rows) {
-      if (!salesExpanded) {
-        return `<td>${cowSalesAmount(row).toLocaleString("en-GB")}</td>`;
-      }
-      return cowSalesReasons(rows).map(reason => `<td>${(row.sales?.[reason] || 0).toLocaleString("en-GB")}</td>`).join("");
+    function cowSalesBodyCells(row) {
+      return salesBodyCells(row, "cows");
     }
 
-    function sourceCells(row, sources) {
-      return sources.map(name => {
-        const count = row.purchase_sources?.[name] || 0;
-        return `<td class="dest-col">${count.toLocaleString("en-GB")}</td>`;
-      }).join("");
+    function cowTransferOffHeader(rows) {
+      if (!rowsHaveOurFarmDairy(rows)) return "";
+      const farms = dairyExpanded ? ourFarmColumns(rows) : [];
+      return `<th>${dairyToggleButton("Transfer Off")}</th>${destHeaderCells(farms)}`;
+    }
+
+    function cowTransferOffCells(row, rows) {
+      if (!rowsHaveOurFarmDairy(rows)) return "";
+      const farms = dairyExpanded ? ourFarmColumns(rows) : [];
+      const count = dairySplit(row).ours;
+      return `<td>${count.toLocaleString("en-GB")}</td>${countCells(row, farms, (item, name) => dairySplit(item).ourFarms[name])}`;
+    }
+
+    function cowTransferOffFooter(rows, isAverage) {
+      if (!rowsHaveOurFarmDairy(rows)) return "";
+      const n = rows.length || 1;
+      const fmt = isAverage ? formatAverage : formatTotal;
+      const total = rows.reduce((sum, row) => sum + dairySplit(row).ours, 0);
+      let cells = `<td>${fmt(isAverage ? total / n : total)}</td>`;
+      if (dairyExpanded) {
+        cells += ourFarmColumns(rows).map(name => {
+          const farmTotal = rows.reduce((sum, row) => sum + (dairySplit(row).ourFarms[name] || 0), 0);
+          return `<td class="dest-col">${fmt(isAverage ? farmTotal / n : farmTotal)}</td>`;
+        }).join("");
+      }
+      return cells;
     }
 
     function renderCowTable(rows) {
-      const dests = dairyExpanded ? dairyDestColumns(rows) : [];
-      const sources = purchasesExpanded ? purchaseSourceColumns(rows) : [];
       document.getElementById("table-head").innerHTML = `
         <tr>
           <th>Month</th>
           <th>Opening</th>
           ${cowSalesHeaderCells(rows)}
           <th>Deaths</th>
-          <th>${dairyToggleButton("Transfer Off")}</th>
-          ${destHeaderCells(dests)}
+          ${cowTransferOffHeader(rows)}
           <th>Fresh Heifers</th>
-          <th>${purchasesToggleButton()}</th>
-          ${sources.map(name => `<th class="dest-col">${escapeHtml(name)}</th>`).join("")}
+          ${purchaseHeaderCells(rows)}
           <th>Closing</th>
           <th>DComp</th>
         </tr>
@@ -706,13 +846,11 @@
         <tr class="${row.warning ? "warn-row" : ""}">
           <td>${row.event_month}</td>
           <td>${row.opening.toLocaleString("en-GB")}</td>
-          ${cowSalesBodyCells(row, rows)}
+          ${cowSalesBodyCells(row)}
           <td>${row.deaths.toLocaleString("en-GB")}</td>
-          <td>${(row.sales?.Dairy || 0).toLocaleString("en-GB")}</td>
-          ${destBodyCells(row, dests)}
+          ${cowTransferOffCells(row, rows)}
           <td>${row.calvings.toLocaleString("en-GB")}</td>
-          <td>${row.purchases.toLocaleString("en-GB")}</td>
-          ${sourceCells(row, sources)}
+          ${purchaseBodyCells(row, rows)}
           <td>${row.closing.toLocaleString("en-GB")}</td>
           ${dcompCell(row.dcomp)}
         </tr>
@@ -725,48 +863,26 @@
         renderSummaryPanel(null);
         return;
       }
-      const n = stats.monthCount;
-      const dairyTotal = stats.sales.Dairy || 0;
-      const salesTotal = stats.sales_total - dairyTotal;
-      const sourceTotals = {};
-      for (const name of sources) {
-        sourceTotals[name] = rows.reduce((sum, row) => sum + (row.purchase_sources?.[name] || 0), 0);
-      }
-      const totalSourceCells = sources.map(name => `<td class="dest-col">${formatTotal(sourceTotals[name] || 0)}</td>`).join("");
-      const avgSourceCells = sources.map(name => `<td class="dest-col">${formatAverage((sourceTotals[name] || 0) / n)}</td>`).join("");
-      const cowReasons = cowSalesReasons(rows);
-      const salesTotalCells = salesExpanded
-        ? cowReasons.map(reason => `<td>${formatTotal(stats.sales[reason] || 0)}</td>`).join("")
-        : `<td>${formatTotal(salesTotal)}</td>`;
-      const salesAvgCells = salesExpanded
-        ? cowReasons.map(reason => `<td>${formatAverage(stats.sales_avg[reason] || 0)}</td>`).join("")
-        : `<td>${formatAverage(salesTotal / n)}</td>`;
-      const destTotalCells = dests.map(name => `<td class="dest-col">${formatTotal(stats.destinations[name] || 0)}</td>`).join("");
-      const destAvgCells = dests.map(name => `<td class="dest-col">${formatAverage(stats.dest_avg[name] || 0)}</td>`).join("");
       foot.innerHTML = `
         <tr class="total-row">
           <td>Total</td>
           <td>—</td>
-          ${salesTotalCells}
+          ${salesFooterCells(rows, false, "cows")}
           <td>${formatTotal(stats.deaths)}</td>
-          <td>${formatTotal(dairyTotal)}</td>
-          ${destTotalCells}
+          ${cowTransferOffFooter(rows, false)}
           <td>${formatTotal(stats.calvings)}</td>
-          <td>${formatTotal(stats.purchases)}</td>
-          ${totalSourceCells}
+          ${purchaseFooterCells(rows, false)}
           <td>—</td>
           <td>—</td>
         </tr>
         <tr class="average-row">
           <td>Average</td>
           <td>—</td>
-          ${salesAvgCells}
+          ${salesFooterCells(rows, true, "cows")}
           <td>${formatAverage(stats.deaths_avg)}</td>
-          <td>${formatAverage(dairyTotal / n)}</td>
-          ${destAvgCells}
+          ${cowTransferOffFooter(rows, true)}
           <td>${formatAverage(stats.calvings_avg)}</td>
-          <td>${formatAverage(stats.purchases_avg)}</td>
-          ${avgSourceCells}
+          ${purchaseFooterCells(rows, true)}
           <td>—</td>
           <td>—</td>
         </tr>
@@ -785,16 +901,15 @@
       const showBirths = showBirthsColumn(stockGroup);
       const showTurned = showTurned12Column(stockGroup);
       const showFresh = showFreshHeifersColumn(stockGroup);
-      const dests = dairyExpanded ? dairyDestColumns(rows) : [];
       foot.innerHTML = `
         <tr class="total-row">
           <td>Total</td>
           <td>—</td>
-          ${salesFooterCells(stats, false, dests, stockGroup)}
+          ${salesFooterCells(rows, false, stockGroup)}
           <td>${formatTotal(stats.deaths)}</td>
           ${showBirths ? `<td>${formatTotal(stats.births)}</td>` : ""}
           ${showFresh ? `<td>${formatTotal(stats.calvings)}</td>` : ""}
-          <td>${formatTotal(stats.purchases)}</td>
+          ${purchaseFooterCells(rows, false)}
           ${showTurned ? `<td>${formatTotal(stats.turned12)}</td>` : ""}
           <td>—</td>
           <td>—</td>
@@ -802,11 +917,11 @@
         <tr class="average-row">
           <td>Average</td>
           <td>—</td>
-          ${salesFooterCells(stats, true, dests, stockGroup)}
+          ${salesFooterCells(rows, true, stockGroup)}
           <td>${formatAverage(stats.deaths_avg)}</td>
           ${showBirths ? `<td>${formatAverage(stats.births_avg)}</td>` : ""}
           ${showFresh ? `<td>${formatAverage(stats.calvings_avg)}</td>` : ""}
-          <td>${formatAverage(stats.purchases_avg)}</td>
+          ${purchaseFooterCells(rows, true)}
           ${showTurned ? `<td>${formatAverage(stats.turned12_avg)}</td>` : ""}
           <td>—</td>
           <td>—</td>
@@ -847,7 +962,7 @@
           <th>Deaths</th>
           ${showBirths ? "<th>Births</th>" : ""}
           ${showFresh ? "<th>Fresh Heifers</th>" : ""}
-          <th>Purchases</th>
+          ${purchaseHeaderCells(rows)}
           ${showTurned12Column(stockGroup) ? "<th>Turned 12</th>" : ""}
           <th>Closing</th>
           <th>DComp</th>
@@ -861,7 +976,6 @@
         return;
       }
       const body = document.getElementById("table-body");
-      const dests = dairyExpanded ? dairyDestColumns(rows) : [];
       renderTableHead(stockGroup, rows);
       const showBirths = showBirthsColumn(stockGroup);
       const showTurned = showTurned12Column(stockGroup);
@@ -870,11 +984,11 @@
         <tr class="${row.warning ? "warn-row" : ""}">
           <td>${row.event_month}</td>
           <td>${row.opening.toLocaleString("en-GB")}</td>
-          ${salesBodyCells(row, dests, stockGroup)}
+          ${salesBodyCells(row, stockGroup)}
           <td>${row.deaths.toLocaleString("en-GB")}</td>
           ${showBirths ? `<td>${row.births.toLocaleString("en-GB")}</td>` : ""}
           ${showFresh ? `<td>${row.calvings.toLocaleString("en-GB")}</td>` : ""}
-          <td>${row.purchases.toLocaleString("en-GB")}</td>
+          ${purchaseBodyCells(row, rows)}
           ${showTurned ? `<td>${(row.turned_12 || 0).toLocaleString("en-GB")}</td>` : ""}
           <td>${row.closing.toLocaleString("en-GB")}</td>
           ${dcompCell(row.dcomp)}

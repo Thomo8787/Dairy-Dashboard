@@ -221,30 +221,49 @@ def _purchase_source_heading(
     return max(others.items(), key=rank)[0]
 
 
+def _purchase_in_age_band(stock_group: str, arrived: dt.date, born: dt.date | None) -> bool:
+    """Same age cut as the purchase count for the youngstock bands."""
+    if stock_group == STOCK_GROUP_YOUNGSTOCK_0_12:
+        return born is not None and _completed_months(born, arrived) < 12
+    if stock_group == STOCK_GROUP_YOUNGSTOCK_12_PLUS:
+        return born is None or _completed_months(born, arrived) >= 12
+    return True
+
+
 def _fetch_purchase_sources_by_month(
     db: Session,
     *,
     farms: list[str],
+    stock_group: str,
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], dict[str, int]]:
-    """Cow purchases by a farm that has her ear tag, or OUTSIDE when none does.
+    """Purchases by the other farm that has her ear tag, or OUTSIDE when none does.
 
     The stored source farm is ignored. An outside purchase is an ear tag with
-    no events on any other farm's DairyComp event file.
+    no events on any other farm's DairyComp event file. The rows are the same
+    animals the Purchases count uses, including the youngstock age bands.
     """
+    purchase_group = stock_group
+    if stock_group in (STOCK_GROUP_YOUNGSTOCK_0_12, STOCK_GROUP_YOUNGSTOCK_12_PLUS):
+        purchase_group = STOCK_GROUP_YOUNGSTOCK
     joined = _purchase_accrual_date()
     purchases = db.execute(
-        select(StockPurchaseAnimal.farm, StockPurchaseAnimal.etag, joined)
+        select(
+            StockPurchaseAnimal.farm,
+            StockPurchaseAnimal.etag,
+            joined,
+            StockPurchaseAnimal.bdat,
+        )
         .where(StockPurchaseAnimal.farm.in_(farms))
-        .where(StockPurchaseAnimal.stock_group == STOCK_GROUP_COWS)
+        .where(StockPurchaseAnimal.stock_group == purchase_group)
         .where(joined >= month_from)
         .where(joined <= month_to)
     ).all()
     events = _event_farms_by_etag(db)
     pivot: dict[tuple[int, int], dict[str, int]] = {}
-    for purchase_farm, etag, arrived in purchases:
-        if arrived is None:
+    for purchase_farm, etag, arrived, born in purchases:
+        if arrived is None or not _purchase_in_age_band(stock_group, arrived, born):
             continue
         source = _purchase_source_heading(
             str(purchase_farm),
@@ -260,12 +279,17 @@ def _attach_purchase_sources(
     db: Session,
     *,
     farms: list[str],
+    stock_group: str,
     rows: list[dict[str, Any]],
     month_from: dt.date,
     month_to: dt.date,
 ) -> None:
     sources = _fetch_purchase_sources_by_month(
-        db, farms=farms, month_from=month_from, month_to=month_to
+        db,
+        farms=farms,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
     )
     for row in rows:
         month = dt.date.fromisoformat(row["month_start"])
@@ -1694,14 +1718,14 @@ def build_stock_accruals_report(
         ]
         rows = _merge_farm_rows(per_farm)
 
-    if group == STOCK_GROUP_COWS:
-        _attach_purchase_sources(
-            db,
-            farms=selected_farms,
-            rows=rows,
-            month_from=effective_from,
-            month_to=_last_day_of_month(effective_to),
-        )
+    _attach_purchase_sources(
+        db,
+        farms=selected_farms,
+        stock_group=group,
+        rows=rows,
+        month_from=effective_from,
+        month_to=_last_day_of_month(effective_to),
+    )
     _attach_dcomp(db, farms=selected_farms, stock_group=group, rows=rows)
 
     return {
