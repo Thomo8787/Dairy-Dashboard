@@ -418,7 +418,9 @@
     }
 
     function salesReasonHeading(reason) {
-      return reason === "CULL" ? "CULLS" : reason;
+      if (reason === "CULL") return "CULLS";
+      if (reason === "Transfer") return "Transfer Off";
+      return reason;
     }
 
     function salesToggleButton(expanded, compact, label) {
@@ -691,7 +693,7 @@
           <th>Opening</th>
           ${cowSalesHeaderCells(rows)}
           <th>Deaths</th>
-          <th>${dairyToggleButton("Transfers")}</th>
+          <th>${dairyToggleButton("Transfer Off")}</th>
           ${destHeaderCells(dests)}
           <th>Fresh Heifers</th>
           <th>${purchasesToggleButton()}</th>
