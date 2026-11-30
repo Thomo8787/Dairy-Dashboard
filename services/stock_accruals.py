@@ -59,7 +59,7 @@ from services.stock_transfer_moves import (
 ACCRUAL_SALES_REASONS: tuple[str, ...] = tuple(SALES_TABLE_REASON_ORDER) + ("Transfer",)
 _ZERO_SALES = {reason: 0 for reason in ACCRUAL_SALES_REASONS}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "beef-transfer-v6"
+ACCRUAL_LOGIC_VERSION = "leaving-dairy-breed-v7"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"

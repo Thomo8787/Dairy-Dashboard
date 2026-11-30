@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from services.database import (
+    STOCK_GROUP_BEEF,
     STOCK_GROUP_COWS,
     STOCK_GROUP_YOUNGSTOCK,
     CowEvent,
@@ -46,6 +47,7 @@ from services.database import (
     HerdInventory,
 )
 from services.farms import FARMS_BY_CODE
+from services.herd_import_utils import BEEF_CBREED_MIN
 
 GAP_DAYS = 14
 FRESH_MATCH_DAYS = 7
@@ -101,6 +103,8 @@ def _fetch_cross_group_events(db: Session) -> dict[str, list[dict[str, Any]]]:
                 CowEvent.lact,
                 CowEvent.edat,
                 CowEvent.remark,
+                CowEvent.cbrd,
+                CowEvent.gndr,
             ).where(CowEvent.etag.in_(etags[start : start + _CHUNK]))
         ).mappings()
         for row in rows:
@@ -115,6 +119,66 @@ def _fetch_inventory_keys(db: Session) -> set[tuple[str, str]]:
             select(HerdInventory.farm, HerdInventory.etag).where(HerdInventory.etag.isnot(None))
         ).all()
     }
+
+
+def _breed_code(value) -> int | None:
+    try:
+        if value is None:
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_dairy_breed(cbrd, gndr) -> bool:
+    """Female with breed code below 105. That is the dashboard's dairy breed."""
+    code = _breed_code(cbrd)
+    gender = str(gndr).strip().upper() if gndr is not None else ""
+    return code is not None and code < BEEF_CBREED_MIN and gender == "F"
+
+
+def _leaving_dairy_breed(sale: dict[str, Any]) -> int | None:
+    """Dairy breed on the sale. Older events on that farm are not her breed at the move."""
+    if _is_dairy_breed(sale.get("cbrd"), sale.get("gndr")):
+        return _breed_code(sale.get("cbrd"))
+    return None
+
+
+def _class_from_leaving_dairy_breed(
+    purchase: dict[str, Any],
+    sale: dict[str, Any],
+    to_events: list[dict[str, Any]],
+) -> None:
+    """Class the purchase from the sale breed when that breed is what makes her dairy.
+
+    The arrival farm can record a beef breed for the same ear tag. A female dairy
+    breed on the sale is used instead, so she is not a beef purchase.
+    """
+    arrival = _breed_code(purchase.get("cbrd"))
+    if arrival is None or arrival < BEEF_CBREED_MIN:
+        return
+    dairy_code = _leaving_dairy_breed(sale)
+    if dairy_code is None:
+        return
+    gender = sale.get("gndr") or purchase.get("gndr")
+    if not _is_dairy_breed(dairy_code, gender):
+        return
+    lacts = [event["lact"] for event in to_events if event.get("lact") is not None]
+    min_lact = min(lacts) if lacts else purchase.get("lact")
+    from services.stock_purchase_derivation import classify_purchase_stock_group
+
+    group = classify_purchase_stock_group(
+        purchase.get("lact"),
+        dairy_code,
+        gender,
+        edat=purchase.get("edat"),
+        min_lact=min_lact,
+    )
+    if group == STOCK_GROUP_BEEF:
+        return
+    purchase["cbrd"] = dairy_code
+    purchase["gndr"] = gender
+    purchase["stock_group"] = group
 
 
 def _transfer_candidates(
@@ -293,6 +357,7 @@ def derive_transfer_adjustments(
             used_purchases.add(id(purchase))
             transfers.add((from_farm, to_farm))
             purchase["source_farm"] = from_farm
+            _class_from_leaving_dairy_breed(purchase, sale, by_farm[to_farm])
             entry = purchase["edat"]
             sold = sale["event_date"]
             moved_out = _leaving_pen_date(from_farm, by_farm[from_farm], entry, sold)
