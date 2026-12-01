@@ -118,44 +118,81 @@ def _birth_span(db: Session) -> tuple[dt.date | None, dt.date | None]:
     return start, end
 
 
-def _birth_total(db: Session, fetcher: _BirthFetcher, start: dt.date, end: dt.date) -> int:
-    total = 0
+def _births_by_month(
+    db: Session, fetcher: _BirthFetcher, start: dt.date, end: dt.date
+) -> dict[tuple[int, int], int]:
+    totals: dict[tuple[int, int], int] = {}
     for code in _SOURCE_FARMS:
-        total += sum(fetcher(db, farm=code, month_from=start, month_to=end).values())
-    return total
+        for key, count in fetcher(db, farm=code, month_from=start, month_to=end).items():
+            totals[key] = totals.get(key, 0) + int(count)
+    return totals
 
 
-def _format_span(start: dt.date | None, end: dt.date | None) -> str | None:
-    if start is None or end is None:
-        return None
+def _month_start(day: dt.date) -> dt.date:
+    return day.replace(day=1)
 
-    def label(day: dt.date) -> str:
-        return f"{day.day} {day.strftime('%b %Y')}"
 
-    if start == end:
-        return label(start)
-    return f"{label(start)} to {label(end)}"
+def _month_end(day: dt.date) -> dt.date:
+    if day.month == 12:
+        return dt.date(day.year, 12, 31)
+    return dt.date(day.year, day.month + 1, 1) - dt.timedelta(days=1)
+
+
+def _iter_months(start: dt.date, end: dt.date) -> list[dt.date]:
+    current = _month_start(start)
+    last = _month_start(end)
+    months: list[dt.date] = []
+    while current <= last:
+        months.append(current)
+        if current.month == 12:
+            current = dt.date(current.year + 1, 1, 1)
+        else:
+            current = dt.date(current.year, current.month + 1, 1)
+    return months
+
+
+def _month_rows(
+    cows: dict[str, int],
+    heifers: int,
+    beef: int,
+    bulls: int,
+) -> list[dict[str, Any]]:
+    return [
+        {"label": "Cows", "cells": _count_cells(cows)},
+        {"label": "% of Cows", "cells": _percent_cells(cows)},
+        {"label": "Heifer Births", "cells": _share_cells(cows, heifers)},
+        {"label": "Beef Births", "cells": _share_cells(cows, beef)},
+        {"label": "Dairy Bull Births", "cells": _share_cells(cows, bulls)},
+    ]
 
 
 def build_calf_reconciliation(db: Session) -> dict[str, Any]:
-    """One row per measure, with a cell for each farm and the total."""
+    """One table per month. Birth numbers are that month’s calves times the cow percent."""
     cows = _cow_counts(db)
     start, end = _birth_span(db)
-    if start is None or end is None:
-        heifers = beef = bulls = 0
-    else:
-        heifers = _birth_total(db, _fetch_births_by_month, start, end)
-        beef = _birth_total(db, _fetch_beef_births_by_month, start, end)
-        bulls = _birth_total(db, _fetch_dairy_bull_births_by_month, start, end)
+    months: list[dict[str, Any]] = []
+    if start is not None and end is not None:
+        first = _month_start(start)
+        last = _month_start(max(end, dt.date.today()))
+        window_end = _month_end(last)
+        heifers = _births_by_month(db, _fetch_births_by_month, first, window_end)
+        beef = _births_by_month(db, _fetch_beef_births_by_month, first, window_end)
+        bulls = _births_by_month(db, _fetch_dairy_bull_births_by_month, first, window_end)
+        for month in _iter_months(first, last):
+            key = (month.year, month.month)
+            heifer_count = heifers.get(key, 0)
+            beef_count = beef.get(key, 0)
+            bull_count = bulls.get(key, 0)
+            months.append(
+                {
+                    "key": month.strftime("%Y-%m"),
+                    "label": month.strftime("%B %Y"),
+                    "has_births": heifer_count + beef_count + bull_count > 0,
+                    "rows": _month_rows(cows, heifer_count, beef_count, bull_count),
+                }
+            )
 
     return {
         "columns": [*_FARM_NAMES, "Total"],
-        "rows": [
-            {"label": "Cows", "cells": _count_cells(cows)},
-            {"label": "% of Cows", "cells": _percent_cells(cows)},
-            {"label": "Heifer Births", "cells": _share_cells(cows, heifers)},
-            {"label": "Beef Births", "cells": _share_cells(cows, beef)},
-            {"label": "Dairy Bull Births", "cells": _share_cells(cows, bulls)},
-        ],
-        "birth_span": _format_span(start, end),
+        "months": months,
     }

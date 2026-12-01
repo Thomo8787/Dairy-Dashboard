@@ -6,7 +6,43 @@
 {% block extra_head %}
   <style>
     main { max-width: none; }
-    .help-text { font-size: 0.875rem; color: var(--muted); margin: 0 0 1rem; }
+    .page-layout {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) minmax(0, 4fr);
+      gap: 1.5rem;
+      align-items: start;
+    }
+    @media (max-width: 900px) { .page-layout { grid-template-columns: 1fr; } }
+    .sidebar-column { min-width: 0; }
+    .filter-panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .filter-panel h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+    .section-label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+    .date-inputs { display: grid; gap: 0.35rem; }
+    .date-inputs label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+    .date-inputs input[type="range"] { width: 100%; margin: 0; }
+    .date-inputs .month-label { font-weight: 600; min-width: 4.5rem; text-align: right; }
+    .help-text { font-size: 0.8125rem; color: var(--muted); line-height: 1.4; margin: 0.9rem 0 0; }
+    .content-panel { min-width: 0; }
+    .month-block { margin-bottom: 1.5rem; }
+    .month-block h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
     .table-wrap {
       overflow: auto;
       border: 1px solid var(--line);
@@ -20,7 +56,7 @@
       white-space: nowrap;
       vertical-align: middle;
     }
-    .reconcile-table th.band, .reconcile-table td.band { text-align: left; }
+    .reconcile-table th.band { text-align: left; }
     .reconcile-table thead th {
       background: #1e3a5f;
       color: #fff;
@@ -31,42 +67,114 @@
       background: #f8fafc;
     }
     .reconcile-table tbody tr:nth-child(even) td { background: #f8fafc; }
+    .empty-state { color: var(--muted); margin: 0; }
   </style>
 {% endblock %}
 
 {% block content %}
-  <section class="panel">
-    <h2>Calf Reconciliation</h2>
-    <p class="help-text">
-      Cows are the current dairy herd.
-      % of Cows is that farm’s share of these herds.
-      {% if report.birth_span %}
-        Heifer, beef, and dairy bull numbers are that percent of all those calves born from {{ report.birth_span }}.
-      {% else %}
-        Heifer, beef, and dairy bull numbers are that percent of all those calves born. No births are recorded yet.
-      {% endif %}
-    </p>
-    <div class="table-wrap">
-      <table class="reconcile-table">
-        <thead>
-          <tr>
-            <th class="band"></th>
-            {% for column in report.columns %}
-              <th>{{ column }}</th>
-            {% endfor %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in report.rows %}
-            <tr>
-              <th class="band" scope="row">{{ row.label }}</th>
-              {% for cell in row.cells %}
-                <td>{{ cell }}</td>
-              {% endfor %}
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <div class="page-layout">
+    <div class="sidebar-column">
+      <aside class="filter-panel">
+        <h2>Filters</h2>
+        <span class="section-label">Month</span>
+        <div class="date-inputs">
+          <label>From <span class="month-label" id="min-date-label">—</span></label>
+          <input type="range" id="min-date-range" min="0" max="0" value="0" aria-label="From month" {% if not report.months %}disabled{% endif %}>
+          <label>To <span class="month-label" id="max-date-label">—</span></label>
+          <input type="range" id="max-date-range" min="0" max="0" value="0" aria-label="To month" {% if not report.months %}disabled{% endif %}>
+        </div>
+        <p class="help-text">
+          Cows are the current dairy herd.
+          Each table is one month.
+          Heifer, beef, and dairy bull numbers are that farm’s cow percent of the calves born in the month.
+        </p>
+      </aside>
     </div>
-  </section>
+
+    <section class="content-panel">
+      {% if not report.months %}
+        <p class="empty-state">No births are recorded yet.</p>
+      {% endif %}
+      {% for month in report.months %}
+        <section class="month-block" data-month="{{ month.key }}" data-births="{{ 1 if month.has_births else 0 }}" hidden>
+          <h2>{{ month.label }}</h2>
+          <div class="table-wrap">
+            <table class="reconcile-table">
+              <thead>
+                <tr>
+                  <th class="band"></th>
+                  {% for column in report.columns %}
+                    <th>{{ column }}</th>
+                  {% endfor %}
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in month.rows %}
+                  <tr>
+                    <th class="band" scope="row">{{ row.label }}</th>
+                    {% for cell in row.cells %}
+                      <td>{{ cell }}</td>
+                    {% endfor %}
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      {% endfor %}
+    </section>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const blocks = [...document.querySelectorAll(".month-block")];
+  const minRange = document.getElementById("min-date-range");
+  const maxRange = document.getElementById("max-date-range");
+  if (!blocks.length || !minRange || !maxRange) return;
+
+  const months = blocks.map((block) => block.dataset.month);
+  const last = months.length - 1;
+  let opening = last;
+  for (let index = last; index >= 0; index -= 1) {
+    if (blocks[index].dataset.births === "1") {
+      opening = index;
+      break;
+    }
+  }
+  minRange.min = "0";
+  minRange.max = String(last);
+  maxRange.min = "0";
+  maxRange.max = String(last);
+  minRange.value = String(opening);
+  maxRange.value = String(opening);
+
+  function label(key) {
+    const [year, month] = key.split("-").map(Number);
+    return new Date(year, month - 1, 1).toLocaleString(undefined, { month: "short", year: "numeric" });
+  }
+
+  function showRange() {
+    let from = parseInt(minRange.value, 10) || 0;
+    let to = parseInt(maxRange.value, 10) || 0;
+    if (from > to) {
+      const swap = from;
+      from = to;
+      to = swap;
+      minRange.value = String(from);
+      maxRange.value = String(to);
+    }
+    document.getElementById("min-date-label").textContent = label(months[from]);
+    document.getElementById("max-date-label").textContent = label(months[to]);
+    blocks.forEach((block, index) => {
+      block.hidden = index < from || index > to;
+    });
+  }
+
+  minRange.addEventListener("input", showRange);
+  maxRange.addEventListener("input", showRange);
+  showRange();
+})();
+</script>
 {% endblock %}
