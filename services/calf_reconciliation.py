@@ -1,14 +1,14 @@
-"""Calf reconciliation for the five dairy farms.
+"""Calf allocation for the five dairy farms.
 
 Cows are the current dairy herd. Heifer, beef, and dairy bull totals use
 the same birth groups as the rest of the dashboard. Each farm is then given
-its cow percent of that total, as a number of calves.
+its cow share of that total as a whole number of calves. Largest-remainder
+rounding keeps those whole numbers adding up to the group total.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable
 
 from sqlalchemy import func, select
@@ -80,23 +80,35 @@ def _percent_cells(counts: dict[str, int]) -> list[str]:
     return [_format_percent(share) for share in shares] + ["100.0%"]
 
 
-def _format_share(value: Decimal) -> str:
-    return f"{value:,.1f}"
+def _whole_shares(counts: list[int], total: int) -> list[int]:
+    """Split a calf total by cow counts so the integers add back to that total.
+
+    Each farm gets the floor of its exact share. Leftover calves go to the
+    largest remainders. An earlier column wins a tie, the same order as the
+    cow percent row.
+    """
+    weight = sum(counts)
+    raw_units = [count * total for count in counts]
+    floors = [units // weight for units in raw_units]
+    leftover = total - sum(floors)
+    if leftover:
+        ranked = sorted(
+            range(len(counts)),
+            key=lambda index: (raw_units[index] % weight, -index),
+            reverse=True,
+        )
+        for index in ranked[:leftover]:
+            floors[index] += 1
+    return floors
 
 
 def _share_cells(cows: dict[str, int], birth_total: int) -> list[str]:
-    """Give each farm its cow percent of the birth total."""
-    cow_total = sum(cows.values())
-    if cow_total <= 0:
+    """Give each farm its cow share of the birth total as a whole number."""
+    counts = [cows[name] for name in _FARM_NAMES]
+    if sum(counts) <= 0:
         return ["—"] * (len(_FARM_NAMES) + 1)
-    cells: list[str] = []
-    for name in _FARM_NAMES:
-        share = (Decimal(cows[name]) * Decimal(birth_total) / Decimal(cow_total)).quantize(
-            Decimal("0.1"),
-            rounding=ROUND_HALF_UP,
-        )
-        cells.append(_format_share(share))
-    return cells + [_format_count(birth_total)]
+    shares = _whole_shares(counts, birth_total)
+    return [_format_count(share) for share in shares] + [_format_count(birth_total)]
 
 
 def _cow_counts(db: Session) -> dict[str, int]:
@@ -167,7 +179,7 @@ def _month_rows(
 
 
 def build_calf_reconciliation(db: Session) -> dict[str, Any]:
-    """One table per month. Birth numbers are that month’s calves times the cow percent."""
+    """One table per month. Birth numbers are whole calves that add up to that month."""
     cows = _cow_counts(db)
     start, end = _birth_span(db)
     months: list[dict[str, Any]] = []

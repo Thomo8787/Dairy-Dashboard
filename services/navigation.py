@@ -66,7 +66,7 @@ NAV_ITEMS = [
             },
             {
                 "id": "office_calf_reconciliation",
-                "label": "Calf Reconciliation",
+                "label": "Calf Allocation",
                 "endpoint": "office_calf_reconciliation",
                 "permission": "perm_office",
             },
