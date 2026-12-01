@@ -74,6 +74,7 @@ from services.sales_payments import (
     unarchive_payments,
 )
 from services.births_report import build_births_report
+from services.calf_reconciliation import build_calf_reconciliation
 from services.conception_matches import remove_match, save_match
 from services.conception_report import conception_issues, conception_tables
 from services.stp_report import build_stp_report
@@ -903,6 +904,19 @@ def office_stock_valuations():
 @permission_required("perm_office")
 def office_purchases():
     return _render_office_placeholder("office_purchases", "Purchases")
+
+
+@app.route("/office/calf-reconciliation")
+@permission_required("perm_office")
+def office_calf_reconciliation():
+    with get_session() as session:
+        report = build_calf_reconciliation(session)
+    return render_template(
+        "office/calf_reconciliation.html",
+        page_heading="Calf Reconciliation",
+        report=report,
+        **_page_context(active_nav="office_calf_reconciliation"),
+    )
 
 
 def _remittance_email_unavailable() -> Response:
