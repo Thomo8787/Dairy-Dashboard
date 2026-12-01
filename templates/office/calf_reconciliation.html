@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}{{ page_heading }} · {{ app_name }}{% endblock %}
+{% block page_title %}{{ page_heading }}{% endblock %}
+
+{% block extra_head %}
+  <style>
+    main { max-width: none; }
+    .help-text { font-size: 0.875rem; color: var(--muted); margin: 0 0 1rem; }
+    .table-wrap {
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .reconcile-table { width: 100%; border-collapse: collapse; }
+    .reconcile-table th, .reconcile-table td {
+      padding: 0.55rem 0.75rem;
+      text-align: center;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .reconcile-table th.band, .reconcile-table td.band { text-align: left; }
+    .reconcile-table thead th {
+      background: #1e3a5f;
+      color: #fff;
+      font-weight: 600;
+    }
+    .reconcile-table tbody th {
+      font-weight: 600;
+      background: #f8fafc;
+    }
+    .reconcile-table tbody tr:nth-child(even) td { background: #f8fafc; }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <section class="panel">
+    <h2>Calf Reconciliation</h2>
+    <p class="help-text">
+      Cows are the current dairy herd.
+      % of Cows is that farm’s share of these herds.
+      {% if report.birth_span %}
+        Heifer, beef, and dairy bull rows are each farm’s share of those calves born from {{ report.birth_span }}.
+      {% else %}
+        Heifer, beef, and dairy bull rows are each farm’s share of those calves born. No births are recorded yet.
+      {% endif %}
+    </p>
+    <div class="table-wrap">
+      <table class="reconcile-table">
+        <thead>
+          <tr>
+            <th class="band"></th>
+            {% for column in report.columns %}
+              <th>{{ column }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.rows %}
+            <tr>
+              <th class="band" scope="row">{{ row.label }}</th>
+              {% for cell in row.cells %}
+                <td>{{ cell }}</td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

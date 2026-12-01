@@ -64,6 +64,12 @@ NAV_ITEMS = [
                 "endpoint": "office_purchases",
                 "permission": "perm_office",
             },
+            {
+                "id": "office_calf_reconciliation",
+                "label": "Calf Reconciliation",
+                "endpoint": "office_calf_reconciliation",
+                "permission": "perm_office",
+            },
         ],
     },
     {
