@@ -721,16 +721,23 @@
   }
 
   function renderSummary(summary) {
+    const litres = summary.total_litres;
+    const estimated = summary.estimated_weighbridge;
+    const estimatedDiffers = litres != null && Number(estimated) !== Number(litres);
     const cards = [
       { label: "Loads", value: intFmt(summary.count) || "0" },
-      { label: "Litres", value: summary.total_litres != null ? intFmt(summary.total_litres) : "—" },
       { label: "Weighbridge", value: summary.total_weighbridge != null ? intFmt(summary.total_weighbridge) : "—" },
+      { label: "Missing Weighbridge", value: summary.missing_weighbridge != null ? intFmt(summary.missing_weighbridge) : "—" },
+      { label: "Estimated Weighbridge", value: estimated != null ? intFmt(estimated) : "—", warn: estimatedDiffers },
+      { label: "Litres", value: litres != null ? intFmt(litres) : "—" },
       { label: "Avg butterfat %", value: num(summary.avg_butterfat_pct, 2) || "—" },
       { label: "Avg protein %", value: num(summary.avg_protein_pct, 2) || "—" },
       { label: "Avg SCC", value: summary.avg_scc != null ? String(Math.round(summary.avg_scc)) : "—" },
       { label: "Avg BactoScan", value: summary.avg_bactoscan != null ? String(Math.round(summary.avg_bactoscan)) : "—" },
       { label: "Avg urea", value: num(summary.avg_urea_pct, 3) || "—" },
       { label: "Avg temp °C", value: num(summary.avg_temp_c, 2) || "—" },
+      { label: "Weighbridge Matched", value: (summary.weighbridge_matched || 0) + " / " + (summary.count || 0) },
+      { label: "Weighbridge Unmatched", value: String(summary.weighbridge_unmatched || 0), warn: true },
       { label: "NML matched", value: (summary.matched_count || 0) + " / " + (summary.count || 0) },
       { label: "NML unmatched", value: String(summary.nml_unmatched_count || 0), warn: (summary.nml_unmatched_count || 0) > 0 },
       { label: "No sample no.", value: String(summary.missing_sample_count || 0), warn: (summary.missing_sample_count || 0) > 0 },

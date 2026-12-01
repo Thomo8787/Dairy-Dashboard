@@ -448,15 +448,36 @@ def _build_trend(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return trend
 
 
+def _number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     latest = max((r["sample_date"] for r in rows if r["sample_date"]), default="")
     fails = sum(1 for r in rows if r.get("antibiotic_pass") is False)
-    litres = [float(r["litres_load"]) for r in rows if r.get("litres_load") is not None]
-    weighbridge = [
-        float(r["litres_weighbridge"])
-        for r in rows
-        if r.get("litres_weighbridge") is not None
-    ]
+    litres: list[float] = []
+    weighbridge: list[float] = []
+    missing_litres = 0.0
+    missing_loads = 0
+    for row in rows:
+        load = _number(row.get("litres_load"))
+        if load is not None:
+            litres.append(load)
+        bridge = _number(row.get("litres_weighbridge"))
+        if bridge is None or bridge <= 0:
+            missing_loads += 1
+            if load is not None:
+                missing_litres += load
+        else:
+            weighbridge.append(bridge)
+    total_litres = round(sum(litres), 0) if litres else None
+    total_weighbridge = round(sum(weighbridge), 0) if weighbridge else 0
+    missing_weighbridge = round(missing_litres, 0)
     return {
         "count": len(rows),
         "latest_sample_date": latest,
@@ -467,8 +488,12 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_urea_pct": _weighted_avg(rows, "urea_pct", 3),
         "avg_temp_c": _weighted_avg(rows, "temp_c", 2),
         "antibiotic_fails": fails,
-        "total_litres": round(sum(litres), 0) if litres else None,
-        "total_weighbridge": round(sum(weighbridge), 0) if weighbridge else None,
+        "total_litres": total_litres,
+        "total_weighbridge": total_weighbridge,
+        "missing_weighbridge": missing_weighbridge,
+        "estimated_weighbridge": total_weighbridge + missing_weighbridge,
+        "weighbridge_matched": len(rows) - missing_loads,
+        "weighbridge_unmatched": missing_loads,
         "missing_sample_count": sum(1 for r in rows if r.get("sample_missing")),
         "matched_count": sum(1 for r in rows if r.get("matched")),
         "nml_unmatched_count": sum(1 for r in rows if not r.get("matched")),
