@@ -11,6 +11,7 @@ from flask import flash, g, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from services.database import User, get_session
+from services.farms import HERD_FARM_OPTIONS
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,46 @@ def permissions_from_form(form) -> dict[str, bool]:
     return {key: bool(form.get(key)) for key in PERMISSION_KEYS}
 
 
+ISSUE_FARMS_NONE = "NONE"
+_KNOWN_ISSUE_FARMS = set(HERD_FARM_OPTIONS)
+
+
+def visible_farms_from_form(form) -> str:
+    """Blank shows every farm. NONE hides issues. Other values are farm codes."""
+    selected = [(value or "").strip().upper() for value in form.getlist("visible_farm")]
+    if ISSUE_FARMS_NONE in selected:
+        return ISSUE_FARMS_NONE
+    codes = [code for code in HERD_FARM_OPTIONS if code in selected]
+    return ",".join(codes)
+
+
+def user_issue_farms(user: User | None) -> set[str] | None:
+    """None means every farm. An empty set means no issues. Otherwise the chosen farms."""
+    raw = (getattr(user, "visible_farms", None) or "").strip().upper()
+    if not raw:
+        return None
+    if raw == ISSUE_FARMS_NONE:
+        return set()
+    return {code for code in raw.split(",") if code in _KNOWN_ISSUE_FARMS}
+
+
+def filter_issues_for_user(user: User | None, issues: list[dict] | None) -> list[dict]:
+    """Drop issues for farms this user cannot see. NONE drops every issue."""
+    rows = list(issues or [])
+    allowed = user_issue_farms(user)
+    if allowed is None:
+        return rows
+    if not allowed:
+        return []
+    kept: list[dict] = []
+    for issue in rows:
+        farm = str((issue or {}).get("farm") or "").strip().upper()
+        if farm in _KNOWN_ISSUE_FARMS and farm not in allowed:
+            continue
+        kept.append(issue)
+    return kept
+
+
 def create_user(
     *,
     email: str,
@@ -124,6 +165,7 @@ def create_user(
     is_admin: bool = False,
     is_active: bool = True,
     permissions: dict[str, bool] | None = None,
+    visible_farms: str = "",
 ) -> User:
     email_norm = _normalize_email(email)
     if not email_norm or "@" not in email_norm:
@@ -145,6 +187,7 @@ def create_user(
             password_hash=hash_password(password),
             is_admin=bool(is_admin),
             is_active=bool(is_active),
+            visible_farms=(visible_farms or "").strip().upper(),
             **perms,
         )
         db.add(user)
@@ -161,6 +204,7 @@ def update_user(
     is_active: bool | None = None,
     permissions: dict[str, bool] | None = None,
     password: str | None = None,
+    visible_farms: str | None = None,
 ) -> User:
     with get_session() as db:
         user = db.query(User).filter_by(id=user_id).first()
@@ -207,6 +251,8 @@ def update_user(
             if len(password) < 8:
                 raise ValueError("Password must be at least 8 characters.")
             user.password_hash = hash_password(password)
+        if visible_farms is not None:
+            user.visible_farms = visible_farms.strip().upper()
 
         db.flush()
         db.expunge(user)

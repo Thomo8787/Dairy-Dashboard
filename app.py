@@ -18,6 +18,7 @@ from services.auth import (
     create_user,
     current_user,
     delete_user,
+    filter_issues_for_user,
     first_allowed_endpoint,
     list_users,
     login_user,
@@ -26,7 +27,9 @@ from services.auth import (
     permissions_from_form,
     update_user,
     user_has_permission,
+    user_issue_farms,
     user_to_template,
+    visible_farms_from_form,
     PermissionContext,
 )
 from services.events_common import (
@@ -449,10 +452,15 @@ def home():
     except Exception:
         logger.exception("Could not load herd file status")
         herd_file_status = {}
+    issue_farms = user_issue_farms(current_user())
     return render_template(
         "home.html",
         farm_chart_colors=FARM_CHART_COLORS,
         herd_file_status=herd_file_status,
+        show_issues=issue_farms != set(),
+        issue_farms=""
+        if issue_farms is None
+        else ",".join(code for code in HERD_FARM_OPTIONS if code in issue_farms),
         **_page_context(active_nav="home"),
     )
 
@@ -1011,6 +1019,7 @@ def users_admin():
         users=list_users(),
         permission_keys=PERMISSION_KEYS,
         permission_labels=PERMISSION_LABELS,
+        farm_options=list(HERD_FARM_OPTIONS),
         **_page_context(active_nav="users"),
     )
 
@@ -1025,6 +1034,7 @@ def users_create():
             is_admin=bool(request.form.get("is_admin")),
             is_active=True,
             permissions=permissions_from_form(request.form),
+            visible_farms=visible_farms_from_form(request.form),
         )
         flash("User created.", "success")
     except ValueError as exc:
@@ -1047,6 +1057,7 @@ def users_update(user_id: int):
             is_active=bool(request.form.get("is_active")),
             permissions=permissions_from_form(request.form),
             password=password,
+            visible_farms=visible_farms_from_form(request.form),
         )
         actor = current_user()
         if actor and actor.id == updated.id:
@@ -1566,7 +1577,9 @@ def milk_quality_api_production_summary():
     if error:
         return error
     with get_session() as session:
-        return jsonify(stored_production_summary(session))
+        payload = stored_production_summary(session)
+    payload["issues"] = filter_issues_for_user(user, payload.get("issues"))
+    return jsonify(payload)
 
 
 @app.route("/milk-quality/api/cows-in-milk")
@@ -2850,7 +2863,8 @@ def events_api_conception_issues():
     if error:
         return error
     with get_session() as session:
-        return jsonify({"issues": conception_issues(session)})
+        issues = filter_issues_for_user(user, conception_issues(session))
+    return jsonify({"issues": issues})
 
 
 @app.route("/events/fertility/conception")

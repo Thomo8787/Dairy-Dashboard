@@ -49,6 +49,23 @@
         </div>
       </fieldset>
 
+      <fieldset class="perm-fieldset issue-farm-choice">
+        <legend>Issue farms</legend>
+        <p class="lead">Leave this blank to see issues for every farm. Tick None to hide issues. Tick farms to see only those.</p>
+        <div class="perm-grid">
+          <label class="check-row">
+            <input type="checkbox" name="visible_farm" value="NONE">
+            None
+          </label>
+          {% for farm in farm_options %}
+            <label class="check-row">
+              <input type="checkbox" name="visible_farm" value="{{ farm }}">
+              {{ farm }}
+            </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
       <button class="btn" type="submit">Create user</button>
     </form>
   </section>
@@ -67,6 +84,7 @@
                 <p class="user-meta">
                   {% if user.is_admin %}Admin{% else %}User{% endif %}
                   · {% if user.is_active %}Active{% else %}Inactive{% endif %}
+                  · {% if user.visible_farms == 'NONE' %}Issues hidden{% elif user.visible_farms %}Issues: {{ user.visible_farms.replace(',', ', ') }}{% else %}Issues: all farms{% endif %}
                 </p>
               </div>
               <div class="user-card-actions">
@@ -162,6 +180,24 @@
                 </div>
               </fieldset>
 
+              <fieldset class="perm-fieldset issue-farm-choice">
+                <legend>Issue farms</legend>
+                <p class="lead">Leave this blank to see issues for every farm. Tick None to hide issues. Tick farms to see only those.</p>
+                <div class="perm-grid">
+                  {% set chosen = (user.visible_farms or '').split(',') %}
+                  <label class="check-row">
+                    <input type="checkbox" name="visible_farm" value="NONE" {% if 'NONE' in chosen %}checked{% endif %}>
+                    None
+                  </label>
+                  {% for farm in farm_options %}
+                    <label class="check-row">
+                      <input type="checkbox" name="visible_farm" value="{{ farm }}" {% if farm in chosen %}checked{% endif %}>
+                      {{ farm }}
+                    </label>
+                  {% endfor %}
+                </div>
+              </fieldset>
+
               <div class="user-edit-actions">
                 <button class="btn" type="submit">Save changes</button>
                 <button class="btn ghost" type="button" data-edit-cancel>Cancel</button>
@@ -189,6 +225,22 @@
 
       toggle.addEventListener("click", () => setOpen(panel.hidden));
       if (cancel) cancel.addEventListener("click", () => setOpen(false));
+    });
+
+    document.querySelectorAll(".issue-farm-choice").forEach((box) => {
+      const boxes = [...box.querySelectorAll("input[name='visible_farm']")];
+      const none = boxes.find((input) => input.value === "NONE");
+      const farms = boxes.filter((input) => input.value !== "NONE");
+      if (none) {
+        none.addEventListener("change", () => {
+          if (none.checked) farms.forEach((input) => { input.checked = false; });
+        });
+      }
+      farms.forEach((input) => {
+        input.addEventListener("change", () => {
+          if (input.checked && none) none.checked = false;
+        });
+      });
     });
   </script>
 {% endblock %}

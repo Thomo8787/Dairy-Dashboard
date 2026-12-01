@@ -44,7 +44,7 @@
     <button type="button" class="home-screen-btn{% if not can_production %} is-selected{% endif %}" role="tab" data-home-screen="fertility" aria-selected="{{ 'true' if not can_production else 'false' }}" aria-pressed="{{ 'true' if not can_production else 'false' }}">Fertility</button>
     <button type="button" class="home-screen-btn" role="tab" data-home-screen="health" aria-selected="false" aria-pressed="false">Health</button>
     {% endif %}
-    {% if can_production or can_herd %}
+    {% if show_issues %}
     <button type="button" class="home-screen-btn" role="tab" data-home-screen="issues" aria-selected="false" aria-pressed="false">Issues <span id="home-issues-count" class="home-issues-count" hidden></span></button>
     {% endif %}
   </div>
@@ -189,8 +189,8 @@
   </section>
   {% endif %}
 
-  {% if can_production or can_herd %}
-  <section class="home-section" id="home-issues" aria-label="Issues" hidden data-milk="{{ '1' if can_production else '0' }}" data-fertility="{{ '1' if can_herd else '0' }}">
+  {% if show_issues and (can_production or can_herd) %}
+  <section class="home-section" id="home-issues" aria-label="Issues" hidden data-milk="{{ '1' if can_production else '0' }}" data-fertility="{{ '1' if can_herd else '0' }}" data-issue-farms="{{ issue_farms }}">
     <div class="home-issues-toolbar">
       <button type="button" class="secondary" id="home-issues-speak" aria-pressed="false">Speak</button>
     </div>
@@ -814,6 +814,16 @@
 
   const issuesRoot = document.getElementById("home-issues");
   if (!issuesRoot) return;
+  const knownFarms = new Set({{ farms|map(attribute='code')|list|tojson }});
+  const allowedFarms = issuesRoot.dataset.issueFarms
+    ? new Set(issuesRoot.dataset.issueFarms.split(",").filter(Boolean))
+    : null;
+  function keepIssue(issue) {
+    if (!allowedFarms) return true;
+    const farm = String(issue.farm || "").trim().toUpperCase();
+    if (!knownFarms.has(farm)) return true;
+    return allowedFarms.has(farm);
+  }
   const needs = {
     milk: issuesRoot.dataset.milk === "1",
     fertility: issuesRoot.dataset.fertility === "1",
@@ -840,7 +850,7 @@
   }
 
   function issuesIn(names) {
-    return names.flatMap((name) => parts[name] || []);
+    return names.flatMap((name) => parts[name] || []).filter(keepIssue);
   }
 
   function splitIssues() {
@@ -849,7 +859,7 @@
     issueGroups.forEach(([, name]) => {
       current[name] = [];
       parked[name] = [];
-      (parts[name] || []).forEach((issue) => {
+      (parts[name] || []).filter(keepIssue).forEach((issue) => {
         (archived.has(issueKey(issue)) ? parked : current)[name].push(issue);
       });
     });
@@ -887,6 +897,7 @@
         href,
         cleared: true,
       });
+      if (!keepIssue(cleared[group][cleared[group].length - 1])) cleared[group].pop();
     });
     return cleared;
   }
