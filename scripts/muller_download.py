@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -56,6 +57,34 @@ def _open_collections(page: Page) -> None:
     except Exception:
         pass
     page.get_by_text("Period", exact=True).first.wait_for()
+
+
+def _period_codes(page: Page) -> list[str]:
+    """Month codes shown on the Collections list, such as 202611."""
+    codes: list[str] = []
+    rows = page.locator("tr")
+    for index in range(rows.count()):
+        text = rows.nth(index).inner_text(timeout=3000)
+        for code in re.findall(r"\b(20\d{4})\b", text):
+            if code not in codes:
+                codes.append(code)
+    return codes
+
+
+def _months_to_fetch(today: dt.date, codes: list[str]) -> list[str]:
+    """Current month, plus the previous month while the new one is missing or just opened."""
+    current = f"{today.year}{today.month:02d}"
+    previous_day = today.replace(day=1) - dt.timedelta(days=1)
+    previous = f"{previous_day.year}{previous_day.month:02d}"
+    chosen: list[str] = []
+    if current in codes:
+        chosen.append(current)
+    if previous in codes and (current not in codes or today.day <= 7):
+        chosen.append(previous)
+    if not chosen and codes:
+        eligible = [code for code in codes if code <= current]
+        chosen.append(max(eligible or codes))
+    return chosen
 
 
 def _download_month(page: Page, period: str, destination: Path) -> None:
@@ -117,8 +146,6 @@ def _note_page(page: Page, reason: str, status: int | None) -> None:
 
 def run(playwright: Playwright) -> list[Path]:
     today = dt.date.today()
-    period = f"{today.year}{today.month:02d}"
-    month = f"{today.year}-{today.month:02d}"
     FOLDER.mkdir(parents=True, exist_ok=True)
 
     headless = _headless()
@@ -156,15 +183,28 @@ def run(playwright: Playwright) -> list[Path]:
         page.get_by_role("button", name="Log In").click()
         page.get_by_text("Daily Milk Collection Comparison").first.wait_for()
 
+        _select_account(page, FARMS[0][0])
+        _open_collections(page)
+        periods = _months_to_fetch(today, _period_codes(page))
+        print(f"Months on the portal to download: {', '.join(periods) or 'none'}", flush=True)
+        if not periods:
+            raise RuntimeError("Müller Collections list has no month to download.")
+        _return_home(page)
+
         for account_number, farm_code in FARMS:
-            destination = FOLDER / f"{farm_code}_MULLER_collection_details_for_{month}.csv"
             print(f"Downloading {farm_code} ({account_number})...", flush=True)
             _select_account(page, account_number)
-            _download_month(page, period, destination)
-            saved.append(destination)
-            print(f"Saved {destination.name}", flush=True)
-            _import_file(destination)
-            imported = True
+            for period in periods:
+                year = int(period[:4])
+                month_number = int(period[4:])
+                destination = FOLDER / (
+                    f"{farm_code}_MULLER_collection_details_for_{year}-{month_number:02d}.csv"
+                )
+                _download_month(page, period, destination)
+                saved.append(destination)
+                print(f"Saved {destination.name}", flush=True)
+                _import_file(destination)
+                imported = True
             _return_home(page)
     finally:
         try:
