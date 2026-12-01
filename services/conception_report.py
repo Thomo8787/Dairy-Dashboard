@@ -740,6 +740,38 @@ def _named_totals(bucket: dict[Any, Counts]) -> dict[str, Counts]:
     return totals
 
 
+def _shown_name(name: str, aliases: dict[str, str]) -> str:
+    label = _display_name(name)
+    if label != _NOT_RECORDED and name in aliases:
+        return aliases[name]
+    return label
+
+
+def _farm_with_most_services(
+    bucket: dict[Any, Counts],
+    aliases: dict[str, str],
+    label: str,
+) -> str:
+    """The herd farm where this name did the most services."""
+    by_farm: dict[str, list[int]] = {}
+    for key, counts in bucket.items():
+        if _shown_name(str(key[-1] or ""), aliases) != label:
+            continue
+        farm = str(key[0] or "").strip().upper()
+        if farm not in HERD_FARM_OPTIONS:
+            continue
+        slot = by_farm.setdefault(farm, [0, 0])
+        slot[0] += sum(counts)
+        slot[1] += _diagnosed(counts)
+    if not by_farm:
+        return ""
+    order = {code: index for index, code in enumerate(HERD_FARM_OPTIONS)}
+    return max(
+        by_farm,
+        key=lambda farm: (by_farm[farm][0], by_farm[farm][1], -order[farm]),
+    )
+
+
 def _conception_comment(rate: int, diagnosed: int, recent: Counts) -> str:
     lead = f"{rate}% across {_service_word(diagnosed)} in the last 12 months."
     recent_n = _diagnosed(recent)
@@ -773,7 +805,6 @@ def _low_conception_issues(
 
     year_rows = list(merged(year_bucket).items())
     recent_rows = merged(recent_bucket)
-    noun = "Sire" if kind == "sire" else "Technician"
     href = "/fertility/sire" if kind == "sire" else "/fertility/technician"
     metric = "sire_conception" if kind == "sire" else "technician_conception"
     issues: list[dict[str, Any]] = []
@@ -784,10 +815,13 @@ def _low_conception_issues(
         rate = _rate(counts)
         if diagnosed < _MIN_CONCEPTION_SERVICES or rate is None or rate >= _LOW_CONCEPTION:
             continue
+        farm = _farm_with_most_services(year_bucket, aliases, label)
+        if not farm:
+            continue
         recent = recent_rows.get(label, _ZERO)
         issues.append(
             {
-                "farm": noun,
+                "farm": farm,
                 "metric": metric,
                 "label": label,
                 "value": rate,
@@ -805,7 +839,10 @@ def _low_conception_issues(
 
 
 def conception_issues(db: Session) -> list[dict[str, Any]]:
-    """Red farm conception tiles, then sires and technicians under 40%."""
+    """Red farm conception tiles, then sires and technicians under 40%.
+
+    A sire or technician is shown on the farm where they did the most services.
+    """
     from services.farm_conception_issues import farm_conception_issues
 
     cube = get_conception_cube(db)
