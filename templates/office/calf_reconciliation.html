@@ -96,7 +96,7 @@
         <p class="empty-state">No births are recorded yet.</p>
       {% endif %}
       {% for month in report.months %}
-        <section class="month-block" data-month="{{ month.key }}" data-births="{{ 1 if month.has_births else 0 }}" hidden>
+        <section class="month-block" data-month="{{ month.key }}" hidden>
           <h2>{{ month.label }}</h2>
           <div class="table-wrap">
             <table class="reconcile-table">
@@ -136,13 +136,11 @@
 
   const months = blocks.map((block) => block.dataset.month);
   const last = months.length - 1;
-  let opening = last;
-  for (let index = last; index >= 0; index -= 1) {
-    if (blocks[index].dataset.births === "1") {
-      opening = index;
-      break;
-    }
-  }
+  const now = new Date();
+  const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastFull = previous.getFullYear() + "-" + String(previous.getMonth() + 1).padStart(2, "0");
+  let opening = months.indexOf(lastFull);
+  if (opening < 0) opening = lastFull < months[0] ? 0 : last;
   minRange.min = "0";
   minRange.max = String(last);
   maxRange.min = "0";

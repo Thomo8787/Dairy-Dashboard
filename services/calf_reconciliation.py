@@ -180,15 +180,16 @@ def build_calf_reconciliation(db: Session) -> dict[str, Any]:
         bulls = _births_by_month(db, _fetch_dairy_bull_births_by_month, first, window_end)
         for month in _iter_months(first, last):
             key = (month.year, month.month)
-            heifer_count = heifers.get(key, 0)
-            beef_count = beef.get(key, 0)
-            bull_count = bulls.get(key, 0)
             months.append(
                 {
                     "key": month.strftime("%Y-%m"),
                     "label": month.strftime("%B %Y"),
-                    "has_births": heifer_count + beef_count + bull_count > 0,
-                    "rows": _month_rows(cows, heifer_count, beef_count, bull_count),
+                    "rows": _month_rows(
+                        cows,
+                        heifers.get(key, 0),
+                        beef.get(key, 0),
+                        bulls.get(key, 0),
+                    ),
                 }
             )
 
