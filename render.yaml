@@ -103,20 +103,20 @@ services:
         sync: false
       - key: RENDER_HERD_CRON_ID
         sync: false
-      # Collections "Import Müller" starts the fetch-muller-collections cron.
-      # RENDER_MULLER_CRON_ID is the crn- id from that cron's Render URL.
+      # RENDER_MULLER_CRON_ID is the crn- id for fetch-muller-collections.
       - key: RENDER_MULLER_CRON_ID
         sync: false
 
-  # Daily Müller weighbridge download. Render cron is UTC:
-  # 06:00 UTC is 6am GMT and 7am BST. Chromium lives in Dockerfile.muller.
+  # Müller weighbridge download, same UTC times as fetch-nml-emails.
+  # 07:00 and 19:00 UTC: 7am and 7pm GMT, 8am and 8pm BST.
+  # Chromium lives in Dockerfile.muller.
   - type: cron
     name: fetch-muller-collections
     runtime: docker
     plan: starter
     branch: main
     dockerfilePath: ./Dockerfile.muller
-    schedule: "0 6 * * *"
+    schedule: "0 7,19 * * *"
     dockerCommand: python scripts/muller_download.py
     envVars:
       - key: PYTHON_VERSION
