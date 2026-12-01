@@ -60,7 +60,7 @@ from services.stock_transfer_moves import (
 ACCRUAL_SALES_REASONS: tuple[str, ...] = tuple(SALES_TABLE_REASON_ORDER) + ("Transfer",)
 _ZERO_SALES = {reason: 0 for reason in ACCRUAL_SALES_REASONS}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "leaving-dairy-breed-v7"
+ACCRUAL_LOGIC_VERSION = "youngstock-age-on-1st-v8"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
@@ -761,8 +761,11 @@ def _fetch_turned_12_by_month(
 ) -> dict[tuple[int, int], int]:
     """Heifers who reach 12 months while still on the farm.
 
-    A heifer bought already 12 months or older enters through Purchases.
-    One who leaves before her 12-month birthday does not move bands.
+    Closing uses the same age as DComp, which reads the herd on the morning
+    of the 1st. A 12-month birthday on that morning has already moved her
+    into 12+ on the closing of the month before. A heifer bought already 12
+    months or older enters through Purchases. One who leaves before her
+    12-month birthday does not move bands.
     """
     animals: dict[str, dict[str, dt.date | None]] = {}
     born_here: set[str] = set()
@@ -856,12 +859,15 @@ def _fetch_turned_12_by_month(
         if bdat is None or arrived is None:
             continue
         birthday = _add_months(bdat, 12)
-        if birthday < month_from or birthday > month_to or arrived > birthday:
+        # The 1st is DComp's age date for the month just closed. She is already
+        # 12 months that morning, so the band change belongs to the month before.
+        counted = birthday - dt.timedelta(days=1) if birthday.day == 1 else birthday
+        if counted < month_from or counted > month_to or arrived > birthday:
             continue
         exit_date = record["exit"]
         if exit_date is not None and exit_date < birthday:
             continue
-        key = (birthday.year, birthday.month)
+        key = (counted.year, counted.month)
         counts[key] = counts.get(key, 0) + 1
     return counts
 
@@ -1479,7 +1485,7 @@ def _rows_from_snapshots(
 
 
 def _ensure_accrual_logic_version(db: Session) -> None:
-    """Rebuild snapshots when OFS/death classification rules change."""
+    """Rebuild snapshots when the accrual rules change."""
     row = db.scalar(select(AppSetting).where(AppSetting.key == ACCRUAL_LOGIC_SETTING))
     if row is not None and row.value == ACCRUAL_LOGIC_VERSION:
         return
