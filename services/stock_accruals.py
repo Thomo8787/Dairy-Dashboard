@@ -86,6 +86,14 @@ def _month_start(value: dt.date) -> dt.date:
     return value.replace(day=1)
 
 
+def _following_month(value: dt.date) -> dt.date:
+    """The month after this one. 1 Dec inventory belongs on the November row."""
+    month = _month_start(value)
+    if month.month == 12:
+        return dt.date(month.year + 1, 1, 1)
+    return dt.date(month.year, month.month + 1, 1)
+
+
 def _month_key(value: dt.date) -> tuple[int, int]:
     return (value.year, value.month)
 
@@ -1564,7 +1572,11 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
 
 
 def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) -> int:
-    """Save the 1st-of-month inventory count. A later file does not remove it."""
+    """Save the 1st-of-month inventory count. A later file does not remove it.
+
+    month_start is the inventory file's own month. The report shows that count
+    on the previous month, the month that just closed.
+    """
     if inventory_date.day != 1 or not farms:
         return 0
     month = inventory_date.replace(day=1)
@@ -1604,10 +1616,15 @@ def _attach_dcomp(
     stock_group: str,
     rows: list[dict[str, Any]],
 ) -> None:
-    """Put the saved 1st inventory on each month. Missing farms leave the cell blank."""
+    """Put the 1st-of-month inventory on the month that just closed.
+
+    A count taken on 1 Dec 2026 sits on the Nov-26 row, beside that month end.
+    A farm with no saved count for the following 1st leaves the cell blank.
+    """
     if not rows or not farms:
         return
     months = [dt.date.fromisoformat(row["month_start"]) for row in rows]
+    inventory_months = [_following_month(month) for month in months]
     saved = db.execute(
         select(
             StockDcompCount.farm,
@@ -1616,17 +1633,18 @@ def _attach_dcomp(
         )
         .where(StockDcompCount.farm.in_(farms))
         .where(StockDcompCount.stock_group == stock_group)
-        .where(StockDcompCount.month_start.in_(months))
+        .where(StockDcompCount.month_start.in_(inventory_months))
     ).all()
     by_farm_month = {
         (str(farm), month): int(count) for farm, month, count in saved
     }
     for row in rows:
         month = dt.date.fromisoformat(row["month_start"])
-        if any((farm, month) not in by_farm_month for farm in farms):
+        inventory_month = _following_month(month)
+        if any((farm, inventory_month) not in by_farm_month for farm in farms):
             row["dcomp"] = None
             continue
-        row["dcomp"] = sum(by_farm_month[(farm, month)] for farm in farms)
+        row["dcomp"] = sum(by_farm_month[(farm, inventory_month)] for farm in farms)
 
 
 def _empty_report(stock_group: str, fiscal_year: int | None) -> dict[str, Any]:

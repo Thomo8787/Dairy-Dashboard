@@ -105,6 +105,13 @@
       z-index: 1;
     }
     #accruals-table tbody tr.warn-row { background: #fef2f2; }
+    #accruals-table td.dcomp-cell { white-space: nowrap; }
+    #accruals-table .dcomp-mark {
+      margin-left: 0.4rem;
+      font-weight: 700;
+    }
+    #accruals-table .dcomp-mark.is-match { color: #1f7a4c; }
+    #accruals-table .dcomp-mark.is-diff { color: #b42318; }
     #accruals-table th .sales-toggle {
       background: transparent;
       border: none;
@@ -787,9 +794,13 @@
         `Mean of (opening + closing) ÷ 2 across ${stats.monthsWithClosing.toLocaleString("en-GB")} month${stats.monthsWithClosing === 1 ? "" : "s"}`;
     }
 
-    function dcompCell(value) {
+    function dcompCell(value, closing) {
       if (value == null || value === "") return "<td>—</td>";
-      return `<td>${Number(value).toLocaleString("en-GB")}</td>`;
+      const matches = Number(value) === Number(closing);
+      const mark = matches
+        ? '<span class="dcomp-mark is-match" title="Matches closing">✓</span>'
+        : '<span class="dcomp-mark is-diff" title="Does not match closing">✗</span>';
+      return `<td class="dcomp-cell">${Number(value).toLocaleString("en-GB")}${mark}</td>`;
     }
 
     function cowSalesHeaderCells(rows) {
@@ -852,7 +863,7 @@
           <td>${row.calvings.toLocaleString("en-GB")}</td>
           ${purchaseBodyCells(row, rows)}
           <td>${row.closing.toLocaleString("en-GB")}</td>
-          ${dcompCell(row.dcomp)}
+          ${dcompCell(row.dcomp, row.closing)}
         </tr>
       `).join("");
 
@@ -991,7 +1002,7 @@
           ${purchaseBodyCells(row, rows)}
           ${showTurned ? `<td>${(row.turned_12 || 0).toLocaleString("en-GB")}</td>` : ""}
           <td>${row.closing.toLocaleString("en-GB")}</td>
-          ${dcompCell(row.dcomp)}
+          ${dcompCell(row.dcomp, row.closing)}
         </tr>
       `).join("");
       renderTableFoot(rows, stockGroup);

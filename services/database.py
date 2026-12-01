@@ -518,7 +518,8 @@ class StockDcompCount(Base):
     """Animals in the DairyComp inventory file on the 1st of a month.
 
     Later inventory loads replace the live herd file. These rows stay, so the
-    DComp column on Stock Accruals still shows that morning's count.
+    DComp column on Stock Accruals still shows that morning's count on the
+    month that just closed. month_start is the inventory file's own month.
     """
 
     __tablename__ = "stock_dcomp_counts"
