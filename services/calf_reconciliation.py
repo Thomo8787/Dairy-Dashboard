@@ -1,13 +1,14 @@
 """Calf reconciliation for the five dairy farms.
 
-Cows are the current dairy herd, the same inventory count Stock Accruals
-uses. Heifer, beef, and dairy bull births use that page's birth split.
-Each birth row is the farm's calves as a percent of the calves born.
+Cows are the current dairy herd. Heifer, beef, and dairy bull totals use
+the same birth groups as the rest of the dashboard. Each farm is then given
+its cow percent of that total, as a number of calves.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable
 
 from sqlalchemy import func, select
@@ -79,6 +80,25 @@ def _percent_cells(counts: dict[str, int]) -> list[str]:
     return [_format_percent(share) for share in shares] + ["100.0%"]
 
 
+def _format_share(value: Decimal) -> str:
+    return f"{value:,.1f}"
+
+
+def _share_cells(cows: dict[str, int], birth_total: int) -> list[str]:
+    """Give each farm its cow percent of the birth total."""
+    cow_total = sum(cows.values())
+    if cow_total <= 0:
+        return ["—"] * (len(_FARM_NAMES) + 1)
+    cells: list[str] = []
+    for name in _FARM_NAMES:
+        share = (Decimal(cows[name]) * Decimal(birth_total) / Decimal(cow_total)).quantize(
+            Decimal("0.1"),
+            rounding=ROUND_HALF_UP,
+        )
+        cells.append(_format_share(share))
+    return cells + [_format_count(birth_total)]
+
+
 def _cow_counts(db: Session) -> dict[str, int]:
     counts: dict[str, int] = {}
     for name, codes in FARM_COLUMNS:
@@ -98,14 +118,11 @@ def _birth_span(db: Session) -> tuple[dt.date | None, dt.date | None]:
     return start, end
 
 
-def _birth_counts(db: Session, fetcher: _BirthFetcher, start: dt.date, end: dt.date) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for name, codes in FARM_COLUMNS:
-        total = 0
-        for code in codes:
-            total += sum(fetcher(db, farm=code, month_from=start, month_to=end).values())
-        counts[name] = total
-    return counts
+def _birth_total(db: Session, fetcher: _BirthFetcher, start: dt.date, end: dt.date) -> int:
+    total = 0
+    for code in _SOURCE_FARMS:
+        total += sum(fetcher(db, farm=code, month_from=start, month_to=end).values())
+    return total
 
 
 def _format_span(start: dt.date | None, end: dt.date | None) -> str | None:
@@ -125,22 +142,20 @@ def build_calf_reconciliation(db: Session) -> dict[str, Any]:
     cows = _cow_counts(db)
     start, end = _birth_span(db)
     if start is None or end is None:
-        heifers = {name: 0 for name in _FARM_NAMES}
-        beef = dict(heifers)
-        bulls = dict(heifers)
+        heifers = beef = bulls = 0
     else:
-        heifers = _birth_counts(db, _fetch_births_by_month, start, end)
-        beef = _birth_counts(db, _fetch_beef_births_by_month, start, end)
-        bulls = _birth_counts(db, _fetch_dairy_bull_births_by_month, start, end)
+        heifers = _birth_total(db, _fetch_births_by_month, start, end)
+        beef = _birth_total(db, _fetch_beef_births_by_month, start, end)
+        bulls = _birth_total(db, _fetch_dairy_bull_births_by_month, start, end)
 
     return {
         "columns": [*_FARM_NAMES, "Total"],
         "rows": [
             {"label": "Cows", "cells": _count_cells(cows)},
             {"label": "% of Cows", "cells": _percent_cells(cows)},
-            {"label": "Heifer Births", "cells": _percent_cells(heifers)},
-            {"label": "Beef Births", "cells": _percent_cells(beef)},
-            {"label": "Dairy Bull Births", "cells": _percent_cells(bulls)},
+            {"label": "Heifer Births", "cells": _share_cells(cows, heifers)},
+            {"label": "Beef Births", "cells": _share_cells(cows, beef)},
+            {"label": "Dairy Bull Births", "cells": _share_cells(cows, bulls)},
         ],
         "birth_span": _format_span(start, end),
     }
