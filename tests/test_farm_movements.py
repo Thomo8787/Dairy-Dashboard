@@ -87,13 +87,18 @@ class ParseAndReplayTests(unittest.TestCase):
         )
         places = replay_dashboard_places([moveoff])
         self.assertEqual(places, {})
-        legs = build_bcms_legs([moveoff], places, {})
-        kinds = {(leg.movement_type, leg.cts_farm, leg.counterparty_farm) for leg in legs}
+        already_off = build_bcms_legs([moveoff], places, {})
+        self.assertEqual(
+            [(leg.movement_type, leg.cts_farm) for leg in already_off],
+            [("move_on", "COF")],
+        )
+        still_on = build_bcms_legs([moveoff], places, {ETAG: "BNK"})
+        kinds = {(leg.movement_type, leg.cts_farm, leg.counterparty_farm) for leg in still_on}
         self.assertEqual(
             kinds,
             {("move_off", "ALH", "COF"), ("move_on", "COF", "ALH")},
         )
-        self.assertTrue(all(leg.recorded_on == "BNK" for leg in legs))
+        self.assertTrue(all(leg.recorded_on == "BNK" for leg in still_on))
 
     def test_moveon_uses_dashboard_place_and_does_not_move_her_again(self):
         transf = _event(id=1, event="TRANSF", farm="ALH", remark="COF", event_date=dt.date(2026, 3, 1))
@@ -226,6 +231,7 @@ class DatabaseTests(unittest.TestCase):
                 event_date=dt.date(2026, 8, 10),
                 gndr="F",
             ),
+            CtsOnHolding(farm="ALH", etag=ETAG, breed="HF", sex="F", dob=dt.date(2022, 1, 1)),
             CtsOnHolding(farm="ALH", etag=OTHER, breed="HF", sex="F", dob=dt.date(2020, 1, 1)),
         )
         alh = list_pending_movements(self.db, "ALH")
@@ -240,6 +246,82 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(off["recorded_on"], "BNK")
         self.assertEqual(off["dashboard_place"], "")
         self.assertEqual(self.db.scalar(select(AnimalDashboardPlace)), None)
+
+    def test_moveoff_already_off_the_cts_list_is_not_a_birth_or_on_reconcile(self):
+        """19927: MOVEOFF recorded, already off ALH CTS, still in the ALH herd."""
+        self._add(
+            CowEvent(
+                farm="ALH",
+                event="MOVEOFF",
+                etag=ETAG,
+                cow_id="19927",
+                event_date=dt.date(2026, 4, 2),
+                remark="left",
+                gndr="F",
+                bdat=dt.date(2022, 1, 1),
+            ),
+            HerdInventory(
+                farm="ALH",
+                etag=ETAG,
+                cow_id="19927",
+                bdat=dt.date(2022, 1, 1),
+                edat=dt.date(2022, 1, 1),
+                gender="F",
+            ),
+        )
+        recon = reconcile_farm(self.db, "ALH")
+        self.assertEqual(recon["cts_only"], [])
+        self.assertEqual(recon["inventory_only"], [])
+        self.assertEqual(recon["inventory_only_count"], 0)
+        self.assertEqual(recon["cts_only_count"], 0)
+        pending = list_pending_movements(self.db, "ALH")
+        self.assertEqual(pending["rows"], [])
+
+    def test_moveoff_still_on_cts_is_an_off_movement_and_not_a_birth(self):
+        self._add(
+            CowEvent(
+                farm="BNK",
+                event="MOVEOFF",
+                etag=ETAG,
+                cow_id="19927",
+                event_date=dt.date(2026, 4, 2),
+                remark="COF",
+                gndr="F",
+                bdat=dt.date(2022, 1, 1),
+            ),
+            HerdInventory(
+                farm="BNK",
+                etag=ETAG,
+                cow_id="19927",
+                bdat=dt.date(2022, 1, 1),
+                edat=dt.date(2022, 1, 1),
+                gender="F",
+            ),
+            CtsOnHolding(farm="ALH", etag=ETAG, breed="HF", sex="F", dob=dt.date(2022, 1, 1)),
+        )
+        recon = reconcile_farm(self.db, "ALH")
+        self.assertEqual(recon["cts_only"], [])
+        self.assertEqual(recon["inventory_only"], [])
+        pending = list_pending_movements(self.db, "ALH")
+        self.assertEqual([row["movement_type"] for row in pending["rows"]], ["move_off"])
+        self.assertNotIn("birth", [row["movement_type"] for row in pending["rows"]])
+
+    def test_moveoff_still_on_cts_but_missing_from_inventory_is_not_shown_as_still_there(self):
+        self._add(
+            CowEvent(
+                farm="ALH",
+                event="MOVEOFF",
+                etag=ETAG,
+                cow_id="19927",
+                event_date=dt.date(2026, 4, 2),
+                remark="COF",
+            ),
+            CtsOnHolding(farm="ALH", etag=ETAG, breed="HF", sex="F"),
+        )
+        recon = reconcile_farm(self.db, "ALH")
+        self.assertEqual(recon["cts_only"], [])
+        pending = list_pending_movements(self.db, "ALH")
+        self.assertEqual([row["movement_type"] for row in pending["rows"]], ["move_off"])
 
     def test_transf_waits_for_moveon_before_a_bcms_on(self):
         self._add(

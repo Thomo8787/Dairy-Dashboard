@@ -272,6 +272,10 @@ def build_bcms_legs(
             seen_moveon.add(etag)
         if not off_cts or not on_cts or off_cts == on_cts:
             continue
+        # A MOVEOFF off-leg is only sent while she is still on that holding's CTS list.
+        # Once the list has dropped her, the off has already happened.
+        on_list = cts_normalize_farm_key(cts_by_etag.get(etag) or "")
+        include_off = name != EVENT_MOVEOFF or on_list == off_cts
         cow_id = (getattr(event, "cow_id", None) or "").strip()
         sex = (getattr(event, "gndr", None) or "").strip()
         cbrd = _cbrd(getattr(event, "cbrd", None))
@@ -286,14 +290,15 @@ def build_bcms_legs(
             cbrd=cbrd,
             dob=dob,
         )
-        legs.append(
-            BcmsLeg(
-                movement_type="move_off",
-                cts_farm=off_cts,
-                counterparty_farm=dest_farm,
-                **shared,
+        if include_off:
+            legs.append(
+                BcmsLeg(
+                    movement_type="move_off",
+                    cts_farm=off_cts,
+                    counterparty_farm=dest_farm,
+                    **shared,
+                )
             )
-        )
         legs.append(
             BcmsLeg(
                 movement_type="move_on",
@@ -355,6 +360,23 @@ def build_movement_context(
     )
 
 
+def moveoff_recorded_on_holding(ctx: MovementContext, etag: str, cts_farm: str) -> bool:
+    """True when a MOVEOFF was recorded on a DairyComp covered by this CTS holding.
+
+    ALH and BNK share one holding, so a MOVEOFF on either file is for ALH.
+    The remark does not have to name a farm: the event itself is enough.
+    """
+    holding = cts_normalize_farm_key(cts_farm)
+    for event in ctx.events:
+        if normalize_cts_etag(getattr(event, "etag", None)) != etag:
+            continue
+        if _event_name(event) != EVENT_MOVEOFF:
+            continue
+        if cts_normalize_farm_key(getattr(event, "farm", None) or "") == holding:
+            return True
+    return False
+
+
 def expected_inventory_only(
     etag: str,
     inventory_farm: str,
@@ -363,9 +385,11 @@ def expected_inventory_only(
 ) -> str | None:
     """Why she should not be queued as a birth or a purchase move-on.
 
-    A TRANSF arrival waits for MOVEON. A MOVEOFF leaves her in this DairyComp
-    and on this physical farm, so falling off CTS is not a birth.
+    A TRANSF arrival waits for MOVEON. A MOVEOFF recorded on this holding means
+    she has left BCMS here, so she is not a birth and not a purchase move-on.
     """
+    if moveoff_recorded_on_holding(ctx, etag, cts_farm):
+        return EVENT_MOVEOFF
     for leg in ctx.legs:
         if leg.etag == etag and leg.cts_farm == cts_farm and leg.movement_type == "move_on":
             return leg.trigger_event
