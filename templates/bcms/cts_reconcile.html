@@ -245,6 +245,7 @@
               <th data-sort="dob">DOB</th>
               <th data-sort="age_months">Age (m)</th>
               <th data-sort="age_days">Age (d)</th>
+              <th data-sort="movement_note">Note</th>
             </tr>
           </thead>
           <tbody id="inv-only-body"></tbody>
@@ -478,6 +479,7 @@
   }
 
   function isCtsOnlyOverdue(row) {
+    if (row.expected_mismatch) return false;
     if (row.awaiting_cts) return false;
     // Pending event: no SOLD/DIED yet — not red for ≤1 day.
     if (row.awaiting_events) {
@@ -491,6 +493,7 @@
   }
 
   function isInventoryOnlyOverdue(row) {
+    if (row.expected_mismatch) return false;
     if (row.awaiting_cts) return false;
     const days = row.age_days;
     if (days == null || days === "") return false;
@@ -549,14 +552,14 @@
     );
 
     const invRows = sortRows(
-      filterRows(agg.inventory_only, searchInv.value, ["etag", "cow_id", "farm", "breed", "category"]),
+      filterRows(agg.inventory_only, searchInv.value, ["etag", "cow_id", "farm", "breed", "category", "movement_note"]),
       sortState.inv
     );
     updateSortHeaders("inv-only-head", sortState.inv);
     renderTable(
       "inv-only-body", "inv-only-empty", "inv-only-heading",
       invRows,
-      ["farm", "etag", "cow_id", "breed", "gender", "category", "dob", "age_months", "age_days"],
+      ["farm", "etag", "cow_id", "breed", "gender", "category", "dob", "age_months", "age_days", "movement_note"],
       agg.inventory_only_count,
       isInventoryOnlyOverdue
     );

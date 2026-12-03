@@ -31,6 +31,14 @@ def import_herd_exports(db: Session, *, force: bool = False) -> dict[str, Any]:
     )
 
     events = import_cow_events(db, force=force)
+    try:
+        from services.farm_movements import sync_dashboard_places
+
+        # TRANSF updates the dashboard place. Events stay on the file they came from.
+        places = sync_dashboard_places(db)
+    except Exception as exc:
+        logger.exception("Dashboard place sync failed")
+        places = {"error": str(exc), "places": 0, "bcms_legs": 0}
     births = import_herd_births(db, force=force)
     inventory = import_herd_inventory(db, force=force)
     genomic = {"skipped": True, "reason": "manual_upload", "rows_imported": 0}
@@ -64,6 +72,7 @@ def import_herd_exports(db: Session, *, force: bool = False) -> dict[str, Any]:
             for item in discovered
         ],
         "events": events,
+        "places": places,
         "births": births,
         "inventory": inventory,
         "genomic": genomic,
@@ -92,6 +101,7 @@ def format_herd_import_summary(result: dict[str, Any]) -> str:
     farms = result.get("farms_found") or []
     farm_label = ", ".join(farms) if farms else "no DCEXPORT folders"
     events = result.get("events") or {}
+    places = result.get("places") or {}
     births = result.get("births") or {}
     inventory = result.get("inventory") or {}
     genomic = result.get("genomic") or {}
@@ -124,6 +134,7 @@ def format_herd_import_summary(result: dict[str, Any]) -> str:
         f"Herd import ({farm_label}) — "
         f"events {events.get('rows_imported', 0)} rows "
         f"({', '.join(events.get('farms_imported') or ['none'])}); "
+        f"places {places.get('places', 0)}; "
         f"births {births.get('rows_imported', 0)}; "
         f"inventory {inventory_label}; "
         f"genomics {genomic_label}; "

@@ -653,6 +653,30 @@ class CtsReportedMovement(Base):
     reported_at = Column(DateTime, server_default=func.now(), index=True)
 
 
+class AnimalDashboardPlace(Base):
+    """Physical farm the dashboard keeps for one animal.
+
+    This is separate from the DairyComp file her events were recorded on and
+    from the BCMS holding. Only a TRANSF changes it. The TRANSF event, and
+    every earlier event, stay on the DairyComp file they were imported from.
+    """
+
+    __tablename__ = "animal_dashboard_places"
+    __table_args__ = (
+        UniqueConstraint("etag", name="uq_animal_dashboard_place_etag"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    etag = Column(String(64), nullable=False, index=True)
+    place = Column(String(8), nullable=False, index=True)
+    # DairyComp file she was cut from. Her events on that file are not moved.
+    left_farm = Column(String(8))
+    set_on = Column(Date, nullable=False)
+    # DairyComp file the TRANSF event itself belongs to.
+    recorded_on = Column(String(8), nullable=False, default="")
+    updated_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
 class SenseHubReportSnapshot(Base):
     """Latest SenseHub report snapshot imported from st.scrdairy.com."""
 

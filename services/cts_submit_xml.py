@@ -20,6 +20,7 @@ _MOVEMENT_MTYPES = {
     "sale": "off",
     "death": "death",
     "move_on": "on",
+    "move_off": "off",
 }
 
 _PASSWORD_REDACTED = "***"
@@ -141,7 +142,7 @@ def build_reg_movs_element(
     mov_rows = filter_rows_for_kind(rows, "movements")
     if not mov_rows:
         raise CtsSubmitXmlError(
-            "No sale/death/move-on rows selected for RegMovs preview."
+            "No sale/death/move-off/move-on rows selected for RegMovs preview."
         )
 
     username, password, holding = _farm_auth(farm, redact_password=redact_password)
@@ -228,7 +229,7 @@ def build_reg_movs_xml(
     redact_password: bool = True,
     request_timestamp: str | None = None,
 ) -> str:
-    """Build RegMovs CTWS XML from sale / death / move_on rows."""
+    """Build RegMovs CTWS XML from sale / death / move_off / move_on rows."""
     return _serialise_ctws(
         build_reg_movs_element(
             rows,
