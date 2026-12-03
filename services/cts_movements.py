@@ -554,7 +554,9 @@ def list_pending_movements(db: Session, farm: str) -> dict[str, Any]:
     - A calf that died or was sold before BCMS registration is not queued.
       BCMS has no record of the animal, so the exit is archived instead.
     - MOVEOFF / MOVEON: explicit off and on legs. A TRANSF arrival is not
-      queued as a purchase until MOVEON, and a MOVEOFF does not become a birth.
+      queued as a purchase until MOVEON. A MOVEOFF is an off movement only
+      while she is still on that CTS list, and never a birth. Once she has
+      left the list she is omitted from CTS Reconcile for the farm she left.
     """
     farm_key = cts_normalize_farm_key(farm)
     if not cts_is_ui_farm(farm_key):

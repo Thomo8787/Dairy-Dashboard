@@ -32,6 +32,7 @@ from services.farm_movements import (
     expected_cts_only,
     expected_inventory_only,
     load_movement_context,
+    moveoff_recorded_on_holding,
 )
 
 logger = logging.getLogger(__name__)
@@ -191,8 +192,20 @@ def reconcile_farm(
     inv_keys = set(inv)
 
     matched_keys = sorted(cts_keys & inv_keys)
-    cts_only_keys = sorted(cts_keys - inv_keys)
-    inv_only_keys = sorted(inv_keys - cts_keys)
+    # A MOVEOFF recorded on this holding takes her off CTS Reconcile for the
+    # farm she left. She is not shown as a birth (in inventory, off CTS) or as
+    # still on the holding. The off movement itself is only queued while she
+    # remains on the CTS list.
+    cts_only_keys = [
+        key
+        for key in sorted(cts_keys - inv_keys)
+        if not moveoff_recorded_on_holding(movement_ctx, key, farm_key)
+    ]
+    inv_only_keys = [
+        key
+        for key in sorted(inv_keys - cts_keys)
+        if not moveoff_recorded_on_holding(movement_ctx, key, farm_key)
+    ]
 
     last_sync = db.scalar(
         select(CtsSyncRun)
