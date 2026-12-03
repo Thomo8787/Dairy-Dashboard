@@ -10,6 +10,7 @@
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
   <meta name="apple-mobile-web-app-title" content="Dashboard">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#1f3a2c">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -355,5 +356,14 @@
   <script src="{{ url_for('static', filename='js/filter-persist.js') }}"></script>
   <script src="{{ url_for('static', filename='js/filter-collapse.js') }}"></script>
   {% block scripts %}{% endblock %}
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("{{ url_for('service_worker') }}").catch((error) => {
+          console.warn("Service worker registration failed", error);
+        });
+      });
+    }
+  </script>
 </body>
 </html>
