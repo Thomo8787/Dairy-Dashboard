@@ -6,8 +6,11 @@ Three places for each animal:
   A TRANSF cuts her into the other DairyComp for where she is now. Events already
   on the old file are not moved or rewritten. Events recorded after the transfer
   are stored on whichever file they arrive in.
-- BCMS. The CTS holding. MOVEOFF and MOVEON queue an off from her current holding
-  and an on to the destination. A holding shared by ALH and BNK is sent as ALH.
+- BCMS. The CTS holding. A MOVEOFF puts a move-on on the destination farm named
+  in the remark, dated the MOVEOFF day, and does not wait for MOVEON. The off
+  movement is queued only while she is still on the source CTS list. MOVEON
+  still queues the off and on for a physical move after TRANSF. A holding
+  shared by ALH and BNK is sent as ALH.
 - Dashboard. ``animal_dashboard_places`` is her physical farm. Only TRANSF changes it.
 
 The remark on MOVEOFF is the destination farm, for example COF. TRANSF uses the
@@ -270,12 +273,26 @@ def build_bcms_legs(
         on_cts = cts_normalize_farm_key(dest_farm)
         if name == EVENT_MOVEON:
             seen_moveon.add(etag)
-        if not off_cts or not on_cts or off_cts == on_cts:
-            continue
-        # A MOVEOFF off-leg is only sent while she is still on that holding's CTS list.
-        # Once the list has dropped her, the off has already happened.
         on_list = cts_normalize_farm_key(cts_by_etag.get(etag) or "")
-        include_off = name != EVENT_MOVEOFF or on_list == off_cts
+        recorded_holding = cts_normalize_farm_key(recorded)
+        # A MOVEOFF to another holding is a destination move-on by itself.
+        # Do not drop it when the snapshot already lists her there, and do not
+        # wait for MOVEON. ALH and BNK are one holding, so that remark is not a move.
+        moveoff_crosses = (
+            name == EVENT_MOVEOFF
+            and bool(on_cts)
+            and (
+                bool(off_cts and off_cts != on_cts)
+                or bool(recorded_holding and recorded_holding != on_cts)
+            )
+        )
+        if not moveoff_crosses and (not off_cts or not on_cts or off_cts == on_cts):
+            continue
+        # The off-leg is only sent while she is still on that holding's CTS list.
+        include_off = bool(off_cts) and off_cts != on_cts and (
+            name != EVENT_MOVEOFF or on_list == off_cts
+        )
+        from_holding = off_cts if off_cts and off_cts != on_cts else recorded_holding
         cow_id = (getattr(event, "cow_id", None) or "").strip()
         sex = (getattr(event, "gndr", None) or "").strip()
         cbrd = _cbrd(getattr(event, "cbrd", None))
@@ -299,14 +316,15 @@ def build_bcms_legs(
                     **shared,
                 )
             )
-        legs.append(
-            BcmsLeg(
-                movement_type="move_on",
-                cts_farm=on_cts,
-                counterparty_farm=off_cts,
-                **shared,
+        if name != EVENT_MOVEOFF or moveoff_crosses:
+            legs.append(
+                BcmsLeg(
+                    movement_type="move_on",
+                    cts_farm=on_cts,
+                    counterparty_farm=from_holding,
+                    **shared,
+                )
             )
-        )
     return legs
 
 
