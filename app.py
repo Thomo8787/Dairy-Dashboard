@@ -7,7 +7,18 @@ import secrets
 from datetime import date, datetime, timezone
 
 from dotenv import load_dotenv
-from flask import Flask, Response, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    Response,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 
 from services.auth import (
     PERMISSION_KEYS,
@@ -3099,6 +3110,19 @@ def sync_herd_exports():
 
 register_sensehub_routes(app, _page_context)
 register_bcms_routes(app, _page_context)
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Serve the service worker from the origin root so it can control the app."""
+    response = send_from_directory(
+        app.static_folder,
+        "sw.js",
+        mimetype="application/javascript",
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Service-Worker-Allowed"] = "/"
+    return response
 
 
 @app.route("/health")

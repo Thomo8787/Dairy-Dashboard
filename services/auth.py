@@ -58,6 +58,7 @@ PUBLIC_ENDPOINTS = {
     "logout",
     "health",
     "static",
+    "service_worker",
 }
 
 
