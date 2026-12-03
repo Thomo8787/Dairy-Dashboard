@@ -369,7 +369,7 @@ def send_pending_movements(
         batches.append((_KIND_MOVEMENTS, movements))
     if not batches:
         raise CtsSubmitError(
-            "Selection has no birth / sale / death / move-on rows to send."
+            "Selection has no birth / sale / death / move-off / move-on rows to send."
         )
 
     batch_results: list[dict[str, Any]] = []
@@ -459,7 +459,7 @@ def send_deadline_day_movements(
 ) -> dict[str, Any]:
     """Send pending movements that are exactly on the UK reporting deadline day.
 
-    Births on day 17, sales/move-ons on day 3, deaths on day 7. Already-sent
+    Births on day 17, sales/move-offs/move-ons on day 3, deaths on day 7. Already-sent
     rows are not in the pending queue. Overdue rows are left for manual send.
     """
     if not cts_ddts_is_configured():

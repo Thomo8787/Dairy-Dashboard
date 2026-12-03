@@ -27,6 +27,12 @@ from services.cts_movements import (
     archive_confirmed_movements,
     requeue_stale_awaiting_movements,
 )
+from services.farm_movements import (
+    MovementContext,
+    expected_cts_only,
+    expected_inventory_only,
+    load_movement_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -161,9 +167,16 @@ def _exit_by_etag(db: Session, farm: str) -> dict[str, dict[str, Any]]:
     return out
 
 
-def reconcile_farm(db: Session, farm: str) -> dict[str, Any]:
+def reconcile_farm(
+    db: Session,
+    farm: str,
+    *,
+    movement_ctx: MovementContext | None = None,
+) -> dict[str, Any]:
     """Compare latest CTS snapshot to herd_inventory for one CTS UI farm."""
     farm_key = cts_normalize_farm_key(farm)
+    if movement_ctx is None:
+        movement_ctx = load_movement_context(db)
     herd_farms = cts_herd_farms_for(farm_key)
     cts_animals = _cts_rows(db, farm_key)
     inv = _inventory_etags(db, farm_key)
@@ -231,10 +244,31 @@ def reconcile_farm(db: Session, farm: str) -> dict[str, Any]:
             "awaiting_cts": key in awaiting_cts,
         }
 
+    cts_only = []
+    for key in cts_only_keys:
+        row = _cts_dict(key, cts_by_etag[key])
+        reason = expected_cts_only(key, farm_key, movement_ctx)
+        if reason and not row.get("exit_event"):
+            label, when = reason
+            row["exit_event"] = label
+            row["days_since_exit"] = (as_of - when).days if when else None
+            row["expected_mismatch"] = True
+            row["awaiting_events"] = False
+            row["awaiting_events_days"] = None
+        cts_only.append(row)
+
     inv_only_rows = []
     for key in inv_only_keys:
         row = dict(inv[key])
         row["awaiting_cts"] = key in awaiting_cts
+        note = expected_inventory_only(
+            key,
+            (row.get("farm") or "").strip().upper(),
+            farm_key,
+            movement_ctx,
+        )
+        row["movement_note"] = note or ""
+        row["expected_mismatch"] = bool(note)
         inv_only_rows.append(row)
 
     return {
@@ -249,7 +283,7 @@ def reconcile_farm(db: Session, farm: str) -> dict[str, Any]:
         "cts_only_count": len(cts_only_keys),
         "inventory_only_count": len(inv_only_keys),
         # Only mismatches are returned as row lists (matched can be thousands).
-        "cts_only": [_cts_dict(k, cts_by_etag[k]) for k in cts_only_keys],
+        "cts_only": cts_only,
         "inventory_only": inv_only_rows,
         "last_sync": (
             {
@@ -436,7 +470,10 @@ def reconcile_farms(
             continue
         seen.add(farm)
         targets.append(farm)
-    results = [reconcile_farm(db, farm) for farm in targets]
+    movement_ctx = load_movement_context(db)
+    results = [
+        reconcile_farm(db, farm, movement_ctx=movement_ctx) for farm in targets
+    ]
     return {
         "status": cts_status(),
         "results": results,

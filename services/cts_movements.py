@@ -1,4 +1,8 @@
-"""Build the pending BCMS movement / birth / death queue for Record Movements."""
+"""Build the pending BCMS movement / birth / death queue for Record Movements.
+
+MOVEOFF and MOVEON add an off leg and an on leg. TRANSF only updates the
+dashboard place and is not queued. See services.farm_movements.
+"""
 
 from __future__ import annotations
 
@@ -26,16 +30,21 @@ from services.database import (
 )
 from services.cts_client import normalize_cts_etag
 from services.bcms_breeds import bcms_breed_from_cbrd
+from services.farm_movements import (
+    expected_inventory_only,
+    load_movement_context,
+)
 
 logger = logging.getLogger(__name__)
 
-MOVEMENT_TYPES = ("birth", "sale", "death", "move_on")
-# UK BCMS: births within 17 days; sales / on-movements within 3 days; deaths within 7 days.
+MOVEMENT_TYPES = ("birth", "sale", "death", "move_on", "move_off")
+# UK BCMS: births within 17 days; sales / on- and off-movements within 3 days; deaths within 7 days.
 REPORTING_DEADLINE_DAYS = {
     "birth": 17,
     "sale": 3,
     "death": 7,
     "move_on": 3,
+    "move_off": 3,
 }
 _UK = ZoneInfo("Europe/London")
 _ACTIVE_REPORT_STATUSES = ("sent", "ok", "accepted")
@@ -148,7 +157,7 @@ def _still_awaiting_cts(
 ) -> bool:
     if movement_type in {"birth", "move_on"}:
         return etag not in on_cts
-    if movement_type in {"sale", "death"}:
+    if movement_type in {"sale", "death", "move_off"}:
         return etag in on_cts
     return False
 
@@ -157,7 +166,7 @@ def archive_confirmed_movements(db: Session, farm: str) -> dict[str, Any]:
     """Move accepted sends into Archive once CTS holding reflects them.
 
     - birth / move_on: ear tag now present on ``cts_on_holding``
-    - sale / death: ear tag no longer present on ``cts_on_holding``
+    - sale / death / move_off: ear tag no longer present on ``cts_on_holding``
     """
     farm_key = cts_normalize_farm_key(farm)
     if not cts_is_ui_farm(farm_key):
@@ -481,6 +490,60 @@ def _archive_not_on_bcms(
     )
 
 
+def _trigger_event(movement_ctx, etag: str, event_date: dt.date | None):
+    """MOVEOFF or MOVEON row that produced this reported movement. Not rewritten."""
+    if movement_ctx is None or event_date is None:
+        return None
+    for event in movement_ctx.events:
+        if normalize_cts_etag(getattr(event, "etag", None)) != etag:
+            continue
+        if getattr(event, "event_date", None) != event_date:
+            continue
+        name = (getattr(event, "event", None) or "").strip().upper()
+        if name not in {"MOVEOFF", "MOVEON"}:
+            continue
+        return event
+    return None
+
+
+def _pending_rows_for_legs(
+    movement_ctx,
+    *,
+    farm_key: str,
+    reported: set[tuple[str, str, dt.date]],
+) -> list[dict[str, Any]]:
+    """Pending off/on rows for MOVEOFF and MOVEON on this CTS farm."""
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, dt.date]] = set()
+    for leg in movement_ctx.legs:
+        if leg.cts_farm != farm_key:
+            continue
+        key = (leg.movement_type, leg.etag, leg.event_date)
+        if key in reported or key in seen:
+            continue
+        seen.add(key)
+        place = movement_ctx.places.get(leg.etag)
+        row = _row(
+            movement_type=leg.movement_type,
+            farm=farm_key,
+            etag=leg.etag,
+            cow_id=leg.cow_id,
+            event_date=leg.event_date,
+            sex=leg.sex,
+            breed=_breed_label(cbrd=leg.cbrd),
+            dob=leg.dob,
+            source=f"{leg.trigger_event} cow_events",
+        )
+        if not row:
+            continue
+        row["trigger_event"] = leg.trigger_event
+        row["counterparty_farm"] = leg.counterparty_farm
+        row["recorded_on"] = leg.recorded_on
+        row["dashboard_place"] = place.place if place is not None else ""
+        rows.append(row)
+    return rows
+
+
 def list_pending_movements(db: Session, farm: str) -> dict[str, Any]:
     """Pending BCMS queue from DairyComp inventory vs CTS reconcile.
 
@@ -490,11 +553,14 @@ def list_pending_movements(db: Session, farm: str) -> dict[str, Any]:
       slaughterhouse registration still queues an off-move
     - A calf that died or was sold before BCMS registration is not queued.
       BCMS has no record of the animal, so the exit is archived instead.
+    - MOVEOFF / MOVEON: explicit off and on legs. A TRANSF arrival is not
+      queued as a purchase until MOVEON, and a MOVEOFF does not become a birth.
     """
     farm_key = cts_normalize_farm_key(farm)
     if not cts_is_ui_farm(farm_key):
         raise ValueError(f"Unsupported farm: {farm}")
 
+    movement_ctx = load_movement_context(db)
     holding = _holding_for(farm_key)
     reported = _reported_keys(db, farm_key)
     on_cts = _cts_etag_set(db, farm_key)
@@ -592,6 +658,13 @@ def list_pending_movements(db: Session, farm: str) -> dict[str, Any]:
     for etag, inv in inventory.items():
         if etag in on_cts:
             continue
+        if expected_inventory_only(
+            etag,
+            (inv.farm or "").strip().upper(),
+            farm_key,
+            movement_ctx,
+        ):
+            continue
         purchase = purchases.get(etag)
         birth = births.get(etag)
         inv_move_on = _inventory_is_move_on(inv)
@@ -652,6 +725,10 @@ def list_pending_movements(db: Session, farm: str) -> dict[str, Any]:
         if row:
             pending.append(row)
 
+    pending.extend(
+        _pending_rows_for_legs(movement_ctx, farm_key=farm_key, reported=reported)
+    )
+
     type_order = {name: idx for idx, name in enumerate(MOVEMENT_TYPES)}
     pending.sort(
         key=lambda r: (
@@ -683,6 +760,7 @@ def _reported_list_context(db: Session, farm_key: str) -> dict[str, Any]:
         "exits": _exit_events_by_etag(db, logical),
         "births": _births_by_etag(db, logical),
         "purchases": _purchases_by_etag(db, logical),
+        "movement_ctx": load_movement_context(db),
         "cts_by_etag": {
             key: row
             for row in db.scalars(
@@ -772,6 +850,18 @@ def _display_row_for_reported(
             (getattr(inv, "sreg", None) if inv is not None else "") or ""
         ).strip() or tags.get("sreg", "")
 
+    movement_ctx = ctx.get("movement_ctx")
+    trigger = _trigger_event(movement_ctx, etag, event_date)
+    if trigger is not None:
+        if not cow_id:
+            cow_id = trigger.cow_id or ""
+        if not sex:
+            sex = trigger.gndr or ""
+        if not breed:
+            breed = _breed_label(cbrd=trigger.cbrd)
+        if dob is None:
+            dob = trigger.bdat
+
     row = _row(
         movement_type=movement_type,
         farm=farm_key,
@@ -790,6 +880,19 @@ def _display_row_for_reported(
     row["receipt"] = (reported.receipt or "").strip()
     row["status"] = (reported.status or "").strip()
     row["error_message"] = (reported.error_message or "").strip()
+    if movement_ctx is not None and event_date is not None:
+        leg = movement_ctx.leg_for(
+            cts_farm=farm_key,
+            movement_type=movement_type,
+            etag=etag,
+            event_date=event_date,
+        )
+        if leg is not None:
+            place = movement_ctx.places.get(etag)
+            row["trigger_event"] = leg.trigger_event
+            row["counterparty_farm"] = leg.counterparty_farm
+            row["recorded_on"] = leg.recorded_on
+            row["dashboard_place"] = place.place if place is not None else ""
     reported_at = reported.reported_at
     if reported_at is not None:
         row["reported_at"] = reported_at.isoformat(sep=" ", timespec="minutes")

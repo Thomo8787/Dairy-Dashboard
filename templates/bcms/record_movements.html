@@ -158,6 +158,7 @@
     .type-sale { background: #dbeafe; color: #1e40af; }
     .type-death { background: #fee2e2; color: #991b1b; }
     .type-move_on { background: #ffedd5; color: #9a3412; }
+    .type-move_off { background: #ede9fe; color: #5b21b6; }
     .cts-table tbody tr.row-overdue td {
       background: #fef2f2;
       color: #991b1b;
@@ -294,6 +295,7 @@
     sale: "Sale",
     death: "Death",
     move_on: "Move On",
+    move_off: "Move Off",
   };
 
   const farmSlicer = document.getElementById("farm-slicer");
@@ -358,12 +360,13 @@
     return TYPE_LABELS[type] || type || "";
   }
 
-  // UK BCMS: births within 17 days; sales / on-movements within 3 days; deaths within 7 days.
+  // UK BCMS: births within 17 days; sales / on- and off-movements within 3 days; deaths within 7 days.
   const REPORTING_DEADLINE_DAYS = {
     birth: 17,
     sale: 3,
     death: 7,
     move_on: 3,
+    move_off: 3,
   };
 
   function isOverdue(row) {
@@ -381,7 +384,7 @@
     const n = Number(days);
     if (!Number.isFinite(n)) return false;
     if (row.movement_type === "birth") return n >= 7;
-    if (row.movement_type === "sale" || row.movement_type === "move_on") return n === 3;
+    if (row.movement_type === "sale" || row.movement_type === "move_on" || row.movement_type === "move_off") return n === 3;
     if (row.movement_type === "death") return n === 6 || n === 7;
     return false;
   }
@@ -439,6 +442,7 @@
         row.breed,
         row.dreg,
         row.sreg,
+        row.counterparty_farm,
         row.receipt,
         row.error_message,
         row.reported_at,
@@ -488,6 +492,7 @@
     if (isReadOnlyList()) {
       headRow.innerHTML = `
         <th data-sort="movement_type">Type</th>
+        <th data-sort="counterparty_farm">Other farm</th>
         <th data-sort="etag">Ear Tag</th>
         <th data-sort="cow_id">Cow ID</th>
         <th data-sort="event_date">Event Date</th>
@@ -505,6 +510,7 @@
       headRow.innerHTML = `
         <th class="col-check"><input type="checkbox" id="check-all" title="Select all visible"></th>
         <th data-sort="movement_type">Type</th>
+        <th data-sort="counterparty_farm">Other farm</th>
         <th data-sort="etag">Ear Tag</th>
         <th data-sort="cow_id">Cow ID</th>
         <th data-sort="event_date">Event Date</th>
@@ -539,13 +545,13 @@
     if (helpNote) {
       if (isAwaiting()) {
         helpNote.textContent =
-          "Accepted BCMS submissions not yet reflected in cattle-on-holding. Births/move-ons stay until they appear on CTS; sales/deaths until they drop off — then they move to Archive. After the next UK-day CTS sync, anything still unmatched is marked failed and moved back to Pending.";
+          "Accepted BCMS submissions not yet reflected in cattle-on-holding. Births/move-ons stay until they appear on CTS; sales/deaths/move-offs until they drop off — then they move to Archive. After the next UK-day CTS sync, anything still unmatched is marked failed and moved back to Pending.";
       } else if (isArchive()) {
         helpNote.textContent =
-          "Confirmed on CTS after BCMS acceptance. Rows are green if reported within the UK deadline (births 17 days; sales/move-ons 3 days; deaths 7 days from the event), red if reported late.";
+          "Confirmed on CTS after BCMS acceptance. Rows are green if reported within the UK deadline (births 17 days; sales/move-offs/move-ons 3 days; deaths 7 days from the event), red if reported late.";
       } else {
         helpNote.textContent =
-          "Preview downloads RegBirths / RegMovs XML for the selection (password redacted). Accepted sends move to Awaiting CTS, then to Archive once CTS confirms them. If still unmatched after the next UK-day CTS sync, they are marked failed and return here to retry. Yellow = approaching deadline (births from 7 days; sales/move-ons at 3 days; deaths at 6–7 days). Red = past deadline (births 17 days; sales/move-ons 3 days; deaths 7 days). Overdue rows are left unselected. A 9pm UK cron sends remaining deadline-day animals automatically.";
+          "Preview downloads RegBirths / RegMovs XML for the selection (password redacted). Accepted sends move to Awaiting CTS, then to Archive once CTS confirms them. If still unmatched after the next UK-day CTS sync, they are marked failed and return here to retry. Yellow = approaching deadline (births from 7 days; sales/move-offs/move-ons at 3 days; deaths at 6–7 days). Red = past deadline (births 17 days; sales/move-offs/move-ons 3 days; deaths 7 days). MOVEOFF and MOVEON queue an off from her current holding and an on to the other farm. TRANSF changes her dashboard place and is not sent. Overdue rows are left unselected. A 9pm UK cron sends remaining deadline-day animals automatically.";
       }
     }
     if (isAwaiting()) {
@@ -577,7 +583,7 @@
     const rows = selectedRows();
     const birthCount = rows.filter((r) => r.movement_type === "birth").length;
     const movCount = rows.filter((r) =>
-      r.movement_type === "sale" || r.movement_type === "death" || r.movement_type === "move_on"
+      r.movement_type === "sale" || r.movement_type === "death" || r.movement_type === "move_on" || r.movement_type === "move_off"
     ).length;
     const n = selected.size;
     if (sendBtn) {
@@ -605,6 +611,7 @@
       ["Sales", counts.sale || 0],
       ["Deaths", counts.death || 0],
       ["Move On", counts.move_on || 0],
+      ["Move Off", counts.move_off || 0],
       ["Total", (payload && payload.total) || 0],
     ];
     countsEl.innerHTML = cards.map(([label, value]) => `
@@ -671,6 +678,7 @@
         return `
           <tr${rowClass}${title}>
             <td><span class="type-pill ${typeClass}">${esc(typeLabel(row.movement_type))}</span></td>
+            <td>${esc(row.counterparty_farm || "")}</td>
             <td>${esc(row.etag)}</td>
             <td>${esc(row.cow_id)}</td>
             <td>${esc(fmtDateUk(row.event_date))}</td>
@@ -697,6 +705,7 @@
           <tr data-id="${esc(row.id)}"${rowClass}${title}>
             <td class="col-check"><input type="checkbox" class="row-check" data-id="${esc(row.id)}"${checked}></td>
             <td><span class="type-pill ${typeClass}">${esc(typeLabel(row.movement_type))}</span></td>
+            <td>${esc(row.counterparty_farm || "")}</td>
             <td>${esc(row.etag)}</td>
             <td>${esc(row.cow_id)}</td>
             <td>${esc(fmtDateUk(row.event_date))}</td>

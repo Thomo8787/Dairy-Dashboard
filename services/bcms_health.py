@@ -13,6 +13,7 @@ from services.database import StockPurchaseAnimal
 from services.cts_client import normalize_cts_etag
 from services.cts_movements import active_awaiting_cts_etags
 from services.cts_reconcile import reconcile_farm
+from services.farm_movements import load_movement_context
 
 HealthLevel = Literal["green", "yellow", "red", "unknown"]
 
@@ -76,6 +77,8 @@ def _farm_mismatch_ages(
     items: list[dict[str, Any]] = []
 
     for row in recon.get("cts_only") or []:
+        if row.get("expected_mismatch"):
+            continue
         etag = normalize_cts_etag(row.get("etag"))
         if etag and etag in awaiting_cts:
             continue
@@ -113,6 +116,8 @@ def _farm_mismatch_ages(
             )
 
     for row in recon.get("inventory_only") or []:
+        if row.get("expected_mismatch"):
+            continue
         etag = normalize_cts_etag(row.get("etag")) or (row.get("etag") or "")
         if etag and normalize_cts_etag(etag) in awaiting_cts:
             continue
@@ -209,8 +214,9 @@ def get_bcms_health(
     all_items: list[dict[str, Any]] = []
     any_snapshot = False
 
+    movement_ctx = load_movement_context(db)
     for farm in farm_keys:
-        recon = reconcile_farm(db, farm)
+        recon = reconcile_farm(db, farm, movement_ctx=movement_ctx)
         items = _farm_mismatch_ages(db, farm, recon, as_of=today)
         level, label, max_days = _status_from_ages(items)
         cts_count = int(recon.get("cts_count") or 0)
