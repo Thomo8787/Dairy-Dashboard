@@ -73,12 +73,43 @@
       border: 1px solid var(--line);
       border-radius: 8px;
       padding: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      text-align: center;
+    }
+    .summary-card .label,
+    .summary-card .value {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      text-align: center;
     }
     .summary-card .label {
-      font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em;
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      line-height: 1.2;
+      min-height: 2.4em;
     }
-    .summary-card .value { font-size: 1.4rem; font-weight: 700; color: #1e3a5f; }
+    .summary-card .value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: #1e3a5f;
+      line-height: 1.15;
+      min-height: 2.3em;
+    }
+    .summary-card .label span,
+    .summary-card .value span {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      text-align: center;
+    }
     .summary-card .value.warn { color: #b91c1c; }
+    .summary-card .value.ok { color: #15803d; }
     .chart-toolbar { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
     .smoothing-slicer, .outlier-slicer { display: inline-flex; gap: 0; }
     .smoothing-slicer .slicer-btn, .outlier-slicer .slicer-btn {
@@ -724,6 +755,8 @@
     const litres = summary.total_litres;
     const estimated = summary.estimated_weighbridge;
     const estimatedDiffers = litres != null && Number(estimated) !== Number(litres);
+    const litresEqualsEstimated =
+      litres != null && estimated != null && Number(estimated) === Number(litres);
     const cards = [
       { label: "Loads", value: intFmt(summary.count) || "0" },
       { label: "Weighbridge Matched", value: (summary.weighbridge_matched || 0) + " / " + (summary.count || 0) },
@@ -733,7 +766,7 @@
       { label: "Weighbridge", value: summary.total_weighbridge != null ? intFmt(summary.total_weighbridge) : "—" },
       { label: "Missing Weighbridge", value: summary.missing_weighbridge != null ? intFmt(summary.missing_weighbridge) : "—" },
       { label: "Estimated Weighbridge", value: estimated != null ? intFmt(estimated) : "—", warn: estimatedDiffers },
-      { label: "Litres", value: litres != null ? intFmt(litres) : "—" },
+      { label: "Litres", value: litres != null ? intFmt(litres) : "—", ok: litresEqualsEstimated, warn: !litresEqualsEstimated },
       { label: "Avg butterfat %", value: num(summary.avg_butterfat_pct, 2) || "—" },
       { label: "Avg protein %", value: num(summary.avg_protein_pct, 2) || "—" },
       { label: "Avg SCC", value: summary.avg_scc != null ? String(Math.round(summary.avg_scc)) : "—" },
@@ -743,10 +776,11 @@
       { label: "No sample no.", value: String(summary.missing_sample_count || 0), warn: (summary.missing_sample_count || 0) > 0 },
       { label: "Antibiotic fails", value: String(summary.antibiotic_fails || 0), warn: (summary.antibiotic_fails || 0) > 0 },
     ];
-    document.getElementById("summary-cards").innerHTML = cards.map((c) =>
-      `<div class="summary-card"><div class="label">${escapeHtml(c.label)}</div>` +
-      `<div class="value${c.warn ? " warn" : ""}">${escapeHtml(c.value)}</div></div>`
-    ).join("");
+    document.getElementById("summary-cards").innerHTML = cards.map((c) => {
+      const tone = c.ok ? " ok" : c.warn ? " warn" : "";
+      return `<div class="summary-card"><div class="label"><span>${escapeHtml(c.label)}</span></div>` +
+        `<div class="value${tone}"><span>${escapeHtml(c.value)}</span></div></div>`;
+    }).join("");
   }
 
   function quantile(sorted, q) {
