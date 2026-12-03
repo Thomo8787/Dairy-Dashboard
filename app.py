@@ -924,7 +924,7 @@ def office_calf_reconciliation():
         report = build_calf_reconciliation(session)
     return render_template(
         "office/calf_reconciliation.html",
-        page_heading="Calf Reconciliation",
+        page_heading="Calf Allocation",
         report=report,
         **_page_context(active_nav="office_calf_reconciliation"),
     )
