@@ -144,6 +144,20 @@ class ParseAndReplayTests(unittest.TestCase):
         self.assertEqual(off.cts_farm, "COF")
         self.assertEqual(on.cts_farm, "SFR")
 
+    def test_moveoff_to_her_current_snapshot_still_queues_the_destination_on(self):
+        moveoff = _event(
+            id=1,
+            event="MOVEOFF",
+            farm="ALH",
+            remark="COF",
+            event_date=dt.date(2026, 4, 2),
+        )
+        legs = build_bcms_legs([moveoff], {}, {ETAG: "COF"})
+        self.assertEqual(
+            [(leg.movement_type, leg.cts_farm, leg.event_date) for leg in legs],
+            [("move_on", "COF", dt.date(2026, 4, 2))],
+        )
+
 
 class DatabaseTests(unittest.TestCase):
     @classmethod
@@ -276,6 +290,40 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(recon["cts_only_count"], 0)
         pending = list_pending_movements(self.db, "ALH")
         self.assertEqual(pending["rows"], [])
+
+    def test_moveoff_is_a_destination_move_on_without_waiting_for_moveon(self):
+        """Remark COF is the BCMS send list. The date is the MOVEOFF, not a later MOVEON."""
+        self._add(
+            CowEvent(
+                farm="ALH",
+                event="MOVEOFF",
+                etag=ETAG,
+                cow_id="19927",
+                event_date=dt.date(2026, 4, 2),
+                remark="COF",
+                gndr="F",
+                bdat=dt.date(2022, 1, 1),
+            ),
+            HerdInventory(
+                farm="ALH",
+                etag=ETAG,
+                cow_id="19927",
+                bdat=dt.date(2022, 1, 1),
+                edat=dt.date(2022, 1, 1),
+                gender="F",
+            ),
+            CtsOnHolding(farm="COF", etag=ETAG, breed="HF", sex="F", dob=dt.date(2022, 1, 1)),
+        )
+        cof = list_pending_movements(self.db, "COF")
+        self.assertEqual(
+            [(row["movement_type"], row["event_date"], row["trigger_event"]) for row in cof["rows"]],
+            [("move_on", "2026-04-02", "MOVEOFF")],
+        )
+        alh = list_pending_movements(self.db, "ALH")
+        self.assertEqual(alh["rows"], [])
+        self.assertIsNone(
+            self.db.scalar(select(CowEvent).where(CowEvent.event == "MOVEON"))
+        )
 
     def test_moveoff_still_on_cts_is_an_off_movement_and_not_a_birth(self):
         self._add(
