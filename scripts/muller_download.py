@@ -46,8 +46,38 @@ def _select_account(page: Page, account_number: str) -> None:
     page.get_by_text("Daily Milk Collection Comparison").first.wait_for()
 
 
+def _dismiss_collection_by_month(page: Page) -> None:
+    """Close the Collection By Month dialog left open after a CSV download.
+
+    Its title bar covers the Collections breadcrumb, so the next click never
+    lands and the following farms never start.
+    """
+    dialog = page.locator(".ui-dialog").filter(
+        has=page.locator(".ui-dialog-title", has_text="Collection By Month")
+    )
+    close = dialog.locator(".ui-dialog-titlebar-close")
+    if close.count() and close.first.is_visible():
+        close.first.click()
+        dialog.first.wait_for(state="hidden")
+
+
+def _collections_list_is_open(page: Page) -> bool:
+    """True when the month list is on screen, not only the word Period somewhere."""
+    breadcrumb = page.locator("h1.t-Breadcrumb-label", has_text="Collections")
+    month = page.locator("tr", has_text=re.compile(r"\b20\d{4}\b"))
+    return (
+        breadcrumb.count() > 0
+        and breadcrumb.first.is_visible()
+        and month.count() > 0
+        and month.first.is_visible()
+    )
+
+
 def _open_collections(page: Page) -> None:
     """Open Collections in the red bar, then Collections in that menu."""
+    _dismiss_collection_by_month(page)
+    if _collections_list_is_open(page):
+        return
     page.get_by_text("Collections", exact=True).first.click()
     menu_item = page.locator("#t_MenuNav_4_0").get_by_role(
         "menuitem", name="Collections", exact=True
