@@ -213,10 +213,15 @@
         <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else farm.code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
       </div>
       <div class="home-widgets">
-        <a href="{{ url_for('events_breedings') }}?farm={{ farm.code }}" class="home-widget" aria-label="{{ farm.code }} pregnancy rate">
+        <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="pregnancy_rate" data-suffix="%" aria-label="{{ farm.code }} pregnancy rate">
           <p class="widget-kicker">Pregnancy rate</p>
-          <p class="widget-title">—</p>
-          <p class="widget-sub">—</p>
+          <p class="widget-title" title="Latest 21-day pregnancy rate that has been pregnancy-checked">—</p>
+          <p class="widget-sub" title="Average of the 6 pregnancy rates in the windows before that">—</p>
+        </a>
+        <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="heat_detection" data-suffix="%" aria-label="{{ farm.code }} heat detection">
+          <p class="widget-kicker">Heat detection</p>
+          <p class="widget-title" title="Latest 21-day heat detection rate">—</p>
+          <p class="widget-sub" title="Average of the 6 heat detection rates in the windows before that">—</p>
         </a>
         <a href="{{ url_for('fertility_monthly') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="conception_rate" data-suffix="%" aria-label="{{ farm.code }} conception rate">
           <p class="widget-kicker">Conception rate</p>
@@ -397,6 +402,8 @@
   if (!tiles.length) return;
 
   const comparisonMetrics = {
+    pregnancy_rate: "pregnancy_rate_avg_120",
+    heat_detection: "heat_detection_avg_120",
     services: "services_avg_30d_120",
     days_to_first_service: "days_to_first_service_avg_120",
     conception_rate: "conception_rate_avg_120",
@@ -419,6 +426,15 @@
     ys_cert_6_12: "ys_cert_6_12_avg_30d_120",
     ys_cert_12_plus: "ys_cert_12_plus_avg_30d_120",
   };
+
+  const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
+
+  function formatRate(value, suffix) {
+    if (value === null || value === undefined || value === "") return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "—";
+    return n.toLocaleString("en-GB", { maximumFractionDigits: 2 }) + (suffix || "");
+  }
 
   function formatWhole(value, suffix, decimals) {
     if (value === null || value === undefined || value === "") return "—";
@@ -469,16 +485,17 @@
         const status = subKey && row ? (row[`${metric}_status`] || "unknown") : "unknown";
         const suffix = tile.dataset.suffix || "";
         const decimals = tile.dataset.decimals || "";
+        const format = rateMetrics.has(metric) ? formatRate : formatWhole;
         tile.className = subKey ? `home-widget status-${status}` : "home-widget status-unknown";
         if (title) {
-          title.textContent = formatWhole(value, suffix, decimals);
+          title.textContent = format(value, suffix, decimals);
           const topTip = row && row[`${metric}_title`];
           if (topTip) title.title = topTip;
         }
         if (!subKey) return;
         const sub = tile.querySelector(".widget-sub");
         if (!sub) return;
-        sub.textContent = formatWhole(row ? row[subKey] : null, suffix, decimals);
+        sub.textContent = format(row ? row[subKey] : null, suffix, decimals);
         sub.className = `widget-sub tone-${status}`;
         const subTip = row && (row[`${subKey}_title`] || row[`${metric}_avg_title`]);
         if (subTip) sub.title = subTip;

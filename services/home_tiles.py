@@ -117,4 +117,13 @@ def stored_dairy_semen(db: Session) -> dict[str, Any]:
 
 
 def stored_herd_summary(db: Session) -> dict[str, Any]:
-    return _public(_ensure(db, "herd_summary"))
+    found = _read(db, "herd_summary")
+    farms = (found or {}).get("farms") or []
+    # Snapshots saved before 21-day pregnancy rates have no pregnancy tile.
+    stale = found is None or not farms or any("pregnancy_rate" not in (row or {}) for row in farms)
+    if stale:
+        _write(db, "herd_summary", build_home_herd_summary(db))
+        found = _read(db, "herd_summary")
+    if found is None:
+        raise RuntimeError("Home tile herd_summary was not saved")
+    return _public(found)
