@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.muller_download import _retire_older_csvs
+from scripts.muller_download import _months_to_fetch, _retire_older_csvs
+
+
+class MonthsToFetchTests(unittest.TestCase):
+    def test_first_week_keeps_only_the_new_month(self) -> None:
+        codes = ["202612", "202611", "202610"]
+        self.assertEqual(_months_to_fetch(dt.date(2026, 12, 4), codes), ["202612"])
+
+    def test_uses_the_latest_closed_month_when_this_month_is_missing(self) -> None:
+        self.assertEqual(
+            _months_to_fetch(dt.date(2026, 12, 4), ["202611", "202610"]),
+            ["202611"],
+        )
 
 
 class RetireOlderCsvTests(unittest.TestCase):

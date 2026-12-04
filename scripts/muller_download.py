@@ -102,19 +102,16 @@ def _period_codes(page: Page) -> list[str]:
 
 
 def _months_to_fetch(today: dt.date, codes: list[str]) -> list[str]:
-    """Current month, plus the previous month while the new one is missing or just opened."""
+    """Only the latest month. Earlier months stay on the portal and are not saved."""
     current = f"{today.year}{today.month:02d}"
-    previous_day = today.replace(day=1) - dt.timedelta(days=1)
-    previous = f"{previous_day.year}{previous_day.month:02d}"
-    chosen: list[str] = []
     if current in codes:
-        chosen.append(current)
-    if previous in codes and (current not in codes or today.day <= 7):
-        chosen.append(previous)
-    if not chosen and codes:
-        eligible = [code for code in codes if code <= current]
-        chosen.append(max(eligible or codes))
-    return chosen
+        return [current]
+    eligible = [code for code in codes if code <= current]
+    if eligible:
+        return [max(eligible)]
+    if codes:
+        return [max(codes)]
+    return []
 
 
 def _collection_csv(farm_code: str, period: str) -> Path:
@@ -248,7 +245,7 @@ def run(playwright: Playwright) -> list[Path]:
                 print(f"Saved {destination.name}", flush=True)
                 _import_file(destination)
                 imported = True
-            # The first week also imports last month, then drops that CSV.
+            # Drop an earlier month file left beside this download.
             keep = _collection_csv(farm_code, max(periods))
             for name in _retire_older_csvs(FOLDER, farm_code, keep.name):
                 print(f"Deleted {name}", flush=True)
