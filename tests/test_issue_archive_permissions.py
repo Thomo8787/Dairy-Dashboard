@@ -26,6 +26,8 @@ MILK_ALH = "ALH|scc|SCC"
 MILK_BNK = "BNK|bactoscan|BactoScan"
 FERTILITY_ALH = "ALH|farm_conception|Conception rate"
 FERTILITY_SFR = "SFR|sire_conception|Bull"
+# A sire archived under a farm is stored once, across all farms.
+FERTILITY_SIRE = "Sire|sire_conception|Bull"
 STORED = [MILK_ALH, MILK_BNK, FERTILITY_ALH, FERTILITY_SFR]
 
 
@@ -114,9 +116,12 @@ class ArchiveApiTests(unittest.TestCase):
         self.assertEqual(milk.get("/home/api/issues-archive").get_json()["keys"], [MILK_ALH, MILK_BNK])
         self.assertEqual(
             fertility.get("/home/api/issues-archive").get_json()["keys"],
-            [FERTILITY_ALH, FERTILITY_SFR],
+            [FERTILITY_ALH, FERTILITY_SIRE],
         )
-        self.assertEqual(both.get("/home/api/issues-archive").get_json()["keys"], STORED)
+        self.assertEqual(
+            both.get("/home/api/issues-archive").get_json()["keys"],
+            [MILK_ALH, MILK_BNK, FERTILITY_ALH, FERTILITY_SIRE],
+        )
 
     def test_archive_response_does_not_apply_the_farm_limit(self):
         milk = self._client("milk-issues@example.com")

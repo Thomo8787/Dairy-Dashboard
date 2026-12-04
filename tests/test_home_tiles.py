@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -103,6 +104,43 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(mocks["build_home_herd_summary"].call_count, 0)
         self.assertEqual(mocks["conception_issues"].call_count, 0)
         self.assertEqual(mocks["get_production_summary"].call_count, 1)
+
+    def test_saved_sire_issue_is_shown_once_across_farms(self):
+        payload = {
+            "issues": [
+                {
+                    "farm": "ALH",
+                    "metric": "sire_conception",
+                    "label": "VOGUE",
+                    "value": 34,
+                    "baseline": 439,
+                },
+                {"farm": "Sire", "metric": "sire_conception", "label": "VOGUE", "value": 1},
+                {"farm": "ALH", "metric": "farm_conception", "label": "Conception rate", "value": 28},
+                {"farm": "BNK", "metric": "technician_conception", "label": "Ann", "value": 30},
+                {
+                    "farm": "Farms",
+                    "metric": "21_day_rates",
+                    "label": "21-day rates",
+                    "lines": [{"farm": "ALH"}],
+                },
+            ]
+        }
+        with get_session() as db:
+            db.add(AppSetting(key="home.tiles.herd_issues", value=json.dumps(payload)))
+            db.flush()
+            issues = stored_herd_issues(db)
+        self.assertEqual(
+            [(row["farm"], row["metric"], row["label"]) for row in issues],
+            [
+                ("Sire", "sire_conception", "VOGUE"),
+                ("ALH", "farm_conception", "Conception rate"),
+                ("BNK", "technician_conception", "Ann"),
+                ("Farms", "21_day_rates", "21-day rates"),
+            ],
+        )
+        self.assertEqual(issues[0]["baseline"], 439)
+        self.assertEqual(issues[3]["lines"], [{"farm": "ALH"}])
 
     def _mocks(self):
         return {
