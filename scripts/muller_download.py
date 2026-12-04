@@ -256,8 +256,22 @@ def run(playwright: Playwright) -> list[Path]:
             browser.close()
         finally:
             if imported:
+                _save_collections_table()
                 _save_milk_tiles()
     return saved
+
+
+def _save_collections_table() -> None:
+    """Save the Collections table once this Müller job has finished importing."""
+    try:
+        from services.database import init_db
+        from services.nml_results import save_collections_table
+
+        init_db()
+        count = save_collections_table()
+        print(f"Collections table saved ({count} rows)", flush=True)
+    except Exception as exc:
+        print(f"Could not save the Collections table: {exc}", flush=True)
 
 
 def _save_milk_tiles() -> None:

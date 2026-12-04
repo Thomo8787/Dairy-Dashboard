@@ -232,6 +232,11 @@ def _import_sources(sources: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
         save_payment_loads(payment_loads)
 
+    # The Collections page reads this save. The timed NML job finishes here.
+    from services.nml_results import save_collections_table
+
+    save_collections_table()
+
     return {
         "files_processed": files_processed,
         "files_skipped": files_skipped,

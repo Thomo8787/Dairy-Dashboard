@@ -1326,6 +1326,10 @@ def import_muller_uploads(files: list[tuple[str, bytes]]) -> dict[str, Any]:
         detail = errors[0]["error"] if errors else "No Müller files were imported."
         raise ValueError(detail)
 
+    from services.nml_results import save_collections_table
+
+    save_collections_table()
+
     return {
         "files": [
             {
