@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from flask import request
+from flask import has_request_context, request
 
 from services.events_common import DISEASE_EVENT_LABELS, DISEASE_FILTER_OPTIONS
 from services.farms import FARM_CHART_COLORS, FARMS, HERD_FARM_OPTIONS
@@ -87,6 +87,20 @@ def farm_titles() -> dict[str, str]:
     return titles
 
 
+def initial_disease_from_request() -> str:
+    """Disease code from ``?disease=`` when it is a real filter option.
+
+    Home Health tiles link here with the clicked farm and ``disease=MAST``
+    (Mastitis (all)). Unknown codes stay on the page default, All diseases.
+    """
+    if not has_request_context():
+        return ""
+    raw = (request.args.get("disease") or "").strip().upper()
+    if raw in DISEASE_FILTER_OPTIONS:
+        return raw
+    return ""
+
+
 def events_template_extras(slug: str, *, is_admin: bool) -> dict[str, Any]:
     page = EVENT_PAGES[slug]
     extras = {
@@ -113,6 +127,9 @@ def events_template_extras(slug: str, *, is_admin: bool) -> dict[str, Any]:
             {"value": code, "label": DISEASE_EVENT_LABELS.get(code, code)}
             for code in DISEASE_FILTER_OPTIONS
         ],
+        "initial_disease": (
+            initial_disease_from_request() if page.get("show_disease_filter") else ""
+        ),
     }
     return extras
 
