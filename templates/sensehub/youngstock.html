@@ -69,16 +69,15 @@
     #health-table thead th.sort-asc::after { content: " ▲"; opacity: 1; }
     #health-table thead th.sort-desc::after { content: " ▼"; opacity: 1; }
     #health-table tbody tr { cursor: pointer; }
-    #health-table tbody tr:hover { background: #eef6fb; }
     #health-table tbody tr.unmatched {
+      --row-keep: #fecaca;
       background: #fecaca;
       color: #7f1d1d;
     }
-    #health-table tbody tr.unmatched:hover { background: #fca5a5; }
     #health-table tbody tr.recent-abx {
+      --row-keep: #e7f7ed;
       background: #e7f7ed;
     }
-    #health-table tbody tr.recent-abx:hover { background: #d5f0df; }
     .trend {
       display: flex;
       align-items: center;

@@ -1153,6 +1153,16 @@ th {
   font-weight: 600;
 }
 
+/* Whole-row hover for data tables. The pale blue wash covers every body
+   cell, including ones that were off-screen. A cell or row that sets
+   --row-keep keeps that colour, so green and red marks stay readable.
+   :nth-child(n) only raises specificity above existing banded-row rules.
+   It does not add zebra striping. */
+.content table:not(.colours-table) tbody tr:nth-child(n):hover > td,
+.content table:not(.colours-table) tbody tr:nth-child(n):hover > th {
+  background-color: var(--row-keep, #e4edf7);
+}
+
 .flash {
   padding: 0.85rem 1rem;
   border-radius: 10px;

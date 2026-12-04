@@ -309,7 +309,10 @@
       background: #1e3a5f; color: #fff; font-weight: 600;
       position: sticky; top: 0; z-index: 1; cursor: pointer;
     }
-    #cattle-sales-table tbody tr.unmatched { background: #fff8ef; }
+    #cattle-sales-table tbody tr.unmatched {
+      --row-keep: #fff8ef;
+      background: #fff8ef;
+    }
     #cattle-sales-table:not(.show-bonus) .bonus-col { display: none; }
     .empty-state { padding: 1.5rem; color: var(--muted); text-align: center; }
     .hint-phone { display: none; }
