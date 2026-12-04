@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from services.database import HerdPregRate
+from services.database import HerdPregRate, HerdPregRateTotal
 from services.herd_import_utils import (
     FP_PREG_RATES,
     load_source_fingerprint,
@@ -32,7 +32,9 @@ from services.herd_onedrive import (
 
 logger = logging.getLogger(__name__)
 
-_PROCESSOR = "preg-rate-v1"
+# v2 stores the file's Total row. Bumping the processor re-reads an
+# unchanged file so that row is saved.
+_PROCESSOR = "preg-rate-v2"
 _DATE_FORMATS = ("%d/%m/%y", "%d/%m/%Y")
 _HEADER_FIELDS = {
     "DATE": "date",
@@ -99,8 +101,33 @@ def _header_indexes(header: list[str]) -> dict[str, int]:
     return indexes
 
 
-def parse_preg_rate_csv(file_bytes: bytes) -> list[dict[str, Any]]:
-    """Parse one pregnancy-rate file. The Total row is dropped."""
+def _cell_value(cells: list[str], indexes: dict[str, int], name: str) -> str:
+    pos = indexes[name]
+    return cells[pos] if pos < len(cells) else ""
+
+
+def _count_fields(cells: list[str], indexes: dict[str, int]) -> dict[str, int | None]:
+    return {
+        "breed_eligible": _parse_int(_cell_value(cells, indexes, "breed_eligible")),
+        "bred": _parse_int(_cell_value(cells, indexes, "bred")),
+        "heat_detection_pct": _parse_int(_cell_value(cells, indexes, "heat_detection_pct")),
+        "preg_eligible": _parse_int(_cell_value(cells, indexes, "preg_eligible")),
+        "pregnant": _parse_int(_cell_value(cells, indexes, "pregnant")),
+        "pregnancy_pct": _parse_int(_cell_value(cells, indexes, "pregnancy_pct")),
+        "aborts": _parse_int(_cell_value(cells, indexes, "aborts")),
+    }
+
+
+def _is_total_label(value: str) -> bool:
+    return " ".join((value or "").split()).upper() == "TOTAL"
+
+
+def parse_preg_rate_file(file_bytes: bytes) -> dict[str, Any]:
+    """Parse one pregnancy-rate file.
+
+    Cycle rows are the dated windows. The Total row is copied as DairyComp
+    wrote it and is not treated as a window.
+    """
     text = None
     for encoding in ("utf-8-sig", "windows-1252"):
         try:
@@ -124,44 +151,42 @@ def parse_preg_rate_csv(file_bytes: bytes) -> list[dict[str, Any]]:
 
     rows: list[dict[str, Any]] = []
     seen: set[dt.date] = set()
+    total: dict[str, int | None] | None = None
     for cells in reader:
         if not cells or not any(cell.strip() for cell in cells):
             continue
         date_text = cells[indexes["date"]] if indexes["date"] < len(cells) else ""
+        if _is_total_label(date_text):
+            total = _count_fields(cells, indexes)
+            continue
         window_date = _parse_window_date(date_text)
         if window_date is None:
             continue
 
-        def cell(name: str) -> str:
-            pos = indexes[name]
-            return cells[pos] if pos < len(cells) else ""
-
-        row = {
-            "window_date": window_date,
-            "breed_eligible": _parse_int(cell("breed_eligible")),
-            "bred": _parse_int(cell("bred")),
-            "heat_detection_pct": _parse_int(cell("heat_detection_pct")),
-            "preg_eligible": _parse_int(cell("preg_eligible")),
-            "pregnant": _parse_int(cell("pregnant")),
-            "pregnancy_pct": _parse_int(cell("pregnancy_pct")),
-            "aborts": _parse_int(cell("aborts")),
-        }
+        row = {"window_date": window_date, **_count_fields(cells, indexes)}
         if window_date in seen:
             rows = [item for item in rows if item["window_date"] != window_date]
         seen.add(window_date)
         rows.append(row)
     rows.sort(key=lambda item: item["window_date"])
-    return rows
+    return {"rows": rows, "total": total}
+
+
+def parse_preg_rate_csv(file_bytes: bytes) -> list[dict[str, Any]]:
+    """Cycle windows from one pregnancy-rate file. The Total row is not included."""
+    return parse_preg_rate_file(file_bytes)["rows"]
 
 
 def _import_farm_file(
     db: Session, entry: dict[str, Any], farm: str, import_time: dt.datetime
 ) -> int:
     file_bytes = download_dcexport_file(entry)
-    rows = parse_preg_rate_csv(file_bytes)
+    parsed = parse_preg_rate_file(file_bytes)
+    rows = parsed["rows"]
     if not rows:
         return 0
     db.execute(delete(HerdPregRate).where(HerdPregRate.farm == farm))
+    db.execute(delete(HerdPregRateTotal).where(HerdPregRateTotal.farm == farm))
     db.bulk_insert_mappings(
         HerdPregRate,
         [
@@ -173,6 +198,15 @@ def _import_farm_file(
             for row in rows
         ],
     )
+    total = parsed["total"]
+    if total:
+        db.add(
+            HerdPregRateTotal(
+                farm=farm,
+                import_timestamp=import_time,
+                **total,
+            )
+        )
     return len(rows)
 
 
