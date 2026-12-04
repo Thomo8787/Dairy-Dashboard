@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(networkFirstDocument(request));
+    event.respondWith(networkFirstDocument(request, url.searchParams.has("pwa_reload")));
     return;
   }
 
@@ -73,13 +73,17 @@ async function staleWhileRevalidate(request) {
   return new Response("", { status: 504, statusText: "Offline" });
 }
 
-async function networkFirstDocument(request) {
+async function networkFirstDocument(request, bypassCache) {
   try {
-    return await fetch(request);
+    // The installed-app Refresh button navigates with ?pwa_reload= so this
+    // fetch skips the HTTP cache and the handler below skips the page cache.
+    return bypassCache ? await fetch(request, { cache: "reload" }) : await fetch(request);
   } catch (_error) {
     const cache = await caches.open(CACHE_NAME);
-    const cached = await cache.match(request);
-    if (cached) return cached;
+    if (!bypassCache) {
+      const cached = await cache.match(request);
+      if (cached) return cached;
+    }
     const offline = await cache.match("/static/offline.html");
     if (offline) return offline;
     return new Response("You are offline.", {
