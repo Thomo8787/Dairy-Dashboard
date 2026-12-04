@@ -1,6 +1,7 @@
 """21-day pregnancy rate tables and Home tile figures.
 
-Each file row is one 21-day window. Farms are never added together.
+Each file row is one 21-day window. Each farm table ends with a total of
+that farm's windows. Farms are never added together.
 The newest windows often show a pregnancy rate of 0 because those cows
 have not been pregnancy-checked. That 0 is not the latest pregnancy rate.
 Heat detection still uses the newest window.
@@ -9,6 +10,7 @@ Heat detection still uses the newest window.
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_EVEN
 from typing import Any
 
 from sqlalchemy import select
@@ -145,15 +147,63 @@ def _row_payload(row: HerdPregRate) -> dict[str, Any]:
     }
 
 
+def _count(value: Any) -> int:
+    if value is None:
+        return 0
+    return int(value)
+
+
+def _percent(numerator: int, denominator: int) -> int:
+    """Whole percent, rounded half to even, as each cycle row is.
+
+    87 bred out of 120 eligible is 72.5, and the file stores 72.
+    A zero denominator is 0%, the same as a cycle that shows 0%.
+    """
+    if denominator <= 0:
+        return 0
+    value = (Decimal(numerator) * 100) / Decimal(denominator)
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_EVEN))
+
+
+def _table_total(rows: list[dict[str, Any]]) -> dict[str, int] | None:
+    """Sum one farm's cycles. Percentages are recomputed from those sums.
+
+    Cycles with no animals left eligible to pregnancy-check are included.
+    The percentage columns are not averaged.
+    """
+    if not rows:
+        return None
+    breed_eligible = sum(_count(row.get("breed_eligible")) for row in rows)
+    bred = sum(_count(row.get("bred")) for row in rows)
+    preg_eligible = sum(_count(row.get("preg_eligible")) for row in rows)
+    pregnant = sum(_count(row.get("pregnant")) for row in rows)
+    aborts = sum(_count(row.get("aborts")) for row in rows)
+    return {
+        "breed_eligible": breed_eligible,
+        "bred": bred,
+        "heat_detection_pct": _percent(bred, breed_eligible),
+        "preg_eligible": preg_eligible,
+        "pregnant": pregnant,
+        "pregnancy_pct": _percent(pregnant, preg_eligible),
+        "aborts": aborts,
+    }
+
+
 def pregnancy_rate_tables(db: Session, farms: list[str] | None) -> dict[str, Any]:
-    """One table per farm, in farm order. Farms are not combined."""
+    """One table per farm, in farm order, each with its own total.
+
+    Farms are not combined. The total sums that farm's cycle rows only.
+    """
     selected = _selected_farms(farms)
     grouped = _rows_by_farm(db, selected)
-    tables = [
-        {
-            "farm": farm,
-            "rows": [_row_payload(row) for row in grouped.get(farm) or []],
-        }
-        for farm in selected
-    ]
+    tables = []
+    for farm in selected:
+        rows = [_row_payload(row) for row in grouped.get(farm) or []]
+        tables.append(
+            {
+                "farm": farm,
+                "rows": rows,
+                "total": _table_total(rows),
+            }
+        )
     return {"farms": selected, "tables": tables}

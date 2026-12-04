@@ -186,6 +186,20 @@ class ImportAndPageTests(unittest.TestCase):
             self.assertEqual(latest_heat["heat_detection_pct"], 67)
             self.assertEqual(latest_heat["pregnancy_pct"], 0)
             self.assertFalse(latest_heat["pregnancy_known"])
+            # The two unchecked windows (Pg Elig 0) are in the sums.
+            # Heat and preg percentages are the sums, not an average of the column.
+            self.assertEqual(
+                table["total"],
+                {
+                    "breed_eligible": 2357,
+                    "bred": 1543,
+                    "heat_detection_pct": 65,
+                    "preg_eligible": 2124,
+                    "pregnant": 654,
+                    "pregnancy_pct": 31,
+                    "aborts": 46,
+                },
+            )
 
         from services.auth import create_user
 
@@ -220,7 +234,12 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertNotIn(">99%<", html)
         self.assertNotIn("01/02/20", html)
         self.assertNotIn(">11%<", html)
-        self.assertNotIn(">Total<", html)
+        total_row = (
+            ">Total</td>\n                  <td>2357</td>\n                  <td>1543</td>\n"
+            "                  <td>65%</td>\n                  <td>2124</td>\n                  <td>654</td>\n"
+            "                  <td>31%</td>\n                  <td>46</td>"
+        )
+        self.assertEqual(html.count(total_row), 5)
 
         home = client.get("/")
         self.assertEqual(home.status_code, 200)
@@ -238,6 +257,7 @@ class ImportAndPageTests(unittest.TestCase):
         one_html = one.get_data(as_text=True)
         self.assertEqual(one_html.count(">02/10/26<"), 1)
         self.assertEqual(one_html.count("<h2>COF</h2>"), 1)
+        self.assertEqual(one_html.count(">Total</td>\n                  <td>2357</td>"), 1)
         self.assertNotIn("<h2>ALH</h2>", one_html)
 
         from services.home_tiles import refresh_home_tiles
@@ -291,6 +311,114 @@ def _rate_row(day: dt.date, **overrides) -> dict:
     }
     row.update(overrides)
     return row
+
+
+class TotalRowTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(HerdPregRate).delete()
+
+    def _save(self, farm: str, rows: list[dict]) -> None:
+        with get_session() as db:
+            for row in rows:
+                db.add(HerdPregRate(farm=farm, **row))
+
+    def _tables(self, farms: list[str]):
+        with get_session() as db:
+            return pregnancy_rate_tables(db, farms)["tables"]
+
+    def test_unchecked_cycles_are_in_the_sum_and_percents_are_not_averaged(self):
+        self._save(
+            "COF",
+            [
+                _rate_row(
+                    dt.date(2026, 1, 1),
+                    breed_eligible=10,
+                    bred=5,
+                    heat_detection_pct=50,
+                    preg_eligible=10,
+                    pregnant=4,
+                    pregnancy_pct=40,
+                    aborts=1,
+                ),
+                _rate_row(
+                    dt.date(2026, 1, 22),
+                    breed_eligible=8,
+                    bred=6,
+                    heat_detection_pct=75,
+                    preg_eligible=0,
+                    pregnant=0,
+                    pregnancy_pct=0,
+                    aborts=2,
+                ),
+            ],
+        )
+        # A second farm must not be added into COF.
+        self._save(
+            "ALH",
+            [
+                _rate_row(
+                    dt.date(2026, 1, 1),
+                    breed_eligible=2,
+                    bred=1,
+                    heat_detection_pct=50,
+                    preg_eligible=100,
+                    pregnant=1,
+                    pregnancy_pct=1,
+                    aborts=0,
+                ),
+            ],
+        )
+        tables = {table["farm"]: table for table in self._tables(["COF", "ALH"])}
+        self.assertEqual(list(tables), ["ALH", "COF"])
+        # Heat percents on the rows average to 62.5; the sum is 11/18 = 61%.
+        # Preg percents average to 20; the sum is 4/10 = 40%.
+        self.assertEqual(
+            tables["COF"]["total"],
+            {
+                "breed_eligible": 18,
+                "bred": 11,
+                "heat_detection_pct": 61,
+                "preg_eligible": 10,
+                "pregnant": 4,
+                "pregnancy_pct": 40,
+                "aborts": 3,
+            },
+        )
+        self.assertEqual(tables["ALH"]["total"]["breed_eligible"], 2)
+        self.assertEqual(tables["ALH"]["total"]["preg_eligible"], 100)
+        self.assertEqual(len(tables["COF"]["rows"]), 2)
+
+    def test_a_half_percent_rounds_half_to_even_like_a_cycle_row(self):
+        # 1/8 is 12.5%. The file stores 87/120 (72.5%) as 72, half to even.
+        self._save(
+            "BNK",
+            [_rate_row(dt.date(2026, 3, 1), breed_eligible=8, bred=1, preg_eligible=8, pregnant=3)],
+        )
+        total = self._tables(["BNK"])[0]["total"]
+        self.assertEqual(total["heat_detection_pct"], 12)
+        self.assertEqual(total["pregnancy_pct"], 38)
+
+    def test_a_zero_denominator_shows_zero_percent(self):
+        self._save(
+            "SFR",
+            [
+                _rate_row(
+                    dt.date(2026, 4, 1),
+                    breed_eligible=0,
+                    bred=0,
+                    heat_detection_pct=0,
+                    preg_eligible=0,
+                    pregnant=0,
+                    pregnancy_pct=0,
+                    aborts=0,
+                )
+            ],
+        )
+        total = self._tables(["SFR"])[0]["total"]
+        self.assertEqual(total["heat_detection_pct"], 0)
+        self.assertEqual(total["pregnancy_pct"], 0)
 
 
 def _every_21_days(end: dt.date, count: int, **overrides) -> list[dict]:

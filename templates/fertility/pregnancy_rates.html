@@ -94,6 +94,12 @@
       opacity: 0.85;
     }
     .preg-table tr.is-unchecked td.preg-cell { color: var(--muted); }
+    .preg-table tfoot td {
+      font-weight: 700;
+      background: #eef2f7;
+      border-top: 2px solid #1e3a5f;
+      border-bottom: none;
+    }
   </style>
 {% endblock %}
 
@@ -156,6 +162,18 @@
                 </tr>
                 {% endfor %}
               </tbody>
+              <tfoot>
+                <tr class="is-total">
+                  <td>Total</td>
+                  <td>{{ table.total.breed_eligible }}</td>
+                  <td>{{ table.total.bred }}</td>
+                  <td>{{ table.total.heat_detection_pct }}%</td>
+                  <td>{{ table.total.preg_eligible }}</td>
+                  <td>{{ table.total.pregnant }}</td>
+                  <td>{{ table.total.pregnancy_pct }}%</td>
+                  <td>{{ table.total.aborts }}</td>
+                </tr>
+              </tfoot>
             </table>
           </div>
           {% else %}
@@ -215,6 +233,20 @@
         <td class="preg-cell">${pct(row.pregnancy_pct)}</td>
         <td>${cell(row.aborts)}</td>
       </tr>`).join("");
+    const total = table.total || {};
+    const foot = `
+      <tfoot>
+        <tr class="is-total">
+          <td>Total</td>
+          <td>${cell(total.breed_eligible)}</td>
+          <td>${cell(total.bred)}</td>
+          <td>${pct(total.heat_detection_pct)}</td>
+          <td>${cell(total.preg_eligible)}</td>
+          <td>${cell(total.pregnant)}</td>
+          <td>${pct(total.pregnancy_pct)}</td>
+          <td>${cell(total.aborts)}</td>
+        </tr>
+      </tfoot>`;
     return `
       <section class="farm-block">
         <h2>${esc(table.farm)}</h2>
@@ -233,6 +265,7 @@
               </tr>
             </thead>
             <tbody>${body}</tbody>
+            ${foot}
           </table>
         </div>
       </section>`;
