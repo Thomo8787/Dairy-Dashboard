@@ -40,9 +40,8 @@ _KEYS = {
     "herd_summary": "home.tiles.herd_summary",
     "herd_issues": "home.tiles.herd_issues",
 }
-# Snapshots saved before mastitis and calf disease were on the Issues list
-# are rebuilt once so those red tiles show up.
-_HERD_ISSUES_VERSION = "mastitis-calves"
+# Snapshots saved before the mastitis and pneumonia notes are rebuilt once.
+_HERD_ISSUES_VERSION = "health-notes"
 
 
 def _read(db: Session, name: str) -> dict[str, Any] | None:
@@ -161,8 +160,8 @@ def _herd_issues_payload(db: Session) -> dict[str, Any]:
 def stored_herd_issues(db: Session) -> list[dict[str, Any]]:
     """Issues saved by the herd import.
 
-    A snapshot from before mastitis and calf disease joined this list is
-    rebuilt once. A missing snapshot stays empty until the herd import.
+    A snapshot from before the mastitis and pneumonia notes is rebuilt once.
+    A missing snapshot stays empty until the herd import.
     """
     found = _read(db, "herd_issues")
     if found is None:

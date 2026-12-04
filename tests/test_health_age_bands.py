@@ -14,9 +14,10 @@ os.environ["FLASK_USE_RELOADER"] = "true"
 os.environ.pop("WERKZEUG_RUN_MAIN", None)
 
 from services.auth import create_user  # noqa: E402
-from services.database import CowEvent, get_session, init_db  # noqa: E402
+from services.database import CowEvent, HerdInventory, get_session, init_db  # noqa: E402
 from services.events_common import (  # noqa: E402
     _rearing_age_band,
+    _short_day,
     build_home_herd_summary,
     health_issues,
     youngstock_health_issues,
@@ -161,7 +162,10 @@ class HealthTileCountTests(unittest.TestCase):
         self.assertEqual(set(by_label), {"Mortality", "Certs", "Scours", "Pneumonia"})
         for issue in issues:
             self.assertEqual(issue["farm"], "Youngstock")
-            self.assertEqual(issue["comment"], every_band)
+            if issue["label"] == "Pneumonia":
+                self.assertTrue(issue["comment"].startswith(every_band + " "))
+            else:
+                self.assertEqual(issue["comment"], every_band)
         self.assertEqual(by_label["Mortality"]["value"], 3)
         self.assertEqual(by_label["Pneumonia"]["value"], 4)
         self.assertEqual(by_label["Mortality"]["href"], "/events/deaths")
@@ -318,9 +322,9 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
             [(issue["farm"], issue["metric"], issue["value"], issue["href"]) for issue in mastitis],
             [("ALH", "mastitis", 2, "/events/disease?farm=ALH&disease=MAST")],
         )
-        self.assertEqual(mastitis[0]["comment"], "")
-        self.assertNotIn("Uddermint", str(mastitis))
-        self.assertNotIn("Abx", str(mastitis))
+        # The earlier treatment in the first episode is PEN, so that episode is Abx.
+        self.assertEqual(mastitis[0]["comment"], "1 Uddermint and 1 Abx.")
+        self.assertEqual(len(mastitis), 1)
 
     def test_a_yellow_mastitis_tile_is_not_an_issue(self):
         with get_session() as db:
@@ -585,7 +589,7 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn("home-issues-archived-toggle", issues)
         self.assertIn('["Health", "health"]', html)
         self.assertIn(
-            '"mastitis",\n    "calf_scours",\n    "calf_pneumonia",\n    "ys_mortality"',
+            '"mastitis",\n    "pneumonia",\n    "calf_scours",\n    "calf_pneumonia",\n    "ys_mortality"',
             html,
         )
         self.assertIn('"ys_da"', html)
@@ -615,6 +619,227 @@ class HealthPageTests(unittest.TestCase):
             '<option value="PNEU" selected>Pneumonia</option>',
             pneu_page.get_data(as_text=True),
         )
+
+
+class HealthIssueNoteTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdInventory).delete()
+
+    def _on(self, days_ago: int) -> dt.date:
+        return self.today - dt.timedelta(days=days_ago)
+
+    def _mast(
+        self,
+        db,
+        cow_id: str,
+        days_ago: int,
+        remark: str | None,
+        *,
+        dim: float | None = None,
+        fresh_days: int | None = None,
+        farm: str = "ALH",
+    ) -> None:
+        event_day = self._on(days_ago)
+        fresh = None if fresh_days is None else event_day - dt.timedelta(days=fresh_days)
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                event="MAST",
+                event_date=event_day,
+                lact=2,
+                farm=farm,
+                remark=remark,
+                dim=dim,
+                fdat=fresh,
+                bdat=_birthday(event_day, 40),
+            )
+        )
+
+    def _pneu(
+        self,
+        db,
+        cow_id: str,
+        days_ago: int,
+        *,
+        lact: int,
+        months: int,
+        farm: str = "ALH",
+        event: str = "PNEU",
+    ) -> None:
+        event_day = self._on(days_ago)
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                event=event,
+                event_date=event_day,
+                lact=lact,
+                farm=farm,
+                bdat=_birthday(event_day, months),
+            )
+        )
+
+    def _pen(self, db, cow_id: str, pen: str, farm: str = "ALH") -> None:
+        db.add(HerdInventory(cow_id=cow_id, farm=farm, pen=pen, lact=1))
+
+    def test_mastitis_note_splits_treatment_and_names_early_cases(self):
+        with get_session() as db:
+            # Event DIM wins over the fresh date. This one is not early.
+            self._mast(db, "late", 2, "KETUDM", dim=80, fresh_days=10)
+            self._mast(db, "mint", 1, "udmint", dim=12)
+            self._mast(db, "fresh-date", 1, "UMINT", fresh_days=5)
+            self._mast(db, "abx-early", 2, "penicillin", dim=10)
+            self._mast(db, "blank", 3, None, dim=40)
+            self._mast(db, "loxicom", 3, "LOXICOM", dim=50)
+            # Outside the week, so it stays in the split but not the cluster.
+            self._mast(db, "older", 20, "udd", dim=100)
+
+        with get_session() as db:
+            issues = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["farm"], "ALH")
+        self.assertEqual(issues[0]["value"], 7)
+        self.assertEqual(
+            issues[0]["comment"],
+            "4 Uddermint and 3 Abx. 3 of 7 were under 30 days in milk. "
+            f"6 of them were between {_short_day(self._on(3))} and {_short_day(self._on(1))}.",
+        )
+
+    def test_a_small_early_share_is_left_out(self):
+        with get_session() as db:
+            self._mast(db, "early", 1, "PEN", dim=8)
+            for index in range(7):
+                self._mast(db, f"later{index}", 3 + index * 3, "PEN", dim=80 + index)
+        with get_session() as db:
+            issues = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["comment"], "All 8 were Abx.")
+        self.assertNotIn("30", issues[0]["comment"])
+
+    def test_every_case_under_30_days_is_said_once(self):
+        with get_session() as db:
+            for index, remark in enumerate(("UDD", "udmin", "UdMint", "preKETUDMpost")):
+                self._mast(db, f"m{index}", index, remark, dim=index + 1)
+        with get_session() as db:
+            comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
+        self.assertEqual(
+            comment,
+            "All 4 were Uddermint. All 4 were under 30 days in milk. "
+            f"All 4 were between {_short_day(self._on(3))} and {_short_day(self.today)}.",
+        )
+
+    def test_calf_pneumonia_names_pen_repeats_scours_and_farm(self):
+        with get_session() as db:
+            self._pneu(db, "c1", 1, lact=0, months=1, farm="COF")
+            self._pneu(db, "c1", 40, lact=0, months=1, farm="COF")
+            self._pneu(db, "c2", 2, lact=0, months=2, farm="COF")
+            self._pneu(db, "c3", 10, lact=0, months=1, farm="COF")
+            self._pneu(db, "c4", 25, lact=0, months=2, farm="ALH")
+            # Before this pneumonia. A same-day scours, a later one, and SCOUR do not count.
+            self._pneu(db, "c2", 12, lact=0, months=2, farm="COF", event="SCOURS")
+            self._pneu(db, "c1", 1, lact=0, months=1, farm="COF", event="SCOURS")
+            self._pneu(db, "c3", 0, lact=0, months=1, farm="COF", event="SCOURS")
+            self._pneu(db, "c4", 30, lact=0, months=2, farm="ALH", event="SCOUR")
+            self._pen(db, "c1", "12.0", farm="COF")
+            self._pen(db, "c2", "12", farm="COF")
+            self._pen(db, "c3", "12", farm="COF")
+            self._pen(db, "c4", "3", farm="ALH")
+
+        with get_session() as db:
+            issues = health_issues(db)
+        calves = next(issue for issue in issues if issue["metric"] == "calf_pneumonia")
+        self.assertEqual(calves["farm"], "Calves")
+        self.assertEqual(calves["value"], 4)
+        self.assertEqual(
+            calves["comment"],
+            "3 of 4 were at COF. 3 of 4 were in pen 12. 1 was a repeat case. 1 had scours before.",
+        )
+        self.assertNotIn("pen 3", calves["comment"])
+
+    def test_spread_pens_are_not_named(self):
+        with get_session() as db:
+            for index, pen in enumerate(("1", "2", "3", "4")):
+                cow_id = f"c{index}"
+                self._pneu(db, cow_id, 1, lact=0, months=1)
+                self._pen(db, cow_id, pen)
+        with get_session() as db:
+            calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
+        self.assertEqual(
+            calves["comment"],
+            f"All 4 were at ALH. None were repeat cases. None had scours before. "
+            f"All 4 were on {_short_day(self._on(1))}.",
+        )
+        self.assertNotIn("pen", calves["comment"])
+
+    def test_cow_pneumonia_note_and_the_seven_day_window(self):
+        with get_session() as db:
+            # Seven days apart is still one episode. The case 14 days earlier is a repeat.
+            self._pneu(db, "r", 1, lact=2, months=40)
+            self._pneu(db, "r", 8, lact=2, months=40)
+            self._pneu(db, "r", 15, lact=2, months=40)
+            self._pneu(db, "s", 1, lact=3, months=50)
+            self._pneu(db, "t", 2, lact=1, months=36)
+            self._pneu(db, "s", 9, lact=3, months=50, event="SCOURS")
+            # A heifer stays off the cow issue.
+            self._pneu(db, "heifer", 1, lact=0, months=8)
+            self._pen(db, "r", "8")
+            self._pen(db, "s", "8")
+            self._pen(db, "t", "2")
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = [issue for issue in health_issues(db) if issue["metric"] == "pneumonia"]
+        alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
+        self.assertEqual(alh["pneumonia"], 4)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["farm"], "ALH")
+        self.assertEqual(issues[0]["label"], "Pneumonia")
+        self.assertEqual(issues[0]["href"], "/events/disease?farm=ALH&disease=PNEU")
+        self.assertEqual(
+            issues[0]["comment"],
+            "3 of 4 were in pen 8. 1 was a repeat case. 1 had scours before. "
+            f"3 of them were between {_short_day(self._on(2))} and {_short_day(self._on(1))}.",
+        )
+
+    def test_issues_api_returns_the_mastitis_note(self):
+        create_user(
+            email="health-notes@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+        with get_session() as db:
+            self._mast(db, "one", 1, "UDD", dim=12)
+            self._mast(db, "two", 2, "PEN", dim=40)
+        from services.home_tiles import refresh_home_tiles
+
+        with get_session() as db:
+            refresh_home_tiles(db, parts="herd")
+        import app as dashboard
+
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": "health-notes@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        response = client.get("/fertility/api/conception-issues")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        mastitis = [issue for issue in payload["issues"] if issue["metric"] == "mastitis"]
+        self.assertEqual(len(mastitis), 1)
+        self.assertEqual(mastitis[0]["farm"], "ALH")
+        self.assertEqual(
+            mastitis[0]["comment"],
+            "1 Uddermint and 1 Abx. 1 of 2 was under 30 days in milk.",
+        )
+        page = client.get("/")
+        html = page.get_data(as_text=True)
+        self.assertIn("home-issue-comment", html)
+        self.assertIn("issue.comment", html)
 
 
 if __name__ == "__main__":
