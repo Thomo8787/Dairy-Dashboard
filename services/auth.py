@@ -150,8 +150,19 @@ def filter_issues_for_user(user: User | None, issues: list[dict] | None) -> list
         return rows
     if not allowed:
         return []
+    from services.fertility_rate_issues import apply_farm_visibility
+
     kept: list[dict] = []
     for issue in rows:
+        if (
+            isinstance(issue, dict)
+            and issue.get("metric") == "21_day_rates"
+            and isinstance(issue.get("lines"), list)
+        ):
+            visible = apply_farm_visibility(issue, allowed)
+            if visible is not None:
+                kept.append(visible)
+            continue
         farm = str((issue or {}).get("farm") or "").strip().upper()
         if farm in _KNOWN_ISSUE_FARMS and farm not in allowed:
             continue

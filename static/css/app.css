@@ -766,6 +766,7 @@ html.is-pwa .pwa-refresh {
   color: #7f1d1d;
   font-size: 0.95rem;
   line-height: 1.4;
+  white-space: pre-line;
 }
 
 .home-issue-action {
