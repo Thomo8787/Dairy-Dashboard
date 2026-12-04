@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from flask import request
+from flask import has_request_context, request
 
 from services.events_common import DISEASE_EVENT_LABELS, DISEASE_FILTER_OPTIONS
 from services.farms import FARM_CHART_COLORS, FARMS, HERD_FARM_OPTIONS
@@ -93,6 +93,8 @@ def initial_disease_from_request() -> str:
     Home Health tiles link here with the clicked farm and ``disease=MAST``
     (Mastitis (all)). Unknown codes stay on the page default, All diseases.
     """
+    if not has_request_context():
+        return ""
     raw = (request.args.get("disease") or "").strip().upper()
     if raw in DISEASE_FILTER_OPTIONS:
         return raw
