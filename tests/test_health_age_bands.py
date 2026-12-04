@@ -15,7 +15,11 @@ os.environ.pop("WERKZEUG_RUN_MAIN", None)
 
 from services.auth import create_user  # noqa: E402
 from services.database import CowEvent, get_session, init_db  # noqa: E402
-from services.events_common import _rearing_age_band, build_home_herd_summary  # noqa: E402
+from services.events_common import (  # noqa: E402
+    _rearing_age_band,
+    build_home_herd_summary,
+    youngstock_health_issues,
+)
 
 
 def _birthday(on: dt.date, months: int) -> dt.date:
@@ -130,26 +134,113 @@ class HealthTileCountTests(unittest.TestCase):
         self.assertEqual(calves["mortality"], 1)
         self.assertEqual(calves["certs"], 1)
 
-        self.assertEqual(young["ys_scours_3_6"], 1)
-        self.assertEqual(young["ys_pneu_3_6"], 2)
-        self.assertEqual(young["ys_pneu_6_12"], 1)
-        self.assertEqual(young["ys_scours_6_12"], 1)
-        self.assertEqual(young["ys_pneu_12_plus"], 1)
-        self.assertEqual(young["ys_scours_12_plus"], 1)
-        self.assertEqual(young["ys_3_6"], 1)
-        self.assertEqual(young["ys_6_12"], 1)
-        self.assertEqual(young["ys_12_plus"], 1)
-        self.assertEqual(young["ys_certs"], 3)
-        self.assertNotIn("ys_cert_3_6", young)
-        self.assertNotIn("ys_cert_6_12", young)
-        self.assertNotIn("ys_cert_12_plus", young)
+        self.assertEqual(young["mortality"], 3)
+        self.assertEqual(young["certs"], 3)
+        self.assertEqual(young["scours"], 3)
+        self.assertEqual(young["pneumonia"], 4)
+        self.assertEqual(young["mortality_status"], "red")
+        for band_key in (
+            "ys_3_6",
+            "ys_6_12",
+            "ys_12_plus",
+            "ys_certs",
+            "ys_scours_3_6",
+            "ys_pneu_3_6",
+        ):
+            self.assertNotIn(band_key, young)
 
         self.assertNotIn("ys_0_2", young)
         self.assertNotIn("ys_2_6", young)
+        every_band = (
+            "The problem was in 3 to 6 months, 6 to 12 months, and 12 months and over."
+        )
+        with get_session() as db:
+            issues = youngstock_health_issues(db)
+        by_label = {issue["label"]: issue for issue in issues}
+        self.assertEqual(set(by_label), {"Mortality", "Certs", "Scours", "Pneumonia"})
+        for issue in issues:
+            self.assertEqual(issue["farm"], "Youngstock")
+            self.assertEqual(issue["comment"], every_band)
+        self.assertEqual(by_label["Mortality"]["value"], 3)
+        self.assertEqual(by_label["Pneumonia"]["value"], 4)
+        self.assertEqual(by_label["Mortality"]["href"], "/events/deaths")
+        self.assertEqual(by_label["Certs"]["href"], "/events/sales?reason=OFS")
+        self.assertEqual(by_label["Scours"]["href"], "/events/disease?disease=SCOURS")
+        self.assertEqual(by_label["Pneumonia"]["href"], "/events/disease?disease=PNEU")
         self.assertEqual(alh["mastitis"], 1)
         self.assertEqual(alh["mortality"], 0)
         self.assertEqual(bnk["mortality"], 1)
         self.assertEqual(alh["certs"], 0)
+
+
+class YoungstockIssueCommentTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+
+    def _died(self, db, cow_id: str, months: int, days_ago: int) -> None:
+        event_day = self.today - dt.timedelta(days=days_ago)
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                event="DIED",
+                event_date=event_day,
+                bdat=_birthday(event_day, months),
+                lact=0,
+                farm="ALH",
+            )
+        )
+
+    def test_comment_names_only_the_red_bands(self):
+        with get_session() as db:
+            for index in range(8):
+                self._died(db, f"a{index}", 4, index)
+            for index in range(2):
+                self._died(db, f"b{index}", 8, index)
+            for index in range(6):
+                self._died(db, f"b-old{index}", 8, 50 + index)
+            for index in range(3):
+                self._died(db, f"c{index}", 14, index)
+            for index in range(7):
+                self._died(db, f"c-old{index}", 14, 60 + index)
+            # A calf death stays off the youngstock tile.
+            event_day = self.today - dt.timedelta(days=1)
+            db.add(
+                CowEvent(
+                    cow_id="calf",
+                    event="DIED",
+                    event_date=event_day,
+                    bdat=_birthday(event_day, 1),
+                    lact=0,
+                    farm="ALH",
+                )
+            )
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = youngstock_health_issues(db)
+        self.assertEqual(summary["youngstock"]["mortality"], 13)
+        self.assertEqual(summary["youngstock"]["mortality_status"], "red")
+        self.assertEqual(summary["calves"]["mortality"], 1)
+        self.assertEqual(
+            [issue["label"] for issue in issues],
+            ["Mortality"],
+        )
+        self.assertEqual(
+            issues[0]["comment"],
+            "The problem was in 3 to 6 months and 12 months and over.",
+        )
+        self.assertNotIn("6 to 12 months", issues[0]["comment"])
+
+    def test_a_green_tile_does_not_raise_an_issue(self):
+        with get_session() as db:
+            for index in range(4):
+                self._died(db, f"quiet{index}", 4, 40 + index)
+        with get_session() as db:
+            issues = youngstock_health_issues(db)
+        self.assertEqual(issues, [])
 
 
 class HealthPageTests(unittest.TestCase):
@@ -183,18 +274,13 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn('aria-label="Calves Pneumonia"', health)
         self.assertIn('href="/events/disease?disease=SCOURS"', health)
         self.assertIn('href="/events/disease?disease=PNEU"', health)
-        for label in ("3-6 months", "6-12 months", "12+ months"):
-            self.assertEqual(health.count(f">{label}<"), 3)
-        self.assertEqual(health.count(">3+ months<"), 1)
+        self.assertIn(">3 months and over<", health)
         self.assertIn('aria-label="Calves Certs"', health)
-        self.assertEqual(health.count('aria-label="Youngstock Certs"'), 1)
-        for label in ("Mortality", "Scours", "Pneumonia"):
-            self.assertIn(f'aria-label="Youngstock {label} 3-6 months"', health)
-            self.assertIn(f'aria-label="Youngstock {label} 12+ months"', health)
-        self.assertNotIn("Youngstock Certs 3-6", health)
-        self.assertNotIn("Youngstock Certs 12+", health)
-        self.assertNotIn("0-2 months", health)
-        self.assertNotIn("2-6 months", health)
+        for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
+            self.assertEqual(health.count(f'aria-label="Youngstock {label}"'), 1)
+            self.assertEqual(health.count(f'aria-label="Calves {label}"'), 1)
+        for label in ("3-6 months", "6-12 months", "12+ months", "3+ months", "0-2 months", "2-6 months"):
+            self.assertNotIn(label, health)
 
         self.assertIn(">Mastitis<", health)
         self.assertIn(">Lameness<", health)

@@ -2189,18 +2189,32 @@ _CALF_PUBLIC_METRICS = (
     ("calf_scours", "scours"),
     ("calf_pneumonia", "pneumonia"),
 )
+# Youngstock bands stay in the counts so a red tile can name them. The Home
+# tiles add the three bands into one figure per measure.
+_YS_MORTALITY_BANDS = ("ys_3_6", "ys_6_12", "ys_12_plus")
+_YS_CERT_BANDS = ("ys_cert_3_6", "ys_cert_6_12", "ys_cert_12_plus")
+_YS_SCOURS_BANDS = ("ys_scours_3_6", "ys_scours_6_12", "ys_scours_12_plus")
+_YS_PNEU_BANDS = ("ys_pneu_3_6", "ys_pneu_6_12", "ys_pneu_12_plus")
 _HOME_YOUNGSTOCK_METRICS = (
-    "ys_3_6",
-    "ys_6_12",
-    "ys_12_plus",
-    "ys_certs",
-    "ys_scours_3_6",
-    "ys_scours_6_12",
-    "ys_scours_12_plus",
-    "ys_pneu_3_6",
-    "ys_pneu_6_12",
-    "ys_pneu_12_plus",
+    _YS_MORTALITY_BANDS + _YS_CERT_BANDS + _YS_SCOURS_BANDS + _YS_PNEU_BANDS
 )
+_AGE_PROBLEM_PHRASES = (
+    "3 to 6 months",
+    "6 to 12 months",
+    "12 months and over",
+)
+# public name, band keys, issue label, href, issue metric
+_YOUNGSTOCK_MEASURES = (
+    ("mortality", _YS_MORTALITY_BANDS, "Mortality", "/events/deaths", "ys_mortality"),
+    ("certs", _YS_CERT_BANDS, "Certs", "/events/sales?reason=OFS", "ys_certs"),
+    ("scours", _YS_SCOURS_BANDS, "Scours", "/events/disease?disease=SCOURS", "ys_scours"),
+    ("pneumonia", _YS_PNEU_BANDS, "Pneumonia", "/events/disease?disease=PNEU", "ys_pneumonia"),
+)
+_YS_CERT_FOR_BAND = {
+    "ys_3_6": "ys_cert_3_6",
+    "ys_6_12": "ys_cert_6_12",
+    "ys_12_plus": "ys_cert_12_plus",
+}
 _REARING_DISEASE_CODES = ("SCOURS", "PNEU")
 _REARING_DISEASE_METRIC = {
     ("calf", "SCOURS"): "calf_scours",
@@ -2214,6 +2228,19 @@ _REARING_DISEASE_METRIC = {
 }
 _HOME_HEALTH_METRICS = (
     _HOME_FARM_HEALTH_METRICS + _CALF_HEALTH_METRICS + _HOME_YOUNGSTOCK_METRICS
+)
+_SPLIT_YOUNGSTOCK_KEYS = (
+    "ys_0_2",
+    "ys_2_6",
+    "ys_3_6",
+    "ys_6_12",
+    "ys_12_plus",
+    "ys_certs",
+    "ys_cert_0_2",
+    "ys_cert_2_6",
+    "ys_cert_3_6",
+    "ys_scours_3_6",
+    "ys_pneu_3_6",
 )
 
 
@@ -2275,8 +2302,27 @@ def _rearing_death_metric(band: str | None, *, cert: bool) -> str | None:
     if band is None:
         return None
     if cert:
-        return "ys_certs"
-    return band
+        return _YS_CERT_FOR_BAND.get(band)
+    if band in _YS_MORTALITY_BANDS:
+        return band
+    return None
+
+
+def _sum_health(counts: dict[str, dict[str, int]], farms: list[str], metrics: tuple[str, ...]) -> int:
+    return sum(counts[farm][metric] for farm in farms for metric in metrics)
+
+
+def _problem_age_comment(phrases: list[str]) -> str:
+    """Name each red age band, in age order."""
+    if not phrases:
+        return ""
+    if len(phrases) == 1:
+        named = phrases[0]
+    elif len(phrases) == 2:
+        named = f"{phrases[0]} and {phrases[1]}"
+    else:
+        named = f"{', '.join(phrases[:-1])}, and {phrases[-1]}"
+    return f"The problem was in {named}."
 
 
 _FERTILITY_EVENTS = ("FRESH", "BRED", "PREG", "OPEN", "ABORT", "SOLD", "DIED")
@@ -2997,98 +3043,14 @@ def _empty_home_herd_row(farm: str) -> dict[str, Any]:
     }
 
 
-def build_home_herd_summary(db: Session) -> dict[str, Any]:
-    """Home Fertility and Health tiles.
-
-    Each compared tile shows the last 30 days against the last 120 days.
-    Farm fertility and health are cows (lactation 1 and above). Lactation 0
-    is one herd total: calves are under 3 months, and youngstock is 3 to 6
-    months, 6 to 12 months, and 12 months and over.
-    """
-    today = dt.date.today()
+def _count_home_health(
+    db: Session,
+    farms: list[str],
+    today: dt.date,
+) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
+    """Deaths and disease in the last 30 and 120 days, split by age band."""
     start_30 = today - dt.timedelta(days=30)
     start_120 = today - dt.timedelta(days=120)
-    farms = list(HERD_FARM_OPTIONS)
-    rows = {code: _empty_home_herd_row(code) for code in farms}
-    services_120 = {code: 0 for code in farms}
-
-    bred_rows = db.execute(
-        select(
-            CowEvent.farm,
-            CowEvent.cow_id,
-            CowEvent.etag,
-            CowEvent.lact,
-            CowEvent.dim,
-            CowEvent.event_date,
-        )
-        .where(CowEvent.event == "BRED")
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.event_date >= start_120)
-        .where(CowEvent.event_date <= today)
-        .where(CowEvent.lact >= 1)
-        .where(CowEvent.farm.in_(farms))
-    ).all()
-    prior_rows = db.execute(
-        select(CowEvent.farm, CowEvent.cow_id, CowEvent.etag, CowEvent.lact)
-        .where(CowEvent.event == "BRED")
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.event_date < start_120)
-        .where(CowEvent.lact >= 1)
-        .where(CowEvent.farm.in_(farms))
-        .distinct()
-    ).all()
-    prior_before_120: set[tuple] = set()
-    for farm, cow_id, etag, lact in prior_rows:
-        animal = _animal_identifier(cow_id, etag)
-        if farm in rows and animal:
-            prior_before_120.add((farm, animal, lact))
-
-    served_before_30 = set(prior_before_120)
-    window_30: list[tuple] = []
-    earliest_120: dict[tuple, tuple] = {}
-    for farm, cow_id, etag, lact, dim, event_date in bred_rows:
-        if farm not in rows:
-            continue
-        event_day = _coerce_date(event_date)
-        services_120[farm] += 1
-        if isinstance(event_day, dt.date) and event_day >= start_30:
-            rows[farm]["services"] += 1
-        animal = _animal_identifier(cow_id, etag)
-        # Days to first service is days after calving. Lact 0 is a heifer service.
-        if not isinstance(event_day, dt.date) or animal is None or not lact or lact < 1:
-            continue
-        key = (farm, animal, lact)
-        if key not in prior_before_120:
-            _remember_earliest_service(earliest_120, key, event_day, dim)
-        if event_day < start_30:
-            served_before_30.add(key)
-        else:
-            window_30.append((key, event_day, dim))
-
-    earliest_30: dict[tuple, tuple] = {}
-    for key, event_day, dim in window_30:
-        if key in served_before_30:
-            continue
-        _remember_earliest_service(earliest_30, key, event_day, dim)
-
-    means_30 = _mean_rounded_dim(earliest_30, farms)
-    means_120 = _mean_rounded_dim(earliest_120, farms)
-    for farm in farms:
-        average = services_120[farm] / 4.0
-        rows[farm]["services_avg_30d_120"] = round(average, 1)
-        rows[farm]["services_status"] = _semen_status_band(rows[farm]["services"], average)
-        rows[farm]["days_to_first_service"] = means_30[farm]
-        rows[farm]["days_to_first_service_avg_120"] = means_120[farm]
-        recent_days = means_30[farm]
-        baseline_days = means_120[farm]
-        if recent_days is None or baseline_days is None:
-            rows[farm]["days_to_first_service_status"] = "unknown"
-        else:
-            rows[farm]["days_to_first_service_status"] = _lower_is_better_band(
-                recent_days,
-                baseline_days,
-            )
-
     health_30 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
     health_120 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
 
@@ -3201,6 +3163,103 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         if event_day >= start_30:
             health_30[farm][disease_metric] += 1
 
+    return health_30, health_120
+
+
+def build_home_herd_summary(db: Session) -> dict[str, Any]:
+    """Home Fertility and Health tiles.
+
+    Each compared tile shows the last 30 days against the last 120 days.
+    Farm fertility and health are cows (lactation 1 and above). Lactation 0
+    under 3 months is calves. Youngstock is lactation 0 over 3 months, one
+    tile each for mortality, certs, scours, and pneumonia.
+    """
+    today = dt.date.today()
+    start_30 = today - dt.timedelta(days=30)
+    start_120 = today - dt.timedelta(days=120)
+    farms = list(HERD_FARM_OPTIONS)
+    rows = {code: _empty_home_herd_row(code) for code in farms}
+    services_120 = {code: 0 for code in farms}
+
+    bred_rows = db.execute(
+        select(
+            CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.lact,
+            CowEvent.dim,
+            CowEvent.event_date,
+        )
+        .where(CowEvent.event == "BRED")
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date >= start_120)
+        .where(CowEvent.event_date <= today)
+        .where(CowEvent.lact >= 1)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
+    prior_rows = db.execute(
+        select(CowEvent.farm, CowEvent.cow_id, CowEvent.etag, CowEvent.lact)
+        .where(CowEvent.event == "BRED")
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date < start_120)
+        .where(CowEvent.lact >= 1)
+        .where(CowEvent.farm.in_(farms))
+        .distinct()
+    ).all()
+    prior_before_120: set[tuple] = set()
+    for farm, cow_id, etag, lact in prior_rows:
+        animal = _animal_identifier(cow_id, etag)
+        if farm in rows and animal:
+            prior_before_120.add((farm, animal, lact))
+
+    served_before_30 = set(prior_before_120)
+    window_30: list[tuple] = []
+    earliest_120: dict[tuple, tuple] = {}
+    for farm, cow_id, etag, lact, dim, event_date in bred_rows:
+        if farm not in rows:
+            continue
+        event_day = _coerce_date(event_date)
+        services_120[farm] += 1
+        if isinstance(event_day, dt.date) and event_day >= start_30:
+            rows[farm]["services"] += 1
+        animal = _animal_identifier(cow_id, etag)
+        # Days to first service is days after calving. Lact 0 is a heifer service.
+        if not isinstance(event_day, dt.date) or animal is None or not lact or lact < 1:
+            continue
+        key = (farm, animal, lact)
+        if key not in prior_before_120:
+            _remember_earliest_service(earliest_120, key, event_day, dim)
+        if event_day < start_30:
+            served_before_30.add(key)
+        else:
+            window_30.append((key, event_day, dim))
+
+    earliest_30: dict[tuple, tuple] = {}
+    for key, event_day, dim in window_30:
+        if key in served_before_30:
+            continue
+        _remember_earliest_service(earliest_30, key, event_day, dim)
+
+    means_30 = _mean_rounded_dim(earliest_30, farms)
+    means_120 = _mean_rounded_dim(earliest_120, farms)
+    for farm in farms:
+        average = services_120[farm] / 4.0
+        rows[farm]["services_avg_30d_120"] = round(average, 1)
+        rows[farm]["services_status"] = _semen_status_band(rows[farm]["services"], average)
+        rows[farm]["days_to_first_service"] = means_30[farm]
+        rows[farm]["days_to_first_service_avg_120"] = means_120[farm]
+        recent_days = means_30[farm]
+        baseline_days = means_120[farm]
+        if recent_days is None or baseline_days is None:
+            rows[farm]["days_to_first_service_status"] = "unknown"
+        else:
+            rows[farm]["days_to_first_service_status"] = _lower_is_better_band(
+                recent_days,
+                baseline_days,
+            )
+
+    health_30, health_120 = _count_home_health(db, farms, today)
+
     trim_rows = db.execute(
         select(
             CowEvent.farm,
@@ -3234,12 +3293,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         )
 
     youngstock: dict[str, Any] = {}
-    for metric in _HOME_YOUNGSTOCK_METRICS:
+    for public, bands, _label, _href, _issue_metric in _YOUNGSTOCK_MEASURES:
         _apply_lower_count(
             youngstock,
-            metric,
-            sum(health_30[farm][metric] for farm in farms),
-            sum(health_120[farm][metric] for farm in farms),
+            public,
+            _sum_health(health_30, farms, bands),
+            _sum_health(health_120, farms, bands),
         )
 
     for farm, outcome in _build_fertility_outcomes(db, farms, today).items():
@@ -3278,3 +3337,66 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         "youngstock": youngstock,
         "calves": calves,
     }
+
+
+def _shown_count(value: float) -> int:
+    """Same whole number the Health tile shows."""
+    return int(value + 0.5) if value >= 0 else int(value - 0.5)
+
+
+def youngstock_health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, Any]]:
+    """Red youngstock Health tiles.
+
+    One issue per measure. The comment names each age band that is itself
+    red: 3 to 6 months, 6 to 12 months, and 12 months and over.
+    """
+    today = today or dt.date.today()
+    farms = list(HERD_FARM_OPTIONS)
+    health_30, health_120 = _count_home_health(db, farms, today)
+    issues: list[dict[str, Any]] = []
+    for _public, bands, label, href, metric in _YOUNGSTOCK_MEASURES:
+        count_30 = _sum_health(health_30, farms, bands)
+        count_120 = _sum_health(health_120, farms, bands)
+        average = count_120 / 4.0
+        if _lower_is_better_band(float(count_30), average) != "red":
+            continue
+        phrases = [
+            phrase
+            for band, phrase in zip(bands, _AGE_PROBLEM_PHRASES, strict=True)
+            if _lower_is_better_band(
+                float(_sum_health(health_30, farms, (band,))),
+                _sum_health(health_120, farms, (band,)) / 4.0,
+            )
+            == "red"
+        ]
+        if not phrases:
+            phrases = [
+                phrase
+                for band, phrase in zip(bands, _AGE_PROBLEM_PHRASES, strict=True)
+                if _sum_health(health_30, farms, (band,)) > 0
+            ]
+        issues.append(
+            {
+                "farm": "Youngstock",
+                "metric": metric,
+                "label": label,
+                "value": count_30,
+                "baseline": round(average, 1),
+                "value_text": str(count_30),
+                "baseline_text": str(_shown_count(average)),
+                "value_title": "Count in the last 30 days",
+                "baseline_title": "120-day count ÷ 4 (average per 30 days)",
+                "comment": _problem_age_comment(phrases),
+                "href": href,
+            }
+        )
+    return issues
+
+
+def youngstock_health_snapshot_is_split(youngstock: Any) -> bool:
+    """True when a saved Health snapshot still has an age tile per band."""
+    if not isinstance(youngstock, dict):
+        return True
+    if any(key in youngstock for key in _SPLIT_YOUNGSTOCK_KEYS):
+        return True
+    return any(name not in youngstock for name, *_rest in _YOUNGSTOCK_MEASURES)

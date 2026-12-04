@@ -196,7 +196,7 @@
     </div>
     <p class="home-issues-empty" id="home-issues-loading">Checking the latest figures…</p>
     <div id="home-issues-list"></div>
-    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, and no sire or technician is under 40% across 50 or more services.</p>
+    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no youngstock health tile is red.</p>
     <button type="button" class="secondary" id="home-issues-archived-toggle" hidden aria-expanded="false">Archived</button>
     <div id="home-issues-archived" hidden></div>
   </section>
@@ -330,53 +330,21 @@
     </div>
     <div class="home-farm-block">
       <h3 class="home-farm-label">Youngstock</h3>
-      {% for row_label, prefix, href in [
-        ('Mortality', '', url_for('events_deaths')),
-      ] %}
-      <p class="home-row-label">{{ row_label }}</p>
+      <p class="home-row-label">3 months and over</p>
       <div class="home-widgets">
-        {% for band, label in [
-          ('3_6', '3-6 months'),
-          ('6_12', '6-12 months'),
-          ('12_plus', '12+ months'),
+        {% for metric, label, href in [
+          ('mortality', 'Mortality', url_for('events_deaths')),
+          ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
+          ('scours', 'Scours', url_for('events_disease') ~ '?disease=SCOURS'),
+          ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?disease=PNEU'),
         ] %}
-        {% set metric = 'ys_' ~ prefix ~ band %}
-        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ row_label }} {{ label }}">
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
         </a>
         {% endfor %}
       </div>
-      {% endfor %}
-      <p class="home-row-label">Certs</p>
-      <div class="home-widgets">
-        <a href="{{ url_for('events_sales') }}?reason=OFS" class="home-widget status-loading" data-scope="youngstock" data-metric="ys_certs" aria-label="Youngstock Certs">
-          <p class="widget-kicker">3+ months</p>
-          <p class="widget-title">—</p>
-          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
-        </a>
-      </div>
-      {% for row_label, prefix, href in [
-        ('Scours', 'scours_', url_for('events_disease') ~ '?disease=SCOURS'),
-        ('Pneumonia', 'pneu_', url_for('events_disease') ~ '?disease=PNEU'),
-      ] %}
-      <p class="home-row-label">{{ row_label }}</p>
-      <div class="home-widgets">
-        {% for band, label in [
-          ('3_6', '3-6 months'),
-          ('6_12', '6-12 months'),
-          ('12_plus', '12+ months'),
-        ] %}
-        {% set metric = 'ys_' ~ prefix ~ band %}
-        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ row_label }} {{ label }}">
-          <p class="widget-kicker">{{ label }}</p>
-          <p class="widget-title">—</p>
-          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
-        </a>
-        {% endfor %}
-      </div>
-      {% endfor %}
     </div>
   </section>
   {% endif %}
@@ -449,16 +417,6 @@
     foot_trim: "foot_trim_avg_30d_120",
     scours: "scours_avg_30d_120",
     pneumonia: "pneumonia_avg_30d_120",
-    ys_3_6: "ys_3_6_avg_30d_120",
-    ys_6_12: "ys_6_12_avg_30d_120",
-    ys_12_plus: "ys_12_plus_avg_30d_120",
-    ys_certs: "ys_certs_avg_30d_120",
-    ys_scours_3_6: "ys_scours_3_6_avg_30d_120",
-    ys_scours_6_12: "ys_scours_6_12_avg_30d_120",
-    ys_scours_12_plus: "ys_scours_12_plus_avg_30d_120",
-    ys_pneu_3_6: "ys_pneu_3_6_avg_30d_120",
-    ys_pneu_6_12: "ys_pneu_6_12_avg_30d_120",
-    ys_pneu_12_plus: "ys_pneu_12_plus_avg_30d_120",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
@@ -899,6 +857,13 @@
     "heat_detection",
     "21_day_rates",
   ]);
+  const healthMetrics = new Set(["ys_mortality", "ys_certs", "ys_scours", "ys_pneumonia"]);
+  const healthHrefs = {
+    ys_mortality: "/events/deaths",
+    ys_certs: "/events/sales?reason=OFS",
+    ys_scours: "/events/disease?disease=SCOURS",
+    ys_pneumonia: "/events/disease?disease=PNEU",
+  };
   const issueGroups = [
     ["Production", "milk"],
     ["Fertility", "fertility"],
@@ -968,11 +933,14 @@
       if (partsOfKey.length !== 3) return;
       const [farm, metric, label] = partsOfKey;
       const fertility = fertilityMetrics.has(metric);
-      if (fertility ? !needs.fertility : !needs.milk) return;
-      if (fertility && failed.fertility) return;
-      if (!fertility && failed.milk) return;
+      const health = healthMetrics.has(metric);
+      const herd = fertility || health;
+      if (herd ? !needs.fertility : !needs.milk) return;
+      if (herd && failed.fertility) return;
+      if (!herd && failed.milk) return;
       let href = `/milk-quality/collections?farm=${encodeURIComponent(farm)}`;
-      if (metric === "sire_conception") href = "/fertility/sire";
+      if (healthHrefs[metric]) href = healthHrefs[metric];
+      else if (metric === "sire_conception") href = "/fertility/sire";
       else if (metric === "technician_conception") href = "/fertility/technician";
       else if (metric === "farm_conception") {
         href = farm === "Youngstock" ? "/events/breedings" : `/fertility/monthly?farm=${encodeURIComponent(farm)}`;
@@ -981,7 +949,7 @@
           ? "/fertility/pregnancy-rates"
           : `/fertility/pregnancy-rates?farm=${encodeURIComponent(farm)}`;
       }
-      const group = fertility ? "fertility" : "milk";
+      const group = health ? "health" : fertility ? "fertility" : "milk";
       cleared[group].push({
         farm,
         metric,
@@ -1249,9 +1217,19 @@
     fetch("/fertility/api/conception-issues")
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
-        window.setHomeIssues("fertility", ok ? (data.issues || []) : [], !ok);
+        const rows = ok ? (data.issues || []) : [];
+        const healthRows = [];
+        const fertilityRows = [];
+        rows.forEach((issue) => {
+          (healthMetrics.has(issue && issue.metric) ? healthRows : fertilityRows).push(issue);
+        });
+        window.setHomeIssues("health", healthRows, !ok);
+        window.setHomeIssues("fertility", fertilityRows, !ok);
       })
-      .catch(() => window.setHomeIssues("fertility", [], true));
+      .catch(() => {
+        window.setHomeIssues("health", [], true);
+        window.setHomeIssues("fertility", [], true);
+      });
   }
 })();
 </script>
