@@ -465,6 +465,26 @@ class HerdPregRate(Base):
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class HerdPregRateTotal(Base):
+    """The Total row copied from a farm's DairyComp *PREGRATE file.
+
+    DairyComp writes this row. It is not a 21-day window, and it is not
+    recalculated from the cycle rows.
+    """
+
+    __tablename__ = "herd_preg_rate_totals"
+
+    farm = Column(String(8), primary_key=True)
+    breed_eligible = Column(Integer)
+    bred = Column(Integer)
+    heat_detection_pct = Column(Integer)
+    preg_eligible = Column(Integer)
+    pregnant = Column(Integer)
+    pregnancy_pct = Column(Integer)
+    aborts = Column(Integer)
+    import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
 STOCK_GROUP_COWS = "cows"
 STOCK_GROUP_YOUNGSTOCK = "youngstock"
 STOCK_GROUP_YOUNGSTOCK_0_12 = "ys_0_12"
