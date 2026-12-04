@@ -117,6 +117,23 @@ def _months_to_fetch(today: dt.date, codes: list[str]) -> list[str]:
     return chosen
 
 
+def _collection_csv(farm_code: str, period: str) -> Path:
+    year = int(period[:4])
+    month_number = int(period[4:])
+    return FOLDER / f"{farm_code}_MULLER_collection_details_for_{year}-{month_number:02d}.csv"
+
+
+def _retire_older_csvs(folder: Path, farm_code: str, keep_name: str) -> list[str]:
+    """Delete this farm's earlier month CSVs. The folder keeps the latest download."""
+    removed: list[str] = []
+    for path in sorted(folder.glob(f"{farm_code}_MULLER_collection_details_for_*.csv")):
+        if path.name == keep_name:
+            continue
+        path.unlink()
+        removed.append(path.name)
+    return removed
+
+
 def _download_month(page: Page, period: str, destination: Path) -> None:
     _open_collections(page)
     page.locator("tr", has_text=period).locator("a").last.click()
@@ -225,16 +242,16 @@ def run(playwright: Playwright) -> list[Path]:
             print(f"Downloading {farm_code} ({account_number})...", flush=True)
             _select_account(page, account_number)
             for period in periods:
-                year = int(period[:4])
-                month_number = int(period[4:])
-                destination = FOLDER / (
-                    f"{farm_code}_MULLER_collection_details_for_{year}-{month_number:02d}.csv"
-                )
+                destination = _collection_csv(farm_code, period)
                 _download_month(page, period, destination)
                 saved.append(destination)
                 print(f"Saved {destination.name}", flush=True)
                 _import_file(destination)
                 imported = True
+            # The first week also imports last month, then drops that CSV.
+            keep = _collection_csv(farm_code, max(periods))
+            for name in _retire_older_csvs(FOLDER, farm_code, keep.name):
+                print(f"Deleted {name}", flush=True)
             _return_home(page)
     finally:
         try:
