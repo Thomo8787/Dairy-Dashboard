@@ -1,10 +1,17 @@
-"""Query and export NML milk-quality results for Collections."""
+"""Query and export NML milk-quality results for Collections.
+
+The page reads a saved copy of the finished table. That copy is rebuilt from
+loads, NML, and Müller when a load is entered or changed by hand, and when the
+timed NML or Müller job finishes. Opening the page does not run that rebuild.
+"""
 
 from __future__ import annotations
 
 import csv
 import datetime as dt
 import io
+import json
+import logging
 import math
 from typing import Any
 
@@ -13,8 +20,13 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import func, select
 
 from services.cows_in_milk import cows_in_milk_for_dates
-from services.database import NmlMilkResult, NmlPaymentLoad, get_session
+from services.database import AppSetting, NmlMilkResult, NmlPaymentLoad, get_session
 from services.farms import FARMS
+
+logger = logging.getLogger(__name__)
+
+# One saved table for every farm. The page filters it in memory.
+COLLECTIONS_TABLE_KEY = "collections.table"
 
 XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -546,46 +558,127 @@ def _attach_payment_flags(
         row["payment_selected"] = key in keys
 
 
+def _assemble_collection_rows() -> list[dict[str, Any]]:
+    """Build the finished table from loads, NML, and Müller.
+
+    Matching is the same work the page used to do on every open.
+    """
+    from services.nml_import import rematch_orphan_nml_results
+
+    # Link any lab-only NML rows onto farm tickets that were saved without sample numbers.
+    # Never let rematch failures throw away the rest of the table.
+    try:
+        rematch_orphan_nml_results()
+    except Exception:
+        logger.exception("NML orphan rematch failed while saving Collections")
+    selected_farms = _normalise_farms(None)
+    with get_session() as session:
+        _backfill_nml_matched_flags(session)
+        history = list(session.scalars(select(NmlMilkResult)).all())
+        swap_crossed_ticket_litres(history)
+        fill_missing_nml_quality(history, today=dt.date.today())
+        history.sort(key=lambda row: row.sample_id or "", reverse=True)
+        history.sort(key=lambda row: row.load_number if row.load_number is not None else 10**9)
+        history.sort(key=lambda row: row.sample_date or dt.date.min, reverse=True)
+        rows = [_row_to_dict(row, today=dt.date.today()) for row in history]
+        _attach_payment_flags(session, history, rows, selected_farms, None, None)
+        _attach_cows_in_milk(session, rows)
+    return rows
+
+
+def _read_collections_table() -> list[dict[str, Any]] | None:
+    """Return the saved rows, or None when nothing has been saved yet."""
+    with get_session() as session:
+        stored = session.scalar(select(AppSetting).where(AppSetting.key == COLLECTIONS_TABLE_KEY))
+        raw = stored.value if stored is not None else None
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        logger.exception("Saved Collections table could not be read")
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    rows = parsed.get("rows")
+    if not isinstance(rows, list):
+        return None
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _write_collections_table(rows: list[dict[str, Any]]) -> None:
+    text = json.dumps(
+        {
+            "rows": rows,
+            "saved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+    )
+    now = dt.datetime.now(dt.timezone.utc)
+    with get_session() as session:
+        stored = session.scalar(select(AppSetting).where(AppSetting.key == COLLECTIONS_TABLE_KEY))
+        if stored is None:
+            session.add(AppSetting(key=COLLECTIONS_TABLE_KEY, value=text, updated_at=now))
+        else:
+            stored.value = text
+            stored.updated_at = now
+
+
+def save_collections_table() -> int:
+    """Rebuild the finished Collections table and store it. Returns the row count."""
+    rows = _assemble_collection_rows()
+    _write_collections_table(rows)
+    logger.info("Saved Collections table (%s rows)", len(rows))
+    return len(rows)
+
+
+def _saved_row_in_window(
+    row: dict[str, Any],
+    date_from: dt.date | None,
+    date_to: dt.date | None,
+) -> bool:
+    raw = row.get("sample_date") or ""
+    if not raw:
+        return date_from is None and date_to is None
+    try:
+        day = dt.date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return False
+    if date_from is not None and day < date_from:
+        return False
+    if date_to is not None and day > date_to:
+        return False
+    return True
+
+
 def list_nml_results(
     *,
     farms: list[str] | None = None,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
 ) -> dict[str, Any]:
-    from services.nml_import import rematch_orphan_nml_results
+    """Collections rows for the page, from the saved table.
 
-    # Link any lab-only NML rows onto farm tickets that were saved without sample numbers.
-    # Never let rematch failures empty the Collections page.
-    try:
-        rematch = rematch_orphan_nml_results()
-    except Exception:
-        rematch = {"orphans_merged": 0}
-    selected_farms = _normalise_farms(farms)
-    with get_session() as session:
-        _backfill_nml_matched_flags(session)
-        history = list(
-            session.scalars(
-                select(NmlMilkResult).where(NmlMilkResult.farm.in_(selected_farms))
-            ).all()
-        )
-        swap_crossed_ticket_litres(
-            [row for row in history if _in_result_window(row, date_from, date_to)]
-        )
-        fill_missing_nml_quality(history, today=dt.date.today())
-        stored = [row for row in history if _in_result_window(row, date_from, date_to)]
-        stored.sort(key=lambda row: row.sample_id or "", reverse=True)
-        stored.sort(key=lambda row: row.load_number if row.load_number is not None else 10**9)
-        stored.sort(key=lambda row: row.sample_date or dt.date.min, reverse=True)
-        rows = [_row_to_dict(row, today=dt.date.today()) for row in stored]
-        _attach_payment_flags(session, stored, rows, selected_farms, date_from, date_to)
-        _attach_cows_in_milk(session, rows)
+    A missing save is built once so the first open after deploy still has rows.
+    Later opens only read that save.
+    """
+    selected = {(farm or "").strip().upper() for farm in _normalise_farms(farms)}
+    saved = _read_collections_table()
+    if saved is None:
+        save_collections_table()
+        saved = _read_collections_table() or []
+    rows = [
+        row
+        for row in saved
+        if (row.get("farm") or "").strip().upper() in selected
+        and _saved_row_in_window(row, date_from, date_to)
+    ]
     return {
         "rows": rows,
         "total": len(rows),
         "summary": _summary(rows),
         "trend": _build_trend(rows),
         "unmatched_nml": [],
-        "orphans_merged": rematch.get("orphans_merged", 0),
+        "orphans_merged": 0,
     }
 
 

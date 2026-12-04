@@ -312,6 +312,7 @@ def save_collection_day(
             )
         )
 
+    _save_finished_collections()
     return {
         "farm": farm_key,
         "sample_date": sample_date.isoformat(),
@@ -496,7 +497,7 @@ def update_collection_load(
                 f"Sample {typed_sample} has already been used on that day."
             ) from exc
 
-        return {
+        saved = {
             "id": row.id,
             "farm": row.farm,
             "sample_date": row.sample_date.isoformat() if row.sample_date else "",
@@ -507,6 +508,9 @@ def update_collection_load(
             "nml_matched": bool(row.nml_matched),
             "orphans_merged": merged,
         }
+
+    _save_finished_collections()
+    return saved
 
 
 def delete_collection_load(row_id: int) -> dict[str, Any]:
@@ -521,7 +525,15 @@ def delete_collection_load(row_id: int) -> dict[str, Any]:
         }
         session.delete(row)
         session.commit()
-        return summary
+    _save_finished_collections()
+    return summary
+
+
+def _save_finished_collections() -> None:
+    """Store the Collections table after a load was entered or changed by hand."""
+    from services.nml_results import save_collections_table
+
+    save_collections_table()
 
 
 def _visible_sample(row: NmlMilkResult) -> str:
@@ -802,7 +814,13 @@ def match_collection_rows(row_ids: list[int]) -> dict[str, Any]:
             survivor.weighbridge_confirmed = True
         survivor.match_parts = json.dumps({"rows": parts})
         session.flush()
-        return {"id": survivor.id, "sample_id": _visible_sample(survivor), "rows_matched": len(ids)}
+        saved = {
+            "id": survivor.id,
+            "sample_id": _visible_sample(survivor),
+            "rows_matched": len(ids),
+        }
+    _save_finished_collections()
+    return saved
 
 
 def unmatch_collection_rows(row_ids: list[int]) -> dict[str, Any]:
@@ -833,4 +851,5 @@ def unmatch_collection_rows(row_ids: list[int]) -> dict[str, Any]:
             raise ValueError(
                 "Could not unmatch because one of those sample numbers is already used."
             ) from exc
+    _save_finished_collections()
     return {"rows_restored": restored}
