@@ -2166,6 +2166,9 @@ _HOME_HERD_DISEASE_KEYS = {
     "MAST": "mastitis",
     "LAME": "lameness",
     "METR": "metritis",
+    "PNEU": "pneumonia",
+    "DA": "da",
+    "MF": "milk_fever",
 }
 
 _HOME_FARM_HEALTH_METRICS = (
@@ -2173,6 +2176,9 @@ _HOME_FARM_HEALTH_METRICS = (
     "mastitis",
     "lameness",
     "metritis",
+    "pneumonia",
+    "da",
+    "milk_fever",
     "certs",
 )
 # Calves are lactation 0 and under 3 completed months. Counts stay on their
@@ -2195,8 +2201,13 @@ _YS_MORTALITY_BANDS = ("ys_3_6", "ys_6_12", "ys_12_plus")
 _YS_CERT_BANDS = ("ys_cert_3_6", "ys_cert_6_12", "ys_cert_12_plus")
 _YS_SCOURS_BANDS = ("ys_scours_3_6", "ys_scours_6_12", "ys_scours_12_plus")
 _YS_PNEU_BANDS = ("ys_pneu_3_6", "ys_pneu_6_12", "ys_pneu_12_plus")
+_YS_DA_BANDS = ("ys_da_3_6", "ys_da_6_12", "ys_da_12_plus")
 _HOME_YOUNGSTOCK_METRICS = (
-    _YS_MORTALITY_BANDS + _YS_CERT_BANDS + _YS_SCOURS_BANDS + _YS_PNEU_BANDS
+    _YS_MORTALITY_BANDS
+    + _YS_CERT_BANDS
+    + _YS_SCOURS_BANDS
+    + _YS_PNEU_BANDS
+    + _YS_DA_BANDS
 )
 _AGE_PROBLEM_PHRASES = (
     "3 to 6 months",
@@ -2209,6 +2220,7 @@ _YOUNGSTOCK_MEASURES = (
     ("certs", _YS_CERT_BANDS, "Certs", "/events/sales?reason=OFS", "ys_certs"),
     ("scours", _YS_SCOURS_BANDS, "Scours", "/events/disease?disease=SCOURS", "ys_scours"),
     ("pneumonia", _YS_PNEU_BANDS, "Pneumonia", "/events/disease?disease=PNEU", "ys_pneumonia"),
+    ("da", _YS_DA_BANDS, "Displaced abomasum", "/events/disease?disease=DA", "ys_da"),
 )
 # Calf disease issues follow the calf tiles. Mortality and certs stay tiles only.
 # public name, issue label, href, issue metric (also the count key)
@@ -2227,7 +2239,9 @@ _YS_CERT_FOR_BAND = {
     "ys_6_12": "ys_cert_6_12",
     "ys_12_plus": "ys_cert_12_plus",
 }
-_REARING_DISEASE_CODES = ("SCOURS", "PNEU")
+# DA is youngstock only here. Calves have no displaced-abomasum tile, and
+# milk fever is cows only, so MF is not in this list.
+_REARING_DISEASE_CODES = ("SCOURS", "PNEU", "DA")
 _REARING_DISEASE_METRIC = {
     ("calf", "SCOURS"): "calf_scours",
     ("calf", "PNEU"): "calf_pneumonia",
@@ -2237,6 +2251,9 @@ _REARING_DISEASE_METRIC = {
     ("ys_3_6", "PNEU"): "ys_pneu_3_6",
     ("ys_6_12", "PNEU"): "ys_pneu_6_12",
     ("ys_12_plus", "PNEU"): "ys_pneu_12_plus",
+    ("ys_3_6", "DA"): "ys_da_3_6",
+    ("ys_6_12", "DA"): "ys_da_6_12",
+    ("ys_12_plus", "DA"): "ys_da_12_plus",
 }
 _HOME_HEALTH_METRICS = (
     _HOME_FARM_HEALTH_METRICS + _CALF_HEALTH_METRICS + _HOME_YOUNGSTOCK_METRICS
@@ -3156,14 +3173,14 @@ def _count_home_health(
         event = record.get("event")
         if not isinstance(event_day, dt.date) or farm not in health_30 or event_day < start_120:
             continue
-        metric = _HOME_HERD_DISEASE_KEYS.get(event)
-        if metric is not None:
-            if not _is_cow_lact(record.get("lact")):
-                continue
-            health_120[farm][metric] += 1
+        cow_metric = _HOME_HERD_DISEASE_KEYS.get(event)
+        if cow_metric is not None and _is_cow_lact(record.get("lact")):
+            health_120[farm][cow_metric] += 1
             if event_day >= start_30:
-                health_30[farm][metric] += 1
+                health_30[farm][cow_metric] += 1
             continue
+        # Lactation 0 pneumonia still uses the calf and youngstock tiles.
+        # A cow code on a heifer (mastitis, milk fever) is not a rearing tile.
         if event not in _REARING_DISEASE_CODES or record.get("lact") != 0:
             continue
         disease_metric = _REARING_DISEASE_METRIC.get(
@@ -3182,9 +3199,11 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     """Home Fertility and Health tiles.
 
     Each compared tile shows the last 30 days against the last 120 days.
-    Farm fertility and health are cows (lactation 1 and above). Lactation 0
+    Farm fertility and health are cows (lactation 1 and above). Cow health
+    includes pneumonia, displaced abomasum, and milk fever. Lactation 0
     under 3 months is calves. Youngstock is lactation 0 over 3 months, one
-    tile each for mortality, certs, scours, and pneumonia.
+    tile each for mortality, certs, scours, pneumonia, and displaced
+    abomasum. Milk fever is not a calf or youngstock tile.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
