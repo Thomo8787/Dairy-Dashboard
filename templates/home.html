@@ -888,6 +888,7 @@
       if (partsOfKey.length !== 3) return;
       const [farm, metric, label] = partsOfKey;
       const fertility = fertilityMetrics.has(metric);
+      if (fertility ? !needs.fertility : !needs.milk) return;
       if (fertility && failed.fertility) return;
       if (!fertility && failed.milk) return;
       let href = `/milk-quality/collections?farm=${encodeURIComponent(farm)}`;
