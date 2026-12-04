@@ -88,6 +88,7 @@ from services.births_report import build_births_report
 from services.calf_reconciliation import build_calf_reconciliation
 from services.conception_matches import remove_match, save_match
 from services.conception_report import conception_issues, conception_tables
+from services.preg_rate_report import pregnancy_rate_tables
 from services.stp_report import build_stp_report
 from services.urine_ph_report import build_urine_ph_report
 from services.breeding_sires import (
@@ -2880,6 +2881,29 @@ def fertility_sire():
 @permission_required("perm_events")
 def fertility_technician():
     return _render_fertility("technician", "Technician Conception")
+
+
+@app.route("/fertility/pregnancy-rates")
+@permission_required("perm_events")
+def fertility_pregnancy_rates():
+    farms = request.args.getlist("farm") or None
+    with get_session() as session:
+        payload = pregnancy_rate_tables(session, farms)
+    return render_template(
+        "fertility/pregnancy_rates.html",
+        tables=payload["tables"],
+        **_page_context(active_nav="fertility_pregnancy_rates", page_heading="21-day Rates"),
+    )
+
+
+@app.route("/fertility/api/pregnancy-rates")
+def events_api_pregnancy_rates():
+    user, error = _events_json_user()
+    if error:
+        return error
+    farms = request.args.getlist("farm") or None
+    with get_session() as session:
+        return jsonify(pregnancy_rate_tables(session, farms))
 
 
 @app.route("/fertility/api/conception-issues")

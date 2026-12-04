@@ -145,6 +145,12 @@ NAV_ITEMS = [
                 "endpoint": "fertility_technician",
                 "permission": "perm_events",
             },
+            {
+                "id": "fertility_pregnancy_rates",
+                "label": "21-day Rates",
+                "endpoint": "fertility_pregnancy_rates",
+                "permission": "perm_events",
+            },
         ],
     },
     {

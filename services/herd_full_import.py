@@ -1,4 +1,4 @@
-"""Run events + births + inventory imports from DCEXPORT OneDrive folders."""
+"""Run events, births, inventory, and pregnancy-rate imports from DCEXPORT."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from services.herd_birth_import import import_herd_births
 from services.herd_events_import import import_cow_events
 from services.herd_inventory_import import import_herd_inventory
+from services.preg_rate_import import import_preg_rates
 from services.herd_onedrive import discover_dcexport_files, herd_import_config_error
 from services.stock_accruals import rebuild_stock_accrual_snapshots
 from services.stock_purchase_derivation import rebuild_stock_purchases
@@ -41,6 +42,7 @@ def import_herd_exports(db: Session, *, force: bool = False) -> dict[str, Any]:
         places = {"error": str(exc), "places": 0, "bcms_legs": 0}
     births = import_herd_births(db, force=force)
     inventory = import_herd_inventory(db, force=force)
+    preg_rates = import_preg_rates(db, force=force)
     genomic = {"skipped": True, "reason": "manual_upload", "rows_imported": 0}
 
     try:
@@ -75,6 +77,7 @@ def import_herd_exports(db: Session, *, force: bool = False) -> dict[str, Any]:
         "places": places,
         "births": births,
         "inventory": inventory,
+        "preg_rates": preg_rates,
         "genomic": genomic,
         "purchases": purchases,
         "accruals": accruals,
@@ -89,7 +92,7 @@ def _section_failures(section: dict[str, Any] | None) -> list[dict[str, str]]:
 def herd_import_failures(result: dict[str, Any]) -> list[str]:
     """Human-readable failures from events/births/inventory for the cron exit code."""
     labels: list[str] = []
-    for kind in ("events", "births", "inventory"):
+    for kind in ("events", "births", "inventory", "preg_rates"):
         for item in _section_failures(result.get(kind)):
             farm = item.get("farm") or "?"
             error = item.get("error") or "unknown error"
@@ -104,6 +107,7 @@ def format_herd_import_summary(result: dict[str, Any]) -> str:
     places = result.get("places") or {}
     births = result.get("births") or {}
     inventory = result.get("inventory") or {}
+    preg_rates = result.get("preg_rates") or {}
     genomic = result.get("genomic") or {}
     if genomic.get("error"):
         genomic_label = f"failed ({genomic['error']})"
@@ -130,6 +134,13 @@ def format_herd_import_summary(result: dict[str, Any]) -> str:
             f"{inventory.get('rows_imported', 0)} "
             f"({', '.join(inventory.get('farms_imported') or ['none'])})"
         )
+    if preg_rates.get("skipped"):
+        preg_label = "unchanged"
+    else:
+        preg_label = (
+            f"{preg_rates.get('rows_imported', 0)} windows "
+            f"({', '.join(preg_rates.get('farms_imported') or ['none'])})"
+        )
     text = (
         f"Herd import ({farm_label}) — "
         f"events {events.get('rows_imported', 0)} rows "
@@ -137,6 +148,7 @@ def format_herd_import_summary(result: dict[str, Any]) -> str:
         f"places {places.get('places', 0)}; "
         f"births {births.get('rows_imported', 0)}; "
         f"inventory {inventory_label}; "
+        f"pregnancy rates {preg_label}; "
         f"genomics {genomic_label}; "
         f"purchases {purchases_label}; "
         f"accruals {accruals_label}."

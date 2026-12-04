@@ -23,6 +23,11 @@ CSV_SUFFIXES = {".csv"}
 KIND_EVENTS = "events"
 KIND_INVENTORY = "inventory"
 KIND_BIRTHS = "births"
+KIND_PREG_RATE = "preg_rate"
+
+# ALHPREGRATE, BNKPREGRATE, COFPREGRATE, SFRPREGRATE, PRKPREGRATE.
+# A file named only PREGRATE is not this report and is left alone.
+_PREGRATE_FILE_RE = re.compile(r"^([A-Z]{3})PREGRATE$", re.IGNORECASE)
 
 
 def local_herd_export_dir() -> Path | None:
@@ -58,7 +63,24 @@ def herd_import_config_error() -> str | None:
     )
 
 
+def preg_rate_farm_from_filename(name: str) -> str | None:
+    """Farm code from ALHPREGRATE.CSV. A bare PREGRATE file returns None."""
+    match = _PREGRATE_FILE_RE.match(Path(name).stem.upper())
+    if not match:
+        return None
+    code = match.group(1)
+    return code if code in FARMS_BY_CODE else None
+
+
+def is_bare_preg_rate_file(name: str) -> bool:
+    return Path(name).stem.upper() == "PREGRATE"
+
+
 def classify_csv_kind(name: str) -> str | None:
+    # The ALH folder also contains a cloud-only file named PREGRATE. The
+    # pregnancy-rate report is the farm-named file (ALHPREGRATE, BNKPREGRATE).
+    if is_bare_preg_rate_file(name):
+        return None
     upper = name.upper()
     if "EVENT" in upper:
         return KIND_EVENTS
@@ -66,7 +88,17 @@ def classify_csv_kind(name: str) -> str | None:
         return KIND_BIRTHS
     if "INV" in upper:
         return KIND_INVENTORY
+    if preg_rate_farm_from_filename(name):
+        return KIND_PREG_RATE
     return None
+
+
+def _log_ignored_preg_rate(name: str, relative_path: str) -> None:
+    if is_bare_preg_rate_file(name):
+        logger.info(
+            "Ignoring %s; pregnancy rates come from the farm-named files",
+            relative_path,
+        )
 
 
 def farm_code_from_dcexport_name(name: str) -> str | None:
@@ -93,10 +125,11 @@ def _discover_local() -> list[dict[str, Any]]:
         if farm is None:
             continue
         if child.is_file() and child.suffix.lower() in CSV_SUFFIXES:
+            _log_ignored_preg_rate(child.name, child.name)
             kind = classify_csv_kind(child.name) or KIND_EVENTS
             found.append(
                 {
-                    "farm": farm,
+                    "farm": _file_farm(farm, child.name, kind),
                     "kind": kind,
                     "name": child.name,
                     "relative_path": child.name,
@@ -110,13 +143,14 @@ def _discover_local() -> list[dict[str, Any]]:
         for file_path in child.iterdir():
             if not file_path.is_file() or file_path.suffix.lower() not in CSV_SUFFIXES:
                 continue
+            rel = f"{child.name}/{file_path.name}"
+            _log_ignored_preg_rate(file_path.name, rel)
             kind = classify_csv_kind(file_path.name)
             if kind is None:
                 continue
-            rel = f"{child.name}/{file_path.name}"
             found.append(
                 {
-                    "farm": farm,
+                    "farm": _file_farm(farm, file_path.name, kind),
                     "kind": kind,
                     "name": file_path.name,
                     "relative_path": rel,
@@ -167,10 +201,11 @@ def _discover_onedrive() -> list[dict[str, Any]]:
         if farm is None:
             continue
         if item.get("file"):
+            _log_ignored_preg_rate(name, name)
             kind = classify_csv_kind(name) or KIND_EVENTS
             found.append(
                 {
-                    "farm": farm,
+                    "farm": _file_farm(farm, name, kind),
                     "kind": kind,
                     "name": name,
                     "relative_path": name,
@@ -191,20 +226,29 @@ def _discover_onedrive() -> list[dict[str, Any]]:
             child_name = child.get("name") or ""
             if not child.get("file"):
                 continue
+            rel = f"{name}/{child_name}"
+            _log_ignored_preg_rate(child_name, rel)
             kind = classify_csv_kind(child_name)
             if kind is None:
                 continue
             found.append(
                 {
-                    "farm": farm,
+                    "farm": _file_farm(farm, child_name, kind),
                     "kind": kind,
                     "name": child_name,
-                    "relative_path": f"{name}/{child_name}",
+                    "relative_path": rel,
                     "last_modified": child.get("lastModifiedDateTime") or "",
                     "graph_item": child,
                 }
             )
     return found
+
+
+def _file_farm(folder_farm: str, filename: str, kind: str) -> str:
+    """BNKPREGRATE lives in the ALH folder, so the farm comes from the file name."""
+    if kind == KIND_PREG_RATE:
+        return preg_rate_farm_from_filename(filename) or folder_farm
+    return folder_farm
 
 
 def discover_dcexport_files() -> list[dict[str, Any]]:
@@ -224,8 +268,43 @@ def download_dcexport_file(entry: dict[str, Any]) -> bytes:
     return _download_graph_item(service, item)
 
 
+def _preg_rate_rank(entry: dict[str, Any]) -> tuple[int, str]:
+    """Prefer BNKPREGRATE inside DCEXPORTALH, and each other farm's own folder."""
+    farm = str(entry.get("farm") or "").upper()
+    path = str(entry.get("relative_path") or "").replace("\\", "/").upper()
+    folder = path.split("/")[0] if "/" in path else ""
+    expected = "DCEXPORTALH" if farm == "BNK" else f"DCEXPORT{farm}"
+    return (0 if folder == expected else 1, path)
+
+
 def files_for_kind(kind: str) -> list[dict[str, Any]]:
     entries = [entry for entry in discover_dcexport_files() if entry.get("kind") == kind]
+    if kind == KIND_PREG_RATE:
+        # ALHPREGRATE and BNKPREGRATE are separate files in DCEXPORTALH.
+        # Do not drop BNK the way a shared inventory file is dropped.
+        chosen: dict[str, dict[str, Any]] = {}
+        for entry in entries:
+            farm = str(entry.get("farm") or "").upper()
+            if farm not in FARMS_BY_CODE:
+                continue
+            current = chosen.get(farm)
+            if current is None or _preg_rate_rank(entry) < _preg_rate_rank(current):
+                if current is not None:
+                    logger.info(
+                        "Using %s for %s pregnancy rates instead of %s",
+                        entry.get("relative_path"),
+                        farm,
+                        current.get("relative_path"),
+                    )
+                chosen[farm] = entry
+            else:
+                logger.info(
+                    "Using %s for %s pregnancy rates instead of %s",
+                    current.get("relative_path"),
+                    farm,
+                    entry.get("relative_path"),
+                )
+        return [chosen[code] for code in FARMS_BY_CODE if code in chosen]
     has_alh = any(entry.get("farm") == SHARED_HERD_SOURCE_FARM for entry in entries)
     if not has_alh:
         return entries

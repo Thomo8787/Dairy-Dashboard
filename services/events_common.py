@@ -3114,4 +3114,30 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
 
     youngstock.update(_build_youngstock_fertility(db, farms, today))
 
+    from services.preg_rate_report import preg_rate_tile_sources
+
+    for farm, tile in preg_rate_tile_sources(db, farms).items():
+        if farm not in rows:
+            continue
+        _apply_compared_value(
+            rows[farm],
+            "pregnancy_rate",
+            tile["pregnancy_rate"],
+            tile["pregnancy_baseline"],
+            higher_is_better=True,
+            decimals=2,
+        )
+        rows[farm]["pregnancy_rate_title"] = tile["pregnancy_title"]
+        rows[farm]["pregnancy_rate_avg_120_title"] = tile["pregnancy_baseline_title"]
+        _apply_compared_value(
+            rows[farm],
+            "heat_detection",
+            tile["heat_detection"],
+            tile["heat_baseline"],
+            higher_is_better=True,
+            decimals=2,
+        )
+        rows[farm]["heat_detection_title"] = tile["heat_title"]
+        rows[farm]["heat_detection_avg_120_title"] = tile["heat_baseline_title"]
+
     return {"farms": [rows[code] for code in farms], "youngstock": youngstock}

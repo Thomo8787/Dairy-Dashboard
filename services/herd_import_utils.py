@@ -23,6 +23,7 @@ CATEGORY_BEEF = "Beef"
 FP_INVENTORY = "herd_inventory.source_fingerprint"
 FP_EVENTS = "herd_events.source_fingerprint"
 FP_BIRTHS = "herd_births.source_fingerprint"
+FP_PREG_RATES = "herd_preg_rates.source_fingerprint"
 
 # ALH and BNK share one DairyComp; DCEXPORTALH files are split on BNAME.
 SHARED_HERD_SOURCE_FARM = "ALH"

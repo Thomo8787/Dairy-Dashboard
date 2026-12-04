@@ -444,6 +444,27 @@ class HerdInventory(Base):
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class HerdPregRate(Base):
+    """One 21-day pregnancy-rate window from a DairyComp *PREGRATE file."""
+
+    __tablename__ = "herd_preg_rates"
+    __table_args__ = (
+        UniqueConstraint("farm", "window_date", name="uq_herd_preg_rate_farm_date"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    window_date = Column(Date, nullable=False, index=True)
+    breed_eligible = Column(Integer)
+    bred = Column(Integer)
+    heat_detection_pct = Column(Integer)
+    preg_eligible = Column(Integer)
+    pregnant = Column(Integer)
+    pregnancy_pct = Column(Integer)
+    aborts = Column(Integer)
+    import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
 STOCK_GROUP_COWS = "cows"
 STOCK_GROUP_YOUNGSTOCK = "youngstock"
 STOCK_GROUP_YOUNGSTOCK_0_12 = "ys_0_12"
