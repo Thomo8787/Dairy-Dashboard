@@ -2,8 +2,10 @@
 
 The page reads these snapshots instead of rebuilding them on every visit.
 The 08:00 UTC job saves every tile after the herd file, Müller, and the
-morning NML mail. A herd import saves the herd tiles again. An NML import
-saves the milk tiles again, including the 19:00 UTC run.
+morning NML mail. A herd import saves cows in milk, the Fertility and
+Health tiles, and the Issues list again. Opening Home reads those
+snapshots and does not rebuild them. An NML import saves the milk tiles
+again, including the 19:00 UTC run.
 
 Each group is its own setting, so a milk save cannot wipe a herd save.
 """
@@ -18,6 +20,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from services.conception_report import conception_issues
 from services.database import AppSetting
 from services.events_common import build_dairy_semen_30d, build_home_herd_summary
 from services.production_summary import get_home_cows_in_milk, get_production_summary
@@ -29,6 +32,7 @@ _KEYS = {
     "cows_in_milk": "home.tiles.cows_in_milk",
     "dairy_semen": "home.tiles.dairy_semen",
     "herd_summary": "home.tiles.herd_summary",
+    "herd_issues": "home.tiles.herd_issues",
 }
 
 
@@ -65,18 +69,15 @@ def refresh_home_tiles(db: Session, *, parts: str = "all") -> None:
         _write(db, "cows_in_milk", get_home_cows_in_milk())
         _write(db, "dairy_semen", build_dairy_semen_30d(db))
         _write(db, "herd_summary", build_home_herd_summary(db))
+        _write(db, "herd_issues", {"issues": conception_issues(db)})
     logger.info("Saved Home tiles (%s)", parts)
 
 
 def _compute(db: Session, name: str) -> dict[str, Any]:
-    if name == "production":
-        return get_production_summary()
-    if name == "cows_in_milk":
-        return get_home_cows_in_milk()
+    # Only the dairy-semen widget still fills itself in when no snapshot exists.
+    # Cows in milk, Fertility, Health, and Issues wait for the herd import.
     if name == "dairy_semen":
         return build_dairy_semen_30d(db)
-    if name == "herd_summary":
-        return build_home_herd_summary(db)
     raise KeyError(name)
 
 
@@ -109,7 +110,11 @@ def stored_production_summary(db: Session) -> dict[str, Any]:
 
 
 def stored_cows_in_milk(db: Session) -> dict[str, Any]:
-    return _public(_ensure(db, "cows_in_milk"))
+    """Cows in milk saved by the herd import. Missing means the import has not saved yet."""
+    found = _read(db, "cows_in_milk")
+    if found is None:
+        return {"farms": []}
+    return _public(found)
 
 
 def stored_dairy_semen(db: Session) -> dict[str, Any]:
@@ -117,13 +122,19 @@ def stored_dairy_semen(db: Session) -> dict[str, Any]:
 
 
 def stored_herd_summary(db: Session) -> dict[str, Any]:
+    """Fertility and Health tiles saved by the herd import."""
     found = _read(db, "herd_summary")
-    farms = (found or {}).get("farms") or []
-    # Snapshots saved before 21-day pregnancy rates have no pregnancy tile.
-    stale = found is None or not farms or any("pregnancy_rate" not in (row or {}) for row in farms)
-    if stale:
-        _write(db, "herd_summary", build_home_herd_summary(db))
-        found = _read(db, "herd_summary")
     if found is None:
-        raise RuntimeError("Home tile herd_summary was not saved")
+        return {"farms": [], "youngstock": {}}
     return _public(found)
+
+
+def stored_herd_issues(db: Session) -> list[dict[str, Any]]:
+    """Issues saved by the herd import. Home does not rebuild this list."""
+    found = _read(db, "herd_issues")
+    if found is None:
+        return []
+    issues = found.get("issues")
+    if not isinstance(issues, list):
+        return []
+    return [row for row in issues if isinstance(row, dict)]

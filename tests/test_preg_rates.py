@@ -240,6 +240,10 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertEqual(one_html.count("<h2>COF</h2>"), 1)
         self.assertNotIn("<h2>ALH</h2>", one_html)
 
+        from services.home_tiles import refresh_home_tiles
+
+        with get_session() as db:
+            refresh_home_tiles(db, parts="herd")
         api = client.get("/api/events/home-herd-summary")
         body = api.get_json()
         cof = next(row for row in body["farms"] if row["farm"] == "COF")

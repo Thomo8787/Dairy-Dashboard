@@ -87,7 +87,7 @@ from services.sales_payments import (
 from services.births_report import build_births_report
 from services.calf_reconciliation import build_calf_reconciliation
 from services.conception_matches import remove_match, save_match
-from services.conception_report import conception_issues, conception_tables
+from services.conception_report import conception_tables
 from services.preg_rate_report import pregnancy_rate_tables
 from services.stp_report import build_stp_report
 from services.urine_ph_report import build_urine_ph_report
@@ -213,6 +213,7 @@ from services.nml_email import NML_LOOKBACK_DAYS
 from services.home_tiles import (
     stored_cows_in_milk,
     stored_dairy_semen,
+    stored_herd_issues,
     stored_herd_summary,
     stored_production_summary,
 )
@@ -2912,7 +2913,7 @@ def events_api_conception_issues():
     if error:
         return error
     with get_session() as session:
-        issues = filter_issues_for_user(user, conception_issues(session))
+        issues = filter_issues_for_user(user, stored_herd_issues(session))
     return jsonify({"issues": issues})
 
 
