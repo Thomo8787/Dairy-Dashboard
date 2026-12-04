@@ -63,20 +63,29 @@
     .date-inputs .month-label { font-weight: 600; min-width: 4.5rem; text-align: right; color: var(--text); }
     .meta-line { color: var(--muted); font-size: 0.875rem; margin-bottom: 0.75rem; }
     .summary-cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      display: flex;
+      flex-direction: column;
       gap: 0.75rem;
       margin-bottom: 1rem;
+    }
+    .summary-row {
+      container-type: inline-size;
+      display: grid;
+      grid-template-columns: repeat(var(--summary-cols, 1), minmax(0, 1fr));
+      gap: clamp(0.35rem, calc(8cqi / var(--summary-cols, 1)), 0.75rem);
     }
     .summary-card {
       background: var(--panel);
       border: 1px solid var(--line);
       border-radius: 8px;
-      padding: 0.75rem;
+      padding-block: clamp(0.45rem, calc(10cqi / var(--summary-cols, 1)), 0.75rem);
+      padding-inline: clamp(0.18rem, calc(5cqi / var(--summary-cols, 1)), 0.75rem);
       display: flex;
       flex-direction: column;
       align-items: stretch;
       text-align: center;
+      min-width: 0;
+      overflow: hidden;
     }
     .summary-card .label,
     .summary-card .value {
@@ -91,8 +100,9 @@
       color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.03em;
-      line-height: 1.2;
+      line-height: 1.15;
       min-height: 2.4em;
+      min-width: 0;
     }
     .summary-card .value {
       font-size: 1.4rem;
@@ -100,6 +110,8 @@
       color: #1e3a5f;
       line-height: 1.15;
       min-height: 2.3em;
+      min-width: 0;
+      white-space: nowrap;
     }
     .summary-card .label span,
     .summary-card .value span {
@@ -776,11 +788,54 @@
       { label: "No sample no.", value: String(summary.missing_sample_count || 0), warn: (summary.missing_sample_count || 0) > 0 },
       { label: "Antibiotic fails", value: String(summary.antibiotic_fails || 0), warn: (summary.antibiotic_fails || 0) > 0 },
     ];
-    document.getElementById("summary-cards").innerHTML = cards.map((c) => {
-      const tone = c.ok ? " ok" : c.warn ? " warn" : "";
-      return `<div class="summary-card"><div class="label"><span>${escapeHtml(c.label)}</span></div>` +
-        `<div class="value${tone}"><span>${escapeHtml(c.value)}</span></div></div>`;
+    const breakAt = cards.findIndex((card) => card.label === "NML unmatched");
+    const groups = breakAt < 0
+      ? [cards]
+      : [cards.slice(0, breakAt + 1), cards.slice(breakAt + 1)].filter((group) => group.length);
+    document.getElementById("summary-cards").innerHTML = groups.map((group) => {
+      const tiles = group.map((c) => {
+        const tone = c.ok ? " ok" : c.warn ? " warn" : "";
+        return `<div class="summary-card"><div class="label"><span>${escapeHtml(c.label)}</span></div>` +
+          `<div class="value${tone}"><span>${escapeHtml(c.value)}</span></div></div>`;
+      }).join("");
+      return `<div class="summary-row" style="--summary-cols:${group.length}">${tiles}</div>`;
     }).join("");
+    fitSummaryCards();
+  }
+
+  function summaryTextFits(el, span, sizePx) {
+    el.style.fontSize = sizePx + "px";
+    return span.scrollWidth <= el.clientWidth + 0.5;
+  }
+
+  function largestSummarySize(pairs, maxPx, minPx) {
+    const maxStep = Math.round(maxPx * 2);
+    const minStep = Math.round(minPx * 2);
+    for (let step = maxStep; step >= minStep; step -= 1) {
+      const size = step / 2;
+      if (pairs.every(([el, span]) => summaryTextFits(el, span, size))) return size;
+    }
+    pairs.forEach(([el]) => { el.style.fontSize = minPx + "px"; });
+    return minPx;
+  }
+
+  function fitSummaryCards() {
+    const root = document.getElementById("summary-cards");
+    if (!root) return;
+    root.querySelectorAll(".summary-row").forEach((row) => {
+      const cards = [...row.querySelectorAll(".summary-card")];
+      if (!cards.length) return;
+      const labels = cards.map((card) => [card.querySelector(".label"), card.querySelector(".label span")]);
+      const values = cards.map((card) => [card.querySelector(".value"), card.querySelector(".value span")]);
+      labels.forEach(([el]) => { el.style.fontSize = ""; });
+      values.forEach(([el]) => { el.style.fontSize = ""; });
+      const maxLabel = parseFloat(getComputedStyle(labels[0][0]).fontSize) || 12;
+      const maxValue = parseFloat(getComputedStyle(values[0][0]).fontSize) || 22;
+      const labelSize = largestSummarySize(labels, maxLabel, 7);
+      const valueSize = largestSummarySize(values, maxValue, 8);
+      labels.forEach(([el]) => { el.style.fontSize = labelSize + "px"; });
+      values.forEach(([el]) => { el.style.fontSize = valueSize + "px"; });
+    });
   }
 
   function quantile(sorted, q) {
@@ -1868,6 +1923,20 @@
       saveBtn.disabled = false;
     }
   });
+
+  const summaryCards = document.getElementById("summary-cards");
+  let summaryCardsWidth = 0;
+  if (summaryCards && window.ResizeObserver) {
+    new ResizeObserver(() => {
+      const width = summaryCards.clientWidth;
+      if (width === summaryCardsWidth) return;
+      summaryCardsWidth = width;
+      fitSummaryCards();
+    }).observe(summaryCards);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => fitSummaryCards());
+  }
 
   populateMonths();
   loadResults();
