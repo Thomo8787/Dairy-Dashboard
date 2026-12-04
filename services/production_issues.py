@@ -3,6 +3,8 @@
 Thresholds match the tile colours in templates/home.html. Comments use the
 daily totals and the individual loads behind those averages: a missing
 collection, a light day, or one score that is nothing like the rest of the week.
+A day total can hide one very high sample, so BactoScan and SCC name that
+sample as well.
 """
 
 from __future__ import annotations
@@ -28,6 +30,15 @@ _SCC_RISE = 0.30
 _FAT_LOW = 3.6
 _BACTO_HIGH = 30
 _TEMP_HIGH = 4.0
+# A sample this far above the others that day is named. The day average can
+# still look ordinary: one result of 438 leaves Wed 2 Dec near 48.
+_BACTO_STANDOUT_RATIO = 2.0
+_BACTO_STANDOUT_GAP = 100.0
+_SCC_STANDOUT_RATIO = 2.0
+_SCC_STANDOUT_GAP = 200.0
+# The latest SCC results under this are worth saying, even when the week is high.
+_SCC_QUIET = 200
+_SCC_QUIET_RUN = 4
 # A day this far under the usual volume, with the usual number of loads, looks small.
 _LIGHT_VOLUME = 0.80
 # One load this far under a two-load day is a missing collection, not a full tanker.
@@ -545,6 +556,220 @@ def _fmt_dated(pairs: list[tuple[dt.date, float]], dp: int) -> str:
     return _join_and(f"{_fmt_date(day)} ({_fmt_num(value, dp)})" for day, value in pairs)
 
 
+def _load_bit(load: Any) -> str:
+    if load is None or load == "":
+        return ""
+    try:
+        return f"load {int(load)}"
+    except (TypeError, ValueError):
+        text = str(load).strip()
+        return f"load {text}" if text else ""
+
+
+def _sample_bit(row: dict[str, Any]) -> str:
+    if row.get("sample_missing"):
+        return ""
+    text = str(row.get("sample_id") or "").strip()
+    return f"sample {text}" if text else ""
+
+
+def _sample_when(row: dict[str, Any]) -> str:
+    day = _parse_day(row.get("sample_date"))
+    when = _fmt_date(day) if day else "One sample"
+    extras = [bit for bit in (_load_bit(row.get("load_number")), _sample_bit(row)) if bit]
+    if not extras:
+        return when
+    return when + " " + extras[0] + "".join(f", {part}" for part in extras[1:])
+
+
+def _sample_sort_key(row: dict[str, Any]) -> tuple[Any, ...]:
+    day = _parse_day(row.get("sample_date")) or dt.date.min
+    try:
+        load_n: int | str = int(row.get("load_number"))
+    except (TypeError, ValueError):
+        load_n = 10**9
+    sample = str(row.get("sample_id") or "").strip()
+    try:
+        sample_n: tuple[int, int | str] = (0, int(sample))
+    except ValueError:
+        sample_n = (1, sample)
+    return (day, load_n, sample_n)
+
+
+def _ordered_samples(loads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(loads, key=_sample_sort_key)
+
+
+def _peers_that_day(row: dict[str, Any], loads: list[dict[str, Any]], key: str) -> list[float]:
+    """Other results that day, or the rest of the week when this load is the only one."""
+    day = _parse_day(row.get("sample_date"))
+    same_day: list[float] = []
+    rest: list[float] = []
+    for other in loads:
+        if other is row:
+            continue
+        value = _num(other.get(key))
+        if value is None:
+            continue
+        if _parse_day(other.get("sample_date")) == day:
+            same_day.append(value)
+        else:
+            rest.append(value)
+    return same_day or rest
+
+
+def _is_very_high(
+    row: dict[str, Any],
+    loads: list[dict[str, Any]],
+    key: str,
+    *,
+    line: float,
+    ratio: float,
+    gap: float,
+    strict: bool,
+) -> bool:
+    value = _num(row.get(key))
+    if value is None:
+        return False
+    if value <= line if strict else value < line:
+        return False
+    peers = _peers_that_day(row, loads, key)
+    if not peers:
+        return False
+    middle = float(statistics.median(peers))
+    if middle <= 0:
+        return True
+    return value - middle >= gap and value >= middle * ratio
+
+
+def _is_both_high(row: dict[str, Any]) -> bool:
+    """SCC and BactoScan both over the line on one sample."""
+    bactoscan = _num(row.get("bactoscan"))
+    scc = _num(row.get("scc"))
+    return (
+        bactoscan is not None
+        and scc is not None
+        and bactoscan >= _BACTO_HIGH
+        and scc > _SCC_LEVEL
+    )
+
+
+def _named_pause(row: dict[str, Any]) -> str:
+    """Comma before the result when the note already lists load and sample."""
+    if _load_bit(row.get("load_number")) and _sample_bit(row):
+        return ","
+    return ""
+
+
+def _result_clause(row: dict[str, Any], key: str) -> str:
+    shown = _fmt_num(float(row[key]), 0)
+    return f"{_sample_when(row)}{_named_pause(row)} was {shown}"
+
+
+def _both_clause(row: dict[str, Any]) -> str:
+    bactoscan = _fmt_num(float(row["bactoscan"]), 0)
+    scc = _fmt_num(float(row["scc"]), 0)
+    return (
+        f"{_sample_when(row)}{_named_pause(row)} was high on both "
+        f"BactoScan ({bactoscan}) and SCC ({scc})"
+    )
+
+
+def _individual_sample_sentences(
+    loads: list[dict[str, Any]],
+    key: str,
+    *,
+    line: float,
+    ratio: float,
+    gap: float,
+    strict: bool,
+    skip_ids: set[int] | None = None,
+) -> str:
+    """Name a sample the day average hides, and a sample high on both counts."""
+    skipped = skip_ids or set()
+    standouts: list[str] = []
+    named_both: list[str] = []
+    other_both: list[str] = []
+    for row in _ordered_samples(loads):
+        if id(row) in skipped:
+            continue
+        very_high = _is_very_high(
+            row, loads, key, line=line, ratio=ratio, gap=gap, strict=strict
+        )
+        both_high = _is_both_high(row)
+        if very_high and both_high:
+            named_both.append(_both_clause(row))
+        elif both_high:
+            other_both.append(_both_clause(row))
+        elif very_high:
+            standouts.append(_result_clause(row, key))
+    parts: list[str] = []
+    if standouts:
+        parts.append(_join_and(standouts) + ".")
+    both_bits = list(named_both)
+    if len(other_both) > 3:
+        both_bits.append(f"{len(other_both)} samples were high on both BactoScan and SCC")
+    else:
+        both_bits.extend(other_both)
+    if both_bits:
+        parts.append(
+            _join_and(both_bits)
+            + ". That can point to a sample problem rather than the milk."
+        )
+    if not parts:
+        return ""
+    return " " + " ".join(parts)
+
+
+def _quiet_scc_sentence(loads: list[dict[str, Any]]) -> str:
+    """The latest SCC results, when the last few have come back under 200."""
+    scored = [row for row in _ordered_samples(loads) if _num(row.get("scc")) is not None]
+    run = 0
+    for row in reversed(scored):
+        if float(row["scc"]) < _SCC_QUIET:
+            run += 1
+            continue
+        break
+    if run < _SCC_QUIET_RUN:
+        return ""
+    return f" The last {run} samples were under {_SCC_QUIET}."
+
+
+def _bactoscan_sample_detail(loads: list[dict[str, Any]], *, skip_ids: set[int] | None = None) -> str:
+    return _individual_sample_sentences(
+        loads,
+        "bactoscan",
+        line=_BACTO_HIGH,
+        ratio=_BACTO_STANDOUT_RATIO,
+        gap=_BACTO_STANDOUT_GAP,
+        strict=False,
+        skip_ids=skip_ids,
+    )
+
+
+def _scc_sample_detail(loads: list[dict[str, Any]], *, skip_ids: set[int] | None = None) -> str:
+    return _individual_sample_sentences(
+        loads,
+        "scc",
+        line=_SCC_LEVEL,
+        ratio=_SCC_STANDOUT_RATIO,
+        gap=_SCC_STANDOUT_GAP,
+        strict=True,
+        skip_ids=skip_ids,
+    ) + _quiet_scc_sentence(loads)
+
+
+def _named_score_opener(row: dict[str, Any], score: str, *, lone_word: str) -> str:
+    """Name the load and sample when we have them. Otherwise keep the day wording."""
+    if _is_both_high(row):
+        return (
+            f"{_both_clause(row)}. That can point to a sample problem rather than the milk."
+        )
+    if _load_bit(row.get("load_number")) or _sample_bit(row):
+        return f"{_sample_when(row)}{_named_pause(row)} {lone_word} {score}."
+    return ""
+
+
 def _bactoscan_comment(
     points: list[dict[str, Any]],
     loads: list[dict[str, Any]],
@@ -565,17 +790,23 @@ def _bactoscan_comment(
             for row in same_day
             if _num(row.get("litres_load")) or _num(row.get("litres_weighbridge"))
         ]
-        if len(loads_that_day) >= 2:
-            opener = f"One of the loads on {when} scored {_fmt_num(float(spike['bactoscan']), 0)}."
+        score = _fmt_num(float(spike["bactoscan"]), 0)
+        named = _named_score_opener(spike, score, lone_word="scored")
+        if named:
+            opener = named
+        elif len(loads_that_day) >= 2:
+            opener = f"One of the loads on {when} scored {score}."
         else:
-            opener = f"The load on {when} scored {_fmt_num(float(spike['bactoscan']), 0)}."
+            opener = f"The load on {when} scored {score}."
         return (
             opener
             + _sample_gap_sentence(same_day, spike)
             + f" The other loads this week scored {_fmt_range(rest, 0)},"
             " so the 7-day figure is a single high score."
+            + _bactoscan_sample_detail(scored, skip_ids={id(spike)})
         )
 
+    detail = _bactoscan_sample_detail(scored)
     high = _high_days(series, _BACTO_HIGH)
     quiet = [(day, value) for day, value in _present(series) if value < _BACTO_HIGH]
     if len(high) == 1:
@@ -589,6 +820,7 @@ def _bactoscan_comment(
         return (
             f"BactoScan was {_fmt_num(value, 0)} on {_fmt_date(day)}.{both}{others}"
             " The 7-day figure is one high day rather than a high week."
+            + detail
         )
 
     last3 = series[-3:]
@@ -597,18 +829,19 @@ def _bactoscan_comment(
         listed = _fmt_dated([(day, value) for day, value in last3 if value is not None], 0)
         earlier_vals = [value for _day, value in series[:-3] if value is not None]
         tail = f" Earlier in the week they were {_fmt_range(earlier_vals, 0)}." if earlier_vals else ""
-        return f"The last three days were all {_BACTO_HIGH} or higher: {listed}.{tail}"
+        return f"The last three days were all {_BACTO_HIGH} or higher: {listed}.{tail}" + detail
 
     if len(high) >= 2:
         return (
             f"BactoScan was {_BACTO_HIGH} or higher on {_fmt_dated(high, 0)},"
             " so this is a run of high results rather than one bad load."
+            + detail
         )
 
     avg = _num(average)
     if avg is not None:
-        return f"The 7-day BactoScan average is {_fmt_num(avg, 0)}."
-    return "BactoScan is on the alert line."
+        return f"The 7-day BactoScan average is {_fmt_num(avg, 0)}." + detail
+    return "BactoScan is on the alert line." + detail
 
 
 def _scc_comment(
@@ -633,24 +866,30 @@ def _scc_comment(
         spike, rest = lone
         day = _parse_day(spike.get("sample_date"))
         when = _fmt_date(day) if day else "one day"
+        score = _fmt_num(float(spike["scc"]), 0)
+        named = _named_score_opener(spike, score, lone_word="had an SCC of")
+        opener = named or f"One load on {when} had an SCC of {score}."
         return (
-            f"One load on {when} had an SCC of {_fmt_num(float(spike['scc']), 0)}."
-            f" The other loads this week were {_fmt_range(rest, 0)}."
-            f"{rise}"
+            opener
+            + f" The other loads this week were {_fmt_range(rest, 0)}."
+            + rise
+            + _scc_sample_detail(scored, skip_ids={id(spike)})
         )
 
+    detail = _scc_sample_detail(scored)
     high = [(day, value) for day, value in _present(series) if value > _SCC_LEVEL]
     quiet = [value for _day, value in _present(series) if value <= _SCC_LEVEL]
     if len(high) == 1:
         day, value = high[0]
         others = f" The other days were {_fmt_range(quiet, 0)}." if quiet else ""
-        return f"SCC was {_fmt_num(value, 0)} on {_fmt_date(day)}.{others}{rise}"
+        return f"SCC was {_fmt_num(value, 0)} on {_fmt_date(day)}.{others}{rise}" + detail
     if len(high) >= 2:
         return (
             f"SCC was above {_SCC_LEVEL} on {_day_count_phrase(len(high), len(_present(series)) or len(high))}."
             f"{rise}"
+            + detail
         )
-    return f"SCC is above {_SCC_LEVEL}.{rise}"
+    return f"SCC is above {_SCC_LEVEL}.{rise}" + detail
 
 
 def _fat_comment(
