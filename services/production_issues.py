@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import statistics
-from typing import Any
+from typing import Any, NamedTuple
 
 from services.production_summary import (
     _LONG_WINDOW_DAYS,
@@ -41,6 +41,7 @@ _LABELS = {
     "milk_temp": "Milk temp",
     "weighbridge": "Weighbridge",
     "no_weighbridge": "No weighbridge",
+    "missing_weighbridge": "Missing weighbridge",
     "collection": "Collection",
     "no_collection": "No load",
 }
@@ -954,6 +955,199 @@ def _unmatched_weighbridge_issues(
     return issues
 
 
+class _OpenLoad(NamedTuple):
+    day: dt.date
+    load: Any
+    litres: int
+
+
+class _OpenBridge(NamedTuple):
+    day: dt.date
+    litres: int
+
+
+def _dates_close(left: dt.date, right: dt.date) -> bool:
+    """Same window the Collections page uses when a weighbridge looks for a load."""
+    return abs((left - right).days) <= 1
+
+
+def _weighbridge_upload_days(rows: list[dict[str, Any]]) -> dict[str, dt.date]:
+    """Latest day that already has a weighbridge, per farm.
+
+    A farm with no weighbridge of its own uses the latest day any other farm
+    has one. That is the last upload. Parkes is left out: it has no weighbridge.
+    """
+    latest: dict[str, dt.date] = {}
+    for row in rows:
+        farm = str(row.get("farm") or "").strip().upper()
+        if farm not in _WEIGHBRIDGE_FARMS:
+            continue
+        day = _parse_day(row.get("sample_date"))
+        if day is None or _rounded_litres(row.get("litres_weighbridge")) is None:
+            continue
+        current = latest.get(farm)
+        if current is None or day > current:
+            latest[farm] = day
+    if not latest:
+        return {}
+    shared = max(latest.values())
+    return {farm: latest.get(farm, shared) for farm in _WEIGHBRIDGE_FARMS}
+
+
+def _take_exact_matches(
+    loads: list[_OpenLoad],
+    bridges: list[_OpenBridge],
+) -> tuple[list[_OpenLoad], list[_OpenBridge]]:
+    """Drop a load that has one unassigned weighbridge of the same litres.
+
+    The litres have to be exact, on the same day or the day either side, and
+    the pairing has to be the only one. Two loads that could take the same
+    weighbridge both stay open.
+    """
+    open_loads = list(loads)
+    open_bridges = list(bridges)
+    changed = True
+    while changed and open_loads and open_bridges:
+        changed = False
+        for load in open_loads:
+            hits = [
+                bridge
+                for bridge in open_bridges
+                if bridge.litres == load.litres and _dates_close(load.day, bridge.day)
+            ]
+            if len(hits) != 1:
+                continue
+            bridge = hits[0]
+            partners = [
+                other
+                for other in open_loads
+                if other.litres == bridge.litres and _dates_close(other.day, bridge.day)
+            ]
+            if len(partners) != 1:
+                continue
+            open_loads.remove(load)
+            open_bridges.remove(bridge)
+            changed = True
+            break
+    return open_loads, open_bridges
+
+
+def _closest_near_miss(load: _OpenLoad, bridges: list[_OpenBridge]) -> _OpenBridge | None:
+    """An unassigned weighbridge that looks like this load but is not its litres."""
+    from services.muller_collections_import import weighbridge_fits
+
+    best: _OpenBridge | None = None
+    best_key: tuple[int, int] | None = None
+    for bridge in bridges:
+        if bridge.litres == load.litres or not _dates_close(load.day, bridge.day):
+            continue
+        if not weighbridge_fits(load.litres, bridge.litres):
+            continue
+        key = (abs(load.litres - bridge.litres), abs((load.day - bridge.day).days))
+        if best_key is None or key < best_key:
+            best = bridge
+            best_key = key
+    return best
+
+
+def _near_miss_sentence(load: _OpenLoad, bridge: _OpenBridge) -> str:
+    phrase = _load_phrase(load.day, load.load, load.litres)
+    amount = _fmt_litres(bridge.litres)
+    if bridge.day == load.day:
+        where = f"an unassigned weighbridge of {amount} L"
+    else:
+        where = f"an unassigned weighbridge of {amount} L on {_fmt_date(bridge.day)}"
+    return f"{phrase} looks like it could match {where} but is not the exact litres."
+
+
+def _missing_weighbridge_issues(
+    rows: list[dict[str, Any]],
+    *,
+    start: dt.date,
+    today: dt.date,
+) -> list[dict[str, Any]]:
+    """Loads from the day before the last weighbridge upload, or earlier, with no match.
+
+    The upload day is the latest collection date that already has a weighbridge.
+    Loads on that day, or after it, are left out: the upload may not include them
+    yet. A match is the same litres, including an unassigned weighbridge on that
+    day or the day either side. A weighbridge that only looks close is named in
+    the note and does not count as a match. Parkes is left out.
+    """
+    uploads = _weighbridge_upload_days(rows)
+    if not uploads:
+        return []
+    span = _month_span(start, today)
+    open_loads: dict[str, list[_OpenLoad]] = {}
+    orphans: dict[str, list[_OpenBridge]] = {}
+    for row in rows:
+        farm = str(row.get("farm") or "").strip().upper()
+        if farm not in _WEIGHBRIDGE_FARMS:
+            continue
+        day = _parse_day(row.get("sample_date"))
+        if day is None:
+            continue
+        litres = _rounded_litres(row.get("litres_load"))
+        bridge = _rounded_litres(row.get("litres_weighbridge"))
+        if litres is None and bridge is not None:
+            orphans.setdefault(farm, []).append(_OpenBridge(day, bridge))
+            continue
+        if litres is None or bridge is not None or row.get("manual_match"):
+            continue
+        upload = uploads.get(farm)
+        if upload is None or day < start or day >= upload:
+            continue
+        open_loads.setdefault(farm, []).append(_OpenLoad(day, row.get("load_number"), litres))
+
+    issues: list[dict[str, Any]] = []
+    for farm in _WEIGHBRIDGE_FARMS:
+        upload = uploads.get(farm)
+        if upload is None:
+            continue
+        loads, bridges = _take_exact_matches(
+            open_loads.get(farm) or [],
+            orphans.get(farm) or [],
+        )
+        if not loads:
+            continue
+        loads.sort(key=lambda item: (item.day, item.load if isinstance(item.load, int) else 0))
+        notes = []
+        for load in loads:
+            near = _closest_near_miss(load, bridges)
+            if near is not None:
+                notes.append(_near_miss_sentence(load, near))
+        largest = max(load.litres for load in loads)
+        listed = _join_and(_load_phrase(load.day, load.load, load.litres) for load in loads)
+        count = len(loads)
+        loads_word = "load" if count == 1 else "loads"
+        verb = "has" if count == 1 else "have"
+        comment = (
+            f"{count} {loads_word} in {span} {verb} no matching weighbridge "
+            f"from the day before the last upload ({_fmt_date(upload)}) or earlier: {listed}."
+        )
+        if notes:
+            comment = f"{comment} {' '.join(notes)}"
+        issues.append(
+            {
+                "farm": farm,
+                "metric": "missing_weighbridge",
+                "label": _LABELS["missing_weighbridge"],
+                "value": count,
+                "baseline": largest,
+                "value_text": f"{count:,}",
+                "baseline_text": f"{largest:,} L",
+                "value_title": (
+                    f"Loads from the day before the last weighbridge upload "
+                    f"({_fmt_date(upload)}) or earlier, with no matching weighbridge"
+                ),
+                "baseline_title": "Largest load with no matching weighbridge",
+                "comment": comment,
+                "href": f"/milk-quality/collections?farm={farm}",
+            }
+        )
+    return issues
+
+
 def _row_litres(row: dict[str, Any]) -> int | None:
     litres = _rounded_litres(row.get("litres_load"))
     if litres is None:
@@ -1202,7 +1396,7 @@ def _parkes_missing_issue(
 
 
 def collection_issues(rows: list[dict[str, Any]], *, today: dt.date) -> list[dict[str, Any]]:
-    """Weighbridge gaps, a day far off the day before, and a Parkes day with no load."""
+    """Weighbridge gaps, a missing upload, a day far off the day before, and a Parkes day with no load."""
     cutoff = today - dt.timedelta(days=7)
     start = _previous_month_start(today)
     issues = _weighbridge_issues(
@@ -1214,6 +1408,7 @@ def collection_issues(rows: list[dict[str, Any]], *, today: dt.date) -> list[dic
     issues.extend(
         _unmatched_weighbridge_issues(rows, start=start, cutoff=cutoff, today=today)
     )
+    issues.extend(_missing_weighbridge_issues(rows, start=start, today=today))
     issues.extend(_day_swing_issues(rows, start=start, cutoff=cutoff))
     missing = _parkes_missing_issue(rows, start=start, last_day=cutoff)
     if missing is not None:
