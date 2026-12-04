@@ -151,6 +151,25 @@ def _keys(notes: list[dict[str, str]]) -> list[str]:
     return [note["key"] for note in notes]
 
 
+def visible_archive_keys(keys: list[str], *, milk: bool, fertility: bool) -> list[str]:
+    """Keep keys for the issue types this person can open.
+
+    Conception metrics follow Events. Every other metric is a production
+    issue and follows Milk Quality. Which farms they can see is separate.
+    """
+    visible: list[str] = []
+    for key in keys:
+        if not isinstance(key, str) or key.count("|") != 2:
+            continue
+        metric = key.split("|", 2)[1]
+        if metric in _FERTILITY_METRICS:
+            if fertility:
+                visible.append(key)
+        elif milk:
+            visible.append(key)
+    return visible
+
+
 def load_issue_archive(db: Session) -> list[str]:
     row, notes, rewrite = _load(db)
     today = _today()
