@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from services.conception_report import conception_issues
 from services.database import AppSetting
+from services.issue_archive import present_sire_issues
 from services.events_common import build_dairy_semen_30d, build_home_herd_summary
 from services.production_summary import get_home_cows_in_milk, get_production_summary
 
@@ -137,4 +138,4 @@ def stored_herd_issues(db: Session) -> list[dict[str, Any]]:
     issues = found.get("issues")
     if not isinstance(issues, list):
         return []
-    return [row for row in issues if isinstance(row, dict)]
+    return present_sire_issues([row for row in issues if isinstance(row, dict)])

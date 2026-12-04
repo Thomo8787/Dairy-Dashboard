@@ -164,9 +164,10 @@
       cursor: pointer;
     }
     #fallen-table .tick-hit input { margin: 0; }
-    #fallen-table tbody tr.row-selected { background: #dcfce7; }
-    #fallen-table tbody tr:hover { background: #f8fafc; }
-    #fallen-table tbody tr.row-selected:hover { background: #bbf7d0; }
+    #fallen-table tbody tr.row-selected {
+      --row-keep: #dcfce7;
+      background: #dcfce7;
+    }
     .death-card .tick-cell { padding: 0; }
     .death-card .tick-hit {
       display: flex;

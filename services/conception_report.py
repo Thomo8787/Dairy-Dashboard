@@ -40,6 +40,7 @@ from services.events_common import (
     _pd_session_min,
 )
 from services.farms import HERD_FARM_OPTIONS
+from services.issue_archive import SIRE_ISSUE_FARM
 
 _FERTILITY_EVENTS = ("FRESH", "BRED", "PREG", "OPEN", "ABORT", "SOLD", "DIED")
 _EVENT_SORT = {"OPEN": 0, "ABORT": 1, "SOLD": 2, "DIED": 3, "FRESH": 4, "BRED": 5, "PREG": 6}
@@ -794,7 +795,11 @@ def _low_conception_issues(
     recent_bucket: dict[Any, Counts],
     matches: list[tuple[str, str]],
 ) -> list[dict[str, Any]]:
-    """Names under 40% with at least 50 diagnosed services in the last 12 months."""
+    """Names under 40% with at least 50 diagnosed services in the last 12 months.
+
+    Sire counts are already added across every farm. The issue is named Sire,
+    not the farm with the most services. A technician stays on that farm.
+    """
     aliases = match_map(matches)
 
     def merged(bucket: dict[Any, Counts]) -> dict[str, Counts]:
@@ -815,9 +820,13 @@ def _low_conception_issues(
         rate = _rate(counts)
         if diagnosed < _MIN_CONCEPTION_SERVICES or rate is None or rate >= _LOW_CONCEPTION:
             continue
-        farm = _farm_with_most_services(year_bucket, aliases, label)
-        if not farm:
-            continue
+        if kind == "sire":
+            # One row per bull. The rate above already adds every farm together.
+            farm = SIRE_ISSUE_FARM
+        else:
+            farm = _farm_with_most_services(year_bucket, aliases, label)
+            if not farm:
+                continue
         recent = recent_rows.get(label, _ZERO)
         issues.append(
             {
@@ -841,7 +850,8 @@ def _low_conception_issues(
 def conception_issues(db: Session) -> list[dict[str, Any]]:
     """Red farm conception tiles, 21-day rate drops, then sires and technicians under 40%.
 
-    A sire or technician is shown on the farm where they did the most services.
+    A sire is one issue for that bull, using services on every farm.
+    A technician is shown on the farm where they did the most services.
     The 21-day issue is one tile: a line per farm at least 5 points under the
     previous six windows.
     """

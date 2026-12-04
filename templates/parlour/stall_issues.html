@@ -117,9 +117,10 @@
       font-weight: 600;
     }
     #stall-issues-table tbody tr.stall-row { cursor: pointer; }
-    #stall-issues-table tbody tr.stall-row:hover td,
-    #stall-issues-table tbody tr.stall-row:hover td:first-child {
-      background: #f1f5f9;
+    /* The stall name is sticky and paints its own white, which would
+       hide the shared row wash. Selected rows keep their own colour. */
+    #stall-issues-table tbody tr.stall-row:not(.selected):hover > td:first-child {
+      background-color: var(--row-keep, #e4edf7);
     }
     #stall-issues-table tbody tr.stall-row.selected td,
     #stall-issues-table tbody tr.stall-row.selected td:first-child {

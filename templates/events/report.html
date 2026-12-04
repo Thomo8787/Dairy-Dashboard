@@ -419,6 +419,41 @@
       font-weight: 700;
       border-top: 2px solid var(--line);
     }
+    /* Mastitis (all): Uddermint and Abx stay distinct on the shared row hover.
+       --row-keep is the colour the hover wash would use; the id rule already
+       keeps these cells off the pale blue. */
+    #events-table thead th.mastitis-uddermint {
+      background: #d8f3e4;
+      color: #14532d;
+    }
+    #events-table thead th.mastitis-abx {
+      background: #fde8c7;
+      color: #6b3f06;
+    }
+    #events-table thead th.mastitis-total {
+      background: #eef2f6;
+      color: #1e3a5f;
+    }
+    #events-table tbody td.mastitis-uddermint {
+      --row-keep: #d8f3e4;
+      background: #d8f3e4;
+      color: #14532d;
+    }
+    #events-table tbody td.mastitis-abx {
+      --row-keep: #fde8c7;
+      background: #fde8c7;
+      color: #6b3f06;
+    }
+    #events-table tbody tr.grand-total td.mastitis-uddermint {
+      --row-keep: #c5ebd8;
+      background: #c5ebd8;
+      color: #14532d;
+    }
+    #events-table tbody tr.grand-total td.mastitis-abx {
+      --row-keep: #f8d7a8;
+      background: #f8d7a8;
+      color: #6b3f06;
+    }
     .table-section-title {
       margin: 0 0 0.5rem;
       font-size: 1rem;
@@ -1889,6 +1924,69 @@
       );
     }
 
+    function renderMastitisSplitTable(data) {
+      const farms = HERD_FARMS;
+      const head = document.getElementById("events-table-head");
+      const kindHeader = `
+        <th class="mastitis-uddermint">Uddermint</th>
+        <th class="mastitis-abx">Abx</th>
+        <th class="mastitis-total">Total</th>
+      `;
+      const farmHeader = farms.map(farm => `<th colspan="3">${escHtml(farm)}</th>`).join("");
+      head.innerHTML = `
+        <tr>
+          <th rowspan="2">Event Month</th>
+          ${farmHeader}
+          <th colspan="3">Total</th>
+        </tr>
+        <tr>
+          ${farms.map(() => kindHeader).join("")}
+          ${kindHeader}
+        </tr>
+      `;
+      const rows = data.rows || [];
+      const html = rows.map(row => {
+        let uddSum = 0;
+        let abxSum = 0;
+        const cells = farms.map(farm => {
+          const udd = Number(row.uddermint?.[farm] ?? 0);
+          const abx = Number(row.abx?.[farm] ?? 0);
+          uddSum += udd;
+          abxSum += abx;
+          return `<td class="mastitis-uddermint">${udd}</td><td class="mastitis-abx">${abx}</td><td class="farm-total">${udd + abx}</td>`;
+        }).join("");
+        return `
+          <tr>
+            <td>${escHtml(row.event_month)}</td>
+            ${cells}
+            <td class="mastitis-uddermint">${uddSum}</td>
+            <td class="mastitis-abx">${abxSum}</td>
+            <td class="farm-total">${uddSum + abxSum}</td>
+          </tr>
+        `;
+      }).join("");
+      const gt = data.grand_total || {};
+      let gtUdd = 0;
+      let gtAbx = 0;
+      const gtCells = farms.map(farm => {
+        const udd = Number(gt.uddermint?.[farm] ?? 0);
+        const abx = Number(gt.abx?.[farm] ?? 0);
+        gtUdd += udd;
+        gtAbx += abx;
+        return `<td class="mastitis-uddermint">${udd}</td><td class="mastitis-abx">${abx}</td><td class="farm-total">${udd + abx}</td>`;
+      }).join("");
+      return `
+        ${html}
+        <tr class="grand-total">
+          <td>Grand Total</td>
+          ${gtCells}
+          <td class="mastitis-uddermint">${gtUdd}</td>
+          <td class="mastitis-abx">${gtAbx}</td>
+          <td class="farm-total">${gtUdd + gtAbx}</td>
+        </tr>
+      `;
+    }
+
     function renderTable(data) {
       if (SHOW_HOOFTRIMMING_CHARTS) {
         renderHooftrimmingTables(data);
@@ -2003,6 +2101,8 @@
             ${totalCells}${combinedTotalCells}
           </tr>
         `;
+      } else if (data.mastitis_split) {
+        html = renderMastitisSplitTable(data);
       } else {
         renderDefaultTableHeader();
         html = rows.map(row => {
