@@ -138,7 +138,6 @@
       color: #1b5e20;
     }
     .slicer-btn[data-value="dairy"].selected .slicer-icon { background: #2ca02c; color: #fff; }
-    .conception-table tbody tr:hover { background: #f8fafc; }
     .conception-table tfoot td {
       background: #eef6ea;
       font-weight: 700;
@@ -151,7 +150,10 @@
     .conception-table .shown-as { text-align: left; }
     #conception-tables.is-picking tbody tr { cursor: pointer; }
     #conception-tables.is-picking tbody tr[data-locked] { cursor: default; }
-    .conception-table tbody tr.is-picked { background: #e7f0fa; }
+    .conception-table tbody tr.is-picked {
+      --row-keep: #e7f0fa;
+      background: #e7f0fa;
+    }
     .conception-table tbody tr.is-first td:nth-child(2) { font-weight: 700; }
     .conception-table input[type="checkbox"] { pointer-events: none; }
   </style>

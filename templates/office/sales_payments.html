@@ -361,15 +361,18 @@
       top: 0;
       z-index: 1;
     }
-    #sales-payments-table tbody tr.row-selected { background: #dcfce7; }
-    #sales-payments-table tbody tr.row-has-amount { background: #ecfdf5; }
+    #sales-payments-table tbody tr.row-selected {
+      --row-keep: #dcfce7;
+      background: #dcfce7;
+    }
+    #sales-payments-table tbody tr.row-has-amount {
+      --row-keep: #ecfdf5;
+      background: #ecfdf5;
+    }
     #sales-payments-table tbody tr.row-has-amount.row-highlight {
       outline: 2px solid #10b981;
       outline-offset: -2px;
     }
-    #sales-payments-table tbody tr:hover { background: #f8fafc; }
-    #sales-payments-table tbody tr.row-has-amount:hover { background: #d1fae5; }
-    #sales-payments-table tbody tr.row-selected:hover { background: #bbf7d0; }
     #sales-payments-table:not(.show-bonus) .bonus-col { display: none; }
     #sales-payments-table td.amount-cell,
     #sales-payments-table td.bonus-cell {
