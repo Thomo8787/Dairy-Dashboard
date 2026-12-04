@@ -2210,6 +2210,18 @@ _YOUNGSTOCK_MEASURES = (
     ("scours", _YS_SCOURS_BANDS, "Scours", "/events/disease?disease=SCOURS", "ys_scours"),
     ("pneumonia", _YS_PNEU_BANDS, "Pneumonia", "/events/disease?disease=PNEU", "ys_pneumonia"),
 )
+# Calf disease issues follow the calf tiles. Mortality and certs stay tiles only.
+# public name, issue label, href, issue metric (also the count key)
+_CALF_DISEASE_ISSUES = (
+    ("scours", "Scours", "/events/disease?disease=SCOURS", "calf_scours"),
+    ("pneumonia", "Pneumonia", "/events/disease?disease=PNEU", "calf_pneumonia"),
+)
+# Issue metrics the Issues page files under Health. Mastitis is one issue per
+# farm and is not split into Uddermint and antibiotic cases.
+HEALTH_ISSUE_METRICS = frozenset(
+    {"mastitis", *(item[3] for item in _CALF_DISEASE_ISSUES)}
+    | {item[4] for item in _YOUNGSTOCK_MEASURES}
+)
 _YS_CERT_FOR_BAND = {
     "ys_3_6": "ys_cert_3_6",
     "ys_6_12": "ys_cert_6_12",
@@ -3344,15 +3356,87 @@ def _shown_count(value: float) -> int:
     return int(value + 0.5) if value >= 0 else int(value - 0.5)
 
 
-def youngstock_health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, Any]]:
-    """Red youngstock Health tiles.
+def _issue_from_counts(
+    *,
+    farm: str,
+    metric: str,
+    label: str,
+    href: str,
+    count_30: int,
+    count_120: int,
+    comment: str = "",
+) -> dict[str, Any] | None:
+    """One issue when the tile would be red. Same band as the Health tiles."""
+    average = count_120 / 4.0
+    if _lower_is_better_band(float(count_30), average) != "red":
+        return None
+    return {
+        "farm": farm,
+        "metric": metric,
+        "label": label,
+        "value": count_30,
+        "baseline": round(average, 1),
+        "value_text": str(count_30),
+        "baseline_text": str(_shown_count(average)),
+        "value_title": "Count in the last 30 days",
+        "baseline_title": "120-day count ÷ 4 (average per 30 days)",
+        "comment": comment,
+        "href": href,
+    }
 
-    One issue per measure. The comment names each age band that is itself
-    red: 3 to 6 months, 6 to 12 months, and 12 months and over.
+
+def _mastitis_issues(
+    farms: list[str],
+    health_30: dict[str, dict[str, int]],
+    health_120: dict[str, dict[str, int]],
+) -> list[dict[str, Any]]:
+    """One Mastitis issue per farm whose cow tile is red.
+
+    The tile counts every MAST episode, so this is not split into Uddermint
+    and antibiotic cases.
     """
-    today = today or dt.date.today()
-    farms = list(HERD_FARM_OPTIONS)
-    health_30, health_120 = _count_home_health(db, farms, today)
+    issues: list[dict[str, Any]] = []
+    for farm in farms:
+        issue = _issue_from_counts(
+            farm=farm,
+            metric="mastitis",
+            label="Mastitis",
+            href=f"/events/disease?farm={farm}&disease=MAST",
+            count_30=health_30[farm]["mastitis"],
+            count_120=health_120[farm]["mastitis"],
+        )
+        if issue is not None:
+            issues.append(issue)
+    return issues
+
+
+def _calf_disease_issues(
+    farms: list[str],
+    health_30: dict[str, dict[str, int]],
+    health_120: dict[str, dict[str, int]],
+) -> list[dict[str, Any]]:
+    """Red calf Scours and Pneumonia tiles. One issue for the herd."""
+    issues: list[dict[str, Any]] = []
+    for _public, label, href, metric in _CALF_DISEASE_ISSUES:
+        issue = _issue_from_counts(
+            farm="Calves",
+            metric=metric,
+            label=label,
+            href=href,
+            count_30=sum(health_30[farm][metric] for farm in farms),
+            count_120=sum(health_120[farm][metric] for farm in farms),
+        )
+        if issue is not None:
+            issues.append(issue)
+    return issues
+
+
+def _youngstock_issues_from_counts(
+    farms: list[str],
+    health_30: dict[str, dict[str, int]],
+    health_120: dict[str, dict[str, int]],
+) -> list[dict[str, Any]]:
+    """Red youngstock tiles. The comment names each red age band."""
     issues: list[dict[str, Any]] = []
     for _public, bands, label, href, metric in _YOUNGSTOCK_MEASURES:
         count_30 = _sum_health(health_30, farms, bands)
@@ -3375,22 +3459,48 @@ def youngstock_health_issues(db: Session, today: dt.date | None = None) -> list[
                 for band, phrase in zip(bands, _AGE_PROBLEM_PHRASES, strict=True)
                 if _sum_health(health_30, farms, (band,)) > 0
             ]
-        issues.append(
-            {
-                "farm": "Youngstock",
-                "metric": metric,
-                "label": label,
-                "value": count_30,
-                "baseline": round(average, 1),
-                "value_text": str(count_30),
-                "baseline_text": str(_shown_count(average)),
-                "value_title": "Count in the last 30 days",
-                "baseline_title": "120-day count ÷ 4 (average per 30 days)",
-                "comment": _problem_age_comment(phrases),
-                "href": href,
-            }
+        issue = _issue_from_counts(
+            farm="Youngstock",
+            metric=metric,
+            label=label,
+            href=href,
+            count_30=count_30,
+            count_120=count_120,
+            comment=_problem_age_comment(phrases),
         )
+        if issue is not None:
+            issues.append(issue)
     return issues
+
+
+def youngstock_health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, Any]]:
+    """Red youngstock Health tiles.
+
+    One issue per measure. The comment names each age band that is itself
+    red: 3 to 6 months, 6 to 12 months, and 12 months and over.
+    """
+    today = today or dt.date.today()
+    farms = list(HERD_FARM_OPTIONS)
+    health_30, health_120 = _count_home_health(db, farms, today)
+    return _youngstock_issues_from_counts(farms, health_30, health_120)
+
+
+def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, Any]]:
+    """Red Health tiles for mastitis, calf scours and pneumonia, and youngstock.
+
+    Counts and the red band are the same ones the tiles use. A repeat on the
+    same animal and farm within 7 days is already one episode in those counts.
+    A youngstock comment names the age band: 3 to 6 months, 6 to 12 months,
+    or 12 months and over.
+    """
+    today = today or dt.date.today()
+    farms = list(HERD_FARM_OPTIONS)
+    health_30, health_120 = _count_home_health(db, farms, today)
+    return (
+        _mastitis_issues(farms, health_30, health_120)
+        + _calf_disease_issues(farms, health_30, health_120)
+        + _youngstock_issues_from_counts(farms, health_30, health_120)
+    )
 
 
 def youngstock_health_snapshot_is_split(youngstock: Any) -> bool:

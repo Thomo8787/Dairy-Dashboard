@@ -57,6 +57,20 @@ class VisibleArchiveKeyTests(unittest.TestCase):
             [key],
         )
 
+    def test_health_issues_follow_events(self):
+        scours = "Youngstock|ys_scours|Scours"
+        mastitis = "ALH|mastitis|Mastitis"
+        pneumonia = "Calves|calf_pneumonia|Pneumonia"
+        keys = [scours, mastitis, pneumonia, MILK_ALH]
+        self.assertEqual(
+            visible_archive_keys(keys, milk=False, fertility=True),
+            [scours, mastitis, pneumonia],
+        )
+        self.assertEqual(
+            visible_archive_keys(keys, milk=True, fertility=False),
+            [MILK_ALH],
+        )
+
 
 class ArchiveApiTests(unittest.TestCase):
     @classmethod
@@ -149,7 +163,7 @@ class ArchiveApiTests(unittest.TestCase):
         html = page.get_data(as_text=True)
         self.assertIn('data-milk="1"', html)
         self.assertIn('data-fertility="0"', html)
-        self.assertIn("if (fertility ? !needs.fertility : !needs.milk) return;", html)
+        self.assertIn("if (herd ? !needs.fertility : !needs.milk) return;", html)
 
         fertility = self._client("fertility-issues@example.com")
         fertility_html = fertility.get("/").get_data(as_text=True)
