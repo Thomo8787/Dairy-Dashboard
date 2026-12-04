@@ -45,6 +45,7 @@ DISEASE_EVENT_LABELS: dict[str, str] = {
     "NAVEL": "Naval",
     "LAME": "Lameness",
     "MAST": "Mastitis (all)",
+    "MAST_UDD": "Mastitis - Uddermint",
     "MAST_ABX": "Mastitis - Abx",
     "METR": "Metritis",
     "RP": "Retained Placenta",
@@ -58,6 +59,7 @@ DISEASE_EVENT_LABELS: dict[str, str] = {
 
 # Virtual disease filters that query a base DairyComp event plus an extra predicate.
 DISEASE_VIRTUAL_EVENT_MAP: dict[str, str] = {
+    "MAST_UDD": "MAST",
     "MAST_ABX": "MAST",
 }
 
@@ -68,6 +70,7 @@ DISEASE_FILTER_OPTIONS: tuple[str, ...] = (
     "NAVEL",
     "LAME",
     "MAST",
+    "MAST_UDD",
     "MAST_ABX",
     "METR",
     "RP",
@@ -308,6 +311,23 @@ def disease_db_event_types(event_types: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(mapped))
 
 
+# DairyComp MAST remarks. Any of these, in any case, is Uddermint.
+# Everything else, including a blank remark and LOXICOM, is an antibiotic case.
+UDDERMINT_REMARK_MARKERS: tuple[str, ...] = ("UDD", "UMINT", "UDMINT", "UDMIN", "KETUDM")
+
+
+def is_uddermint_mastitis_remark(remark: str | None) -> bool:
+    """True when a mastitis remark is Uddermint rather than an antibiotic treatment."""
+    text = (remark or "").strip().upper()
+    return any(marker in text for marker in UDDERMINT_REMARK_MARKERS)
+
+
+def uddermint_mastitis_remark_clause():
+    """SQL match for the same Uddermint remark markers."""
+    remark = _remark_upper()
+    return or_(*(remark.like(f"%{marker}%") for marker in UDDERMINT_REMARK_MARKERS))
+
+
 def is_loxicom_only_mastitis_remark(remark: str | None) -> bool:
     """True when the DairyComp remark marks a Loxicom-only mastitis treatment."""
     if remark is None:
@@ -316,7 +336,7 @@ def is_loxicom_only_mastitis_remark(remark: str | None) -> bool:
 
 
 def is_loxicom_only_remark(remark: str | None) -> bool:
-    """SenseHub alias for Loxicom-only remarks (same rule as mastitis)."""
+    """SenseHub pneumonia exclusion: the remark is exactly LOXICOM."""
     return is_loxicom_only_mastitis_remark(remark)
 
 
@@ -682,7 +702,11 @@ def _fetch_disease_event_records(
     fiscal_year: int | None,
 ) -> list[dict[str, Any]]:
     db_event_types = disease_db_event_types(event_types)
-    mastitis_abx_only = event_types == ("MAST_ABX",)
+    mastitis_kind = None
+    if event_types == ("MAST_UDD",):
+        mastitis_kind = "uddermint"
+    elif event_types == ("MAST_ABX",):
+        mastitis_kind = "abx"
     if "DIED" in db_event_types:
         # Match Deaths / fallen stock: DIED+TB/OFS (remark or DEST) are sales, not true deaths.
         non_died = [event for event in db_event_types if event != "DIED"]
@@ -712,11 +736,10 @@ def _fetch_disease_event_records(
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
-    if mastitis_abx_only:
-        # Exclude Loxicom-only mastitis (Remark = LOXICOM); keep antibiotic / other cases.
-        events_query = events_query.where(
-            func.upper(func.trim(func.coalesce(CowEvent.remark, ""))) != "LOXICOM"
-        )
+    if mastitis_kind == "uddermint":
+        events_query = events_query.where(uddermint_mastitis_remark_clause())
+    elif mastitis_kind == "abx":
+        events_query = events_query.where(~uddermint_mastitis_remark_clause())
     events_query = _apply_parity_groups(events_query, selected_parity_groups)
     events_query = _apply_fiscal_year(events_query, fiscal_year)
     rows = db.execute(events_query).all()
@@ -749,6 +772,27 @@ def _fetch_disease_event_records(
             }
         )
     return records
+
+
+def _mastitis_kind_pivot(
+    records: list[dict[str, Any]],
+    selected_farms: list[str],
+) -> dict[str, dict[str, dict[str, int]]]:
+    """Month → farm → uddermint/abx counts for the same rows as the episode pivot."""
+    pivot: dict[str, dict[str, dict[str, int]]] = {}
+    for record in records:
+        event_date = _disease_event_date(record)
+        farm = record.get("farm")
+        if event_date is None or farm not in selected_farms:
+            continue
+        month_label = record.get("month_label")
+        month_key = str(month_label or event_date.strftime("%b-%y"))
+        counts = pivot.setdefault(month_key, {}).setdefault(
+            farm, {"uddermint": 0, "abx": 0}
+        )
+        kind = "uddermint" if is_uddermint_mastitis_remark(record.get("remark")) else "abx"
+        counts[kind] += 1
+    return pivot
 
 
 def _episode_pivot_from_records(
@@ -1147,7 +1191,7 @@ def _build_disease_episode_bundle(
     fiscal_year: int | None,
     y_min: int | None = None,
     y_max: int | None = None,
-) -> tuple[dict[str, dict[str, int]], dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, dict[str, int]], dict[str, Any], dict[str, Any], dict[str, dict[str, dict[str, int]]] | None]:
     raw_records = _fetch_disease_event_records(
         db,
         event_types=event_types,
@@ -1176,7 +1220,12 @@ def _build_disease_episode_bundle(
         effective_from=effective_from,
         effective_to=effective_to,
     )
-    return pivot, scatter, incidence
+    mastitis_split = (
+        _mastitis_kind_pivot(filtered_records, selected_farms)
+        if event_types == ("MAST",)
+        else None
+    )
+    return pivot, scatter, incidence, mastitis_split
 
 
 def _breeding_stock_group(lact: int | None) -> str:
@@ -1821,6 +1870,7 @@ def build_events_report(
 
     disease_scatter: dict[str, Any] | None = None
     disease_incidence: dict[str, Any] | None = None
+    mastitis_split: dict[str, dict[str, dict[str, int]]] | None = None
     breedings_semen_summary: dict[str, Any] | None = None
     breedings_semen_rows: list[dict[str, Any]] | None = None
     breedings_semen_chart_rows: list[dict[str, Any]] | None = None
@@ -1829,7 +1879,7 @@ def build_events_report(
     lame_dim_rows: list[dict[str, Any]] | None = None
     available_protocols: list[str] | None = None
     if use_disease_episode_counting:
-        pivot, disease_scatter, disease_incidence = _build_disease_episode_bundle(
+        pivot, disease_scatter, disease_incidence, mastitis_split = _build_disease_episode_bundle(
             db,
             event_types=event_types,
             selected_farms=selected_farms,
@@ -1891,6 +1941,17 @@ def build_events_report(
         )
 
     rows = _zero_fill_rows(pivot, effective_from, effective_to)
+    if mastitis_split is not None:
+        for row in rows:
+            month_counts = mastitis_split.get(row["event_month"], {})
+            row["uddermint"] = {
+                farm: int(month_counts.get(farm, {}).get("uddermint", 0) or 0)
+                for farm in HERD_FARM_OPTIONS
+            }
+            row["abx"] = {
+                farm: int(month_counts.get(farm, {}).get("abx", 0) or 0)
+                for farm in HERD_FARM_OPTIONS
+            }
 
     farm_totals = {
         code: sum(int(row.get(code, 0) or 0) for row in rows) for code in HERD_FARM_OPTIONS
@@ -1898,14 +1959,24 @@ def build_events_report(
     grand_total = sum(farm_totals.values())
     month_count = _month_count_inclusive(effective_from, effective_to)
 
+    grand_payload: dict[str, Any] = {**farm_totals, "total": grand_total}
+    if mastitis_split is not None:
+        grand_payload["uddermint"] = {
+            farm: sum(int(row["uddermint"][farm]) for row in rows) for farm in HERD_FARM_OPTIONS
+        }
+        grand_payload["abx"] = {
+            farm: sum(int(row["abx"][farm]) for row in rows) for farm in HERD_FARM_OPTIONS
+        }
     result: dict[str, Any] = {
         "rows": rows,
-        "grand_total": {**farm_totals, "total": grand_total},
+        "grand_total": grand_payload,
         "date_bounds": date_bounds,
         "range_summary": _build_range_summary(farm_totals, month_count),
         "fiscal_year_options": fiscal_year_options,
         "latest_import": latest_import.isoformat() if latest_import else None,
     }
+    if mastitis_split is not None:
+        result["mastitis_split"] = True
     if use_disease_episode_counting:
         result["counting_mode"] = "disease_episodes"
         result["disease_episode_gaps"] = {
