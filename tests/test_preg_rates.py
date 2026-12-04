@@ -222,6 +222,18 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertNotIn(">11%<", html)
         self.assertNotIn(">Total<", html)
 
+        home = client.get("/")
+        self.assertEqual(home.status_code, 200)
+        home_html = home.get_data(as_text=True)
+        self.assertIn(">Preg rate<", home_html)
+        self.assertNotIn("Youngstock pregnancy rate", home_html)
+        self.assertLess(
+            home_html.find(">Preg rate<"),
+            home_html.find(">Heat detection<"),
+        )
+        self.assertEqual(home_html.count(">Preg rate<"), 5)
+        self.assertEqual(home_html.count(">Heat detection<"), 5)
+
         one = client.get("/fertility/pregnancy-rates?farm=COF")
         one_html = one.get_data(as_text=True)
         self.assertEqual(one_html.count(">02/10/26<"), 1)

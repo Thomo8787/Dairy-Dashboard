@@ -213,8 +213,8 @@
         <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else farm.code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
       </div>
       <div class="home-widgets">
-        <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="pregnancy_rate" data-suffix="%" aria-label="{{ farm.code }} pregnancy rate">
-          <p class="widget-kicker">Pregnancy rate</p>
+        <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="pregnancy_rate" data-suffix="%" aria-label="{{ farm.code }} preg rate">
+          <p class="widget-kicker">Preg rate</p>
           <p class="widget-title" title="Latest 21-day pregnancy rate that has been pregnancy-checked">—</p>
           <p class="widget-sub" title="Average of the 6 pregnancy rates in the windows before that">—</p>
         </a>
@@ -259,11 +259,6 @@
     <div class="home-farm-block">
       <h3 class="home-farm-label">Youngstock</h3>
       <div class="home-widgets">
-        <a href="{{ url_for('events_breedings') }}" class="home-widget" aria-label="Youngstock pregnancy rate">
-          <p class="widget-kicker">Pregnancy rate</p>
-          <p class="widget-title">—</p>
-          <p class="widget-sub">—</p>
-        </a>
         <a href="{{ url_for('events_breedings') }}" class="home-widget status-loading" data-scope="youngstock" data-metric="conception_rate" data-suffix="%" aria-label="Youngstock conception rate">
           <p class="widget-kicker">Conception rate</p>
           <p class="widget-title" title="Heifer services in the 30 days ending 33 days before the last main heifer PD">—</p>
