@@ -839,11 +839,14 @@ def _low_conception_issues(
 
 
 def conception_issues(db: Session) -> list[dict[str, Any]]:
-    """Red farm conception tiles, then sires and technicians under 40%.
+    """Red farm conception tiles, 21-day rate drops, then sires and technicians under 40%.
 
     A sire or technician is shown on the farm where they did the most services.
+    The 21-day issue is one tile: a line per farm at least 5 points under the
+    previous six windows.
     """
     from services.farm_conception_issues import farm_conception_issues
+    from services.fertility_rate_issues import fertility_rate_issues
 
     cube = get_conception_cube(db)
     months = cube.get("months") or []
@@ -859,7 +862,7 @@ def conception_issues(db: Session) -> list[dict[str, Any]]:
         for key, counts in (cube.get("technician") or {}).items()
         if key[2] in window
     }
-    return farm_conception_issues(db) + _low_conception_issues(
+    return farm_conception_issues(db) + fertility_rate_issues(db) + _low_conception_issues(
         "sire", year_sire, cube.get("sire_recent") or {}, load_matches(db, "sire")
     ) + _low_conception_issues(
         "technician",

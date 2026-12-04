@@ -21,7 +21,14 @@ _SETTING_KEY = "home.issues.archive"
 _MAX_KEYS = 200
 _UK = ZoneInfo("Europe/London")
 _FERTILITY_METRICS = frozenset(
-    {"farm_conception", "sire_conception", "technician_conception"}
+    {
+        "farm_conception",
+        "sire_conception",
+        "technician_conception",
+        "pregnancy_rate",
+        "heat_detection",
+        "21_day_rates",
+    }
 )
 _FERTILITY_DAYS = 30
 _OTHER_DAYS = 7

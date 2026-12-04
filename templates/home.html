@@ -196,7 +196,7 @@
     </div>
     <p class="home-issues-empty" id="home-issues-loading">Checking the latest figures…</p>
     <div id="home-issues-list"></div>
-    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, and no sire or technician is under 40% across 50 or more services.</p>
+    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, and no sire or technician is under 40% across 50 or more services.</p>
     <button type="button" class="secondary" id="home-issues-archived-toggle" hidden aria-expanded="false">Archived</button>
     <div id="home-issues-archived" hidden></div>
   </section>
@@ -850,7 +850,14 @@
   let archived = new Set();
   let archiveReady = false;
   let showArchived = false;
-  const fertilityMetrics = new Set(["farm_conception", "sire_conception", "technician_conception"]);
+  const fertilityMetrics = new Set([
+    "farm_conception",
+    "sire_conception",
+    "technician_conception",
+    "pregnancy_rate",
+    "heat_detection",
+    "21_day_rates",
+  ]);
   const issueGroups = [
     ["Production", "milk"],
     ["Fertility", "fertility"],
@@ -861,8 +868,38 @@
     return [issue.farm || "", issue.metric || "", issue.label || ""].join("|");
   }
 
+  function keepFarm(farm) {
+    const code = String(farm || "").trim().toUpperCase();
+    if (!knownFarms.has(code)) return true;
+    if (!allowedFarms) return true;
+    return allowedFarms.has(code);
+  }
+
+  function normalizeIssue(issue) {
+    if (!Array.isArray(issue.lines) || !issue.lines.length) return issue;
+    const lines = issue.lines.filter((line) => keepFarm(line.farm));
+    if (!lines.length) return null;
+    if (lines.length === 1) {
+      const one = { ...lines[0] };
+      delete one.line_text;
+      delete one.lines;
+      return one;
+    }
+    if (lines.length === issue.lines.length) return issue;
+    return {
+      ...issue,
+      value: lines.length,
+      value_text: String(lines.length),
+      comment: lines.map((line) => line.line_text || line.comment).join("\n"),
+      lines,
+    };
+  }
+
   function issuesIn(names) {
-    return names.flatMap((name) => parts[name] || []).filter(keepIssue);
+    return names.flatMap((name) => parts[name] || []).flatMap((raw) => {
+      const issue = normalizeIssue(raw);
+      return issue && keepIssue(issue) ? [issue] : [];
+    });
   }
 
   function splitIssues() {
@@ -871,7 +908,9 @@
     issueGroups.forEach(([, name]) => {
       current[name] = [];
       parked[name] = [];
-      (parts[name] || []).filter(keepIssue).forEach((issue) => {
+      (parts[name] || []).forEach((raw) => {
+        const issue = normalizeIssue(raw);
+        if (!issue || !keepIssue(issue)) return;
         (archived.has(issueKey(issue)) ? parked : current)[name].push(issue);
       });
     });
@@ -896,6 +935,10 @@
       else if (metric === "technician_conception") href = "/fertility/technician";
       else if (metric === "farm_conception") {
         href = farm === "Youngstock" ? "/events/breedings" : `/fertility/monthly?farm=${encodeURIComponent(farm)}`;
+      } else if (metric === "pregnancy_rate" || metric === "heat_detection" || metric === "21_day_rates") {
+        href = farm === "Farms"
+          ? "/fertility/pregnancy-rates"
+          : `/fertility/pregnancy-rates?farm=${encodeURIComponent(farm)}`;
       }
       const group = fertility ? "fertility" : "milk";
       cleared[group].push({
@@ -1057,7 +1100,7 @@
       if (showEmpty) {
         if (errorText) empty.textContent = errorText;
         else if (parkedRows.length) empty.textContent = "Nothing on the current list. Archived issues are below.";
-        else empty.textContent = "No issues. Milk tiles are clear, no conception rate is red, and no sire or technician is under 40% across 50 or more services.";
+        else empty.textContent = "No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, and no sire or technician is under 40% across 50 or more services.";
       }
     }
     if (archivedToggle) {
