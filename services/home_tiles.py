@@ -23,7 +23,12 @@ from sqlalchemy.orm import Session
 from services.conception_report import conception_issues
 from services.database import AppSetting
 from services.issue_archive import present_sire_issues
-from services.events_common import build_dairy_semen_30d, build_home_herd_summary
+from services.events_common import (
+    build_dairy_semen_30d,
+    build_home_herd_summary,
+    youngstock_health_issues,
+    youngstock_health_snapshot_is_split,
+)
 from services.production_summary import get_home_cows_in_milk, get_production_summary
 
 logger = logging.getLogger(__name__)
@@ -70,7 +75,11 @@ def refresh_home_tiles(db: Session, *, parts: str = "all") -> None:
         _write(db, "cows_in_milk", get_home_cows_in_milk())
         _write(db, "dairy_semen", build_dairy_semen_30d(db))
         _write(db, "herd_summary", build_home_herd_summary(db))
-        _write(db, "herd_issues", {"issues": conception_issues(db)})
+        _write(
+            db,
+            "herd_issues",
+            {"issues": conception_issues(db) + youngstock_health_issues(db)},
+        )
     logger.info("Saved Home tiles (%s)", parts)
 
 
@@ -125,13 +134,14 @@ def stored_dairy_semen(db: Session) -> dict[str, Any]:
 def stored_herd_summary(db: Session) -> dict[str, Any]:
     """Fertility and Health tiles saved by the herd import.
 
-    A snapshot from before calves were split out of youngstock is rebuilt
-    once, so the Calves tiles and the new age bands have figures.
+    A snapshot from before calves were split out, or from when youngstock
+    still had a tile per age band, is rebuilt once so the combined tiles
+    have figures.
     """
     found = _read(db, "herd_summary")
     if found is None:
         return {"farms": [], "youngstock": {}, "calves": {}}
-    if "calves" not in found:
+    if "calves" not in found or youngstock_health_snapshot_is_split(found.get("youngstock")):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")
     if found is None:
