@@ -311,37 +311,72 @@
     </div>
     {% endfor %}
     <div class="home-farm-block">
-      <h3 class="home-farm-label">Youngstock</h3>
-      <p class="home-row-label">Mortality</p>
+      <h3 class="home-farm-label">Calves</h3>
+      <p class="home-row-label">0-3 months</p>
       <div class="home-widgets">
-        {% for metric, label in [
-          ('ys_0_2', '0-2 months'),
-          ('ys_2_6', '2-6 months'),
-          ('ys_6_12', '6-12 months'),
-          ('ys_12_plus', '12+ months'),
+        {% for metric, label, href in [
+          ('mortality', 'Mortality', url_for('events_deaths')),
+          ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
+          ('scours', 'Scours', url_for('events_disease') ~ '?disease=SCOURS'),
+          ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?disease=PNEU'),
         ] %}
-        <a href="{{ url_for('events_deaths') }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock mortality {{ label }}">
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" aria-label="Calves {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
         </a>
         {% endfor %}
       </div>
+    </div>
+    <div class="home-farm-block">
+      <h3 class="home-farm-label">Youngstock</h3>
+      {% for row_label, prefix, href in [
+        ('Mortality', '', url_for('events_deaths')),
+      ] %}
+      <p class="home-row-label">{{ row_label }}</p>
+      <div class="home-widgets">
+        {% for band, label in [
+          ('3_6', '3-6 months'),
+          ('6_12', '6-12 months'),
+          ('12_plus', '12+ months'),
+        ] %}
+        {% set metric = 'ys_' ~ prefix ~ band %}
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ row_label }} {{ label }}">
+          <p class="widget-kicker">{{ label }}</p>
+          <p class="widget-title">—</p>
+          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+        </a>
+        {% endfor %}
+      </div>
+      {% endfor %}
       <p class="home-row-label">Certs</p>
       <div class="home-widgets">
-        {% for metric, label in [
-          ('ys_cert_0_2', '0-2 months'),
-          ('ys_cert_2_6', '2-6 months'),
-          ('ys_cert_6_12', '6-12 months'),
-          ('ys_cert_12_plus', '12+ months'),
+        <a href="{{ url_for('events_sales') }}?reason=OFS" class="home-widget status-loading" data-scope="youngstock" data-metric="ys_certs" aria-label="Youngstock Certs">
+          <p class="widget-kicker">3+ months</p>
+          <p class="widget-title">—</p>
+          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+        </a>
+      </div>
+      {% for row_label, prefix, href in [
+        ('Scours', 'scours_', url_for('events_disease') ~ '?disease=SCOURS'),
+        ('Pneumonia', 'pneu_', url_for('events_disease') ~ '?disease=PNEU'),
+      ] %}
+      <p class="home-row-label">{{ row_label }}</p>
+      <div class="home-widgets">
+        {% for band, label in [
+          ('3_6', '3-6 months'),
+          ('6_12', '6-12 months'),
+          ('12_plus', '12+ months'),
         ] %}
-        <a href="{{ url_for('events_sales') }}?reason=OFS" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock certs {{ label }}">
+        {% set metric = 'ys_' ~ prefix ~ band %}
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ row_label }} {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
         </a>
         {% endfor %}
       </div>
+      {% endfor %}
     </div>
   </section>
   {% endif %}
@@ -412,14 +447,18 @@
     metritis: "metritis_avg_30d_120",
     certs: "certs_avg_30d_120",
     foot_trim: "foot_trim_avg_30d_120",
-    ys_0_2: "ys_0_2_avg_30d_120",
-    ys_2_6: "ys_2_6_avg_30d_120",
+    scours: "scours_avg_30d_120",
+    pneumonia: "pneumonia_avg_30d_120",
+    ys_3_6: "ys_3_6_avg_30d_120",
     ys_6_12: "ys_6_12_avg_30d_120",
     ys_12_plus: "ys_12_plus_avg_30d_120",
-    ys_cert_0_2: "ys_cert_0_2_avg_30d_120",
-    ys_cert_2_6: "ys_cert_2_6_avg_30d_120",
-    ys_cert_6_12: "ys_cert_6_12_avg_30d_120",
-    ys_cert_12_plus: "ys_cert_12_plus_avg_30d_120",
+    ys_certs: "ys_certs_avg_30d_120",
+    ys_scours_3_6: "ys_scours_3_6_avg_30d_120",
+    ys_scours_6_12: "ys_scours_6_12_avg_30d_120",
+    ys_scours_12_plus: "ys_scours_12_plus_avg_30d_120",
+    ys_pneu_3_6: "ys_pneu_3_6_avg_30d_120",
+    ys_pneu_6_12: "ys_pneu_6_12_avg_30d_120",
+    ys_pneu_12_plus: "ys_pneu_12_plus_avg_30d_120",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
@@ -472,7 +511,9 @@
       tiles.forEach((tile) => {
         const row = tile.dataset.scope === "youngstock"
           ? (data.youngstock || null)
-          : byFarm[tile.dataset.farm];
+          : tile.dataset.scope === "calves"
+            ? (data.calves || null)
+            : byFarm[tile.dataset.farm];
         const metric = tile.dataset.metric;
         const value = row ? row[metric] : null;
         const title = tile.querySelector(".widget-title");

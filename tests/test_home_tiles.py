@@ -31,7 +31,8 @@ _HERD = {
             "mastitis": 3,
         }
     ],
-    "youngstock": {"conception_rate": 55, "ys_0_2": 1},
+    "youngstock": {"conception_rate": 55, "ys_3_6": 1},
+    "calves": {"scours": 4, "pneumonia": 2},
 }
 _ISSUES = [
     {
@@ -56,7 +57,10 @@ class StoredHerdTilesTests(unittest.TestCase):
         with self._patched(mocks):
             with get_session() as db:
                 self.assertEqual(stored_cows_in_milk(db), {"farms": []})
-                self.assertEqual(stored_herd_summary(db), {"farms": [], "youngstock": {}})
+                self.assertEqual(
+                    stored_herd_summary(db),
+                    {"farms": [], "youngstock": {}, "calves": {}},
+                )
                 self.assertEqual(stored_herd_issues(db), [])
         for mock in mocks.values():
             self.assertEqual(mock.call_count, 0)
@@ -78,7 +82,9 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(herd["farms"][0]["conception_rate"], 41)
         self.assertEqual(herd["farms"][0]["mortality"], 2)
         self.assertEqual(herd["farms"][0]["mastitis"], 3)
-        self.assertEqual(herd["youngstock"]["ys_0_2"], 1)
+        self.assertEqual(herd["youngstock"]["ys_3_6"], 1)
+        self.assertEqual(herd["calves"]["scours"], 4)
+        self.assertEqual(herd["calves"]["pneumonia"], 2)
         self.assertEqual(issues, _ISSUES)
         self.assertNotIn("saved_at", cows)
         self.assertNotIn("saved_at", herd)
@@ -141,6 +147,36 @@ class StoredHerdTilesTests(unittest.TestCase):
         )
         self.assertEqual(issues[0]["baseline"], 439)
         self.assertEqual(issues[3]["lines"], [{"farm": "ALH"}])
+
+    def test_a_snapshot_from_before_calves_is_rebuilt_once(self):
+        from datetime import datetime, timezone
+
+        old = {"farms": [{"farm": "ALH", "mastitis": 9}], "youngstock": {"ys_0_2": 3}}
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(old),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        rebuilt = {
+            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "youngstock": {"ys_3_6": 2},
+            "calves": {"scours": 5, "pneumonia": 1},
+        }
+        mocks = self._mocks()
+        mocks["build_home_herd_summary"].return_value = rebuilt
+        with self._patched(mocks):
+            with get_session() as db:
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
+        self.assertEqual(mocks["build_home_herd_summary"].call_count, 1)
+        self.assertEqual(first["calves"]["scours"], 5)
+        self.assertEqual(first["youngstock"]["ys_3_6"], 2)
+        self.assertEqual(first["farms"][0]["mastitis"], 1)
+        self.assertEqual(second["calves"]["pneumonia"], 1)
+        self.assertNotIn("ys_0_2", second["youngstock"])
 
     def _mocks(self):
         return {

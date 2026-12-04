@@ -2175,23 +2175,46 @@ _HOME_FARM_HEALTH_METRICS = (
     "metritis",
     "certs",
 )
+# Calves are lactation 0 and under 3 completed months. Counts stay on their
+# own keys so they do not collide with the cow mortality and cert tiles.
+_CALF_HEALTH_METRICS = (
+    "calf_mortality",
+    "calf_certs",
+    "calf_scours",
+    "calf_pneumonia",
+)
+_CALF_PUBLIC_METRICS = (
+    ("calf_mortality", "mortality"),
+    ("calf_certs", "certs"),
+    ("calf_scours", "scours"),
+    ("calf_pneumonia", "pneumonia"),
+)
 _HOME_YOUNGSTOCK_METRICS = (
-    "ys_0_2",
-    "ys_2_6",
+    "ys_3_6",
     "ys_6_12",
     "ys_12_plus",
-    "ys_cert_0_2",
-    "ys_cert_2_6",
-    "ys_cert_6_12",
-    "ys_cert_12_plus",
+    "ys_certs",
+    "ys_scours_3_6",
+    "ys_scours_6_12",
+    "ys_scours_12_plus",
+    "ys_pneu_3_6",
+    "ys_pneu_6_12",
+    "ys_pneu_12_plus",
 )
-_YOUNGSTOCK_CERT_METRIC = {
-    "ys_0_2": "ys_cert_0_2",
-    "ys_2_6": "ys_cert_2_6",
-    "ys_6_12": "ys_cert_6_12",
-    "ys_12_plus": "ys_cert_12_plus",
+_REARING_DISEASE_CODES = ("SCOURS", "PNEU")
+_REARING_DISEASE_METRIC = {
+    ("calf", "SCOURS"): "calf_scours",
+    ("calf", "PNEU"): "calf_pneumonia",
+    ("ys_3_6", "SCOURS"): "ys_scours_3_6",
+    ("ys_6_12", "SCOURS"): "ys_scours_6_12",
+    ("ys_12_plus", "SCOURS"): "ys_scours_12_plus",
+    ("ys_3_6", "PNEU"): "ys_pneu_3_6",
+    ("ys_6_12", "PNEU"): "ys_pneu_6_12",
+    ("ys_12_plus", "PNEU"): "ys_pneu_12_plus",
 }
-_HOME_HEALTH_METRICS = _HOME_FARM_HEALTH_METRICS + _HOME_YOUNGSTOCK_METRICS
+_HOME_HEALTH_METRICS = (
+    _HOME_FARM_HEALTH_METRICS + _CALF_HEALTH_METRICS + _HOME_YOUNGSTOCK_METRICS
+)
 
 
 def _is_cow_lact(lact: int | None) -> bool:
@@ -2225,19 +2248,35 @@ def _completed_age_months(born: dt.date, died: dt.date) -> int | None:
     return months
 
 
-def _youngstock_mortality_band(born: dt.date | None, died: dt.date | None) -> str | None:
-    if born is None or died is None:
+def _rearing_age_band(born: dt.date | None, on: dt.date | None) -> str | None:
+    """Calves are 0 to 3 months. Youngstock starts on the 3-month birthday.
+
+    Completed months follow the Fallen Stock ages. Under 3 months is calves.
+    The 3-month birthday starts 3 to 6 months, the 6-month birthday starts
+    6 to 12 months, and the 12-month birthday is 12 months and over.
+    """
+    if born is None or on is None:
         return None
-    months = _completed_age_months(born, died)
+    months = _completed_age_months(born, on)
     if months is None:
         return None
-    if months < 2:
-        return "ys_0_2"
+    if months < 3:
+        return "calf"
     if months < 6:
-        return "ys_2_6"
+        return "ys_3_6"
     if months < 12:
         return "ys_6_12"
     return "ys_12_plus"
+
+
+def _rearing_death_metric(band: str | None, *, cert: bool) -> str | None:
+    if band == "calf":
+        return "calf_certs" if cert else "calf_mortality"
+    if band is None:
+        return None
+    if cert:
+        return "ys_certs"
+    return band
 
 
 _FERTILITY_EVENTS = ("FRESH", "BRED", "PREG", "OPEN", "ABORT", "SOLD", "DIED")
@@ -2962,8 +3001,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     """Home Fertility and Health tiles.
 
     Each compared tile shows the last 30 days against the last 120 days.
-    Farm fertility and health are cows (lactation 1 and above). Youngstock
-    fertility and mortality are one herd total for lactation 0.
+    Farm fertility and health are cows (lactation 1 and above). Lactation 0
+    is one herd total: calves are under 3 months, and youngstock is 3 to 6
+    months, 6 to 12 months, and 12 months and over.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -3080,8 +3120,10 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
                 if in_30:
                     health_30[farm]["certs"] += 1
             elif lact == 0:
-                band = _youngstock_mortality_band(_coerce_date(bdat), event_day)
-                cert_metric = _YOUNGSTOCK_CERT_METRIC.get(band or "")
+                cert_metric = _rearing_death_metric(
+                    _rearing_age_band(_coerce_date(bdat), event_day),
+                    cert=True,
+                )
                 if cert_metric is not None:
                     health_120[farm][cert_metric] += 1
                     if in_30:
@@ -3096,12 +3138,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             continue
         if lact != 0 or _exclude_youngstock_death(remark, event_date, bdat):
             continue
-        band = _youngstock_mortality_band(_coerce_date(bdat), event_day)
-        if band is None:
+        metric = _rearing_death_metric(_rearing_age_band(_coerce_date(bdat), event_day), cert=False)
+        if metric is None:
             continue
-        health_120[farm][band] += 1
+        health_120[farm][metric] += 1
         if in_30:
-            health_30[farm][band] += 1
+            health_30[farm][metric] += 1
 
     lookback = start_120 - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
     disease_rows = db.execute(
@@ -3112,8 +3154,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             CowEvent.event_date,
             CowEvent.farm,
             CowEvent.lact,
+            CowEvent.bdat,
         )
-        .where(CowEvent.event.in_(tuple(_HOME_HERD_DISEASE_KEYS)))
+        .where(CowEvent.event.in_((*_HOME_HERD_DISEASE_KEYS, *_REARING_DISEASE_CODES)))
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= lookback)
         .where(CowEvent.event_date <= today)
@@ -3128,25 +3171,35 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
                 "event_date": event_date,
                 "farm": farm,
                 "lact": lact,
+                "bdat": bdat,
             }
-            for cow_id, etag, event, event_date, farm, lact in disease_rows
+            for cow_id, etag, event, event_date, farm, lact, bdat in disease_rows
         ]
     )
     for record in kept:
         event_day = _disease_event_date(record)
         farm = record.get("farm")
-        metric = _HOME_HERD_DISEASE_KEYS.get(record.get("event"))
-        if (
-            not isinstance(event_day, dt.date)
-            or farm not in health_30
-            or metric is None
-            or event_day < start_120
-            or not _is_cow_lact(record.get("lact"))
-        ):
+        event = record.get("event")
+        if not isinstance(event_day, dt.date) or farm not in health_30 or event_day < start_120:
             continue
-        health_120[farm][metric] += 1
+        metric = _HOME_HERD_DISEASE_KEYS.get(event)
+        if metric is not None:
+            if not _is_cow_lact(record.get("lact")):
+                continue
+            health_120[farm][metric] += 1
+            if event_day >= start_30:
+                health_30[farm][metric] += 1
+            continue
+        if event not in _REARING_DISEASE_CODES or record.get("lact") != 0:
+            continue
+        disease_metric = _REARING_DISEASE_METRIC.get(
+            (_rearing_age_band(_coerce_date(record.get("bdat")), event_day), event)
+        )
+        if disease_metric is None:
+            continue
+        health_120[farm][disease_metric] += 1
         if event_day >= start_30:
-            health_30[farm][metric] += 1
+            health_30[farm][disease_metric] += 1
 
     trim_rows = db.execute(
         select(
@@ -3170,6 +3223,15 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         for metric in _HOME_FARM_HEALTH_METRICS:
             _apply_lower_count(rows[farm], metric, health_30[farm][metric], health_120[farm][metric])
         _apply_lower_count(rows[farm], "foot_trim", trim_30[farm], trim_120[farm])
+
+    calves: dict[str, Any] = {}
+    for source, public in _CALF_PUBLIC_METRICS:
+        _apply_lower_count(
+            calves,
+            public,
+            sum(health_30[farm][source] for farm in farms),
+            sum(health_120[farm][source] for farm in farms),
+        )
 
     youngstock: dict[str, Any] = {}
     for metric in _HOME_YOUNGSTOCK_METRICS:
@@ -3211,4 +3273,8 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         rows[farm]["heat_detection_title"] = tile["heat_title"]
         rows[farm]["heat_detection_avg_120_title"] = tile["heat_baseline_title"]
 
-    return {"farms": [rows[code] for code in farms], "youngstock": youngstock}
+    return {
+        "farms": [rows[code] for code in farms],
+        "youngstock": youngstock,
+        "calves": calves,
+    }
