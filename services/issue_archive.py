@@ -3,6 +3,9 @@
 Fertility stays parked for 30 days. Every other issue stays parked for 7.
 The clock starts on the day it is archived. A tile that stops being raised
 stays in the archive until that period ends, so it can be seen as cleared.
+
+A sire is one issue for that bull, using services on every farm. The archive
+keeps that as Sire, even when an older note was saved under a farm code.
 """
 
 from __future__ import annotations
@@ -32,6 +35,9 @@ _FERTILITY_METRICS = frozenset(
 )
 _FERTILITY_DAYS = 30
 _OTHER_DAYS = 7
+# Shown on Home as "SIRE · bull". Not a herd farm, so a farm limit does not hide it.
+SIRE_ISSUE_FARM = "Sire"
+_SIRE_METRIC = "sire_conception"
 
 
 def issue_key(farm: str, metric: str, label: str) -> str:
@@ -48,9 +54,11 @@ def _clean_key(value: Any) -> str | None:
     text = value.strip()
     if not text or len(text) > 300 or text.count("|") != 2:
         return None
-    farm, metric, label = text.split("|")
+    farm, metric, label = (part.strip() for part in text.split("|"))
     if not farm or not metric:
         return None
+    if metric == _SIRE_METRIC:
+        farm = SIRE_ISSUE_FARM
     return issue_key(farm, metric, label)
 
 
@@ -70,32 +78,87 @@ def _parse_since(value: Any, today: dt.date) -> dt.date:
     return today
 
 
+def _merge_notes(items: list[dict[str, Any]]) -> tuple[list[dict[str, str]], bool]:
+    """One note per key. A sire saved under a farm joins the all-farm note.
+
+    When two notes collapse, the later park date stays, so a bull archived
+    again under a farm name does not come back early.
+    """
+    notes: list[dict[str, str]] = []
+    index: dict[str, int] = {}
+    changed = False
+    for item in items:
+        if not isinstance(item, dict):
+            changed = True
+            continue
+        raw = item.get("key")
+        key = _clean_key(raw)
+        since = item.get("since")
+        since_text = since if isinstance(since, str) else ""
+        if key is None:
+            changed = True
+            continue
+        if isinstance(raw, str) and raw.strip() != key:
+            changed = True
+        if key in index:
+            changed = True
+            if since_text > notes[index[key]]["since"]:
+                notes[index[key]]["since"] = since_text
+            continue
+        index[key] = len(notes)
+        notes.append({"key": key, "since": since_text})
+    return notes, changed
+
+
 def _notes_from_stored(parsed: Any, today: dt.date) -> tuple[list[dict[str, str]], bool]:
     """Return parked notes and whether the saved shape should be rewritten."""
     if not isinstance(parsed, list):
         return [], False
-    notes: list[dict[str, str]] = []
-    seen: set[str] = set()
+    preliminary: list[dict[str, str]] = []
     rewrite = False
     for item in parsed:
         if isinstance(item, str):
-            key = _clean_key(item)
+            raw: Any = item
             since = today
             rewrite = True
         elif isinstance(item, dict):
-            key = _clean_key(item.get("key"))
+            raw = item.get("key")
             since = _parse_since(item.get("since"), today)
             if item.get("since") != since.isoformat():
                 rewrite = True
         else:
             rewrite = True
             continue
-        if key is None or key in seen:
+        key = _clean_key(raw)
+        if key is None:
             rewrite = True
             continue
-        seen.add(key)
-        notes.append({"key": key, "since": since.isoformat()})
-    return notes, rewrite
+        if isinstance(raw, str) and raw.strip() != key:
+            rewrite = True
+        preliminary.append({"key": key, "since": since.isoformat()})
+    notes, folded = _merge_notes(preliminary)
+    return notes, rewrite or folded
+
+
+def present_sire_issues(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Show each bull once, as Sire. A saved farm name is the same issue."""
+    shown: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        if issue.get("metric") != _SIRE_METRIC:
+            shown.append(issue)
+            continue
+        label = str(issue.get("label") or "").strip()
+        if label in seen:
+            continue
+        seen.add(label)
+        if issue.get("farm") != SIRE_ISSUE_FARM:
+            issue = dict(issue)
+            issue["farm"] = SIRE_ISSUE_FARM
+        shown.append(issue)
+    return shown
 
 
 def _current(notes: list[dict[str, str]], today: dt.date) -> list[dict[str, str]]:
@@ -116,7 +179,8 @@ def apply_archive(
     remove: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """Return the archive after one add, one restore, and expired notes removed."""
-    kept = _current(notes, today)
+    merged, _changed = _merge_notes(notes)
+    kept = _current(merged, today)
     seen = {note["key"] for note in kept}
     if remove:
         drop = {cleaned for item in remove if (cleaned := _clean_key(item))}
