@@ -299,6 +299,9 @@
           ('mastitis', 'Mastitis', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=MAST'),
           ('lameness', 'Lameness', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=LAME'),
           ('metritis', 'Metritis', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=METR'),
+          ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=PNEU'),
+          ('da', 'Displaced abomasum', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=DA'),
+          ('milk_fever', 'Milk fever', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=MF'),
           ('foot_trim', 'Foot trim', url_for('events_hooftrimming') ~ '?farm=' ~ farm.code),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" aria-label="{{ farm.code }} cow {{ label }}">
@@ -337,6 +340,7 @@
           ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
           ('scours', 'Scours', url_for('events_disease') ~ '?disease=SCOURS'),
           ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?disease=PNEU'),
+          ('da', 'Displaced abomasum', url_for('events_disease') ~ '?disease=DA'),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
@@ -417,6 +421,8 @@
     foot_trim: "foot_trim_avg_30d_120",
     scours: "scours_avg_30d_120",
     pneumonia: "pneumonia_avg_30d_120",
+    da: "da_avg_30d_120",
+    milk_fever: "milk_fever_avg_30d_120",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
@@ -865,6 +871,7 @@
     "ys_certs",
     "ys_scours",
     "ys_pneumonia",
+    "ys_da",
   ]);
   const healthHrefs = {
     calf_scours: "/events/disease?disease=SCOURS",
@@ -873,6 +880,7 @@
     ys_certs: "/events/sales?reason=OFS",
     ys_scours: "/events/disease?disease=SCOURS",
     ys_pneumonia: "/events/disease?disease=PNEU",
+    ys_da: "/events/disease?disease=DA",
   };
   const issueGroups = [
     ["Production", "milk"],

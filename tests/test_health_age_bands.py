@@ -172,6 +172,13 @@ class HealthTileCountTests(unittest.TestCase):
         self.assertEqual(alh["mortality"], 0)
         self.assertEqual(bnk["mortality"], 1)
         self.assertEqual(alh["certs"], 0)
+        self.assertEqual(alh["pneumonia"], 0)
+        self.assertEqual(alh["da"], 0)
+        self.assertEqual(alh["milk_fever"], 0)
+        self.assertNotIn("da", calves)
+        self.assertNotIn("milk_fever", calves)
+        self.assertNotIn("milk_fever", young)
+        self.assertEqual(young["da"], 0)
 
 
 class YoungstockIssueCommentTests(unittest.TestCase):
@@ -397,6 +404,117 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
         self.assertNotIn("6 to 12 months", issues[0]["comment"])
 
 
+class DisplacedAbomasumAndMilkFeverTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+
+    def _add(
+        self,
+        db,
+        *,
+        event: str,
+        cow_id: str,
+        lact: int,
+        months: int,
+        days_ago: int,
+        farm: str = "ALH",
+    ) -> None:
+        event_day = self.today - dt.timedelta(days=days_ago)
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                event=event,
+                event_date=event_day,
+                bdat=_birthday(event_day, months),
+                lact=lact,
+                farm=farm,
+            )
+        )
+
+    def test_episodes_by_group_and_the_seven_day_gap(self):
+        with get_session() as db:
+            # Two cow DAs seven days apart are one episode. Eight days is two.
+            self._add(db, event="DA", cow_id="cow-gap", lact=2, months=40, days_ago=0)
+            self._add(db, event="DA", cow_id="cow-gap", lact=2, months=40, days_ago=7)
+            self._add(db, event="DA", cow_id="cow-new", lact=3, months=50, days_ago=0)
+            self._add(db, event="DA", cow_id="cow-new", lact=3, months=50, days_ago=8)
+            # The same animal on another farm is a separate episode.
+            self._add(db, event="DA", cow_id="cow-gap", lact=2, months=40, days_ago=1, farm="BNK")
+            # A DA inside the 120-day window only.
+            self._add(db, event="DA", cow_id="cow-old", lact=1, months=36, days_ago=60, farm="SFR")
+            # Calf DA is not a tile. Youngstock DA is one tile across the bands.
+            self._add(db, event="DA", cow_id="calf-da", lact=0, months=2, days_ago=1)
+            self._add(db, event="DA", cow_id="ys-3", lact=0, months=3, days_ago=1)
+            self._add(db, event="DA", cow_id="ys-3", lact=0, months=3, days_ago=4)
+            self._add(db, event="DA", cow_id="ys-8", lact=0, months=8, days_ago=2)
+            self._add(db, event="DA", cow_id="ys-14", lact=0, months=14, days_ago=3)
+            self._add(db, event="DA", cow_id="ys-old", lact=0, months=10, days_ago=70)
+            # Milk fever is cows only.
+            self._add(db, event="MF", cow_id="cow-mf", lact=4, months=60, days_ago=2, farm="COF")
+            self._add(db, event="MF", cow_id="cow-mf", lact=4, months=60, days_ago=5, farm="COF")
+            self._add(db, event="MF", cow_id="ys-mf", lact=0, months=9, days_ago=1)
+            self._add(db, event="MF", cow_id="calf-mf", lact=0, months=1, days_ago=1)
+            # Cow pneumonia uses the same episode gap and stays off the rearing tiles.
+            self._add(db, event="PNEU", cow_id="cow-p", lact=1, months=30, days_ago=1, farm="PRK")
+            self._add(db, event="PNEU", cow_id="cow-p", lact=1, months=30, days_ago=6, farm="PRK")
+            self._add(db, event="PNEU", cow_id="calf-p", lact=0, months=1, days_ago=1)
+            self._add(db, event="PNEU", cow_id="ys-p", lact=0, months=5, days_ago=1)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+        farms = {row["farm"]: row for row in summary["farms"]}
+        self.assertEqual(farms["ALH"]["da"], 3)
+        self.assertEqual(farms["ALH"]["da_avg_30d_120"], 0.8)
+        self.assertEqual(farms["BNK"]["da"], 1)
+        self.assertEqual(farms["SFR"]["da"], 0)
+        self.assertEqual(farms["SFR"]["da_avg_30d_120"], 0.2)
+        self.assertEqual(farms["COF"]["milk_fever"], 1)
+        self.assertEqual(farms["ALH"]["milk_fever"], 0)
+        self.assertEqual(farms["PRK"]["pneumonia"], 1)
+        self.assertEqual(farms["ALH"]["pneumonia"], 0)
+        self.assertEqual(summary["calves"]["pneumonia"], 1)
+        self.assertEqual(summary["youngstock"]["pneumonia"], 1)
+        self.assertEqual(summary["youngstock"]["da"], 3)
+        self.assertEqual(summary["youngstock"]["da_avg_30d_120"], 1.0)
+        self.assertNotIn("da", summary["calves"])
+        self.assertNotIn("milk_fever", summary["calves"])
+        self.assertNotIn("milk_fever", summary["youngstock"])
+        for band_key in ("ys_da_3_6", "ys_da_6_12", "ys_da_12_plus"):
+            self.assertNotIn(band_key, summary["youngstock"])
+
+    def test_a_red_youngstock_da_tile_names_the_age_band(self):
+        with get_session() as db:
+            for index in range(5):
+                self._add(db, event="DA", cow_id=f"mid-{index}", lact=0, months=8, days_ago=index)
+            self._add(db, event="DA", cow_id="older", lact=0, months=14, days_ago=40)
+            self._add(db, event="DA", cow_id="calf", lact=0, months=2, days_ago=1)
+            self._add(db, event="MF", cow_id="heifer-mf", lact=0, months=8, days_ago=1)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = health_issues(db)
+        da_issues = [issue for issue in issues if issue["metric"] == "ys_da"]
+        self.assertEqual(summary["youngstock"]["da"], 5)
+        self.assertEqual(summary["youngstock"]["da_status"], "red")
+        self.assertNotIn("da", summary["calves"])
+        self.assertEqual(len(da_issues), 1)
+        issue = da_issues[0]
+        self.assertEqual(issue["farm"], "Youngstock")
+        self.assertEqual(issue["label"], "Displaced abomasum")
+        self.assertEqual(issue["comment"], "The problem was in 6 to 12 months.")
+        self.assertNotIn("3 to 6 months", issue["comment"])
+        self.assertNotIn("12 months and over", issue["comment"])
+        self.assertEqual(issue["href"], "/events/disease?disease=DA")
+        self.assertEqual(issue["value"], 5)
+        self.assertFalse(any(issue["label"] == "Milk fever" for issue in issues))
+        self.assertFalse(any(issue["farm"] == "Calves" and issue["label"] == "Displaced abomasum" for issue in issues))
+
+
+
+
 class HealthPageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -440,9 +558,28 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">Lameness<", health)
         self.assertIn(">Metritis<", health)
         self.assertIn(">Foot trim<", health)
+        calves = health.split(">Calves<", 1)[1].split(">Youngstock<", 1)[0]
+        young = health.split(">Youngstock<", 1)[1]
+        cows = health.split(">Calves<", 1)[0]
+        self.assertNotIn("Displaced abomasum", calves)
+        self.assertNotIn("Milk fever", calves)
+        self.assertNotIn("disease=DA", calves)
+        self.assertNotIn("disease=MF", calves)
+        self.assertIn('aria-label="Calves Pneumonia"', calves)
+        self.assertNotIn("Milk fever", young)
+        self.assertNotIn("disease=MF", young)
+        self.assertEqual(young.count('aria-label="Youngstock Displaced abomasum"'), 1)
+        self.assertIn('href="/events/disease?disease=DA"', young)
+        self.assertIn('aria-label="Youngstock Pneumonia"', young)
         for farm in ("ALH", "BNK", "SFR", "PRK", "COF"):
-            self.assertIn(f'/events/disease?farm={farm}&amp;disease=MAST', health)
-            self.assertIn(f'aria-label="{farm} cow Mastitis"', health)
+            self.assertIn(f'/events/disease?farm={farm}&amp;disease=MAST', cows)
+            self.assertIn(f'/events/disease?farm={farm}&amp;disease=PNEU', cows)
+            self.assertIn(f'/events/disease?farm={farm}&amp;disease=DA', cows)
+            self.assertIn(f'/events/disease?farm={farm}&amp;disease=MF', cows)
+            self.assertIn(f'aria-label="{farm} cow Mastitis"', cows)
+            self.assertIn(f'aria-label="{farm} cow Pneumonia"', cows)
+            self.assertIn(f'aria-label="{farm} cow Displaced abomasum"', cows)
+            self.assertIn(f'aria-label="{farm} cow Milk fever"', cows)
 
         issues = html.split('id="home-issues"', 1)[1].split("</section>", 1)[0]
         self.assertIn("home-issues-archived-toggle", issues)
@@ -450,6 +587,33 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(
             '"mastitis",\n    "calf_scours",\n    "calf_pneumonia",\n    "ys_mortality"',
             html,
+        )
+        self.assertIn('"ys_da"', html)
+
+    def test_disease_page_selects_da_and_milk_fever(self):
+        import app as dashboard
+
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": "health-bands@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        da_page = client.get("/events/disease?farm=SFR&disease=DA")
+        mf_page = client.get("/events/disease?farm=ALH&disease=MF")
+        pneu_page = client.get("/events/disease?farm=BNK&disease=PNEU")
+        self.assertIn(
+            '<option value="DA" selected>Displaced Abomasum</option>',
+            da_page.get_data(as_text=True),
+        )
+        self.assertIn(
+            '<option value="MF" selected>Milk Fever</option>',
+            mf_page.get_data(as_text=True),
+        )
+        self.assertIn(
+            '<option value="PNEU" selected>Pneumonia</option>',
+            pneu_page.get_data(as_text=True),
         )
 
 

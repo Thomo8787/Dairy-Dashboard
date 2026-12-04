@@ -38,6 +38,7 @@ _HERD = {
         "certs": 1,
         "scours": 1,
         "pneumonia": 1,
+        "da": 0,
     },
     "calves": {"scours": 4, "pneumonia": 2},
 }
@@ -170,7 +171,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             )
         rebuilt = {
             "farms": [{"farm": "ALH", "mastitis": 1}],
-            "youngstock": {"mortality": 2, "certs": 0, "scours": 1, "pneumonia": 1},
+            "youngstock": {"mortality": 2, "certs": 0, "scours": 1, "pneumonia": 1, "da": 0},
             "calves": {"scours": 5, "pneumonia": 1},
         }
         mocks = self._mocks()
@@ -205,7 +206,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             )
         rebuilt = {
             "farms": [{"farm": "ALH", "mastitis": 4}],
-            "youngstock": {"mortality": 3, "certs": 2, "scours": 0, "pneumonia": 0, "conception_rate": 40},
+            "youngstock": {"mortality": 3, "certs": 2, "scours": 0, "pneumonia": 0, "da": 0, "conception_rate": 40},
             "calves": {"mortality": 1},
         }
         mocks = self._mocks()
