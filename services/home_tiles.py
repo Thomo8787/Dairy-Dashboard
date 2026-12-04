@@ -123,11 +123,23 @@ def stored_dairy_semen(db: Session) -> dict[str, Any]:
 
 
 def stored_herd_summary(db: Session) -> dict[str, Any]:
-    """Fertility and Health tiles saved by the herd import."""
+    """Fertility and Health tiles saved by the herd import.
+
+    A snapshot from before calves were split out of youngstock is rebuilt
+    once, so the Calves tiles and the new age bands have figures.
+    """
     found = _read(db, "herd_summary")
     if found is None:
-        return {"farms": [], "youngstock": {}}
-    return _public(found)
+        return {"farms": [], "youngstock": {}, "calves": {}}
+    if "calves" not in found:
+        _write(db, "herd_summary", build_home_herd_summary(db))
+        found = _read(db, "herd_summary")
+    if found is None:
+        return {"farms": [], "youngstock": {}, "calves": {}}
+    public = _public(found)
+    public.setdefault("youngstock", {})
+    public.setdefault("calves", {})
+    return public
 
 
 def stored_herd_issues(db: Session) -> list[dict[str, Any]]:
