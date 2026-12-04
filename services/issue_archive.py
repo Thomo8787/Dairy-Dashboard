@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from services.database import AppSetting
+from services.events_common import HEALTH_ISSUE_METRICS
 
 _SETTING_KEY = "home.issues.archive"
 _MAX_KEYS = 200
@@ -225,15 +226,16 @@ def _keys(notes: list[dict[str, str]]) -> list[str]:
 def visible_archive_keys(keys: list[str], *, milk: bool, fertility: bool) -> list[str]:
     """Keep keys for the issue types this person can open.
 
-    Conception metrics follow Events. Every other metric is a production
-    issue and follows Milk Quality. Which farms they can see is separate.
+    Conception and Health metrics follow Events. Every other metric is a
+    production issue and follows Milk Quality. Which farms they can see is
+    separate.
     """
     visible: list[str] = []
     for key in keys:
         if not isinstance(key, str) or key.count("|") != 2:
             continue
         metric = key.split("|", 2)[1]
-        if metric in _FERTILITY_METRICS:
+        if metric in _FERTILITY_METRICS or metric in HEALTH_ISSUE_METRICS:
             if fertility:
                 visible.append(key)
         elif milk:

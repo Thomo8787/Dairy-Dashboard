@@ -18,6 +18,7 @@ from services.database import CowEvent, get_session, init_db  # noqa: E402
 from services.events_common import (  # noqa: E402
     _rearing_age_band,
     build_home_herd_summary,
+    health_issues,
     youngstock_health_issues,
 )
 
@@ -243,6 +244,159 @@ class YoungstockIssueCommentTests(unittest.TestCase):
         self.assertEqual(issues, [])
 
 
+class MastitisAndCalfIssueTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+
+    def _add(
+        self,
+        db,
+        *,
+        event: str,
+        cow_id: str,
+        lact: int,
+        months: int,
+        days_ago: int,
+        farm: str = "ALH",
+        remark: str | None = None,
+    ) -> None:
+        event_day = self.today - dt.timedelta(days=days_ago)
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                event=event,
+                event_date=event_day,
+                bdat=_birthday(event_day, months),
+                lact=lact,
+                farm=farm,
+                remark=remark,
+            )
+        )
+
+    def test_mastitis_is_one_issue_per_red_farm_and_is_not_split(self):
+        with get_session() as db:
+            # Two treatments inside one episode, one Uddermint and one antibiotic.
+            self._add(db, event="MAST", cow_id="m1", lact=2, months=40, days_ago=1, remark="UDD")
+            self._add(db, event="MAST", cow_id="m1", lact=2, months=40, days_ago=4, remark="PEN")
+            # A later episode on another cow.
+            self._add(db, event="MAST", cow_id="m2", lact=3, months=50, days_ago=12, remark="UDMINT")
+            # A heifer case stays off the cow tile.
+            self._add(db, event="MAST", cow_id="h1", lact=0, months=8, days_ago=1)
+            # Enough older cases that this farm stays under the red band.
+            for index in range(20):
+                self._add(
+                    db,
+                    event="MAST",
+                    cow_id=f"quiet{index}",
+                    lact=1,
+                    months=30,
+                    days_ago=40 + index,
+                    farm="BNK",
+                )
+            self._add(db, event="MAST", cow_id="bnk-now", lact=1, months=30, days_ago=2, farm="BNK")
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = health_issues(db)
+        alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
+        bnk = next(row for row in summary["farms"] if row["farm"] == "BNK")
+        mastitis = [issue for issue in issues if issue["label"] == "Mastitis"]
+        self.assertEqual(alh["mastitis"], 2)
+        self.assertEqual(alh["mastitis_status"], "red")
+        self.assertEqual(bnk["mastitis_status"], "green")
+        self.assertEqual(
+            [(issue["farm"], issue["metric"], issue["value"], issue["href"]) for issue in mastitis],
+            [("ALH", "mastitis", 2, "/events/disease?farm=ALH&disease=MAST")],
+        )
+        self.assertEqual(mastitis[0]["comment"], "")
+        self.assertNotIn("Uddermint", str(mastitis))
+        self.assertNotIn("Abx", str(mastitis))
+
+    def test_a_yellow_mastitis_tile_is_not_an_issue(self):
+        with get_session() as db:
+            # 11 against a 120-day count of 40 is 1.1 times the 30-day average: yellow.
+            for index in range(11):
+                self._add(db, event="MAST", cow_id=f"now{index}", lact=1, months=40, days_ago=index % 20)
+            for index in range(29):
+                self._add(
+                    db,
+                    event="MAST",
+                    cow_id=f"old{index}",
+                    lact=1,
+                    months=40,
+                    days_ago=40 + index,
+                )
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"]
+        alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
+        self.assertEqual(alh["mastitis"], 11)
+        self.assertEqual(alh["mastitis_status"], "yellow")
+        self.assertEqual(issues, [])
+
+    def test_calf_scours_and_pneumonia_follow_the_tiles(self):
+        with get_session() as db:
+            # Two scours inside 7 days are one episode. A later one is another.
+            self._add(db, event="SCOURS", cow_id="c1", lact=0, months=1, days_ago=1)
+            self._add(db, event="SCOURS", cow_id="c1", lact=0, months=1, days_ago=6)
+            self._add(db, event="SCOURS", cow_id="c2", lact=0, months=2, days_ago=8)
+            # SCOUR is not the tile code. A cow case stays off the calf tile.
+            self._add(db, event="SCOUR", cow_id="c3", lact=0, months=1, days_ago=1)
+            self._add(db, event="SCOURS", cow_id="cow", lact=2, months=40, days_ago=1)
+            # Pneumonia repeats inside 7 days count once. An older case is the baseline.
+            self._add(db, event="PNEU", cow_id="p1", lact=0, months=2, days_ago=2)
+            self._add(db, event="PNEU", cow_id="p1", lact=0, months=2, days_ago=5)
+            for index in range(8):
+                self._add(db, event="PNEU", cow_id=f"p-old{index}", lact=0, months=1, days_ago=50 + index)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = health_issues(db)
+        calves = summary["calves"]
+        by_metric = {issue["metric"]: issue for issue in issues}
+        self.assertEqual(calves["scours"], 2)
+        self.assertEqual(calves["scours_status"], "red")
+        self.assertEqual(calves["pneumonia"], 1)
+        self.assertEqual(calves["pneumonia_status"], "green")
+        self.assertEqual(by_metric["calf_scours"]["farm"], "Calves")
+        self.assertEqual(by_metric["calf_scours"]["label"], "Scours")
+        self.assertEqual(by_metric["calf_scours"]["value"], calves["scours"])
+        self.assertEqual(by_metric["calf_scours"]["value_text"], "2")
+        self.assertEqual(by_metric["calf_scours"]["href"], "/events/disease?disease=SCOURS")
+        self.assertEqual(by_metric["calf_scours"]["comment"], "")
+        self.assertNotIn("calf_pneumonia", by_metric)
+
+    def test_youngstock_scours_comment_names_only_the_red_bands(self):
+        with get_session() as db:
+            for index in range(6):
+                self._add(db, event="SCOURS", cow_id=f"a{index}", lact=0, months=4, days_ago=index)
+            for index in range(2):
+                self._add(db, event="SCOURS", cow_id=f"b{index}", lact=0, months=8, days_ago=index)
+            for index in range(8):
+                self._add(db, event="SCOURS", cow_id=f"b-old{index}", lact=0, months=8, days_ago=40 + index)
+            for index in range(4):
+                self._add(db, event="SCOURS", cow_id=f"c{index}", lact=0, months=14, days_ago=index)
+            # A calf case stays off the youngstock issue.
+            self._add(db, event="SCOURS", cow_id="calf", lact=0, months=1, days_ago=1)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = [issue for issue in health_issues(db) if issue["metric"] == "ys_scours"]
+        self.assertEqual(summary["youngstock"]["scours_status"], "red")
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["farm"], "Youngstock")
+        self.assertEqual(issues[0]["label"], "Scours")
+        self.assertEqual(issues[0]["value"], summary["youngstock"]["scours"])
+        self.assertEqual(
+            issues[0]["comment"],
+            "The problem was in 3 to 6 months and 12 months and over.",
+        )
+        self.assertNotIn("6 to 12 months", issues[0]["comment"])
+
+
 class HealthPageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -289,6 +443,14 @@ class HealthPageTests(unittest.TestCase):
         for farm in ("ALH", "BNK", "SFR", "PRK", "COF"):
             self.assertIn(f'/events/disease?farm={farm}&amp;disease=MAST', health)
             self.assertIn(f'aria-label="{farm} cow Mastitis"', health)
+
+        issues = html.split('id="home-issues"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("home-issues-archived-toggle", issues)
+        self.assertIn('["Health", "health"]', html)
+        self.assertIn(
+            '"mastitis",\n    "calf_scours",\n    "calf_pneumonia",\n    "ys_mortality"',
+            html,
+        )
 
 
 if __name__ == "__main__":

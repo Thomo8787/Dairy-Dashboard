@@ -26,7 +26,7 @@ from services.issue_archive import present_sire_issues
 from services.events_common import (
     build_dairy_semen_30d,
     build_home_herd_summary,
-    youngstock_health_issues,
+    health_issues,
     youngstock_health_snapshot_is_split,
 )
 from services.production_summary import get_home_cows_in_milk, get_production_summary
@@ -40,6 +40,9 @@ _KEYS = {
     "herd_summary": "home.tiles.herd_summary",
     "herd_issues": "home.tiles.herd_issues",
 }
+# Snapshots saved before mastitis and calf disease were on the Issues list
+# are rebuilt once so those red tiles show up.
+_HERD_ISSUES_VERSION = "mastitis-calves"
 
 
 def _read(db: Session, name: str) -> dict[str, Any] | None:
@@ -75,11 +78,7 @@ def refresh_home_tiles(db: Session, *, parts: str = "all") -> None:
         _write(db, "cows_in_milk", get_home_cows_in_milk())
         _write(db, "dairy_semen", build_dairy_semen_30d(db))
         _write(db, "herd_summary", build_home_herd_summary(db))
-        _write(
-            db,
-            "herd_issues",
-            {"issues": conception_issues(db) + youngstock_health_issues(db)},
-        )
+        _write(db, "herd_issues", _herd_issues_payload(db))
     logger.info("Saved Home tiles (%s)", parts)
 
 
@@ -152,9 +151,25 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     return public
 
 
+def _herd_issues_payload(db: Session) -> dict[str, Any]:
+    return {
+        "issues": conception_issues(db) + health_issues(db),
+        "issues_version": _HERD_ISSUES_VERSION,
+    }
+
+
 def stored_herd_issues(db: Session) -> list[dict[str, Any]]:
-    """Issues saved by the herd import. Home does not rebuild this list."""
+    """Issues saved by the herd import.
+
+    A snapshot from before mastitis and calf disease joined this list is
+    rebuilt once. A missing snapshot stays empty until the herd import.
+    """
     found = _read(db, "herd_issues")
+    if found is None:
+        return []
+    if found.get("issues_version") != _HERD_ISSUES_VERSION:
+        _write(db, "herd_issues", _herd_issues_payload(db))
+        found = _read(db, "herd_issues")
     if found is None:
         return []
     issues = found.get("issues")

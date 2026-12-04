@@ -196,7 +196,7 @@
     </div>
     <p class="home-issues-empty" id="home-issues-loading">Checking the latest figures…</p>
     <div id="home-issues-list"></div>
-    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no youngstock health tile is red.</p>
+    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no mastitis, calf scours, calf pneumonia, or youngstock health tile is red.</p>
     <button type="button" class="secondary" id="home-issues-archived-toggle" hidden aria-expanded="false">Archived</button>
     <div id="home-issues-archived" hidden></div>
   </section>
@@ -857,8 +857,18 @@
     "heat_detection",
     "21_day_rates",
   ]);
-  const healthMetrics = new Set(["ys_mortality", "ys_certs", "ys_scours", "ys_pneumonia"]);
+  const healthMetrics = new Set([
+    "mastitis",
+    "calf_scours",
+    "calf_pneumonia",
+    "ys_mortality",
+    "ys_certs",
+    "ys_scours",
+    "ys_pneumonia",
+  ]);
   const healthHrefs = {
+    calf_scours: "/events/disease?disease=SCOURS",
+    calf_pneumonia: "/events/disease?disease=PNEU",
     ys_mortality: "/events/deaths",
     ys_certs: "/events/sales?reason=OFS",
     ys_scours: "/events/disease?disease=SCOURS",
@@ -939,7 +949,9 @@
       if (herd && failed.fertility) return;
       if (!herd && failed.milk) return;
       let href = `/milk-quality/collections?farm=${encodeURIComponent(farm)}`;
-      if (healthHrefs[metric]) href = healthHrefs[metric];
+      if (metric === "mastitis") {
+        href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=MAST`;
+      } else if (healthHrefs[metric]) href = healthHrefs[metric];
       else if (metric === "sire_conception") href = "/fertility/sire";
       else if (metric === "technician_conception") href = "/fertility/technician";
       else if (metric === "farm_conception") {
@@ -1109,7 +1121,7 @@
       if (showEmpty) {
         if (errorText) empty.textContent = errorText;
         else if (parkedRows.length) empty.textContent = "Nothing on the current list. Archived issues are below.";
-        else empty.textContent = "No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, and no sire or technician is under 40% across 50 or more services.";
+        else empty.textContent = "No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no mastitis, calf scours, calf pneumonia, or youngstock health tile is red.";
       }
     }
     if (archivedToggle) {

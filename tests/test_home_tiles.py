@@ -14,6 +14,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from services.database import AppSetting, get_session, init_db  # noqa: E402
 from services.home_tiles import (  # noqa: E402
+    _HERD_ISSUES_VERSION,
     refresh_home_tiles,
     stored_cows_in_milk,
     stored_herd_issues,
@@ -119,6 +120,7 @@ class StoredHerdTilesTests(unittest.TestCase):
 
     def test_saved_sire_issue_is_shown_once_across_farms(self):
         payload = {
+            "issues_version": _HERD_ISSUES_VERSION,
             "issues": [
                 {
                     "farm": "ALH",
@@ -216,6 +218,38 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(first["youngstock"]["mortality"], 3)
         self.assertNotIn("ys_3_6", second["youngstock"])
         self.assertEqual(second["youngstock"]["certs"], 2)
+
+    def test_an_issues_snapshot_without_mastitis_is_rebuilt_once(self):
+        from datetime import datetime, timezone
+
+        old = {
+            "issues": [
+                {"farm": "Youngstock", "metric": "ys_scours", "label": "Scours", "value": 1}
+            ]
+        }
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_issues",
+                    value=json.dumps(old),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        mocks = self._mocks()
+        mocks["health_issues"] = Mock(
+            return_value=[{"farm": "ALH", "metric": "mastitis", "label": "Mastitis", "value": 4}]
+        )
+        with self._patched(mocks):
+            with get_session() as db:
+                first = stored_herd_issues(db)
+                second = stored_herd_issues(db)
+        self.assertEqual(mocks["conception_issues"].call_count, 1)
+        self.assertEqual(mocks["health_issues"].call_count, 1)
+        self.assertEqual(
+            [(row["farm"], row["metric"]) for row in first],
+            [("ALH", "farm_conception"), ("ALH", "mastitis")],
+        )
+        self.assertEqual(second, first)
 
     def _mocks(self):
         return {
