@@ -617,23 +617,26 @@
         </div>
         {% endif %}
         {% if show_parity_filter %}
+        {% set parity_from_url = initial_parity|default([])|length > 0 %}
+        {% set young_on = ('primiparous' in initial_parity) if parity_from_url else parity_default_both %}
+        {% set cows_on = ('multiparous' in initial_parity) if parity_from_url else true %}
         <div class="filter-section">
           <span class="section-label">{% if show_parity_beef %}Stock group{% else %}Parity{% endif %}</span>
           <div class="slicer-group parity-slicer{% if show_parity_beef %} with-beef{% endif %}" role="group" aria-label="{% if show_parity_beef %}Stock group{% else %}Parity{% endif %}">
             <button
               type="button"
-              class="slicer-btn{% if parity_default_both %} selected{% endif %}"
+              class="slicer-btn{% if young_on %} selected{% endif %}"
               data-value="primiparous"
-              aria-pressed="{{ 'true' if parity_default_both else 'false' }}"
+              aria-pressed="{{ 'true' if young_on else 'false' }}"
             >
               <span class="slicer-icon" aria-hidden="true">Y</span>
               Youngstock
             </button>
             <button
               type="button"
-              class="slicer-btn selected"
+              class="slicer-btn{% if cows_on %} selected{% endif %}"
               data-value="multiparous"
-              aria-pressed="true"
+              aria-pressed="{{ 'true' if cows_on else 'false' }}"
             >
               <span class="slicer-icon" aria-hidden="true">C</span>
               Cows
@@ -719,15 +722,15 @@
         </div>
         {% if show_disease_scatter %}
         <div class="filter-section" id="y-range-section">
-          <span class="section-label" id="y-range-label">DIM range</span>
+          <span class="section-label" id="y-range-label">{% if age_axis %}Age (days) range{% else %}DIM range{% endif %}</span>
           <div class="y-range-inputs">
             <label>
               From
-              <input type="number" id="min-y-input" min="0" max="0" value="0" step="1">
+              <input type="number" id="min-y-input" min="0" max="{{ y_input_ceiling }}" value="{{ y_input_min }}" step="1">
             </label>
             <label>
               To
-              <input type="number" id="max-y-input" min="0" max="0" value="0" step="1">
+              <input type="number" id="max-y-input" min="0" max="{{ y_input_ceiling }}" value="{{ y_input_max }}" step="1"{% if y_open_ended %} data-open-ended="true"{% endif %}>
             </label>
           </div>
         </div>
@@ -870,6 +873,8 @@
     const PARITY_DEFAULT_BOTH = {{ parity_default_both | default(false) | tojson }};
     const SHOW_DISEASE_FILTER = {{ show_disease_filter | default(false) | tojson }};
     const SHOW_DISEASE_SCATTER = {{ show_disease_scatter | default(false) | tojson }};
+    const Y_FROM_URL = {{ y_from_url | default(false) | tojson }};
+    const LEAVE_Y_UNSET_INITIAL = {{ leave_y_unset | default(false) | tojson }};
     const SHOW_REASON_TABLE = {{ show_reason_table | default(false) | tojson }};
     const SHOW_BREEDINGS_SEMEN_CHART = {{ show_breedings_semen_chart | default(false) | tojson }};
     const SHOW_BREEDINGS_SEMEN_TABLE = {{ show_breedings_semen_table | default(false) | tojson }};
@@ -920,7 +925,8 @@
     let storedFullDateBounds = null;
     let lastFiscalYear = null;
     let lastAppliedDisease = SHOW_DISEASE_FILTER ? null : null;
-    let yBoundsInitialized = false;
+    let yBoundsInitialized = Y_FROM_URL;
+    let leaveYUnset = LEAVE_Y_UNSET_INITIAL;
     let storedYBoundsMax = null;
     const DEFAULT_MONTH_SPAN = 12;
 
@@ -944,7 +950,10 @@
       document.getElementById("fiscal-year-select").value = "";
       lastFiscalYear = null;
       yBoundsInitialized = false;
+      leaveYUnset = false;
       storedYBoundsMax = null;
+      const openMax = document.getElementById("max-y-input");
+      if (openMax) delete openMax.dataset.openEnded;
       if (storedFullDateBounds) {
         syncDateControls(storedFullDateBounds, true, true);
       } else if (storedDateBounds) {
@@ -1136,13 +1145,23 @@
       const minInput = document.getElementById("min-y-input");
       const maxInput = document.getElementById("max-y-input");
       if (!minInput || !maxInput) return;
-      const maxY = Math.max(0, parseInt(maxInput.max, 10) || 0);
+      if (minInput.value === "" && maxInput.value === "") return;
+      const ceiling = Math.max(0, parseInt(maxInput.max, 10) || 0);
+      if (maxInput.dataset.openEnded === "true" && maxInput.value === "") {
+        let minVal = parseInt(minInput.value, 10);
+        if (Number.isNaN(minVal) || minInput.value === "") minVal = 0;
+        minVal = Math.max(0, minVal);
+        if (ceiling) minVal = Math.min(minVal, ceiling);
+        minInput.value = minVal;
+        return;
+      }
+      const maxY = ceiling;
       let minVal = parseInt(minInput.value, 10);
       let maxVal = parseInt(maxInput.value, 10);
       if (Number.isNaN(minVal) || minInput.value === "") minVal = 0;
       if (Number.isNaN(maxVal) || maxInput.value === "") maxVal = maxY;
-      minVal = Math.max(0, Math.min(minVal, maxY));
-      maxVal = Math.max(0, Math.min(maxVal, maxY));
+      minVal = Math.max(0, ceiling ? Math.min(minVal, maxY) : minVal);
+      maxVal = Math.max(0, ceiling ? Math.min(maxVal, maxY) : maxVal);
       if (minVal > maxVal) maxVal = minVal;
       minInput.value = minVal;
       maxInput.value = maxVal;
@@ -1153,39 +1172,45 @@
       const minInput = document.getElementById("min-y-input");
       const maxInput = document.getElementById("max-y-input");
       if (!minInput || !maxInput) return;
-      const maxY = Math.max(0, Number(yBounds.max) || 0);
+      const dataMax = Math.max(0, Number(yBounds.max) || 0);
+      const typedMax = parseInt(maxInput.value, 10);
+      const typedMin = parseInt(minInput.value, 10);
+      const ceiling = Math.max(
+        dataMax,
+        Number.isNaN(typedMax) ? 0 : typedMax,
+        Number.isNaN(typedMin) ? 0 : typedMin
+      );
       minInput.min = 0;
-      minInput.max = maxY;
+      minInput.max = ceiling;
       maxInput.min = 0;
-      maxInput.max = maxY;
+      maxInput.max = ceiling;
       if (resetValues) {
         minInput.value = 0;
-        maxInput.value = maxY;
+        maxInput.value = dataMax;
+        delete maxInput.dataset.openEnded;
+      } else if (maxInput.dataset.openEnded === "true" && maxInput.value === "") {
+        let minVal = parseInt(minInput.value, 10);
+        if (Number.isNaN(minVal) || minInput.value === "") minVal = 0;
+        minInput.value = Math.max(0, Math.min(minVal, ceiling));
       } else {
         clampYInputs();
       }
     }
 
-    function currentYRange() {
-      const minInput = document.getElementById("min-y-input");
-      const maxInput = document.getElementById("max-y-input");
-      if (!minInput || !maxInput) {
-        return { minY: 0, maxY: Number.MAX_SAFE_INTEGER };
-      }
-      let minY = parseInt(minInput.value, 10);
-      let maxY = parseInt(maxInput.value, 10);
-      const boundMax = Math.max(0, parseInt(maxInput.max, 10) || 0);
-      if (Number.isNaN(minY)) minY = 0;
-      if (Number.isNaN(maxY)) maxY = boundMax;
-      if (minY > maxY) [minY, maxY] = [maxY, minY];
-      return { minY, maxY };
-    }
-
     function appendYParams(params) {
       if (!SHOW_DISEASE_SCATTER || !yBoundsInitialized) return params;
-      const { minY, maxY } = currentYRange();
-      params.set("y_min", String(minY));
-      params.set("y_max", String(maxY));
+      const minInput = document.getElementById("min-y-input");
+      const maxInput = document.getElementById("max-y-input");
+      if (!minInput || !maxInput) return params;
+      if (minInput.value === "" && maxInput.value === "") return params;
+      if (minInput.value !== "") {
+        const minY = parseInt(minInput.value, 10);
+        if (!Number.isNaN(minY)) params.set("y_min", String(minY));
+      }
+      if (maxInput.value !== "") {
+        const maxY = parseInt(maxInput.value, 10);
+        if (!Number.isNaN(maxY)) params.set("y_max", String(maxY));
+      }
       return params;
     }
 
@@ -1196,6 +1221,9 @@
       if (!minInput || !maxInput) return;
 
       function applyYRange() {
+        if (maxInput.value !== "") delete maxInput.dataset.openEnded;
+        leaveYUnset = false;
+        yBoundsInitialized = true;
         clampYInputs();
         loadReport();
       }
@@ -2803,18 +2831,22 @@
           yRangeLabel.textContent = `${yLabel} range`;
         }
         const newMax = Number(data.disease_scatter.y_bounds?.max) || 0;
-        const firstY = !yBoundsInitialized;
-        // Only reset DIM inputs on first load. Farm toggles change the max but
-        // should keep the user's selected range (and avoid a second refetch).
-        syncYControls(
-          { min: 0, max: Math.max(newMax, storedYBoundsMax || 0) },
-          firstY
-        );
-        yBoundsInitialized = true;
         storedYBoundsMax = Math.max(storedYBoundsMax || 0, newMax);
-        if (firstY) {
-          loadReport();
-          return;
+        // A cow Health tile leaves DIM unset. Youngstock and calf tiles already
+        // set the age box, so the first load must not replace it with 0 to max.
+        if (!leaveYUnset) {
+          const firstY = !yBoundsInitialized;
+          // Only reset DIM inputs on first load. Farm toggles change the max but
+          // should keep the user's selected range (and avoid a second refetch).
+          syncYControls(
+            { min: 0, max: Math.max(newMax, storedYBoundsMax || 0) },
+            firstY
+          );
+          yBoundsInitialized = true;
+          if (firstY) {
+            loadReport();
+            return;
+          }
         }
       }
       renderSummary(data);

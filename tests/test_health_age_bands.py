@@ -179,8 +179,14 @@ class HealthTileCountTests(unittest.TestCase):
         self.assertEqual(by_label["Pneumonia"]["value"], 4)
         self.assertEqual(by_label["Mortality"]["href"], "/events/deaths")
         self.assertEqual(by_label["Certs"]["href"], "/events/sales?reason=OFS")
-        self.assertEqual(by_label["Scours"]["href"], "/events/disease?disease=SCOURS")
-        self.assertEqual(by_label["Pneumonia"]["href"], "/events/disease?disease=PNEU")
+        self.assertEqual(
+            by_label["Scours"]["href"],
+            "/events/disease?disease=SCOURS&parity=primiparous&y_min=91",
+        )
+        self.assertEqual(
+            by_label["Pneumonia"]["href"],
+            "/events/disease?disease=PNEU&parity=primiparous&y_min=91",
+        )
         self.assertEqual(alh["mastitis"], 1)
         self.assertEqual(alh["mortality"], 0)
         self.assertEqual(bnk["mortality"], 1)
@@ -335,7 +341,7 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
         self.assertEqual(bnk["mastitis_status"], "green")
         self.assertEqual(
             [(issue["farm"], issue["metric"], issue["value"], issue["href"]) for issue in mastitis],
-            [("ALH", "mastitis", 2, "/events/disease?farm=ALH&disease=MAST")],
+            [("ALH", "mastitis", 2, "/events/disease?farm=ALH&disease=MAST&parity=multiparous")],
         )
         # The earlier treatment in the first episode is PEN, so that episode is Abx.
         self.assertEqual(
@@ -394,7 +400,10 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
         self.assertEqual(by_metric["calf_scours"]["label"], "Scours")
         self.assertEqual(by_metric["calf_scours"]["value"], calves["scours"])
         self.assertEqual(by_metric["calf_scours"]["value_text"], "3")
-        self.assertEqual(by_metric["calf_scours"]["href"], "/events/disease?disease=SCOURS")
+        self.assertEqual(
+            by_metric["calf_scours"]["href"],
+            "/events/disease?disease=SCOURS&parity=primiparous&y_min=0&y_max=90",
+        )
         self.assertEqual(by_metric["calf_scours"]["comment"], "")
         self.assertNotIn("calf_pneumonia", by_metric)
 
@@ -533,7 +542,10 @@ class DisplacedAbomasumAndMilkFeverTests(unittest.TestCase):
         self.assertEqual(issue["comment"], "The problem was in 6 to 12 months.")
         self.assertNotIn("3 to 6 months", issue["comment"])
         self.assertNotIn("12 months and over", issue["comment"])
-        self.assertEqual(issue["href"], "/events/disease?disease=DA")
+        self.assertEqual(
+            issue["href"],
+            "/events/disease?disease=DA&parity=primiparous&y_min=91",
+        )
         self.assertEqual(issue["value"], 5)
         self.assertFalse(any(issue["label"] == "Milk fever" for issue in issues))
         self.assertFalse(
@@ -689,8 +701,14 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">0-3 months<", health)
         self.assertIn('aria-label="Dairy calves Scours"', health)
         self.assertIn('aria-label="Dairy calves Pneumonia"', health)
-        self.assertIn('href="/events/disease?disease=SCOURS"', health)
-        self.assertIn('href="/events/disease?disease=PNEU"', health)
+        self.assertIn(
+            'href="/events/disease?disease=SCOURS&amp;parity=primiparous&amp;y_min=0&amp;y_max=90"',
+            health,
+        )
+        self.assertIn(
+            'href="/events/disease?disease=PNEU&amp;parity=primiparous&amp;y_min=0&amp;y_max=90"',
+            health,
+        )
         self.assertIn(">3 months and over<", health)
         self.assertIn('aria-label="Dairy calves Certs"', health)
         for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
@@ -709,8 +727,14 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn(">BNK -", health)
         self.assertIn('href="/events/deaths?farm=ALH&amp;farm=BNK"', health)
         self.assertIn('href="/events/sales?farm=ALH&amp;farm=BNK&amp;reason=OFS"', health)
-        self.assertIn('href="/events/disease?farm=ALH&amp;farm=BNK&amp;disease=SCOURS"', health)
-        self.assertIn('href="/events/disease?farm=COF&amp;disease=PNEU"', health)
+        self.assertIn(
+            'href="/events/disease?farm=ALH&amp;farm=BNK&amp;disease=SCOURS&amp;parity=primiparous&amp;y_min=0&amp;y_max=90"',
+            health,
+        )
+        self.assertIn(
+            'href="/events/disease?farm=COF&amp;disease=PNEU&amp;parity=primiparous&amp;y_min=0&amp;y_max=90"',
+            health,
+        )
         for label in ("3-6 months", "6-12 months", "12+ months", "3+ months", "0-2 months", "2-6 months"):
             self.assertNotIn(label, health)
 
@@ -754,10 +778,20 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn("Milk fever", young)
         self.assertNotIn("disease=MF", young)
         self.assertEqual(young.count('aria-label="Youngstock Displaced abomasum"'), 1)
-        self.assertIn('href="/events/disease?disease=DA"', young)
+        self.assertIn(
+            'href="/events/disease?disease=DA&amp;parity=primiparous&amp;y_min=91"',
+            young,
+        )
+        self.assertIn(
+            'href="/events/disease?disease=SCOURS&amp;parity=primiparous&amp;y_min=0&amp;y_max=90"',
+            calves,
+        )
         self.assertIn('aria-label="Youngstock Pneumonia"', young)
         for farm in ("ALH", "BNK", "SFR", "PRK", "COF"):
-            self.assertIn(f'/events/disease?farm={farm}&amp;disease=MAST', cows)
+            self.assertIn(
+                f'/events/disease?farm={farm}&amp;disease=MAST&amp;parity=multiparous',
+                cows,
+            )
             self.assertIn(f'/events/disease?farm={farm}&amp;disease=PNEU', cows)
             self.assertIn(f'/events/disease?farm={farm}&amp;disease=DA', cows)
             self.assertIn(f'/events/disease?farm={farm}&amp;disease=MF', cows)
@@ -800,6 +834,50 @@ class HealthPageTests(unittest.TestCase):
             '<option value="PNEU" selected>Pneumonia</option>',
             pneu_page.get_data(as_text=True),
         )
+
+    def test_health_links_open_disease_with_parity_and_age(self):
+        import app as dashboard
+
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": "health-bands@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        calf = client.get(
+            "/events/disease?disease=SCOURS&parity=primiparous&y_min=0&y_max=90"
+        ).get_data(as_text=True)
+        self.assertIn('data-value="primiparous"\n              aria-pressed="true"', calf)
+        self.assertIn('data-value="multiparous"\n              aria-pressed="false"', calf)
+        self.assertIn('id="y-range-label">Age (days) range', calf)
+        self.assertIn('id="min-y-input" min="0" max="20000" value="0"', calf)
+        self.assertIn('id="max-y-input" min="0" max="20000" value="90"', calf)
+        self.assertIn('<option value="SCOURS" selected>', calf)
+
+        young = client.get(
+            "/events/disease?disease=PNEU&parity=primiparous&y_min=91"
+        ).get_data(as_text=True)
+        self.assertIn('data-value="primiparous"\n              aria-pressed="true"', young)
+        self.assertIn('data-value="multiparous"\n              aria-pressed="false"', young)
+        self.assertIn('id="y-range-label">Age (days) range', young)
+        self.assertIn('id="min-y-input" min="0" max="20000" value="91"', young)
+        self.assertIn(
+            'id="max-y-input" min="0" max="20000" value="" step="1" data-open-ended="true"',
+            young,
+        )
+
+        cows = client.get(
+            "/events/disease?farm=ALH&disease=MAST&parity=multiparous"
+        ).get_data(as_text=True)
+        self.assertIn('data-value="multiparous"\n              aria-pressed="true"', cows)
+        self.assertIn('data-value="primiparous"\n              aria-pressed="false"', cows)
+        self.assertIn('id="y-range-label">DIM range', cows)
+        self.assertIn('id="min-y-input" min="0" max="20000" value=""', cows)
+        self.assertIn('id="max-y-input" min="0" max="20000" value=""', cows)
+        self.assertNotIn("data-open-ended", cows)
+        self.assertIn('<option value="MAST" selected>Mastitis (all)</option>', cows)
 
 
 class HealthIssueNoteTests(unittest.TestCase):
@@ -1017,7 +1095,10 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(len(issues), 1)
         self.assertEqual(issues[0]["farm"], "ALH")
         self.assertEqual(issues[0]["label"], "Pneumonia")
-        self.assertEqual(issues[0]["href"], "/events/disease?farm=ALH&disease=PNEU")
+        self.assertEqual(
+            issues[0]["href"],
+            "/events/disease?farm=ALH&disease=PNEU&parity=multiparous",
+        )
         self.assertEqual(
             issues[0]["comment"],
             "3 of 4 were in pen 8. 1 was a repeat case. 1 had scours before. "
@@ -1374,7 +1455,10 @@ class BeefCalfSplitTests(unittest.TestCase):
         self.assertNotIn("dairy", beef_issue["comment"])
         self.assertIn("None were repeat cases.", beef_issue["comment"])
         self.assertIn("None had scours before.", beef_issue["comment"])
-        self.assertEqual(beef_issue["href"], "/events/disease?farm=ALH&farm=BNK&disease=PNEU")
+        self.assertEqual(
+            beef_issue["href"],
+            "/events/disease?farm=ALH&farm=BNK&disease=PNEU&parity=primiparous&y_min=0&y_max=90",
+        )
         self.assertFalse(any(issue["farm"] == "BNK beef calves" for issue in issues))
 
 
@@ -1499,10 +1583,16 @@ class ScourAliasTests(unittest.TestCase):
             issue for issue in issues if issue["metric"] == "beef_calf_scours" and issue["farm"] == "COF beef calves"
         )
         self.assertEqual(beef_issue["value"], 3)
-        self.assertEqual(beef_issue["href"], "/events/disease?farm=COF&disease=SCOURS")
+        self.assertEqual(
+            beef_issue["href"],
+            "/events/disease?farm=COF&disease=SCOURS&parity=primiparous&y_min=0&y_max=90",
+        )
         young = next(issue for issue in issues if issue["metric"] == "ys_scours")
         self.assertEqual(young["value"], 1)
-        self.assertEqual(young["href"], "/events/disease?disease=SCOURS")
+        self.assertEqual(
+            young["href"],
+            "/events/disease?disease=SCOURS&parity=primiparous&y_min=91",
+        )
 
         # The pair on beef-gap is one episode, plus the later one, beef-only,
         # the cow, and the heifer. Pneumonia stays on its own filter.

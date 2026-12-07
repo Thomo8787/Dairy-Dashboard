@@ -2264,19 +2264,70 @@ _AGE_PROBLEM_PHRASES = (
     "6 to 12 months",
     "12 months and over",
 )
+# Disease page age box, in days. Calves are 0–3 months. Youngstock are
+# lactation 0 from the day after that (3 months and over). Cows leave the
+# DIM box unset.
+CALF_AGE_MIN_DAYS = 0
+CALF_AGE_MAX_DAYS = 90
+YOUNGSTOCK_AGE_MIN_DAYS = 91
+HEALTH_DISEASE_QUERY = {
+    "cows": "parity=multiparous",
+    "youngstock": f"parity=primiparous&y_min={YOUNGSTOCK_AGE_MIN_DAYS}",
+    "calves": (
+        f"parity=primiparous&y_min={CALF_AGE_MIN_DAYS}&y_max={CALF_AGE_MAX_DAYS}"
+    ),
+}
+
+
+def health_disease_href(
+    disease: str,
+    *,
+    farms: tuple[str, ...] | list[str] | None = None,
+    stock: str,
+) -> str:
+    """Disease page link for a Health tile or issue.
+
+    ``stock`` is ``cows``, ``youngstock``, or ``calves``. Cows select the
+    Cows parity and do not set an age. Youngstock select Youngstock with age
+    from 91 days upward. Calves select Youngstock with age from 0 to 90 days.
+    """
+    parts = [f"farm={farm}" for farm in (farms or ())]
+    parts.append(f"disease={disease}")
+    parts.append(HEALTH_DISEASE_QUERY[stock])
+    return "/events/disease?" + "&".join(parts)
+
+
 # public name, band keys, issue label, href, issue metric
 _YOUNGSTOCK_MEASURES = (
     ("mortality", _YS_MORTALITY_BANDS, "Mortality", "/events/deaths", "ys_mortality"),
     ("certs", _YS_CERT_BANDS, "Certs", "/events/sales?reason=OFS", "ys_certs"),
-    ("scours", _YS_SCOURS_BANDS, "Scours", "/events/disease?disease=SCOURS", "ys_scours"),
-    ("pneumonia", _YS_PNEU_BANDS, "Pneumonia", "/events/disease?disease=PNEU", "ys_pneumonia"),
-    ("da", _YS_DA_BANDS, "Displaced abomasum", "/events/disease?disease=DA", "ys_da"),
+    (
+        "scours",
+        _YS_SCOURS_BANDS,
+        "Scours",
+        health_disease_href("SCOURS", stock="youngstock"),
+        "ys_scours",
+    ),
+    (
+        "pneumonia",
+        _YS_PNEU_BANDS,
+        "Pneumonia",
+        health_disease_href("PNEU", stock="youngstock"),
+        "ys_pneumonia",
+    ),
+    (
+        "da",
+        _YS_DA_BANDS,
+        "Displaced abomasum",
+        health_disease_href("DA", stock="youngstock"),
+        "ys_da",
+    ),
 )
 # Calf disease issues follow the calf tiles. Mortality and certs stay tiles only.
 # public name, issue label, href, issue metric (also the count key)
 _CALF_DISEASE_ISSUES = (
-    ("scours", "Scours", "/events/disease?disease=SCOURS", "calf_scours"),
-    ("pneumonia", "Pneumonia", "/events/disease?disease=PNEU", "calf_pneumonia"),
+    ("scours", "Scours", health_disease_href("SCOURS", stock="calves"), "calf_scours"),
+    ("pneumonia", "Pneumonia", health_disease_href("PNEU", stock="calves"), "calf_pneumonia"),
 )
 # Beef calf issues are one per farm. public name, label, metric, disease code.
 _BEEF_CALF_DISEASE_ISSUES = (
@@ -2335,7 +2386,7 @@ def beef_calf_href(farm: str, page: str) -> str:
     if page == "certs":
         return f"/events/sales?{farm_query}&reason=OFS"
     disease = "SCOURS" if page == "scours" else "PNEU"
-    return f"/events/disease?{farm_query}&disease={disease}"
+    return health_disease_href(disease, farms=codes, stock="calves")
 
 
 _SPLIT_YOUNGSTOCK_KEYS = (
@@ -4417,7 +4468,7 @@ def _mastitis_issues(
             farm=farm,
             metric="mastitis",
             label="Mastitis",
-            href=f"/events/disease?farm={farm}&disease=MAST",
+            href=health_disease_href("MAST", farms=(farm,), stock="cows"),
             count_30=health_30[farm]["mastitis"],
             count_prior=health_prior[farm]["mastitis"],
             comment=notes.mastitis(rows),
@@ -4442,7 +4493,7 @@ def _cow_pneumonia_issues(
             farm=farm,
             metric="pneumonia",
             label="Pneumonia",
-            href=f"/events/disease?farm={farm}&disease=PNEU",
+            href=health_disease_href("PNEU", farms=(farm,), stock="cows"),
             count_30=health_30[farm]["pneumonia"],
             count_prior=health_prior[farm]["pneumonia"],
             comment=notes(rows, herdwide=False),
