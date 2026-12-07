@@ -923,10 +923,16 @@ html.is-pwa .pwa-refresh {
 
 .home-production .home-widget,
 #home-fertility .home-widget,
-#home-health .home-widget {
+#home-health .home-widget,
+#home-health .home-beef-gap {
   min-width: 6.75rem;
   flex: 1 1 6.75rem;
   max-width: 10rem;
+}
+
+.home-production .home-widget,
+#home-fertility .home-widget,
+#home-health .home-widget {
   min-height: 7.15rem;
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
@@ -938,29 +944,31 @@ html.is-pwa .pwa-refresh {
   gap: 0.65rem;
 }
 
+/* Eight tiles plus a one-tile blank, with the same gap and flex sizing as
+   the nine cow tiles, so the row fills the same width and resizes with it. */
 #home-health .home-beef-row {
-  --beef-tile-gap: 0.65rem;
   display: flex;
+  flex-wrap: nowrap;
   align-items: stretch;
+  gap: 0.65rem;
   min-width: 0;
 }
 
 #home-health .home-beef-farm {
-  flex: 1 1 0;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--beef-tile-gap);
+  display: contents;
 }
 
-/* The blank between the two farms is the width of one tile. */
+/* Keep one row that fills the screen. Basis and max-width match the cow
+   tiles, so the sizes match once nine cows fit on a line. The blank uses
+   the same padding and border as a tile so it shrinks as one tile width. */
+#home-health .home-beef-row .home-widget,
 #home-health .home-beef-gap {
-  flex: 0 0 calc((100% - 6 * var(--beef-tile-gap)) / 9);
+  min-width: 0;
 }
 
-#home-health .home-beef-row .home-widget {
-  min-width: 0;
-  max-width: none;
+#home-health .home-beef-gap {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid transparent;
 }
 
 .home-widget .widget-icon {
@@ -990,6 +998,11 @@ html.is-pwa .pwa-refresh {
 
   #home-health .home-beef-gap {
     display: none;
+  }
+
+  #home-health .home-beef-row .home-widget {
+    min-width: 0;
+    max-width: none;
   }
 }
 
