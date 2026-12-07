@@ -834,7 +834,7 @@ class HealthIssueNoteTests(unittest.TestCase):
             f"All 4 were between {_short_day(self._on(3))} and {_short_day(self.today)}.",
         )
 
-    def test_calf_pneumonia_keeps_farm_repeats_and_scours(self):
+    def test_calf_pneumonia_keeps_repeats_and_scours(self):
         with get_session() as db:
             self._pneu(db, "c1", 1, lact=0, months=1, farm="COF")
             self._pneu(db, "c1", 40, lact=0, months=1, farm="COF")
@@ -859,7 +859,7 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(calves["value"], 4)
         self.assertEqual(
             calves["comment"],
-            "3 of 4 were at COF. All were dairy calves. 1 was a repeat case. 2 had scours before.",
+            "1 was a repeat case. 2 had scours before.",
         )
         # Pen 12 holds most of the cases. That share does not name it.
         self.assertNotIn("pen", calves["comment"])
@@ -874,7 +874,7 @@ class HealthIssueNoteTests(unittest.TestCase):
             calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
         self.assertEqual(
             calves["comment"],
-            f"All 4 were at ALH. All were dairy calves. None were repeat cases. None had scours before. "
+            f"None were repeat cases. None had scours before. "
             f"All 4 were on {_short_day(self._on(1))}.",
         )
         self.assertNotIn("pen", calves["comment"])
@@ -1022,7 +1022,7 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(calves["value"], 8)
         self.assertEqual(
             calves["comment"],
-            "All 8 were at ALH. 4 of 8 were in pen 12. All were dairy calves. "
+            "4 of 8 were in pen 12. "
             "None were repeat cases. None had scours before.",
         )
         self.assertNotIn("pen 2", calves["comment"])
@@ -1065,16 +1065,18 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(dairy["value"], 6)
         self.assertEqual(
             dairy["comment"],
-            "All 6 were at ALH. All were dairy calves. "
             "None were repeat cases. None had scours before.",
         )
+        self.assertNotIn("ALH", dairy["comment"])
+        self.assertNotIn("dairy", dairy["comment"])
         self.assertEqual(beef["farm"], "ALH beef calves")
         self.assertEqual(beef["value"], 4)
         self.assertEqual(
             beef["comment"],
-            "All 4 were at ALH. All were beef calves. "
             "None were repeat cases. None had scours before.",
         )
+        self.assertNotIn("ALH", beef["comment"])
+        self.assertNotIn("beef", beef["comment"])
 
     def test_calf_pneumonia_names_a_bull_above_the_other_bulls(self):
         with get_session() as db:
@@ -1115,7 +1117,7 @@ class HealthIssueNoteTests(unittest.TestCase):
             calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
         self.assertEqual(
             calves["comment"],
-            "All 5 were at ALH. All were dairy calves. 4 dairy heifers were by PEAK. "
+            "4 dairy heifers were by PEAK. "
             "None were repeat cases. None had scours before.",
         )
 
@@ -1138,7 +1140,11 @@ class HealthIssueNoteTests(unittest.TestCase):
         with get_session() as db:
             calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
         self.assertNotIn("were by", calves["comment"])
-        self.assertIn("All were dairy calves.", calves["comment"])
+        self.assertNotIn("dairy calves", calves["comment"])
+        self.assertNotIn("beef", calves["comment"])
+        self.assertNotIn("were at", calves["comment"])
+        self.assertIn("None were repeat cases.", calves["comment"])
+        self.assertIn("None had scours before.", calves["comment"])
 
 
 class BeefCalfSplitTests(unittest.TestCase):
@@ -1177,7 +1183,7 @@ class BeefCalfSplitTests(unittest.TestCase):
             )
         )
 
-    def test_bnk_calves_join_alh_and_breeds_follow_the_pneumonia_note(self):
+    def test_bnk_calves_join_alh_and_notes_skip_farm_and_breed(self):
         with get_session() as db:
             # Female under breed 105 is dairy. BNK is part of the dairy total.
             self._event(db, event="PNEU", cow_id="dairy-bnk", months=1, days_ago=1, farm="BNK", cbrd=104, gndr="F")
@@ -1241,10 +1247,18 @@ class BeefCalfSplitTests(unittest.TestCase):
             issue for issue in issues if issue["metric"] == "beef_calf_pneumonia" and issue["farm"] == "ALH beef calves"
         )
         self.assertNotIn("BNK", dairy_issue["comment"])
-        self.assertIn("were at ALH", dairy_issue["comment"])
-        self.assertIn("at COF", dairy_issue["comment"])
+        self.assertNotIn("ALH", dairy_issue["comment"])
+        self.assertNotIn("COF", dairy_issue["comment"])
+        self.assertNotIn("dairy", dairy_issue["comment"])
+        self.assertNotIn("beef", dairy_issue["comment"])
+        self.assertIn("None were repeat cases.", dairy_issue["comment"])
+        self.assertIn("None had scours before.", dairy_issue["comment"])
         self.assertNotIn("BNK", beef_issue["comment"])
-        self.assertIn("at ALH", beef_issue["comment"])
+        self.assertNotIn("ALH", beef_issue["comment"])
+        self.assertNotIn("beef", beef_issue["comment"])
+        self.assertNotIn("dairy", beef_issue["comment"])
+        self.assertIn("None were repeat cases.", beef_issue["comment"])
+        self.assertIn("None had scours before.", beef_issue["comment"])
         self.assertEqual(beef_issue["href"], "/events/disease?farm=ALH&farm=BNK&disease=PNEU")
         self.assertFalse(any(issue["farm"] == "BNK beef calves" for issue in issues))
 
