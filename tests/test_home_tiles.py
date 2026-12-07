@@ -252,6 +252,52 @@ class StoredHerdTilesTests(unittest.TestCase):
         )
         self.assertEqual(second, first)
 
+    def test_an_issues_snapshot_from_the_previous_note_version_is_rebuilt_once(self):
+        from datetime import datetime, timezone
+
+        old = {
+            "issues_version": "health-notes",
+            "issues": [
+                {
+                    "farm": "COF",
+                    "metric": "mastitis",
+                    "label": "Mastitis",
+                    "value": 29,
+                    "comment": "20 Uddermint and 9 Abx.",
+                }
+            ],
+        }
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_issues",
+                    value=json.dumps(old),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        mocks = self._mocks()
+        mocks["health_issues"] = Mock(
+            return_value=[
+                {
+                    "farm": "COF",
+                    "metric": "mastitis",
+                    "label": "Mastitis",
+                    "value": 29,
+                    "comment": "20 were treated with Uddermint and 9 with Antibiotics.",
+                }
+            ]
+        )
+        with self._patched(mocks):
+            with get_session() as db:
+                first = stored_herd_issues(db)
+                second = stored_herd_issues(db)
+        self.assertEqual(mocks["health_issues"].call_count, 1)
+        self.assertEqual(
+            first[1]["comment"],
+            "20 were treated with Uddermint and 9 with Antibiotics.",
+        )
+        self.assertEqual(second, first)
+
     def _mocks(self):
         return {
             "get_home_cows_in_milk": Mock(return_value=_COWS),

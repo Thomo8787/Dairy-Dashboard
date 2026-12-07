@@ -323,7 +323,10 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
             [("ALH", "mastitis", 2, "/events/disease?farm=ALH&disease=MAST")],
         )
         # The earlier treatment in the first episode is PEN, so that episode is Abx.
-        self.assertEqual(mastitis[0]["comment"], "1 Uddermint and 1 Abx.")
+        self.assertEqual(
+            mastitis[0]["comment"],
+            "1 was treated with Uddermint and 1 with Antibiotics. None were repeat cases.",
+        )
         self.assertEqual(len(mastitis), 1)
 
     def test_a_yellow_mastitis_tile_is_not_an_issue(self):
@@ -669,6 +672,8 @@ class HealthIssueNoteTests(unittest.TestCase):
         months: int,
         farm: str = "ALH",
         event: str = "PNEU",
+        cbrd: int | None = None,
+        gndr: str | None = None,
     ) -> None:
         event_day = self._on(days_ago)
         db.add(
@@ -679,6 +684,36 @@ class HealthIssueNoteTests(unittest.TestCase):
                 lact=lact,
                 farm=farm,
                 bdat=_birthday(event_day, months),
+                cbrd=cbrd,
+                gndr=gndr,
+            )
+        )
+
+    def _stock(
+        self,
+        db,
+        cow_id: str,
+        *,
+        pen: str | None = None,
+        farm: str = "ALH",
+        sbrd: str | None = None,
+        sirc: str | None = None,
+        gender: str | None = None,
+        category: str | None = None,
+        lact: float = 0,
+        months: int = 1,
+    ) -> None:
+        db.add(
+            HerdInventory(
+                cow_id=cow_id,
+                farm=farm,
+                pen=pen,
+                lact=lact,
+                bdat=_birthday(self.today, months),
+                sbrd=sbrd,
+                sirc=sirc,
+                gender=gender,
+                category=category,
             )
         )
 
@@ -704,11 +739,12 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(issues[0]["value"], 7)
         self.assertEqual(
             issues[0]["comment"],
-            "4 Uddermint and 3 Abx. 3 of 7 were under 30 days in milk. "
+            "4 were treated with Uddermint and 3 with Antibiotics. "
+            "3 of 7 were 30 days in milk or less. None were repeat cases. "
             f"6 of them were between {_short_day(self._on(3))} and {_short_day(self._on(1))}.",
         )
 
-    def test_a_small_early_share_is_left_out(self):
+    def test_a_small_early_share_is_still_counted(self):
         with get_session() as db:
             self._mast(db, "early", 1, "PEN", dim=8)
             for index in range(7):
@@ -716,8 +752,11 @@ class HealthIssueNoteTests(unittest.TestCase):
         with get_session() as db:
             issues = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"]
         self.assertEqual(len(issues), 1)
-        self.assertEqual(issues[0]["comment"], "All 8 were Abx.")
-        self.assertNotIn("30", issues[0]["comment"])
+        self.assertEqual(
+            issues[0]["comment"],
+            "All 8 were treated with Antibiotics. 1 of 8 was 30 days in milk or less. "
+            "None were repeat cases.",
+        )
 
     def test_every_case_under_30_days_is_said_once(self):
         with get_session() as db:
@@ -727,11 +766,12 @@ class HealthIssueNoteTests(unittest.TestCase):
             comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
         self.assertEqual(
             comment,
-            "All 4 were Uddermint. All 4 were under 30 days in milk. "
+            "All 4 were treated with Uddermint. All 4 were 30 days in milk or less. "
+            "None were repeat cases. "
             f"All 4 were between {_short_day(self._on(3))} and {_short_day(self.today)}.",
         )
 
-    def test_calf_pneumonia_names_pen_repeats_scours_and_farm(self):
+    def test_calf_pneumonia_keeps_farm_repeats_and_scours(self):
         with get_session() as db:
             self._pneu(db, "c1", 1, lact=0, months=1, farm="COF")
             self._pneu(db, "c1", 40, lact=0, months=1, farm="COF")
@@ -755,9 +795,10 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(calves["value"], 4)
         self.assertEqual(
             calves["comment"],
-            "3 of 4 were at COF. 3 of 4 were in pen 12. 1 was a repeat case. 1 had scours before.",
+            "3 of 4 were at COF. 1 was a repeat case. 1 had scours before.",
         )
-        self.assertNotIn("pen 3", calves["comment"])
+        # Pen 12 holds most of the cases. That share does not name it.
+        self.assertNotIn("pen", calves["comment"])
 
     def test_spread_pens_are_not_named(self):
         with get_session() as db:
@@ -834,12 +875,191 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(mastitis[0]["farm"], "ALH")
         self.assertEqual(
             mastitis[0]["comment"],
-            "1 Uddermint and 1 Abx. 1 of 2 was under 30 days in milk.",
+            "1 was treated with Uddermint and 1 with Antibiotics. "
+            "1 of 2 was 30 days in milk or less. None were repeat cases.",
         )
         page = client.get("/")
         html = page.get_data(as_text=True)
         self.assertIn("home-issue-comment", html)
         self.assertIn("issue.comment", html)
+
+    def test_thirty_days_in_milk_counts_and_thirty_one_does_not(self):
+        with get_session() as db:
+            self._mast(db, "edge", 1, "UDD", dim=30)
+            self._mast(db, "over", 10, "PEN", dim=31)
+        with get_session() as db:
+            comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
+        self.assertEqual(
+            comment,
+            "1 was treated with Uddermint and 1 with Antibiotics. "
+            "1 of 2 was 30 days in milk or less. None were repeat cases.",
+        )
+
+    def test_a_later_mastitis_episode_is_a_repeat(self):
+        with get_session() as db:
+            self._mast(db, "again", 1, "PEN", dim=40)
+            self._mast(db, "again", 16, "PEN", dim=40)
+            self._mast(db, "once", 8, "PEN", dim=80)
+        with get_session() as db:
+            comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
+        self.assertEqual(
+            comment,
+            "All 3 were treated with Antibiotics. None were 30 days in milk or less. "
+            "1 was a repeat case.",
+        )
+
+    def test_mastitis_names_a_pen_over_a_quarter_of_the_cases(self):
+        with get_session() as db:
+            for index, pen in enumerate(("4", "4", "4", "1", "2", "3", "5", "6")):
+                cow_id = f"m{index}"
+                self._mast(db, cow_id, index * 4, "PEN", dim=40)
+                self._pen(db, cow_id, pen)
+        with get_session() as db:
+            comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
+        self.assertIn("3 of 8 were in pen 4.", comment)
+        self.assertNotIn("pen 1", comment)
+
+    def test_mastitis_leaves_out_a_pen_at_exactly_a_quarter(self):
+        with get_session() as db:
+            for index, pen in enumerate(("9", "1", "2", "3")):
+                cow_id = f"m{index}"
+                self._mast(db, cow_id, index * 4, "PEN", dim=40)
+                self._pen(db, cow_id, pen)
+        with get_session() as db:
+            comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
+        self.assertNotIn("pen", comment)
+
+    def test_mastitis_names_two_pens_over_a_quarter(self):
+        with get_session() as db:
+            for index, pen in enumerate(("2", "2", "2", "1", "1", "1", "3", "4", "5")):
+                cow_id = f"m{index}"
+                self._mast(db, cow_id, index * 4, "PEN", dim=40)
+                self._pen(db, cow_id, pen)
+        with get_session() as db:
+            comment = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"][0]["comment"]
+        self.assertIn("3 were in pen 1 and 3 in pen 2.", comment)
+
+    def test_calf_pneumonia_names_a_pen_at_twice_the_average_incidence(self):
+        with get_session() as db:
+            for index in range(4):
+                cow_id = f"hot{index}"
+                self._pneu(db, cow_id, 1 + index * 8, lact=0, months=1)
+                self._stock(db, cow_id, pen="12")
+            self._stock(db, "hot-well", pen="12")
+            for pen, count in (("2", 2), ("3", 2)):
+                for index in range(count):
+                    cow_id = f"{pen}-{index}"
+                    self._pneu(db, cow_id, 2 + index * 9, lact=0, months=1)
+                    self._stock(db, cow_id, pen=pen)
+                for extra in range(18):
+                    self._stock(db, f"{pen}-well-{extra}", pen=pen)
+        with get_session() as db:
+            calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
+        self.assertEqual(calves["value"], 8)
+        self.assertEqual(
+            calves["comment"],
+            "All 8 were at ALH. 4 of 8 were in pen 12. None were repeat cases. "
+            "None had scours before.",
+        )
+        self.assertNotIn("pen 2", calves["comment"])
+        self.assertNotIn("pen 3", calves["comment"])
+
+    def test_three_high_calf_pens_are_not_named(self):
+        with get_session() as db:
+            for pen in ("1", "2", "3"):
+                for index in range(2):
+                    cow_id = f"hot-{pen}-{index}"
+                    self._pneu(db, cow_id, 1 + index * 10, lact=0, months=1)
+                    self._stock(db, cow_id, pen=pen)
+                for extra in range(2):
+                    self._stock(db, f"hot-{pen}-well-{extra}", pen=pen)
+            for pen in ("4", "5", "6", "7"):
+                cow_id = f"low-{pen}"
+                self._pneu(db, cow_id, 3, lact=0, months=1)
+                self._stock(db, cow_id, pen=pen)
+                for extra in range(99):
+                    self._stock(db, f"low-{pen}-well-{extra}", pen=pen)
+        with get_session() as db:
+            calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
+        self.assertNotIn("pen", calves["comment"])
+
+    def test_calf_pneumonia_says_beef_and_dairy_percent(self):
+        with get_session() as db:
+            for index in range(4):
+                self._pneu(db, f"beef{index}", 1 + index * 6, lact=0, months=1, cbrd=121, gndr="F")
+            for index in range(6):
+                self._pneu(db, f"dairy{index}", 2 + index * 4, lact=0, months=1, cbrd=1, gndr="F")
+        with get_session() as db:
+            calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
+        self.assertEqual(
+            calves["comment"],
+            "All 10 were at ALH. 40% were beef and 60% were dairy. "
+            "None were repeat cases. None had scours before.",
+        )
+
+    def test_calf_pneumonia_names_a_bull_above_the_other_bulls(self):
+        with get_session() as db:
+            for index in range(4):
+                cow_id = f"peak{index}"
+                self._pneu(db, cow_id, 1 + index * 9, lact=0, months=1)
+                self._stock(db, cow_id, sbrd="HF", sirc="Peak.s", gender="Female", category="Youngstock")
+            for extra in range(2):
+                self._stock(
+                    db,
+                    f"peak-well-{extra}",
+                    sbrd="HF",
+                    sirc="PEAK",
+                    gender="Female",
+                    category="Youngstock",
+                )
+            self._pneu(db, "banner", 5, lact=0, months=1)
+            self._stock(db, "banner", sbrd="HF", sirc="BANNER", gender="Female", category="Youngstock")
+            for extra in range(14):
+                self._stock(
+                    db,
+                    f"banner-well-{extra}",
+                    sbrd="HF",
+                    sirc="BANNER",
+                    gender="Female",
+                    category="Youngstock",
+                )
+            for extra in range(10):
+                self._stock(
+                    db,
+                    f"chief-well-{extra}",
+                    sbrd="HF",
+                    sirc="CHIEF",
+                    gender="Female",
+                    category="Youngstock",
+                )
+        with get_session() as db:
+            calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
+        self.assertEqual(
+            calves["comment"],
+            "All 5 were at ALH. All were dairy calves. 4 dairy heifers were by PEAK. "
+            "None were repeat cases. None had scours before.",
+        )
+
+    def test_similar_bulls_are_not_named(self):
+        with get_session() as db:
+            for bull in ("PEAK", "BANNER", "CHIEF"):
+                for index in range(2):
+                    cow_id = f"{bull}-{index}"
+                    self._pneu(db, cow_id, 1 + index * 8, lact=0, months=1)
+                    self._stock(db, cow_id, sbrd="HF", sirc=bull, gender="Female", category="Youngstock")
+                for extra in range(8):
+                    self._stock(
+                        db,
+                        f"{bull}-well-{extra}",
+                        sbrd="HF",
+                        sirc=bull,
+                        gender="Female",
+                        category="Youngstock",
+                    )
+        with get_session() as db:
+            calves = next(issue for issue in health_issues(db) if issue["metric"] == "calf_pneumonia")
+        self.assertNotIn("were by", calves["comment"])
+        self.assertIn("All were dairy calves.", calves["comment"])
 
 
 if __name__ == "__main__":

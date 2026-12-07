@@ -10,8 +10,10 @@ from sqlalchemy.orm import Session
 
 from services.database import CowEvent, HerdBirth, HerdInventory
 from services.farms import HERD_FARM_OPTIONS
-from services.breeding_sires import classify_semen_type, load_sire_overrides
-from services.herd_import_utils import BEEF_CBREED_MIN
+from services.breeding_sires import classify_semen_type, load_sire_overrides, normalize_sire_code
+from services.conception_matches import load_matches
+from services.herd_import_utils import BEEF_CBREED_MIN, CATEGORY_DAIRY, category_from_birth
+from services.inventory_valuation import inventory_sbrd_is_beef
 
 
 def _farm_zero_counts() -> dict[str, int]:
@@ -3149,6 +3151,8 @@ def _count_home_health(
             CowEvent.remark,
             CowEvent.dim,
             CowEvent.fdat,
+            CowEvent.cbrd,
+            CowEvent.gndr,
         )
         .where(CowEvent.event.in_((*_HOME_HERD_DISEASE_KEYS, *_REARING_DISEASE_CODES)))
         .where(CowEvent.event_date.isnot(None))
@@ -3169,8 +3173,10 @@ def _count_home_health(
                 "remark": remark,
                 "dim": dim,
                 "fdat": fdat,
+                "cbrd": cbrd,
+                "gndr": gndr,
             }
-            for cow_id, etag, event, event_date, farm, lact, bdat, remark, dim, fdat in disease_rows
+            for cow_id, etag, event, event_date, farm, lact, bdat, remark, dim, fdat, cbrd, gndr in disease_rows
         ]
     )
     mastitis_episodes = {code: [] for code in farms}
@@ -3441,6 +3447,8 @@ def _health_episode(record: dict[str, Any]) -> dict[str, Any]:
         "date": event_day,
         "remark": record.get("remark"),
         "dim": _episode_days_in_milk(record.get("dim"), record.get("fdat"), event_day),
+        "cbrd": record.get("cbrd"),
+        "gndr": record.get("gndr"),
     }
 
 
@@ -3495,37 +3503,36 @@ def _mastitis_split_sentence(episodes: list[dict[str, Any]]) -> str:
     uddermint = sum(1 for episode in episodes if is_uddermint_mastitis_remark(episode.get("remark")))
     abx = len(episodes) - uddermint
     if uddermint and abx:
-        return f"{uddermint} Uddermint and {abx} Abx."
-    kind = "Uddermint" if uddermint else "Abx"
+        verb = "was" if uddermint == 1 else "were"
+        return f"{uddermint} {verb} treated with Uddermint and {abx} with Antibiotics."
+    kind = "Uddermint" if uddermint else "Antibiotics"
     count = uddermint or abx
     if count == 1:
-        return f"The case was {kind}."
-    return f"All {count} were {kind}."
+        return f"It was treated with {kind}."
+    return f"All {count} were treated with {kind}."
 
 
 def _early_dim_sentence(episodes: list[dict[str, Any]]) -> str:
-    """Count under 30 days in milk when that share is large enough to say."""
+    """How many cases were 30 days in milk or less."""
     known = [episode["dim"] for episode in episodes if episode.get("dim") is not None]
     if not known:
         return ""
-    early = sum(1 for dim in known if dim < 30)
-    if early <= 0:
-        return ""
-    share = early / len(known)
-    # Half or more, or at least two cases and a third of those with a figure.
-    if share < 0.5 and not (early >= 2 and share >= 1 / 3):
-        return ""
+    early = sum(1 for dim in known if dim <= 30)
     total = len(episodes)
+    if early <= 0:
+        if len(known) == total:
+            return "None were 30 days in milk or less."
+        return ""
     if early == len(known) == total:
         if total == 1:
-            return "It was under 30 days in milk."
+            return "It was 30 days in milk or less."
         if total == 2:
-            return "Both were under 30 days in milk."
-        return f"All {total} were under 30 days in milk."
+            return "Both were 30 days in milk or less."
+        return f"All {total} were 30 days in milk or less."
     verb = "was" if early == 1 else "were"
     if len(known) == total:
-        return f"{early} of {total} {verb} under 30 days in milk."
-    return f"{early} of {len(known)} with days in milk {verb} under 30."
+        return f"{early} of {total} {verb} 30 days in milk or less."
+    return f"{early} of {len(known)} with days in milk {verb} 30 days in milk or less."
 
 
 def _date_cluster_sentence(episodes: list[dict[str, Any]]) -> str:
@@ -3566,18 +3573,6 @@ def _date_cluster_sentence(episodes: list[dict[str, Any]]) -> str:
     if best_start == best_end:
         return f"{best_count} of them were on {_short_day(best_start)}."
     return f"{best_count} of them were between {_short_day(best_start)} and {_short_day(best_end)}."
-
-
-def _mastitis_comment(episodes: list[dict[str, Any]]) -> str:
-    if not episodes:
-        return ""
-    return _join_sentences(
-        [
-            _mastitis_split_sentence(episodes),
-            _early_dim_sentence(episodes),
-            _date_cluster_sentence(episodes),
-        ]
-    )
 
 
 def _grouped_sentence(
@@ -3711,6 +3706,49 @@ def _pneumonia_history(
     return episodes, scours
 
 
+def _mastitis_history(
+    db: Session,
+    farms: list[str],
+    today: dt.date,
+) -> dict[tuple[str, str], list[dt.date]]:
+    """Kept MAST episode dates by farm and animal.
+
+    A later episode is a repeat. A second treatment inside the 7-day gap is
+    the same episode, so it is not a repeat case.
+    """
+    rows = db.execute(
+        select(
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event_date,
+            CowEvent.farm,
+        )
+        .where(CowEvent.event == "MAST")
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date <= today)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
+    records = [
+        {
+            "cow_id": cow_id,
+            "etag": etag,
+            "event": "MAST",
+            "event_date": event_date,
+            "farm": farm,
+        }
+        for cow_id, etag, event_date, farm in rows
+    ]
+    episodes: dict[tuple[str, str], list[dt.date]] = {}
+    for record in filter_disease_episode_records(records):
+        event_day = _disease_event_date(record)
+        animal = _animal_identifier(record.get("cow_id"), record.get("etag"))
+        farm = record.get("farm")
+        if not isinstance(event_day, dt.date) or not farm or not animal:
+            continue
+        episodes.setdefault((str(farm), animal), []).append(event_day)
+    return episodes
+
+
 def _animal_key(episode: dict[str, Any]) -> tuple[str, str] | None:
     animal = episode.get("animal")
     farm = episode.get("farm")
@@ -3785,8 +3823,322 @@ def _pen_sentence(episodes: list[dict[str, Any]], pens: dict[tuple[str, str], st
     return _grouped_sentence(episodes, labels, place="in pen")
 
 
-class _PneumoniaNotes:
-    """Pen, repeat, and scours facts, loaded once the first note needs them."""
+def _were_in_sentence(named: list[tuple[str, int]], total: int, place: str) -> str:
+    """Say how many episodes were in one place, or in two or three."""
+    if not named:
+        return ""
+    if len(named) == 1:
+        label, count = named[0]
+        if count == total == 1:
+            return f"It was {place} {label}."
+        if count == total == 2:
+            return f"Both were {place} {label}."
+        if count == total:
+            return f"All {total} were {place} {label}."
+        verb = "was" if count == 1 else "were"
+        return f"{count} of {total} {verb} {place} {label}."
+    bits = [f"{named[0][1]} were {place} {named[0][0]}"]
+    bits.extend(f"{count} {place} {label}" for label, count in named[1:])
+    if len(bits) == 2:
+        return f"{bits[0]} and {bits[1]}."
+    return f"{', '.join(bits[:-1])}, and {bits[-1]}."
+
+
+def _mastitis_pen_sentence(episodes: list[dict[str, Any]], pens: dict[tuple[str, str], str]) -> str:
+    """Name every pen that holds more than a quarter of the cases."""
+    total = len(episodes)
+    if total <= 0:
+        return ""
+    counts: dict[str, int] = {}
+    for episode in episodes:
+        key = _animal_key(episode)
+        pen = pens.get(key) if key is not None else None
+        if not pen:
+            continue
+        counts[pen] = counts.get(pen, 0) + 1
+    named = [(pen, count) for pen, count in counts.items() if count * 4 > total]
+    named.sort(key=lambda item: (-item[1], item[0]))
+    return _were_in_sentence(named, total, "in pen")
+
+
+def _majority_farm(episodes: list[dict[str, Any]]) -> str:
+    counts: dict[str, int] = {}
+    for episode in episodes:
+        farm = str(episode.get("farm") or "")
+        if farm:
+            counts[farm] = counts.get(farm, 0) + 1
+    if not counts:
+        return ""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+
+def _calf_pen_sentence(
+    episodes: list[dict[str, Any]],
+    pens: dict[tuple[str, str], str],
+    pen_counts: dict[tuple[str, str], int],
+) -> str:
+    """Name one or two calf pens with about twice the average incidence.
+
+    Incidence is the cases in a pen divided by the calves in it. The average
+    is the mean of the pens that have a case. A large share of the cases is
+    not enough on its own. Three or more high pens are left unnamed.
+    """
+    total = len(episodes)
+    if total < 2:
+        return ""
+    groups: dict[tuple[str, str], int] = {}
+    for episode in episodes:
+        key = _animal_key(episode)
+        pen = pens.get(key) if key is not None else None
+        farm = str(episode.get("farm") or "")
+        if not pen or not farm:
+            continue
+        groups[(farm, pen)] = groups.get((farm, pen), 0) + 1
+    if not groups:
+        return ""
+    measured: list[tuple[str, str, int, float]] = []
+    for (farm, pen), count in groups.items():
+        population = max(pen_counts.get((farm, pen), 0), count)
+        measured.append((farm, pen, count, count / population))
+    average = sum(item[3] for item in measured) / len(measured)
+    if average <= 0:
+        return ""
+    hot = [item for item in measured if item[3] >= average * _CALF_PEN_INCIDENCE_RATIO]
+    if len(hot) == 0 or len(hot) > 2:
+        return ""
+    majority = _majority_farm(episodes)
+    named_farms = {item[0] for item in hot}
+    with_farm = len(named_farms) > 1 or any(farm != majority for farm in named_farms)
+    hot.sort(key=lambda item: (-item[2], item[1], item[0]))
+    named = [
+        (f"{pen} at {farm}" if with_farm else pen, count)
+        for farm, pen, count, _rate in hot
+    ]
+    return _were_in_sentence(named, total, "in pen")
+
+
+def _lact_number(lact: Any) -> int | None:
+    if lact is None:
+        return None
+    try:
+        number = float(lact)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return int(number)
+
+
+def _inventory_kind(category: Any, sbrd: Any, gender: Any, lact: Any) -> str | None:
+    """Beef or dairy for a calf row. A cow row has no calf type."""
+    lact_n = _lact_number(lact)
+    if lact_n is not None and lact_n > 0:
+        return None
+    category_text = str(category or "").strip()
+    breed = str(sbrd or "").strip()
+    gender_text = str(gender or "").strip()
+    has_breed = bool(breed) or category_text in {"Beef", "Youngstock", "Dairy"}
+    if not has_breed and gender_text not in {"Male", "Female"}:
+        return None
+    if category_text == "Beef" or (breed and inventory_sbrd_is_beef(breed)):
+        return "beef"
+    if gender_text == "Male":
+        return "beef"
+    return "dairy"
+
+
+def _event_calf_kind(cbrd: Any, gndr: Any) -> str | None:
+    """Dairy when the event breed is under 105 and the calf is female."""
+    if cbrd is None:
+        return None
+    try:
+        if float(cbrd) != float(cbrd):
+            return None
+    except (TypeError, ValueError):
+        return None
+    kind = category_from_birth(cbrd, gndr)
+    return "dairy" if kind == CATEGORY_DAIRY else "beef"
+
+
+def _inventory_is_calf(lact: Any, born: Any, today: dt.date) -> bool:
+    lact_n = _lact_number(lact)
+    if lact_n not in (None, 0):
+        return False
+    return _rearing_age_band(_coerce_date(born), today) == "calf"
+
+
+def _bull_label(sirc: Any, aliases: dict[str, str]) -> str | None:
+    code = normalize_sire_code(None if sirc is None else str(sirc))
+    if not code:
+        return None
+    upper = code.strip().upper()
+    if not upper:
+        return None
+    return aliases.get(upper) or upper
+
+
+class _AnimalFact:
+    __slots__ = ("kind", "bull")
+
+    def __init__(self, kind: str | None, bull: str | None) -> None:
+        self.kind = kind
+        self.bull = bull
+
+
+def _calf_context(
+    db: Session,
+    farms: list[str],
+    today: dt.date,
+) -> tuple[dict[tuple[str, str], _AnimalFact], dict[tuple[str, str], int], dict[str, int]]:
+    """Calf type and sire for each animal, plus calf counts by pen and bull."""
+    rows = db.execute(
+        select(
+            HerdInventory.farm,
+            HerdInventory.cow_id,
+            HerdInventory.etag,
+            HerdInventory.pen,
+            HerdInventory.category,
+            HerdInventory.sbrd,
+            HerdInventory.sirc,
+            HerdInventory.gender,
+            HerdInventory.lact,
+            HerdInventory.bdat,
+        ).where(HerdInventory.farm.in_(farms))
+    ).all()
+    aliases = {name.strip().upper(): display for name, display in load_matches(db, "sire")}
+    facts: dict[tuple[str, str], _AnimalFact] = {}
+    pen_counts: dict[tuple[str, str], int] = {}
+    bull_counts: dict[str, int] = {}
+    seen: set[tuple[str, str]] = set()
+    for farm, cow_id, etag, pen, category, sbrd, sirc, gender, lact, born in rows:
+        animal = _animal_identifier(cow_id, etag)
+        if not farm or not animal:
+            continue
+        key = (str(farm), animal)
+        if key in seen:
+            continue
+        seen.add(key)
+        kind = _inventory_kind(category, sbrd, gender, lact)
+        bull = _bull_label(sirc, aliases)
+        fact = _AnimalFact(kind, bull)
+        facts[key] = fact
+        if cow_id:
+            facts[(str(farm), str(cow_id))] = fact
+        if etag:
+            facts[(str(farm), f"etag:{etag}")] = fact
+        if not _inventory_is_calf(lact, born, today):
+            continue
+        label = _pen_label(pen)
+        if label:
+            pen_key = (str(farm), label)
+            pen_counts[pen_key] = pen_counts.get(pen_key, 0) + 1
+        if kind == "dairy" and bull:
+            bull_counts[bull] = bull_counts.get(bull, 0) + 1
+    return facts, pen_counts, bull_counts
+
+
+def _case_kind(episode: dict[str, Any], facts: dict[tuple[str, str], _AnimalFact]) -> str | None:
+    key = _animal_key(episode)
+    fact = facts.get(key) if key is not None else None
+    if fact is not None and fact.kind:
+        return fact.kind
+    return _event_calf_kind(episode.get("cbrd"), episode.get("gndr"))
+
+
+def _case_bull(episode: dict[str, Any], facts: dict[tuple[str, str], _AnimalFact]) -> str | None:
+    if _case_kind(episode, facts) != "dairy":
+        return None
+    key = _animal_key(episode)
+    fact = facts.get(key) if key is not None else None
+    if fact is None:
+        return None
+    return fact.bull
+
+
+def _beef_dairy_sentence(
+    episodes: list[dict[str, Any]],
+    facts: dict[tuple[str, str], _AnimalFact],
+) -> str:
+    """Percent of the cases that are beef calves and dairy calves."""
+    beef = 0
+    dairy = 0
+    for episode in episodes:
+        kind = _case_kind(episode, facts)
+        if kind == "beef":
+            beef += 1
+        elif kind == "dairy":
+            dairy += 1
+    classified = beef + dairy
+    if classified == 0:
+        return ""
+    if beef and not dairy and classified == len(episodes):
+        return "It was a beef calf." if beef == 1 else "All were beef calves."
+    if dairy and not beef and classified == len(episodes):
+        return "It was a dairy calf." if dairy == 1 else "All were dairy calves."
+    beef_pct = int(round(100 * beef / classified))
+    if beef and dairy:
+        dairy_pct = 100 - beef_pct
+        if beef_pct == 0:
+            beef_pct, dairy_pct = 1, 99
+        elif dairy_pct == 0:
+            beef_pct, dairy_pct = 99, 1
+        return f"{beef_pct}% were beef and {dairy_pct}% were dairy."
+    percent = beef_pct if beef else 100 - beef_pct
+    word = "beef" if beef else "dairy"
+    return f"{percent}% were {word}."
+
+
+def _dairy_bull_sentence(
+    episodes: list[dict[str, Any]],
+    facts: dict[tuple[str, str], _AnimalFact],
+    bull_counts: dict[str, int],
+) -> str:
+    """Name one bull whose dairy heifers have about twice the other bulls' rate.
+
+    The rate is pneumonia cases divided by his dairy heifer calves. He is
+    named only when no second bull is that far above the others.
+    """
+    cases: dict[str, int] = {}
+    for episode in episodes:
+        bull = _case_bull(episode, facts)
+        if not bull:
+            continue
+        cases[bull] = cases.get(bull, 0) + 1
+    bulls = set(bull_counts) | set(cases)
+    if len(bulls) < 2:
+        return ""
+
+    def rate(bull: str) -> float:
+        count = cases.get(bull, 0)
+        population = max(bull_counts.get(bull, 0), count)
+        if population <= 0:
+            return 0.0
+        return count / population
+
+    hot: list[tuple[str, int]] = []
+    for bull in bulls:
+        count = cases.get(bull, 0)
+        if count < 2:
+            continue
+        others = [rate(other) for other in bulls if other != bull]
+        if not others:
+            continue
+        average = sum(others) / len(others)
+        if average <= 0 or rate(bull) >= average * _BULL_INCIDENCE_RATIO:
+            hot.append((bull, count))
+    if len(hot) != 1:
+        return ""
+    bull, count = hot[0]
+    return f"{count} dairy heifers were by {bull}."
+
+
+# A calf pen or a bull is named from about twice the average incidence.
+_CALF_PEN_INCIDENCE_RATIO = 2.0
+_BULL_INCIDENCE_RATIO = 2.0
+
+
+class _HealthNotes:
+    """Facts for the mastitis and pneumonia notes, loaded on the first one."""
 
     def __init__(self, db: Session, farms: list[str], today: dt.date):
         self._db = db
@@ -3794,17 +4146,40 @@ class _PneumoniaNotes:
         self._today = today
         self._ready = False
         self._pens: dict[tuple[str, str], str] = {}
+        self._facts: dict[tuple[str, str], _AnimalFact] = {}
+        self._pen_counts: dict[tuple[str, str], int] = {}
+        self._bull_counts: dict[str, int] = {}
         self._earlier: dict[tuple[str, str], list[dt.date]] = {}
         self._scours: dict[tuple[str, str], list[dt.date]] = {}
+        self._mast_earlier: dict[tuple[str, str], list[dt.date]] = {}
 
     def _load(self) -> None:
         if self._ready:
             return
         self._pens = _inventory_pens(self._db, self._farms)
+        self._facts, self._pen_counts, self._bull_counts = _calf_context(
+            self._db, self._farms, self._today
+        )
         self._earlier, self._scours = _pneumonia_history(self._db, self._farms, self._today)
+        self._mast_earlier = _mastitis_history(self._db, self._farms, self._today)
         self._ready = True
 
-    def __call__(self, episodes: list[dict[str, Any]], *, herdwide: bool) -> str:
+    def mastitis(self, episodes: list[dict[str, Any]]) -> str:
+        if not episodes:
+            return ""
+        self._load()
+        total = len(episodes)
+        return _join_sentences(
+            [
+                _mastitis_split_sentence(episodes),
+                _early_dim_sentence(episodes),
+                _repeat_sentence(_repeat_count(episodes, self._mast_earlier), total),
+                _mastitis_pen_sentence(episodes, self._pens),
+                _date_cluster_sentence(episodes),
+            ]
+        )
+
+    def __call__(self, episodes: list[dict[str, Any]], *, herdwide: bool, calves: bool = False) -> str:
         if not episodes:
             return ""
         self._load()
@@ -3812,7 +4187,12 @@ class _PneumoniaNotes:
         parts = []
         if herdwide:
             parts.append(_farm_sentence(episodes))
-        parts.append(_pen_sentence(episodes, self._pens))
+        if calves:
+            parts.append(_calf_pen_sentence(episodes, self._pens, self._pen_counts))
+            parts.append(_beef_dairy_sentence(episodes, self._facts))
+            parts.append(_dairy_bull_sentence(episodes, self._facts, self._bull_counts))
+        else:
+            parts.append(_pen_sentence(episodes, self._pens))
         parts.append(_repeat_sentence(_repeat_count(episodes, self._earlier), total))
         parts.append(_scours_sentence(_scours_before_count(episodes, self._scours), total))
         parts.append(_date_cluster_sentence(episodes))
@@ -3824,11 +4204,13 @@ def _mastitis_issues(
     health_30: dict[str, dict[str, int]],
     health_120: dict[str, dict[str, int]],
     episodes: dict[str, list[dict[str, Any]]],
+    notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
     """One Mastitis issue per farm whose cow tile is red.
 
-    The tile still counts every MAST episode. The note splits those episodes
-    into Uddermint and antibiotic cases and says when many are under 30 DIM.
+    The tile still counts every MAST episode. The note says how the cases
+    were treated, how many were 30 days in milk or less, how many were
+    repeats, and any pen with more than a quarter of them.
     """
     issues: list[dict[str, Any]] = []
     for farm in farms:
@@ -3840,7 +4222,7 @@ def _mastitis_issues(
             href=f"/events/disease?farm={farm}&disease=MAST",
             count_30=health_30[farm]["mastitis"],
             count_120=health_120[farm]["mastitis"],
-            comment=_mastitis_comment(rows),
+            comment=notes.mastitis(rows),
         )
         if issue is not None:
             issues.append(issue)
@@ -3852,7 +4234,7 @@ def _cow_pneumonia_issues(
     health_30: dict[str, dict[str, int]],
     health_120: dict[str, dict[str, int]],
     episodes: dict[str, list[dict[str, Any]]],
-    notes: _PneumoniaNotes,
+    notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
     """One cow Pneumonia issue per farm whose cow tile is red."""
     issues: list[dict[str, Any]] = []
@@ -3877,12 +4259,12 @@ def _calf_disease_issues(
     health_30: dict[str, dict[str, int]],
     health_120: dict[str, dict[str, int]],
     calf_pneu: list[dict[str, Any]],
-    notes: _PneumoniaNotes,
+    notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
     """Red calf Scours and Pneumonia tiles. One issue for the herd."""
     issues: list[dict[str, Any]] = []
     for _public, label, href, metric in _CALF_DISEASE_ISSUES:
-        comment = notes(calf_pneu, herdwide=True) if metric == "calf_pneumonia" else ""
+        comment = notes(calf_pneu, herdwide=True, calves=True) if metric == "calf_pneumonia" else ""
         issue = _issue_from_counts(
             farm="Calves",
             metric=metric,
@@ -3902,7 +4284,7 @@ def _youngstock_issues_from_counts(
     health_30: dict[str, dict[str, int]],
     health_120: dict[str, dict[str, int]],
     ys_pneu: list[dict[str, Any]] | None = None,
-    notes: _PneumoniaNotes | None = None,
+    notes: _HealthNotes | None = None,
 ) -> list[dict[str, Any]]:
     """Red youngstock tiles. The comment names each red age band."""
     issues: list[dict[str, Any]] = []
@@ -3961,7 +4343,7 @@ def youngstock_health_issues(db: Session, today: dt.date | None = None) -> list[
         health_30,
         health_120,
         episodes["ys_pneu"],
-        _PneumoniaNotes(db, farms, today),
+        _HealthNotes(db, farms, today),
     )
 
 
@@ -3970,17 +4352,20 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
 
     Counts and the red band are the same ones the tiles use. A repeat treatment
     on the same animal and farm within 7 days is already one episode in those
-    counts. A mastitis note splits Uddermint and antibiotics and says how many
-    were under 30 days in milk. A pneumonia note names a shared pen, repeat
-    episodes, and cases that had scours first. A youngstock comment still names
-    the age band: 3 to 6 months, 6 to 12 months, or 12 months and over.
+    counts. A mastitis note says the treatment, how many were 30 days in milk
+    or less, how many were repeats, and a pen that holds more than a quarter
+    of the cases. A calf pneumonia note names a pen only when its incidence
+    is about twice the average, and gives the beef and dairy split. A cow or
+    youngstock pneumonia note still names a shared pen. Pneumonia notes keep
+    repeat cases and earlier scours. A youngstock comment still names the age
+    band: 3 to 6 months, 6 to 12 months, or 12 months and over.
     """
     today = today or dt.date.today()
     farms = list(HERD_FARM_OPTIONS)
     health_30, health_120, episodes = _count_home_health(db, farms, today)
-    notes = _PneumoniaNotes(db, farms, today)
+    notes = _HealthNotes(db, farms, today)
     return (
-        _mastitis_issues(farms, health_30, health_120, episodes["mastitis"])
+        _mastitis_issues(farms, health_30, health_120, episodes["mastitis"], notes)
         + _cow_pneumonia_issues(farms, health_30, health_120, episodes["cow_pneu"], notes)
         + _calf_disease_issues(farms, health_30, health_120, episodes["calf_pneu"], notes)
         + _youngstock_issues_from_counts(

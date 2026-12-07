@@ -40,8 +40,8 @@ _KEYS = {
     "herd_summary": "home.tiles.herd_summary",
     "herd_issues": "home.tiles.herd_issues",
 }
-# Snapshots saved before the mastitis and pneumonia notes are rebuilt once.
-_HERD_ISSUES_VERSION = "health-notes"
+# Snapshots saved before the latest mastitis and calf pneumonia notes are rebuilt once.
+_HERD_ISSUES_VERSION = "health-notes-2"
 
 
 def _read(db: Session, name: str) -> dict[str, Any] | None:
