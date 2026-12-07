@@ -16,6 +16,7 @@ from services.database import (  # noqa: E402
     STOCK_GROUP_COWS,
     CowEvent,
     HerdBirth,
+    StockAccrualEventAdjustment,
     StockPurchaseAnimal,
     get_session,
     init_db,
@@ -40,6 +41,7 @@ class SainsburysReportTests(unittest.TestCase):
             db.query(CowEvent).delete()
             db.query(HerdBirth).delete()
             db.query(StockPurchaseAnimal).delete()
+            db.query(StockAccrualEventAdjustment).delete()
 
             _add(db, cow_id="800", event="FRESH", event_date=dt.date(2026, 9, 1), lact=2, fdat=dt.date(2026, 9, 1), bdat=dt.date(2022, 1, 1))
             _add(db, cow_id="801", event="FRESH", event_date=dt.date(2026, 1, 1), lact=2, fdat=dt.date(2026, 1, 1), bdat=dt.date(2021, 1, 1))
@@ -204,6 +206,138 @@ class SainsburysReportTests(unittest.TestCase):
         report = self._report()
         self.assertEqual(self._row(report, "Deaths 1-28 Days"), [1, 2])
 
+    def test_a_calf_born_nine_days_later_is_not_a_stillbirth(self):
+        with get_session() as db:
+            _add(
+                db,
+                cow_id="9782",
+                etag="LU9782",
+                event="FRESH",
+                event_date=dt.date(2026, 11, 23),
+                lact=7,
+                fdat=dt.date(2026, 11, 23),
+            )
+            db.add(HerdBirth(cow_id="10963", bdat=dt.date(2026, 12, 2), dam_id="9782", dam_etag="LU9782", farm="COF"))
+            db.add(HerdBirth(cow_id="10964", bdat=dt.date(2026, 12, 2), dam_id="9782", dam_etag="LU9782", farm="COF"))
+        self.assertEqual(self._row(self._report(), "Still Births"), [0, 2])
+
+    def test_a_moved_cows_calf_on_the_other_farm_is_not_a_stillbirth(self):
+        with get_session() as db:
+            _add(
+                db,
+                cow_id="30471",
+                etag="UK30471",
+                event="FRESH",
+                event_date=dt.date(2026, 11, 2),
+                lact=1,
+                fdat=dt.date(2026, 11, 2),
+            )
+            _add(
+                db,
+                cow_id="30471",
+                etag="UK30471",
+                farm="ALH",
+                event="FRESH",
+                event_date=dt.date(2026, 10, 30),
+                lact=1,
+                fdat=dt.date(2026, 10, 30),
+            )
+            db.add(
+                HerdBirth(
+                    cow_id="calf471",
+                    bdat=dt.date(2026, 10, 30),
+                    dam_id="30471",
+                    dam_etag="UK30471",
+                    farm="ALH",
+                )
+            )
+        self.assertEqual(self._row(self._report(), "Still Births"), [0, 2])
+
+    def test_a_fresh_before_copy_uses_the_calf_on_the_farm_she_calved_at(self):
+        with get_session() as db:
+            row = CowEvent(
+                farm="COF",
+                cow_id="30561",
+                etag="UK30561",
+                event="FRESH",
+                event_date=dt.date(2026, 11, 2),
+                lact=1,
+                fdat=dt.date(2026, 11, 2),
+            )
+            db.add(row)
+            db.flush()
+            db.add(
+                StockAccrualEventAdjustment(
+                    cow_event_id=row.id,
+                    kind="fresh_before",
+                    farm="COF",
+                    other_farm="ALH",
+                    etag="UK30561",
+                    event_date=dt.date(2026, 11, 2),
+                    accrual_date=dt.date(2026, 11, 3),
+                )
+            )
+            db.add(
+                HerdBirth(
+                    cow_id="calf561",
+                    bdat=dt.date(2026, 10, 30),
+                    dam_id="30561",
+                    dam_etag="UK30561",
+                    farm="ALH",
+                )
+            )
+        self.assertEqual(self._row(self._report(), "Still Births"), [0, 2])
+
+    def test_a_fresh_before_copy_with_no_calf_still_counts(self):
+        with get_session() as db:
+            row = CowEvent(
+                farm="COF",
+                cow_id="30562",
+                etag="UK30562",
+                event="FRESH",
+                event_date=dt.date(2026, 11, 2),
+                lact=1,
+                fdat=dt.date(2026, 11, 2),
+            )
+            db.add(row)
+            db.flush()
+            db.add(
+                StockAccrualEventAdjustment(
+                    cow_event_id=row.id,
+                    kind="fresh_before",
+                    farm="COF",
+                    other_farm="ALH",
+                    etag="UK30562",
+                    event_date=dt.date(2026, 11, 2),
+                    accrual_date=dt.date(2026, 11, 3),
+                )
+            )
+        self.assertEqual(self._row(self._report(), "Still Births"), [1, 2])
+
+    def test_an_ignored_fresh_copy_is_not_a_stillbirth(self):
+        with get_session() as db:
+            row = CowEvent(
+                farm="COF",
+                cow_id="30999",
+                etag="UK30999",
+                event="FRESH",
+                event_date=dt.date(2026, 11, 8),
+                lact=1,
+                fdat=dt.date(2026, 11, 8),
+            )
+            db.add(row)
+            db.flush()
+            db.add(
+                StockAccrualEventAdjustment(
+                    cow_event_id=row.id,
+                    kind="fresh_ignored",
+                    farm="COF",
+                    etag="UK30999",
+                    event_date=dt.date(2026, 11, 8),
+                )
+            )
+        self.assertEqual(self._row(self._report(), "Still Births"), [0, 2])
+
     def test_months_are_newest_first_across_a_longer_range(self):
         report = self._report(month_from=dt.date(2026, 9, 1), month_to=dt.date(2026, 11, 1))
         self.assertEqual([month["iso"] for month in report["months"]], ["2026-11", "2026-10", "2026-09"])
@@ -272,6 +406,68 @@ class SainsburysPageTests(unittest.TestCase):
         self.assertIsNone(old_rows[0]["dam_id"])
         self.assertIsNone(old_rows[0]["dam_etag"])
         self.assertIsNone(old_rows[0]["sire_id"])
+
+    def test_stillbirth_matches_inside_14_days_and_on_a_named_farm(self):
+        from services.sainsburys_report import _still_births
+
+        fresh = dt.date(2026, 11, 23)
+        november = {dt.date(2026, 11, 1): 1}
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "9782", "LU9782")],
+                [(fresh + dt.timedelta(days=9), "9782", "LU9782", "COF")],
+            ),
+            {},
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "9782", "LU9782")],
+                [(fresh + dt.timedelta(days=14), "9782", "LU9782", "COF")],
+            ),
+            {},
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "9782", "LU9782")],
+                [(fresh + dt.timedelta(days=15), "9782", "LU9782", "COF")],
+            ),
+            november,
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "30471", "UK30471", {"ALH"})],
+                [(fresh - dt.timedelta(days=3), "30471", "UK30471", "ALH")],
+            ),
+            {},
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "30471", "UK30471")],
+                [(fresh - dt.timedelta(days=3), "30471", "UK30471", "ALH")],
+            ),
+            november,
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "100", "UK928", {"ALH"})],
+                [(fresh, "928", "UK928", "ALH")],
+            ),
+            november,
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "100", "UK4400", {"ALH"})],
+                [(fresh, None, "UK4400", "ALH")],
+            ),
+            {},
+        )
+        self.assertEqual(
+            _still_births(
+                [("cow", fresh, "30471", "UK30471", {"ALH"})],
+                [(fresh, "30471", "UK30471", "BNK")],
+            ),
+            november,
+        )
 
     def test_page_renders_the_cof_table(self):
         from app import app
