@@ -20,6 +20,7 @@ from services.database import (
     _clean_bull_name,
 )
 from services.farms import FARMS_BY_CODE
+from services.genomic_import import eartag_match_key
 
 _UK = ZoneInfo("Europe/London")
 
@@ -331,16 +332,6 @@ def _parse_count(value: Any, label: str) -> int:
     return number
 
 
-def _parse_sires(form: Any) -> tuple[str, str | None]:
-    sire_1 = _clean(form.get("sire_1"))
-    sire_2 = _clean(form.get("sire_2"))
-    if not sire_1:
-        raise ValueError("Enter the sire.")
-    if sire_2.casefold() == sire_1.casefold():
-        sire_2 = ""
-    return sire_1, sire_2 or None
-
-
 def _resolve_one_sire(session: Session, name: Any, hbn: Any) -> tuple[str | None, str | None]:
     """Keep a typed name, or the Bull Search name and herd book number when one was picked."""
     typed = _clean(name)
@@ -365,6 +356,175 @@ def _resolve_sires(session: Session, form: Any) -> tuple[str, str | None, str | 
     if same_name or same_bull:
         sire_2, sire_2_hbn = None, None
     return sire_1, sire_1_hbn, sire_2, sire_2_hbn
+
+
+def _bull_key(value: Any) -> str:
+    return " ".join(_clean(value).casefold().split())
+
+
+def _bull_display(bull: AhdbBull) -> str:
+    return _clean_bull_name(bull.bull_name) or _clean(bull.bull_name_full) or _clean(bull.hbn)
+
+
+def _bull_aliases(bull: AhdbBull) -> set[str]:
+    names = {
+        _bull_key(_bull_display(bull)),
+        _bull_key(bull.bull_name),
+        _bull_key(bull.bull_name_full),
+        _bull_key(bull.hbn),
+    }
+    names.discard("")
+    return names
+
+
+def _match_bulls(bulls: list[AhdbBull], name: Any, hbn: Any) -> list[AhdbBull]:
+    """One picked herd book number, or every bull whose name or number is exactly the typed text."""
+    wanted = _clean(hbn)
+    if wanted:
+        picked = [bull for bull in bulls if _clean(bull.hbn) == wanted]
+        if picked:
+            return [picked[0]]
+    key = _bull_key(name)
+    if not key:
+        return []
+    found: dict[str, AhdbBull] = {}
+    for bull in bulls:
+        if key in _bull_aliases(bull):
+            found.setdefault(_clean(bull.hbn) or str(bull.id), bull)
+    return list(found.values())
+
+
+def _require_known_sire(
+    bulls: list[AhdbBull], name: Any, hbn: Any, label: str
+) -> tuple[str | None, str | None]:
+    typed = _clean(name)
+    wanted = _clean(hbn)
+    if not typed and not wanted:
+        return None, None
+    matches = _match_bulls(bulls, typed, wanted)
+    shown = typed or wanted
+    if len(matches) == 1:
+        bull = matches[0]
+        return _bull_display(bull), _clean(bull.hbn) or None
+    if len(matches) > 1:
+        raise ValueError(
+            f"{label} {shown} matches more than one bull on Bull Search. Pick the bull from the list."
+        )
+    raise ValueError(f"{label} {shown} is not on Bull Search.")
+
+
+def _require_stock_sires(session: Session, form: Any) -> tuple[str, str | None, str | None, str | None]:
+    """Sires for stock must be Bull Search bulls, the same list a flush sire is picked from."""
+    bulls = list(session.scalars(select(AhdbBull)).all())
+    problems: list[str] = []
+    try:
+        sire_1, sire_1_hbn = _require_known_sire(bulls, form.get("sire_1"), form.get("sire_1_hbn"), "Sire")
+    except ValueError as exc:
+        problems.append(str(exc))
+        sire_1, sire_1_hbn = None, None
+    if not sire_1 and not any(item.startswith("Sire ") for item in problems):
+        problems.append("Enter the sire.")
+    try:
+        sire_2, sire_2_hbn = _require_known_sire(
+            bulls, form.get("sire_2"), form.get("sire_2_hbn"), "Second sire"
+        )
+    except ValueError as exc:
+        problems.append(str(exc))
+        sire_2, sire_2_hbn = None, None
+    if problems:
+        raise ValueError(" ".join(problems))
+    assert sire_1 is not None
+    same_name = bool(sire_2) and sire_2.casefold() == sire_1.casefold()
+    same_bull = bool(sire_2_hbn) and sire_2_hbn == sire_1_hbn
+    if same_name or same_bull:
+        sire_2, sire_2_hbn = None, None
+    return sire_1, sire_1_hbn, sire_2, sire_2_hbn
+
+
+def _sire_status(bulls: list[AhdbBull], name: Any, hbn: Any, label: str) -> dict[str, Any]:
+    typed = _clean(name)
+    wanted = _clean(hbn)
+    if not typed and not wanted:
+        return {"filled": False, "known": True, "message": "", "hbn": ""}
+    try:
+        display, found_hbn = _require_known_sire(bulls, typed, wanted, label)
+    except ValueError as exc:
+        return {"filled": True, "known": False, "message": str(exc), "hbn": ""}
+    if not display:
+        return {"filled": False, "known": True, "message": "", "hbn": ""}
+    return {
+        "filled": True,
+        "known": True,
+        "message": f"{label} {display} is on Bull Search.",
+        "hbn": found_hbn or "",
+    }
+
+
+def _genomic_dam_label(row: GenomicResult) -> str:
+    visual = _clean(row.visual_id)
+    name = _clean(row.animal_name)
+    parts: list[str] = []
+    if visual:
+        parts.append(visual)
+    if name and name.casefold() != visual.casefold():
+        parts.append(name)
+    if not parts:
+        parts.append(_clean(row.hbn) or "genomic heifer")
+    return ", ".join(parts)
+
+
+def _matching_genomic_dams(session: Session, text: str) -> list[GenomicResult]:
+    key = text.casefold()
+    clauses = [
+        func.lower(GenomicResult.visual_id) == key,
+        func.lower(GenomicResult.animal_name) == key,
+        func.lower(GenomicResult.hbn) == key,
+        func.lower(GenomicResult.eartag) == key,
+    ]
+    tag = eartag_match_key(text)
+    if tag:
+        clauses.append(GenomicResult.hbn == tag)
+    rows = list(session.scalars(select(GenomicResult).where(or_(*clauses))).all())
+    seen: set[int] = set()
+    unique: list[GenomicResult] = []
+    for row in rows:
+        if row.id in seen:
+            continue
+        seen.add(row.id)
+        unique.append(row)
+    return unique
+
+
+def lookup_dam(session: Session, dam: Any) -> dict[str, Any]:
+    """Look the dam up on the female list, then in herd inventory. Missing is allowed."""
+    text = _clean(dam)
+    if not text:
+        return {"found": False, "message": ""}
+    genomic = _matching_genomic_dams(session, text)
+    if genomic:
+        listed = "; ".join(_genomic_dam_label(row) for row in genomic[:4])
+        return {"found": True, "message": f"Dam {text} found: {listed}."}
+    inventory = recipient_inventory_status(session, text)
+    if inventory["found"]:
+        return {"found": True, "message": f"Dam {text} found. {inventory['message']}"}
+    return {
+        "found": False,
+        "message": f"Dam {text} was not found. The embryos can still be saved.",
+    }
+
+
+def stock_parent_check(session: Session, form: Any) -> dict[str, Any]:
+    """Live check for the frozen-stock form. An unknown sire blocks. An unknown dam does not."""
+    bulls = list(session.scalars(select(AhdbBull)).all())
+    sire_1 = _sire_status(bulls, form.get("sire_1"), form.get("sire_1_hbn"), "Sire")
+    sire_2 = _sire_status(bulls, form.get("sire_2"), form.get("sire_2_hbn"), "Second sire")
+    blocked = (sire_1["filled"] and not sire_1["known"]) or (sire_2["filled"] and not sire_2["known"])
+    return {
+        "dam": lookup_dam(session, form.get("dam")),
+        "sire_1": sire_1,
+        "sire_2": sire_2,
+        "blocked": blocked,
+    }
 
 
 def _due_date(implant_date: dt.date) -> dt.date:
@@ -612,25 +772,28 @@ def save_frozen_counts(session: Session, batch_id: int, form: Any) -> None:
     batch.freeze_confirmed = True
 
 
-def create_stock(session: Session, form: Any) -> EmbryoBatch:
+def create_stock(session: Session, form: Any) -> str:
     kind = _clean(form.get("kind"))
     if kind not in {"existing", "purchased"}:
         raise ValueError("Choose already in the tank, or purchased.")
     dam = _clean(form.get("dam"))
     if not dam:
         raise ValueError("Enter the dam.")
-    sire_1, sire_2 = _parse_sires(form)
+    sire_1, sire_1_hbn, sire_2, sire_2_hbn = _require_stock_sires(session, form)
     grade_1 = _parse_count(form.get("grade_1"), "grade 1")
     grade_2 = _parse_count(form.get("grade_2"), "grade 2")
     if grade_1 + grade_2 < 1:
         raise ValueError("Enter at least one embryo.")
     acquired = _clean(form.get("event_date"))
     event_date = _parse_date(acquired, "the date") if acquired else None
+    dam_status = lookup_dam(session, dam)
     batch = EmbryoBatch(
         kind=kind,
         dam=dam,
         sire_1=sire_1,
         sire_2=sire_2,
+        sire_1_hbn=sire_1_hbn,
+        sire_2_hbn=sire_2_hbn,
         event_date=event_date,
         grade_1=grade_1,
         grade_2=grade_2,
@@ -641,7 +804,10 @@ def create_stock(session: Session, form: Any) -> EmbryoBatch:
     )
     session.add(batch)
     session.flush()
-    return batch
+    notice = dam_status["message"]
+    if notice:
+        return f"Frozen embryos added. {notice}"
+    return "Frozen embryos added."
 
 
 def add_frozen_recipient(session: Session, batch_id: int, form: Any) -> None:

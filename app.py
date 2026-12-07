@@ -164,6 +164,7 @@ from services.embryos import (
     list_flushes,
     list_implants,
     list_stock,
+    stock_parent_check,
     save_flush_counts,
     save_frozen_counts,
     recipient_inventory_status,
@@ -2339,6 +2340,15 @@ def genetics_flush_edit(batch_id: int):
         **_page_context(active_nav="genetics_flushes", page_heading="Edit flush"),
         flush=flush,
     )
+
+
+@app.route("/genetics/api/stock-parents")
+def genetics_api_stock_parents():
+    _user, error = _genetics_json_user()
+    if error:
+        return error
+    with get_session() as session:
+        return jsonify(stock_parent_check(session, request.args))
 
 
 @app.route("/genetics/frozen-stock", methods=["GET", "POST"])

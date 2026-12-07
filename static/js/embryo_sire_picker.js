@@ -72,6 +72,7 @@
       if (hidden) hidden.value = button.dataset.hbn || "";
       list.hidden = true;
       list.innerHTML = "";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
     });
   });
 
