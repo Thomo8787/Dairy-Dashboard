@@ -64,6 +64,16 @@ class MastitisTileLinkTests(unittest.TestCase):
         html = page.get_data(as_text=True)
         self.assertIn('<option value="MAST" selected>Mastitis (all)</option>', html)
 
+    def test_mastitis_all_chart_labels_uddermint_and_abx(self):
+        page = self.client.get("/events/disease?farm=COF&disease=MAST&parity=multiparous")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("const splitMastitis = Boolean(data.mastitis_split);", html)
+        self.assertIn('label: "Mastitis - Uddermint"', html)
+        self.assertIn('label: "Mastitis - Abx"', html)
+        # Other diseases keep the single farm-coloured series.
+        self.assertIn("backgroundColor: FARM_COLORS[farm] || \"#888\"", html)
+
     def test_missing_or_unknown_disease_stays_on_all_diseases(self):
         for path in (
             "/events/disease",

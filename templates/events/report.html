@@ -2195,6 +2195,11 @@
       },
     };
 
+    function sumMastitisKind(row, kind, farms) {
+      const counts = row[kind] || {};
+      return farms.reduce((sum, farm) => sum + (Number(counts[farm]) || 0), 0);
+    }
+
     function renderChart(data) {
       const canvas = document.getElementById("events-chart");
       const rows = data.rows || [];
@@ -2206,29 +2211,51 @@
 
       const labels = rows.map(r => r.event_month);
       const farms = selectedFarms().length ? selectedFarms() : HERD_FARMS;
-      const datasets = farms.map(farm => ({
-        label: farm,
-        data: rows.map(r => r[farm] ?? 0),
-        backgroundColor: FARM_COLORS[farm] || "#888",
-        stack: "events",
-      }));
-      const showBreedingsTotals = SHOW_BREEDINGS_SEMEN_CHART;
+      // Mastitis (all) replaces the farm stack with Uddermint and Abx.
+      // Counts are the same episode rows as the table, summed for the farms on screen.
+      const splitMastitis = Boolean(data.mastitis_split);
+      const datasets = splitMastitis
+        ? [
+            {
+              label: "Mastitis - Uddermint",
+              data: rows.map(row => sumMastitisKind(row, "uddermint", farms)),
+              backgroundColor: "#1f7a4c",
+              labelColor: "#fff",
+              stack: "events",
+            },
+            {
+              label: "Mastitis - Abx",
+              data: rows.map(row => sumMastitisKind(row, "abx", farms)),
+              backgroundColor: "#b45309",
+              labelColor: "#fff",
+              stack: "events",
+            },
+          ]
+        : farms.map(farm => ({
+            label: farm,
+            data: rows.map(r => r[farm] ?? 0),
+            backgroundColor: FARM_COLORS[farm] || "#888",
+            stack: "events",
+          }));
+      const showColumnLabels = splitMastitis || SHOW_BREEDINGS_SEMEN_CHART;
 
       eventsChart = new Chart(canvas, {
         type: "bar",
         data: { labels, datasets },
-        plugins: showBreedingsTotals ? [breedingsColumnLabelsPlugin] : [],
+        plugins: showColumnLabels ? [breedingsColumnLabelsPlugin] : [],
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          layout: showBreedingsTotals ? { padding: { top: 18 } } : {},
+          layout: showColumnLabels ? { padding: { top: 18 } } : {},
           plugins: {
             title: {
               display: true,
               text: CHART_TITLE,
             },
-            legend: { title: { display: true, text: "Farm" } },
-            breedingsColumnLabels: { segments: false },
+            legend: {
+              title: { display: !splitMastitis, text: "Farm" },
+            },
+            breedingsColumnLabels: { segments: splitMastitis },
           },
           scales: {
             x: {
@@ -2238,7 +2265,7 @@
             y: {
               stacked: true,
               beginAtZero: true,
-              grace: showBreedingsTotals ? "8%" : 0,
+              grace: showColumnLabels ? "8%" : 0,
               title: { display: true, text: "Number of Events" },
             },
           },
