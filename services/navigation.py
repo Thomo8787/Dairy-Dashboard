@@ -84,6 +84,32 @@ NAV_ITEMS = [
                     },
                 ],
             },
+            {
+                "id": "office_tesco",
+                "label": "Tesco",
+                "endpoint": "office_tesco_bnk",
+                "permission": "perm_office",
+                "children": [
+                    {
+                        "id": "office_tesco_bnk",
+                        "label": "BNK",
+                        "endpoint": "office_tesco_bnk",
+                        "permission": "perm_office",
+                    },
+                    {
+                        "id": "office_tesco_sfr",
+                        "label": "SFR",
+                        "endpoint": "office_tesco_sfr",
+                        "permission": "perm_office",
+                    },
+                    {
+                        "id": "office_tesco_prk",
+                        "label": "PRK",
+                        "endpoint": "office_tesco_prk",
+                        "permission": "perm_office",
+                    },
+                ],
+            },
         ],
     },
     {

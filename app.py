@@ -118,6 +118,7 @@ from services.herd_sync import (
     trigger_herd_file_update,
 )
 from services.sainsburys_report import build_sainsburys_report
+from services.tesco_report import build_tesco_report
 from services.stock_pages import STOCK_PAGES, stock_template_extras
 from services.stock_accruals import build_stock_accruals_report
 from services.heifer_inventory import (
@@ -955,6 +956,48 @@ def office_sainsburys_cof():
         report=report,
         **_page_context(active_nav="office_sainsburys_cof"),
     )
+
+
+_TESCO_FARM_LINKS = (
+    {"code": "BNK", "endpoint": "office_tesco_bnk"},
+    {"code": "SFR", "endpoint": "office_tesco_sfr"},
+    {"code": "PRK", "endpoint": "office_tesco_prk"},
+)
+
+
+def _render_office_tesco(farm: str, active_nav: str):
+    with get_session() as session:
+        report = build_tesco_report(
+            session,
+            farm,
+            month_from=_parse_month_arg("from"),
+            month_to=_parse_month_arg("to"),
+        )
+    return render_template(
+        "office/tesco_farm.html",
+        page_heading="Tesco",
+        report=report,
+        tesco_farms=_TESCO_FARM_LINKS,
+        **_page_context(active_nav=active_nav),
+    )
+
+
+@app.route("/office/tesco/bnk")
+@permission_required("perm_office")
+def office_tesco_bnk():
+    return _render_office_tesco("BNK", "office_tesco_bnk")
+
+
+@app.route("/office/tesco/sfr")
+@permission_required("perm_office")
+def office_tesco_sfr():
+    return _render_office_tesco("SFR", "office_tesco_sfr")
+
+
+@app.route("/office/tesco/prk")
+@permission_required("perm_office")
+def office_tesco_prk():
+    return _render_office_tesco("PRK", "office_tesco_prk")
 
 
 @app.route("/office/stock-valuations")
