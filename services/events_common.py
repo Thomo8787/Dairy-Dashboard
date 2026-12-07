@@ -3085,10 +3085,40 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
     return row
 
 
-def _apply_lower_count(row: dict[str, Any], metric: str, count_30: int, count_120: int) -> None:
-    average = count_120 / 4.0
+# Health tiles keep this field name. The figure is no longer a 120-day average.
+_HEALTH_PRIOR_TITLE = "90 days before the last 30 ÷ 3 (average per 30 days)"
+
+
+def _prior_window_average(count_prior: int) -> float:
+    """Unrounded 30-day average from the 90 days before the last 30."""
+    return count_prior / 3.0
+
+
+def _count_health_window(
+    health_30: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
+    farm: str,
+    key: str,
+    *,
+    in_30: bool,
+) -> None:
+    """Count one episode in the last 30 days, or in the 90 days before that."""
+    if in_30:
+        health_30[farm][key] += 1
+    else:
+        health_prior[farm][key] += 1
+
+
+def _apply_lower_count(row: dict[str, Any], metric: str, count_30: int, count_prior: int) -> None:
+    """Last 30 days against the 90 days before that, divided by 3.
+
+    Colour uses the unrounded average. Green is at or under it, yellow is
+    up to 10% over, and red is above that.
+    """
+    average = _prior_window_average(count_prior)
     row[metric] = count_30
     row[f"{metric}_avg_30d_120"] = round(average, 1)
+    row[f"{metric}_avg_30d_120_title"] = _HEALTH_PRIOR_TITLE
     row[f"{metric}_status"] = _lower_is_better_band(float(count_30), average)
 
 
@@ -3106,13 +3136,18 @@ def _trimmed_animal_counts(
     farms: list[str],
     start_30: dt.date,
 ) -> tuple[dict[str, int], dict[str, int]]:
-    """Cows with a FOOTRIM, plus cows with a LAME and no FOOTRIM in that window."""
+    """Cows trimmed in the last 30 days, and in the 90 days before that.
+
+    A trim is a FOOTRIM, or a LAME with no FOOTRIM in that same window.
+    The events are already limited to the last 120 days, so a trim outside
+    the last 30 days is in the prior 90.
+    """
     footrim_30 = {code: set() for code in farms}
     lame_30 = {code: set() for code in farms}
-    footrim_120 = {code: set() for code in farms}
-    lame_120 = {code: set() for code in farms}
+    footrim_prior = {code: set() for code in farms}
+    lame_prior = {code: set() for code in farms}
     for farm, cow_id, etag, lact, event, event_date, event_id in events:
-        if farm not in footrim_120 or not _is_cow_lact(lact):
+        if farm not in footrim_prior or not _is_cow_lact(lact):
             continue
         event_day = _coerce_date(event_date)
         if not isinstance(event_day, dt.date):
@@ -3121,23 +3156,21 @@ def _trimmed_animal_counts(
         if animal is None:
             continue
         in_30 = event_day >= start_30
+        footrim = footrim_30 if in_30 else footrim_prior
+        lame = lame_30 if in_30 else lame_prior
         if event == "FOOTRIM":
-            footrim_120[farm].add(animal)
-            if in_30:
-                footrim_30[farm].add(animal)
+            footrim[farm].add(animal)
         elif event == "LAME":
-            lame_120[farm].add(animal)
-            if in_30:
-                lame_30[farm].add(animal)
+            lame[farm].add(animal)
     counts_30 = {
         farm: len(footrim_30[farm] | (lame_30[farm] - footrim_30[farm]))
         for farm in farms
     }
-    counts_120 = {
-        farm: len(footrim_120[farm] | (lame_120[farm] - footrim_120[farm]))
+    counts_prior = {
+        farm: len(footrim_prior[farm] | (lame_prior[farm] - footrim_prior[farm]))
         for farm in farms
     }
-    return counts_30, counts_120
+    return counts_30, counts_prior
 
 
 def _empty_home_herd_row(farm: str) -> dict[str, Any]:
@@ -3175,7 +3208,7 @@ def _recorded_calf_kind(
 
 def _place_calf_count(
     health_30: dict[str, dict[str, int]],
-    health_120: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
     *,
     farm: str,
     metric: str,
@@ -3186,7 +3219,8 @@ def _place_calf_count(
 
     Returns ``dairy`` or the beef farm code. Dairy stays on the farm where
     the event was recorded and is added up later. Beef recorded as BNK is
-    stored on ALH. An unclassified calf is not counted.
+    stored on ALH. An unclassified calf is not counted. The episode goes in
+    the last 30 days, or in the 90 days before that.
     """
     if kind == "dairy":
         bucket, key, placed = farm, metric, "dairy"
@@ -3198,11 +3232,9 @@ def _place_calf_count(
         placed = bucket
     else:
         return None
-    if bucket not in health_120:
+    if bucket not in health_prior:
         return None
-    health_120[bucket][key] += 1
-    if in_30:
-        health_30[bucket][key] += 1
+    _count_health_window(health_30, health_prior, bucket, key, in_30=in_30)
     return placed
 
 
@@ -3211,11 +3243,11 @@ def _count_home_health(
     farms: list[str],
     today: dt.date,
 ) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
-    """Deaths and disease in the last 30 and 120 days, split by age band."""
+    """Deaths and disease in the last 30 days, and in the 90 days before that."""
     start_30 = today - dt.timedelta(days=30)
     start_120 = today - dt.timedelta(days=120)
     health_30 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
-    health_120 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
+    health_prior = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
     facts, _pen_counts, _bull_counts = _calf_context(db, farms, today)
 
     death_rows = db.execute(
@@ -3246,9 +3278,7 @@ def _count_home_health(
         in_30 = event_day >= start_30
         if _is_cert_or_ofs_death(remark, dest):
             if _is_cow_lact(lact):
-                health_120[farm]["certs"] += 1
-                if in_30:
-                    health_30[farm]["certs"] += 1
+                _count_health_window(health_30, health_prior, farm, "certs", in_30=in_30)
             elif lact == 0:
                 band = _rearing_age_band(_coerce_date(bdat), event_day)
                 cert_metric = _rearing_death_metric(band, cert=True)
@@ -3257,23 +3287,19 @@ def _count_home_health(
                 if band == "calf":
                     _place_calf_count(
                         health_30,
-                        health_120,
+                        health_prior,
                         farm=farm,
                         metric=cert_metric,
                         kind=_recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts),
                         in_30=in_30,
                     )
                 else:
-                    health_120[farm][cert_metric] += 1
-                    if in_30:
-                        health_30[farm][cert_metric] += 1
+                    _count_health_window(health_30, health_prior, farm, cert_metric, in_30=in_30)
             continue
         if _is_tb_death(remark):
             continue
         if _is_cow_lact(lact):
-            health_120[farm]["mortality"] += 1
-            if in_30:
-                health_30[farm]["mortality"] += 1
+            _count_health_window(health_30, health_prior, farm, "mortality", in_30=in_30)
             continue
         if lact != 0 or _exclude_youngstock_death(remark, event_date, bdat):
             continue
@@ -3284,16 +3310,14 @@ def _count_home_health(
         if band == "calf":
             _place_calf_count(
                 health_30,
-                health_120,
+                health_prior,
                 farm=farm,
                 metric=metric,
                 kind=_recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts),
                 in_30=in_30,
             )
         else:
-            health_120[farm][metric] += 1
-            if in_30:
-                health_30[farm][metric] += 1
+            _count_health_window(health_30, health_prior, farm, metric, in_30=in_30)
 
     lookback = start_120 - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
     disease_rows = db.execute(
@@ -3353,9 +3377,9 @@ def _count_home_health(
             continue
         cow_metric = _HOME_HERD_DISEASE_KEYS.get(event)
         if cow_metric is not None and _is_cow_lact(record.get("lact")):
-            health_120[farm][cow_metric] += 1
-            if event_day >= start_30:
-                health_30[farm][cow_metric] += 1
+            in_recent = event_day >= start_30
+            _count_health_window(health_30, health_prior, farm, cow_metric, in_30=in_recent)
+            if in_recent:
                 episode = _health_episode(record)
                 if event == "MAST":
                     mastitis_episodes[farm].append(episode)
@@ -3374,7 +3398,7 @@ def _count_home_health(
         if band == "calf":
             placed = _place_calf_count(
                 health_30,
-                health_120,
+                health_prior,
                 farm=farm,
                 metric=disease_metric,
                 kind=_recorded_calf_kind(
@@ -3392,13 +3416,11 @@ def _count_home_health(
             elif in_30 and event == "PNEU" and placed in beef_calf_pneu:
                 beef_calf_pneu[placed].append(_health_episode(record))
             continue
-        health_120[farm][disease_metric] += 1
-        if in_30:
-            health_30[farm][disease_metric] += 1
-            if event == "PNEU":
-                ys_pneu.append(_health_episode(record))
+        _count_health_window(health_30, health_prior, farm, disease_metric, in_30=in_30)
+        if in_30 and event == "PNEU":
+            ys_pneu.append(_health_episode(record))
 
-    return health_30, health_120, {
+    return health_30, health_prior, {
         "mastitis": mastitis_episodes,
         "cow_pneu": cow_pneu_episodes,
         "calf_pneu": calf_pneu,
@@ -3410,7 +3432,9 @@ def _count_home_health(
 def build_home_herd_summary(db: Session) -> dict[str, Any]:
     """Home Fertility and Health tiles.
 
-    Each compared tile shows the last 30 days against the last 120 days.
+    Fertility tiles show the last 30 days against the last 120 days.
+    Health tiles show the last 30 days against the 90 days before that,
+    divided by 3. The last 30 days are left out of that average.
     Farm fertility and health are cows (lactation 1 and above). Cow health
     includes pneumonia, displaced abomasum, and milk fever. Lactation 0
     under 3 months is calves. Dairy calves are one herd total. Beef calves
@@ -3504,7 +3528,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
                 baseline_days,
             )
 
-    health_30, health_120, _health_episodes = _count_home_health(db, farms, today)
+    health_30, health_prior, _health_episodes = _count_home_health(db, farms, today)
 
     trim_rows = db.execute(
         select(
@@ -3522,12 +3546,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         .where(CowEvent.event_date <= today)
         .where(CowEvent.farm.in_(farms))
     ).all()
-    trim_30, trim_120 = _trimmed_animal_counts(trim_rows, farms, start_30)
+    trim_30, trim_prior = _trimmed_animal_counts(trim_rows, farms, start_30)
 
     for farm in farms:
         for metric in _HOME_FARM_HEALTH_METRICS:
-            _apply_lower_count(rows[farm], metric, health_30[farm][metric], health_120[farm][metric])
-        _apply_lower_count(rows[farm], "foot_trim", trim_30[farm], trim_120[farm])
+            _apply_lower_count(rows[farm], metric, health_30[farm][metric], health_prior[farm][metric])
+        _apply_lower_count(rows[farm], "foot_trim", trim_30[farm], trim_prior[farm])
 
     calves: dict[str, Any] = {}
     for source, public in _CALF_PUBLIC_METRICS:
@@ -3535,7 +3559,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             calves,
             public,
             sum(health_30[farm][source] for farm in farms),
-            sum(health_120[farm][source] for farm in farms),
+            sum(health_prior[farm][source] for farm in farms),
         )
 
     beef_calves: list[dict[str, Any]] = []
@@ -3546,7 +3570,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
                 row,
                 public,
                 health_30[farm][source],
-                health_120[farm][source],
+                health_prior[farm][source],
             )
         beef_calves.append(row)
 
@@ -3556,7 +3580,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             youngstock,
             public,
             _sum_health(health_30, farms, bands),
-            _sum_health(health_120, farms, bands),
+            _sum_health(health_prior, farms, bands),
         )
 
     for farm, outcome in _build_fertility_outcomes(db, farms, today).items():
@@ -3610,11 +3634,11 @@ def _issue_from_counts(
     label: str,
     href: str,
     count_30: int,
-    count_120: int,
+    count_prior: int,
     comment: str = "",
 ) -> dict[str, Any] | None:
     """One issue when the tile would be red. Same band as the Health tiles."""
-    average = count_120 / 4.0
+    average = _prior_window_average(count_prior)
     if _lower_is_better_band(float(count_30), average) != "red":
         return None
     return {
@@ -3626,7 +3650,7 @@ def _issue_from_counts(
         "value_text": str(count_30),
         "baseline_text": str(_shown_count(average)),
         "value_title": "Count in the last 30 days",
-        "baseline_title": "120-day count ÷ 4 (average per 30 days)",
+        "baseline_title": _HEALTH_PRIOR_TITLE,
         "comment": comment,
         "href": href,
     }
@@ -4376,7 +4400,7 @@ class _HealthNotes:
 def _mastitis_issues(
     farms: list[str],
     health_30: dict[str, dict[str, int]],
-    health_120: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
     episodes: dict[str, list[dict[str, Any]]],
     notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
@@ -4395,7 +4419,7 @@ def _mastitis_issues(
             label="Mastitis",
             href=f"/events/disease?farm={farm}&disease=MAST",
             count_30=health_30[farm]["mastitis"],
-            count_120=health_120[farm]["mastitis"],
+            count_prior=health_prior[farm]["mastitis"],
             comment=notes.mastitis(rows),
         )
         if issue is not None:
@@ -4406,7 +4430,7 @@ def _mastitis_issues(
 def _cow_pneumonia_issues(
     farms: list[str],
     health_30: dict[str, dict[str, int]],
-    health_120: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
     episodes: dict[str, list[dict[str, Any]]],
     notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
@@ -4420,7 +4444,7 @@ def _cow_pneumonia_issues(
             label="Pneumonia",
             href=f"/events/disease?farm={farm}&disease=PNEU",
             count_30=health_30[farm]["pneumonia"],
-            count_120=health_120[farm]["pneumonia"],
+            count_prior=health_prior[farm]["pneumonia"],
             comment=notes(rows, herdwide=False),
         )
         if issue is not None:
@@ -4431,7 +4455,7 @@ def _cow_pneumonia_issues(
 def _calf_disease_issues(
     farms: list[str],
     health_30: dict[str, dict[str, int]],
-    health_120: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
     calf_pneu: list[dict[str, Any]],
     notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
@@ -4445,7 +4469,7 @@ def _calf_disease_issues(
             label=label,
             href=href,
             count_30=sum(health_30[farm][metric] for farm in farms),
-            count_120=sum(health_120[farm][metric] for farm in farms),
+            count_prior=sum(health_prior[farm][metric] for farm in farms),
             comment=comment,
         )
         if issue is not None:
@@ -4455,7 +4479,7 @@ def _calf_disease_issues(
 
 def _beef_calf_disease_issues(
     health_30: dict[str, dict[str, int]],
-    health_120: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
     beef_pneu: dict[str, list[dict[str, Any]]],
     notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
@@ -4473,7 +4497,7 @@ def _beef_calf_disease_issues(
                 label=label,
                 href=beef_calf_href(farm, page),
                 count_30=health_30[farm][metric],
-                count_120=health_120[farm][metric],
+                count_prior=health_prior[farm][metric],
                 comment=comment,
             )
             if issue is not None:
@@ -4484,7 +4508,7 @@ def _beef_calf_disease_issues(
 def _youngstock_issues_from_counts(
     farms: list[str],
     health_30: dict[str, dict[str, int]],
-    health_120: dict[str, dict[str, int]],
+    health_prior: dict[str, dict[str, int]],
     ys_pneu: list[dict[str, Any]] | None = None,
     notes: _HealthNotes | None = None,
 ) -> list[dict[str, Any]]:
@@ -4492,8 +4516,8 @@ def _youngstock_issues_from_counts(
     issues: list[dict[str, Any]] = []
     for _public, bands, label, href, metric in _YOUNGSTOCK_MEASURES:
         count_30 = _sum_health(health_30, farms, bands)
-        count_120 = _sum_health(health_120, farms, bands)
-        average = count_120 / 4.0
+        count_prior = _sum_health(health_prior, farms, bands)
+        average = _prior_window_average(count_prior)
         if _lower_is_better_band(float(count_30), average) != "red":
             continue
         phrases = [
@@ -4501,7 +4525,7 @@ def _youngstock_issues_from_counts(
             for band, phrase in zip(bands, _AGE_PROBLEM_PHRASES, strict=True)
             if _lower_is_better_band(
                 float(_sum_health(health_30, farms, (band,))),
-                _sum_health(health_120, farms, (band,)) / 4.0,
+                _prior_window_average(_sum_health(health_prior, farms, (band,))),
             )
             == "red"
         ]
@@ -4522,7 +4546,7 @@ def _youngstock_issues_from_counts(
             label=label,
             href=href,
             count_30=count_30,
-            count_120=count_120,
+            count_prior=count_prior,
             comment=comment,
         )
         if issue is not None:
@@ -4539,11 +4563,11 @@ def youngstock_health_issues(db: Session, today: dt.date | None = None) -> list[
     """
     today = today or dt.date.today()
     farms = list(HERD_FARM_OPTIONS)
-    health_30, health_120, episodes = _count_home_health(db, farms, today)
+    health_30, health_prior, episodes = _count_home_health(db, farms, today)
     return _youngstock_issues_from_counts(
         farms,
         health_30,
-        health_120,
+        health_prior,
         episodes["ys_pneu"],
         _HealthNotes(db, farms, today),
     )
@@ -4568,22 +4592,22 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
     """
     today = today or dt.date.today()
     farms = list(HERD_FARM_OPTIONS)
-    health_30, health_120, episodes = _count_home_health(db, farms, today)
+    health_30, health_prior, episodes = _count_home_health(db, farms, today)
     notes = _HealthNotes(db, farms, today)
     return (
-        _mastitis_issues(farms, health_30, health_120, episodes["mastitis"], notes)
-        + _cow_pneumonia_issues(farms, health_30, health_120, episodes["cow_pneu"], notes)
-        + _calf_disease_issues(farms, health_30, health_120, episodes["calf_pneu"], notes)
+        _mastitis_issues(farms, health_30, health_prior, episodes["mastitis"], notes)
+        + _cow_pneumonia_issues(farms, health_30, health_prior, episodes["cow_pneu"], notes)
+        + _calf_disease_issues(farms, health_30, health_prior, episodes["calf_pneu"], notes)
         + _beef_calf_disease_issues(
             health_30,
-            health_120,
+            health_prior,
             episodes["beef_calf_pneu"],
             notes,
         )
         + _youngstock_issues_from_counts(
             farms,
             health_30,
-            health_120,
+            health_prior,
             episodes["ys_pneu"],
             notes,
         )
