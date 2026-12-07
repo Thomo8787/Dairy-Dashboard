@@ -41,6 +41,7 @@ _HERD = {
         "da": 0,
     },
     "calves": {"scours": 4, "pneumonia": 2},
+    "beef_calves": [{"farm": "ALH", "scours": 1, "pneumonia": 0}],
 }
 _ISSUES = [
     {
@@ -67,7 +68,7 @@ class StoredHerdTilesTests(unittest.TestCase):
                 self.assertEqual(stored_cows_in_milk(db), {"farms": []})
                 self.assertEqual(
                     stored_herd_summary(db),
-                    {"farms": [], "youngstock": {}, "calves": {}},
+                    {"farms": [], "youngstock": {}, "calves": {}, "beef_calves": []},
                 )
                 self.assertEqual(stored_herd_issues(db), [])
         for mock in mocks.values():
@@ -173,6 +174,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             "farms": [{"farm": "ALH", "mastitis": 1}],
             "youngstock": {"mortality": 2, "certs": 0, "scours": 1, "pneumonia": 1, "da": 0},
             "calves": {"scours": 5, "pneumonia": 1},
+            "beef_calves": [],
         }
         mocks = self._mocks()
         mocks["build_home_herd_summary"].return_value = rebuilt
@@ -208,6 +210,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             "farms": [{"farm": "ALH", "mastitis": 4}],
             "youngstock": {"mortality": 3, "certs": 2, "scours": 0, "pneumonia": 0, "da": 0, "conception_rate": 40},
             "calves": {"mortality": 1},
+            "beef_calves": [],
         }
         mocks = self._mocks()
         mocks["build_home_herd_summary"].return_value = rebuilt
