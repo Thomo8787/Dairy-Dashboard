@@ -262,8 +262,27 @@
 }
 
 .recipient-herd.is-missing,
-.recipient-day {
+.recipient-day,
+.parent-check.is-missing {
   color: var(--error);
+}
+
+.parent-check {
+  margin: 0;
+  font-weight: 700;
+}
+
+.parent-check.wide {
+  grid-column: 1 / -1;
+}
+
+.parent-check.is-found {
+  color: var(--success);
+}
+
+.parent-check.is-note {
+  color: var(--muted);
+  font-weight: 650;
 }
 
 .embryo-table-wrap {

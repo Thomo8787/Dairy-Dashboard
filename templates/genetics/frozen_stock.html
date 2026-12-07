@@ -23,14 +23,22 @@
           <span>Dam</span>
           <input name="dam" required autocomplete="off">
         </label>
-        <label class="embryo-field">
+        <p class="parent-check wide" id="damStatus" hidden aria-live="polite"></p>
+        <label class="embryo-field sire-pick">
           <span>Sire</span>
-          <input name="sire_1" required autocomplete="off">
+          <input name="sire_1" required autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
+          <input type="hidden" name="sire_1_hbn" value="">
+          <div class="sire-matches" hidden></div>
         </label>
-        <label class="embryo-field">
+        <label class="embryo-field sire-pick">
           <span>Second sire, if it could be either</span>
-          <input name="sire_2" autocomplete="off">
+          <input name="sire_2" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
+          <input type="hidden" name="sire_2_hbn" value="">
+          <div class="sire-matches" hidden></div>
         </label>
+        <p class="parent-check wide" id="sire1Status" hidden aria-live="polite"></p>
+        <p class="parent-check wide" id="sire2Status" hidden aria-live="polite"></p>
+        <p class="embryo-note wide embryo-field">Pick each sire from Bull Search, as on a flush. A sire who is not on that list cannot be saved. The dam is looked up too, and the embryos are still saved if she is not found.</p>
         <label class="embryo-field">
           <span>Grade 1</span>
           <input name="grade_1" inputmode="numeric" required value="0">
@@ -59,7 +67,21 @@
           <article class="embryo-card">
             <p class="embryo-kicker">{{ batch.kind_label }}{% if batch.event_date_label %} · {{ batch.event_date_label }}{% endif %}</p>
             <p class="embryo-dam">{{ batch.dam }}</p>
-            <p class="embryo-meta">{{ batch.sire_label }}</p>
+            <p class="embryo-meta">
+              {% if batch.sire_1_hbn %}
+                <a href="{{ url_for('genetics_bull_search', q=batch.sire_1_hbn) }}">{{ batch.sire_1 }}</a>
+              {% else %}
+                {{ batch.sire_1 }}
+              {% endif %}
+              {% if batch.sire_2 %}
+                or
+                {% if batch.sire_2_hbn %}
+                  <a href="{{ url_for('genetics_bull_search', q=batch.sire_2_hbn) }}">{{ batch.sire_2 }}</a>
+                {% else %}
+                  {{ batch.sire_2 }}
+                {% endif %}
+              {% endif %}
+            </p>
             {% if batch.note %}<p class="embryo-note">{{ batch.note }}</p>{% endif %}
             <div class="stock-line">
               <span>Grade 1 left</span>
@@ -150,5 +172,63 @@
       const button = document.querySelector('[data-implant="' + wanted + '"]');
       if (button) openImplant(wanted, button.dataset.label);
     }
+  </script>
+  <script src="{{ url_for('static', filename='js/embryo_sire_picker.js') }}" data-bulls-url="{{ url_for('genetics_api_bull_search') }}"></script>
+  <script>
+    const stockForm = document.querySelector(".embryo-page form.embryo-form");
+    const damInput = stockForm.querySelector("[name=dam]");
+    const sire1Input = stockForm.querySelector("[name=sire_1]");
+    const sire1Hbn = stockForm.querySelector("[name=sire_1_hbn]");
+    const sire2Input = stockForm.querySelector("[name=sire_2]");
+    const sire2Hbn = stockForm.querySelector("[name=sire_2_hbn]");
+    const damStatus = document.getElementById("damStatus");
+    const sire1Status = document.getElementById("sire1Status");
+    const sire2Status = document.getElementById("sire2Status");
+    const addStock = stockForm.querySelector("button[type=submit]");
+    let parentTimer = null;
+    let parentCheck = 0;
+    function showParent(el, message, kind) {
+      if (!message) {
+        el.hidden = true;
+        el.textContent = "";
+        el.className = "parent-check wide";
+        return;
+      }
+      el.hidden = false;
+      el.textContent = message;
+      el.className = "parent-check wide " + kind;
+    }
+    async function checkParents() {
+      const check = ++parentCheck;
+      const params = new URLSearchParams({
+        dam: damInput.value.trim(),
+        sire_1: sire1Input.value.trim(),
+        sire_1_hbn: sire1Hbn.value,
+        sire_2: sire2Input.value.trim(),
+        sire_2_hbn: sire2Hbn.value,
+      });
+      const response = await fetch("{{ url_for('genetics_api_stock_parents') }}?" + params);
+      if (!response.ok || check !== parentCheck) return;
+      const data = await response.json();
+      if (check !== parentCheck) return;
+      const dam = data.dam || {};
+      const first = data.sire_1 || {};
+      const second = data.sire_2 || {};
+      showParent(damStatus, dam.message, dam.found ? "is-found" : "is-note");
+      showParent(sire1Status, first.message, first.known ? "is-found" : "is-missing");
+      showParent(sire2Status, second.message, second.known ? "is-found" : "is-missing");
+      addStock.disabled = Boolean(data.blocked);
+    }
+    function scheduleParents() {
+      clearTimeout(parentTimer);
+      parentTimer = setTimeout(checkParents, 250);
+    }
+    [damInput, sire1Input, sire2Input].forEach((input) => {
+      input.addEventListener("input", scheduleParents);
+      input.addEventListener("change", scheduleParents);
+    });
+    stockForm.addEventListener("submit", (event) => {
+      if (addStock.disabled) event.preventDefault();
+    });
   </script>
 {% endblock %}
