@@ -101,7 +101,7 @@ class HealthTileCountTests(unittest.TestCase):
         self._add(db, event="SCOURS", cow_id="c1", lact=0, months=2, days_ago=0)
         self._add(db, event="SCOURS", cow_id="c1", lact=0, months=2, days_ago=3)
         self._add(db, event="SCOURS", cow_id="c2", lact=0, months=1, days_ago=10)
-        # Inside the 120-day window only.
+        # In the 90 days before the last 30. The last 30 days stay out of the baseline.
         self._add(db, event="SCOURS", cow_id="c3", lact=0, months=2, days_ago=50)
         # SCOUR is the same disease as SCOURS.
         self._add(db, event="SCOUR", cow_id="c4", lact=0, months=1, days_ago=1)
@@ -140,7 +140,7 @@ class HealthTileCountTests(unittest.TestCase):
         bnk = next(row for row in summary["farms"] if row["farm"] == "BNK")
 
         self.assertEqual(calves["scours"], 3)
-        self.assertEqual(calves["scours_avg_30d_120"], 1.0)
+        self.assertEqual(calves["scours_avg_30d_120"], 0.3)
         self.assertEqual(calves["pneumonia"], 0)
         self.assertEqual(calves["mortality"], 1)
         self.assertEqual(calves["certs"], 1)
@@ -346,10 +346,10 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
 
     def test_a_yellow_mastitis_tile_is_not_an_issue(self):
         with get_session() as db:
-            # 11 against a 120-day count of 40 is 1.1 times the 30-day average: yellow.
+            # 11 against 30 episodes in the prior 90 days is 1.1 times the average: yellow.
             for index in range(11):
                 self._add(db, event="MAST", cow_id=f"now{index}", lact=1, months=40, days_ago=index % 20)
-            for index in range(29):
+            for index in range(30):
                 self._add(
                     db,
                     event="MAST",
@@ -469,7 +469,7 @@ class DisplacedAbomasumAndMilkFeverTests(unittest.TestCase):
             self._add(db, event="DA", cow_id="cow-new", lact=3, months=50, days_ago=8)
             # The same animal on another farm is a separate episode.
             self._add(db, event="DA", cow_id="cow-gap", lact=2, months=40, days_ago=1, farm="BNK")
-            # A DA inside the 120-day window only.
+            # A DA in the 90 days before the last 30.
             self._add(db, event="DA", cow_id="cow-old", lact=1, months=36, days_ago=60, farm="SFR")
             # Calf DA is not a tile. Youngstock DA is one tile across the bands.
             self._add(db, event="DA", cow_id="calf-da", lact=0, months=2, days_ago=1)
@@ -493,10 +493,10 @@ class DisplacedAbomasumAndMilkFeverTests(unittest.TestCase):
             summary = build_home_herd_summary(db)
         farms = {row["farm"]: row for row in summary["farms"]}
         self.assertEqual(farms["ALH"]["da"], 3)
-        self.assertEqual(farms["ALH"]["da_avg_30d_120"], 0.8)
+        self.assertEqual(farms["ALH"]["da_avg_30d_120"], 0.0)
         self.assertEqual(farms["BNK"]["da"], 1)
         self.assertEqual(farms["SFR"]["da"], 0)
-        self.assertEqual(farms["SFR"]["da_avg_30d_120"], 0.2)
+        self.assertEqual(farms["SFR"]["da_avg_30d_120"], 0.3)
         self.assertEqual(farms["COF"]["milk_fever"], 1)
         self.assertEqual(farms["ALH"]["milk_fever"], 0)
         self.assertEqual(farms["PRK"]["pneumonia"], 1)
@@ -504,7 +504,7 @@ class DisplacedAbomasumAndMilkFeverTests(unittest.TestCase):
         self.assertEqual(summary["calves"]["pneumonia"], 1)
         self.assertEqual(summary["youngstock"]["pneumonia"], 1)
         self.assertEqual(summary["youngstock"]["da"], 3)
-        self.assertEqual(summary["youngstock"]["da_avg_30d_120"], 1.0)
+        self.assertEqual(summary["youngstock"]["da_avg_30d_120"], 0.3)
         self.assertNotIn("da", summary["calves"])
         self.assertNotIn("milk_fever", summary["calves"])
         self.assertNotIn("milk_fever", summary["youngstock"])
@@ -544,6 +544,119 @@ class DisplacedAbomasumAndMilkFeverTests(unittest.TestCase):
         )
 
 
+
+
+class HealthBaselineWindowTests(unittest.TestCase):
+    """The Health bottom number is the 90 days before the last 30, divided by 3."""
+
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+
+    def _add(
+        self,
+        db,
+        *,
+        event: str,
+        cow_id: str,
+        days_ago: int,
+        lact: int = 2,
+        farm: str = "ALH",
+        months: int = 40,
+    ) -> None:
+        event_day = self.today - dt.timedelta(days=days_ago)
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                event=event,
+                event_date=event_day,
+                bdat=_birthday(event_day, months),
+                lact=lact,
+                farm=farm,
+            )
+        )
+
+    def test_recent_episodes_stay_out_of_the_baseline(self):
+        with get_session() as db:
+            # Day 30 is still in the top number. Days 31 and 120 are the baseline.
+            # Day 121 is outside both.
+            for days_ago, cow_id in ((0, "now-0"), (10, "now-10"), (30, "now-30")):
+                self._add(db, event="MAST", cow_id=cow_id, days_ago=days_ago)
+            for days_ago, cow_id in ((31, "old-31"), (60, "old-60"), (120, "old-120")):
+                self._add(db, event="MAST", cow_id=cow_id, days_ago=days_ago)
+            self._add(db, event="MAST", cow_id="too-old", days_ago=121)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+        alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
+        self.assertEqual(alh["mastitis"], 3)
+        self.assertEqual(alh["mastitis_avg_30d_120"], 1.0)
+        self.assertEqual(alh["mastitis_status"], "red")
+        self.assertEqual(
+            alh["mastitis_avg_30d_120_title"],
+            "90 days before the last 30 ÷ 3 (average per 30 days)",
+        )
+
+    def test_colour_uses_the_unrounded_average(self):
+        with get_session() as db:
+            # At the average: 3 against 9/3.
+            for index in range(3):
+                self._add(db, event="MAST", cow_id=f"green-now{index}", days_ago=index, farm="SFR")
+            for index in range(9):
+                self._add(db, event="MAST", cow_id=f"green-old{index}", days_ago=40 + index, farm="SFR")
+            # Just over 10%: 4 against 9/3 is 1.33 times the average.
+            for index in range(4):
+                self._add(db, event="PNEU", cow_id=f"red-now{index}", days_ago=index, farm="COF")
+            for index in range(9):
+                self._add(db, event="PNEU", cow_id=f"red-old{index}", days_ago=40 + index, farm="COF")
+            # 1 against 2/3. The shown average rounds to 1, which would be green.
+            self._add(db, event="MAST", cow_id="edge-now", days_ago=1, farm="BNK")
+            self._add(db, event="MAST", cow_id="edge-old-a", days_ago=40, farm="BNK")
+            self._add(db, event="MAST", cow_id="edge-old-b", days_ago=50, farm="BNK")
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = [issue for issue in health_issues(db) if issue["metric"] == "mastitis"]
+        farms = {row["farm"]: row for row in summary["farms"]}
+        self.assertEqual(farms["SFR"]["mastitis"], 3)
+        self.assertEqual(farms["SFR"]["mastitis_avg_30d_120"], 3.0)
+        self.assertEqual(farms["SFR"]["mastitis_status"], "green")
+        self.assertEqual(farms["COF"]["pneumonia"], 4)
+        self.assertEqual(farms["COF"]["pneumonia_avg_30d_120"], 3.0)
+        self.assertEqual(farms["COF"]["pneumonia_status"], "red")
+        self.assertEqual(farms["BNK"]["mastitis"], 1)
+        self.assertEqual(farms["BNK"]["mastitis_avg_30d_120"], 0.7)
+        self.assertEqual(farms["BNK"]["mastitis_status"], "red")
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["value"], 1)
+        self.assertEqual(issues[0]["baseline"], 0.7)
+        self.assertEqual(issues[0]["baseline_text"], "1")
+        self.assertEqual(
+            issues[0]["baseline_title"],
+            "90 days before the last 30 ÷ 3 (average per 30 days)",
+        )
+
+    def test_foot_trim_uses_the_same_prior_window(self):
+        with get_session() as db:
+            self._add(db, event="FOOTRIM", cow_id="recent-a", days_ago=2)
+            self._add(db, event="FOOTRIM", cow_id="recent-b", days_ago=8)
+            self._add(db, event="LAME", cow_id="recent-lame", days_ago=4)
+            for index, cow_id in enumerate(("prior-a", "prior-b")):
+                self._add(db, event="FOOTRIM", cow_id=cow_id, days_ago=40 + index)
+            self._add(db, event="LAME", cow_id="prior-lame", days_ago=55)
+            # Trimmed in both windows, so she counts in each.
+            self._add(db, event="FOOTRIM", cow_id="both", days_ago=6)
+            self._add(db, event="FOOTRIM", cow_id="both", days_ago=70)
+            self._add(db, event="FOOTRIM", cow_id="too-old", days_ago=121)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+        alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
+        self.assertEqual(alh["foot_trim"], 4)
+        self.assertEqual(alh["foot_trim_avg_30d_120"], 1.3)
+        self.assertEqual(alh["foot_trim_status"], "red")
 
 
 class HealthPageTests(unittest.TestCase):
@@ -601,6 +714,8 @@ class HealthPageTests(unittest.TestCase):
         for label in ("3-6 months", "6-12 months", "12+ months", "3+ months", "0-2 months", "2-6 months"):
             self.assertNotIn(label, health)
 
+        self.assertIn("90 days before the last 30 ÷ 3 (average per 30 days)", health)
+        self.assertNotIn("120-day count ÷ 4", health)
         self.assertIn(">Mastitis<", health)
         self.assertIn(">Lameness<", health)
         self.assertIn(">Metritis<", health)

@@ -307,7 +307,7 @@
         <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" aria-label="{{ farm.code }} cow {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
-          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+          <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
       </div>
@@ -326,7 +326,7 @@
         <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" aria-label="Dairy calves {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
-          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+          <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
       </div>
@@ -351,7 +351,7 @@
             <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef calves {{ code }} - {{ label }}">
               <p class="widget-kicker">{{ code }} - {{ label }}</p>
               <p class="widget-title">—</p>
-              <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+              <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
             </a>
             {% endfor %}
           </div>
@@ -374,7 +374,7 @@
         <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
-          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+          <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
       </div>
