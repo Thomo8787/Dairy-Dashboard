@@ -1,11 +1,12 @@
 """COF figures submitted to Müller for Sainsbury's.
 
-One farm. Months run across the table and each measure is a row. Herd size
-and cows in milk are the animals still there at the end of the month. The
-other rows count what happened during the month. The month that is still in
-progress is left out.
+One farm. Months run across the table, newest full month first, and each
+measure is a row. Herd size and cows in milk are the animals still there at
+the end of the month. The other rows count what happened during the month.
+The month that is still in progress is left out.
 
-Rows Mark has not defined stay blank. Nothing on those rows is invented.
+Deaths 1-28 Days follows the calf mortality count: an on-farm death, not
+OFS, at 1 to 28 days old. Caesareans stay blank.
 """
 
 from __future__ import annotations
@@ -27,20 +28,25 @@ from services.cows_in_milk import (
 )
 from services.database import CowEvent, HerdBirth, HerdInventory, StockPurchaseAnimal
 from services.events_common import (
+    DEATHS_YOUNGSTOCK_EXCLUDED_REMARKS,
     OFS_DEST_PREFIXES,
     SALES_DAIRY_REMARKS,
+    _is_cert_or_ofs_death,
+    _is_tb_death,
+    _rearing_age_band,
     dairy_remark_farm,
     disease_episode_code,
     filter_disease_episode_records,
     is_uddermint_mastitis_remark,
 )
-from services.events_common import _rearing_age_band
 from services.farm_movements import parse_destination_farm
 
 FARM = "COF"
 OUR_FARMS = frozenset({"ALH", "BNK", "SFR", "PRK"})
 _MOVE_EVENTS = frozenset({"SOLD", "MOVEOFF", "TRANSF"})
 _DIM_LIMIT = 30
+_DEATHS_1_28_MIN_DAYS = 1
+_DEATHS_1_28_MAX_DAYS = 28
 
 # label, key, blank. The culled-and-died line is listed twice on purpose.
 ROW_SPECS: tuple[tuple[str, str, bool], ...] = (
@@ -57,7 +63,7 @@ ROW_SPECS: tuple[tuple[str, str, bool], ...] = (
     ("Total First Lactation Heifers Culled in Month", "heifers_culled", False),
     ("Culled for TB", "culled_tb", False),
     ("Still Births", "still_births", False),
-    ("Deaths 1-28 Days", "deaths_1_28", True),
+    ("Deaths 1-28 Days", "deaths_1_28", False),
     ("Milk Fever Cases in the Month", "milk_fever", False),
     ("LDAs Treated in the Month", "lda", False),
     ("Retained Placenta Cases in the Month", "retained_placenta", False),
@@ -124,6 +130,29 @@ def _is_ofs(remark: str | None, dest: str | None) -> bool:
     if remark_text == "OFS":
         return True
     return any(dest_text.startswith(prefix) for prefix in OFS_DEST_PREFIXES)
+
+
+def _age_days(born: dt.date | None, on: dt.date | None) -> int | None:
+    if born is None or on is None:
+        return None
+    days = (on - born).days
+    if days < 0:
+        return None
+    return days
+
+
+def _is_calf_mortality_death(lact: int | None, remark: str | None, dest: str | None) -> bool:
+    """On-farm calf death, with the same exclusions as the calf mortality count.
+
+    A certificate, OFS, a fallen-stock collector, or TB is not mortality.
+    Lactation 0 only. OTHER, SMALL, and BVD stay out, as they do on the
+    deaths report. The 1-28 day age is applied by the caller.
+    """
+    if lact != 0:
+        return False
+    if _is_cert_or_ofs_death(remark, dest) or _is_tb_death(remark):
+        return False
+    return (remark or "").strip().upper() not in DEATHS_YOUNGSTOCK_EXCLUDED_REMARKS
 
 
 def _our_destination(remark: str | None) -> str | None:
@@ -456,6 +485,15 @@ def _measure_counts(
             if dim is not None and 0 <= dim <= _DIM_LIMIT:
                 _add(counts["culled_30_dim"], month, seen["culled_30_dim"], animal)
 
+        age = _age_days(_as_date(row.bdat), day)
+        if (
+            name == "DIED"
+            and _is_calf_mortality_death(lact_n, remark, row.dest)
+            and age is not None
+            and _DEATHS_1_28_MIN_DAYS <= age <= _DEATHS_1_28_MAX_DAYS
+        ):
+            _add(counts["deaths_1_28"], month, seen["deaths_1_28"], animal)
+
         if name in {"MAST", "DA", "MF", "RP", "PNEU", "SCOUR", "SCOURS"}:
             disease_records.append(
                 {
@@ -586,6 +624,8 @@ def build_sainsburys_report(
 
     slider_months = _iter_months(slider_min, slider_max)
     months = _iter_months(selected_from, selected_to)
+    # Newest full month sits next to the measure names.
+    shown_months = list(reversed(months))
     transfers = load_transfer_dates(db)
     inventory = list(db.scalars(select(HerdInventory).where(HerdInventory.farm == FARM)).all())
     spans = _herd_spans(events, transfers, inventory)
@@ -601,16 +641,16 @@ def build_sainsburys_report(
     rows = []
     for label, key, blank in ROW_SPECS:
         if blank:
-            month_values = [None for _month in months]
+            month_values = [None for _month in shown_months]
         else:
-            month_values = [int(values[key][month]) for month in months]
+            month_values = [int(values[key][month]) for month in shown_months]
         rows.append({"label": label, "blank": blank, "figures": month_values})
 
     blank_labels = [label for label, _key, blank in ROW_SPECS if blank]
     return {
         "farm": FARM,
         "rows": rows,
-        "months": [{"iso": month.isoformat()[:7], "label": _month_label(month)} for month in months],
+        "months": [{"iso": month.isoformat()[:7], "label": _month_label(month)} for month in shown_months],
         "slider": {
             "months": [{"iso": month.isoformat()[:7], "label": _month_label(month)} for month in slider_months],
             "from": selected_from.isoformat()[:7],

@@ -120,6 +120,23 @@ class SainsburysReportTests(unittest.TestCase):
             _add(db, cow_id="953", event="PNEU", event_date=dt.date(2026, 11, 4), lact=2, bdat=dt.date(2024, 1, 1))
             _add(db, cow_id="999", farm="ALH", event="MAST", event_date=dt.date(2026, 10, 5), lact=2, remark="SYNULOX", dim=3)
 
+            # Deaths 1-28 Days: on-farm calf deaths aged 1 through 28 days.
+            _add(db, cow_id="d1", event="DIED", event_date=dt.date(2026, 10, 10), lact=0, bdat=dt.date(2026, 10, 9))
+            _add(db, cow_id="d28", event="DIED", event_date=dt.date(2026, 10, 29), lact=0, bdat=dt.date(2026, 10, 1))
+            _add(db, cow_id="d0", event="DIED", event_date=dt.date(2026, 10, 11), lact=0, bdat=dt.date(2026, 10, 11))
+            _add(db, cow_id="d29", event="DIED", event_date=dt.date(2026, 10, 30), lact=0, bdat=dt.date(2026, 10, 1))
+            _add(db, cow_id="dofs", event="DIED", event_date=dt.date(2026, 10, 15), lact=0, bdat=dt.date(2026, 10, 1), remark="OFS")
+            _add(db, cow_id="dcert", event="DIED", event_date=dt.date(2026, 10, 16), lact=0, bdat=dt.date(2026, 10, 2), remark="CERT")
+            _add(db, cow_id="dtb", event="DIED", event_date=dt.date(2026, 10, 17), lact=0, bdat=dt.date(2026, 10, 3), remark="TB")
+            _add(db, cow_id="dcar", event="DIED", event_date=dt.date(2026, 10, 18), lact=0, bdat=dt.date(2026, 10, 4), remark="CAR11")
+            _add(db, cow_id="dother", event="DIED", event_date=dt.date(2026, 10, 19), lact=0, bdat=dt.date(2026, 10, 5), remark="OTHER")
+            _add(db, cow_id="dsmall", event="DIED", event_date=dt.date(2026, 10, 20), lact=0, bdat=dt.date(2026, 10, 6), remark="SMALL")
+            _add(db, cow_id="dbvd", event="DIED", event_date=dt.date(2026, 10, 21), lact=0, bdat=dt.date(2026, 10, 7), remark="BVD")
+            _add(db, cow_id="ddest", event="DIED", event_date=dt.date(2026, 10, 22), lact=0, bdat=dt.date(2026, 10, 8), dest="Cneild")
+            _add(db, cow_id="dnone", event="DIED", event_date=dt.date(2026, 10, 23), lact=0)
+            _add(db, cow_id="dnov", event="DIED", event_date=dt.date(2026, 11, 15), lact=0, bdat=dt.date(2026, 11, 1))
+            _add(db, cow_id="dalh", farm="ALH", event="DIED", event_date=dt.date(2026, 10, 12), lact=0, bdat=dt.date(2026, 10, 5))
+
     def _report(self, **kwargs):
         with get_session() as db:
             return build_sainsburys_report(db, today=TODAY, **kwargs)
@@ -130,7 +147,7 @@ class SainsburysReportTests(unittest.TestCase):
 
     def test_defaults_to_the_last_two_full_months(self):
         report = self._report()
-        self.assertEqual([month["iso"] for month in report["months"]], ["2026-10", "2026-11"])
+        self.assertEqual([month["iso"] for month in report["months"]], ["2026-11", "2026-10"])
         self.assertNotIn("2026-12", [month["iso"] for month in report["slider"]["months"]])
         self.assertEqual(report["slider"]["from"], "2026-10")
         self.assertEqual(report["slider"]["to"], "2026-11")
@@ -140,38 +157,57 @@ class SainsburysReportTests(unittest.TestCase):
         labels = [row["label"] for row in report["rows"]]
         self.assertEqual(labels.count("Total Numbers Culled and Died"), 2)
         self.assertEqual(self._row(report, "Total Numbers Culled and Died", 0), self._row(report, "Total Numbers Culled and Died", 1))
-        self.assertEqual(self._row(report, "Deaths 1-28 Days"), [None, None])
+        self.assertEqual(self._row(report, "Deaths 1-28 Days"), [1, 2])
+        self.assertFalse(next(row for row in report["rows"] if row["label"] == "Deaths 1-28 Days")["blank"])
         self.assertEqual(self._row(report, "Caesareans Carried Out During the Month"), [None, None])
-        self.assertEqual(report["blank_labels"], ["Deaths 1-28 Days", "Caesareans Carried Out During the Month"])
+        self.assertEqual(report["blank_labels"], ["Caesareans Carried Out During the Month"])
 
     def test_herd_milk_calvings_and_bought_in(self):
         report = self._report()
-        self.assertEqual(self._row(report, "Cows in the Herd"), [13, 10])
+        self.assertEqual(self._row(report, "Cows in the Herd"), [10, 13])
         self.assertEqual(self._row(report, "Cows in Milk"), [9, 9])
-        self.assertEqual(self._row(report, "Cows Calved"), [5, 0])
+        self.assertEqual(self._row(report, "Cows Calved"), [0, 5])
         self.assertEqual(self._row(report, "Heifers Calved"), [1, 1])
-        self.assertEqual(self._row(report, "Cows In Milk Bought-In"), [1, 0])
+        self.assertEqual(self._row(report, "Cows In Milk Bought-In"), [0, 1])
 
     def test_sales_deaths_and_heifers(self):
         report = self._report()
-        self.assertEqual(self._row(report, "Cows Sold as Commercial Sales for Milking"), [4, 2])
-        self.assertEqual(self._row(report, "Total Numbers Culled and Died"), [2, 9])
-        self.assertEqual(self._row(report, "Cows that Died on Farm"), [0, 3])
-        self.assertEqual(self._row(report, "Cows Culled in First 30 Days in Milk"), [0, 3])
-        self.assertEqual(self._row(report, "Total First Lactation Heifers Culled in Month"), [0, 3])
-        self.assertEqual(self._row(report, "Culled for TB"), [0, 1])
-        self.assertEqual(self._row(report, "Still Births"), [2, 0])
+        self.assertEqual(self._row(report, "Cows Sold as Commercial Sales for Milking"), [2, 4])
+        self.assertEqual(self._row(report, "Total Numbers Culled and Died"), [9, 2])
+        self.assertEqual(self._row(report, "Cows that Died on Farm"), [3, 0])
+        self.assertEqual(self._row(report, "Cows Culled in First 30 Days in Milk"), [3, 0])
+        self.assertEqual(self._row(report, "Total First Lactation Heifers Culled in Month"), [3, 0])
+        self.assertEqual(self._row(report, "Culled for TB"), [1, 0])
+        self.assertEqual(self._row(report, "Still Births"), [0, 2])
 
     def test_disease_matches_the_existing_rules(self):
         report = self._report()
-        self.assertEqual(self._row(report, "Milk Fever Cases in the Month"), [0, 1])
-        self.assertEqual(self._row(report, "LDAs Treated in the Month"), [1, 0])
-        self.assertEqual(self._row(report, "Retained Placenta Cases in the Month"), [0, 1])
-        self.assertEqual(self._row(report, "Cases of Clinical Mastitis in the Month"), [2, 0])
-        self.assertEqual(self._row(report, "Cases of Mastitis in the Month Treated with Antibiotics"), [2, 0])
-        self.assertEqual(self._row(report, "Cases of Clinical Mastitis in the 1st 30 DIM"), [1, 0])
-        self.assertEqual(self._row(report, "Bovine Respiratory Disease Calf Treatments"), [0, 1])
-        self.assertEqual(self._row(report, "Neonatal Diarrhoea Calf Treatments"), [0, 1])
+        self.assertEqual(self._row(report, "Milk Fever Cases in the Month"), [1, 0])
+        self.assertEqual(self._row(report, "LDAs Treated in the Month"), [0, 1])
+        self.assertEqual(self._row(report, "Retained Placenta Cases in the Month"), [1, 0])
+        self.assertEqual(self._row(report, "Cases of Clinical Mastitis in the Month"), [0, 2])
+        self.assertEqual(self._row(report, "Cases of Mastitis in the Month Treated with Antibiotics"), [0, 2])
+        self.assertEqual(self._row(report, "Cases of Clinical Mastitis in the 1st 30 DIM"), [0, 1])
+        self.assertEqual(self._row(report, "Bovine Respiratory Disease Calf Treatments"), [1, 0])
+        self.assertEqual(self._row(report, "Neonatal Diarrhoea Calf Treatments"), [1, 0])
+
+    def test_a_cow_aged_1_to_28_days_is_not_a_calf_death(self):
+        with get_session() as db:
+            _add(
+                db,
+                cow_id="cow-young-date",
+                event="DIED",
+                event_date=dt.date(2026, 10, 20),
+                lact=2,
+                bdat=dt.date(2026, 10, 10),
+            )
+        report = self._report()
+        self.assertEqual(self._row(report, "Deaths 1-28 Days"), [1, 2])
+
+    def test_months_are_newest_first_across_a_longer_range(self):
+        report = self._report(month_from=dt.date(2026, 9, 1), month_to=dt.date(2026, 11, 1))
+        self.assertEqual([month["iso"] for month in report["months"]], ["2026-11", "2026-10", "2026-09"])
+        self.assertLessEqual(report["slider"]["months"][0]["iso"], report["slider"]["months"][-1]["iso"])
 
 
 class SainsburysPageTests(unittest.TestCase):
@@ -257,9 +293,12 @@ class SainsburysPageTests(unittest.TestCase):
         self.assertIn("Sainsbury's", page)
         self.assertIn("COF", page)
         self.assertIn("Müller", page)
-        self.assertIn("Not filled in yet: Deaths 1-28 Days; Caesareans Carried Out During the Month.", page)
-        self.assertIn("Oct 2026", page)
-        self.assertIn("Nov 2026", page)
+        self.assertIn("Not filled in yet: Caesareans Carried Out During the Month.", page)
+        self.assertNotIn("Deaths 1-28 Days;", page)
+        self.assertLess(page.index("<th>Nov 2026</th>"), page.index("<th>Oct 2026</th>"))
+        self.assertIn("nth-child(even)", page)
+        self.assertNotIn("min-width: 100%", page)
+        self.assertEqual(page.count('class="is-blank"'), 2)
         self.assertNotIn("Dec 2026", page)
         narrowed = client.get("/office/sainsburys/cof?from=2026-10&to=2026-10")
         narrowed_page = narrowed.get_data(as_text=True)

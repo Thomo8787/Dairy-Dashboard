@@ -19,10 +19,12 @@
     .table-wrap {
       overflow: auto;
       max-height: calc(100vh - 16rem);
+      max-width: 100%;
+      width: max-content;
       border: 1px solid var(--line);
       border-radius: 8px;
     }
-    .sainsburys-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+    .sainsburys-table { width: max-content; border-collapse: separate; border-spacing: 0; }
     .sainsburys-table th,
     .sainsburys-table td {
       padding: 0.55rem 0.75rem;
@@ -41,13 +43,16 @@
       position: sticky;
       left: 0;
       text-align: left;
-      min-width: 18rem;
-      max-width: 24rem;
       background: #fff;
       box-shadow: 1px 0 0 var(--line);
       z-index: 1;
     }
     .sainsburys-table thead .measure { z-index: 3; background: #1e3a5f; }
+    .sainsburys-table tbody tr:nth-child(odd) > th,
+    .sainsburys-table tbody tr:nth-child(odd) > td { background: #fff; }
+    .sainsburys-table tbody tr:nth-child(even) > th,
+    .sainsburys-table tbody tr:nth-child(even) > td { background: #f3f5f7; }
+    .sainsburys-table tbody tr:nth-child(n) > td.is-blank { background: #f7f7f5; }
     @media (max-width: 700px) {
       .sainsburys-table .measure {
         min-width: 11rem;
@@ -56,7 +61,6 @@
       }
     }
     .sainsburys-table td { text-align: right; font-variant-numeric: tabular-nums; }
-    .sainsburys-table td.is-blank { background: #f7f7f5; }
     .blank-note { color: var(--muted); font-size: 0.875rem; }
   </style>
 {% endblock %}
