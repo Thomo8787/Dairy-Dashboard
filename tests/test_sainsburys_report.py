@@ -1,0 +1,277 @@
+"""COF figures submitted to Müller for Sainsbury's."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import tempfile
+import unittest
+
+_fd, _DB_PATH = tempfile.mkstemp(prefix="sainsburys-", suffix=".sqlite")
+os.close(_fd)
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+
+from services.auth import create_user  # noqa: E402
+from services.database import (  # noqa: E402
+    STOCK_GROUP_COWS,
+    CowEvent,
+    HerdBirth,
+    StockPurchaseAnimal,
+    get_session,
+    init_db,
+)
+from services.navigation import NAV_ITEMS  # noqa: E402
+from services.sainsburys_report import build_sainsburys_report  # noqa: E402
+
+TODAY = dt.date(2026, 12, 7)
+OCT = dt.date(2026, 10, 1)
+NOV = dt.date(2026, 11, 1)
+
+
+def _add(db, **kwargs):
+    kwargs.setdefault("farm", "COF")
+    db.add(CowEvent(**kwargs))
+
+
+class SainsburysReportTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdBirth).delete()
+            db.query(StockPurchaseAnimal).delete()
+
+            _add(db, cow_id="800", event="FRESH", event_date=dt.date(2026, 9, 1), lact=2, fdat=dt.date(2026, 9, 1), bdat=dt.date(2022, 1, 1))
+            _add(db, cow_id="801", event="FRESH", event_date=dt.date(2026, 1, 1), lact=2, fdat=dt.date(2026, 1, 1), bdat=dt.date(2021, 1, 1))
+            _add(db, cow_id="801", event="SOLD", event_date=dt.date(2026, 11, 30), lact=2, fdat=dt.date(2026, 1, 1), remark="CULL", dim=200)
+
+            _add(db, cow_id="900", etag="UK900", event="BRED", event_date=dt.date(2026, 10, 6), lact=3, edat=dt.date(2026, 10, 6), bdat=dt.date(2020, 1, 1), fdat=dt.date(2026, 8, 1))
+            _add(db, cow_id="900", etag="UK900", farm="ALH", event="FRESH", event_date=dt.date(2026, 8, 1), lact=3, fdat=dt.date(2026, 8, 1), bdat=dt.date(2020, 1, 1))
+            _add(db, cow_id="901", etag="UK901", event="FRESH", event_date=dt.date(2026, 11, 20), lact=1, edat=dt.date(2026, 10, 1), bdat=dt.date(2024, 1, 1), fdat=dt.date(2026, 11, 20))
+            _add(db, cow_id="902", etag="UK902", event="BRED", event_date=dt.date(2026, 10, 8), lact=4, edat=dt.date(2026, 10, 8), bdat=dt.date(2019, 1, 1), fdat=dt.date(2026, 6, 1))
+            _add(db, cow_id="902", etag="UK902", farm="ALH", event="FRESH", event_date=dt.date(2026, 6, 1), lact=4, fdat=dt.date(2026, 6, 1), bdat=dt.date(2019, 1, 1))
+            _add(db, cow_id="902", etag="UK902", farm="ALH", event="DRY", event_date=dt.date(2026, 9, 1), lact=4, fdat=dt.date(2026, 6, 1), bdat=dt.date(2019, 1, 1))
+
+            _add(db, cow_id="910", event="SOLD", event_date=dt.date(2026, 10, 12), lact=4, remark="CAR18")
+            _add(db, cow_id="911", event="SOLD", event_date=dt.date(2026, 10, 13), lact=3, remark="ALH")
+            _add(db, cow_id="912", event="MOVEOFF", event_date=dt.date(2026, 10, 14), lact=2, remark="PRK")
+            _add(db, cow_id="913", event="SOLD", event_date=dt.date(2026, 10, 15), lact=5, remark="CULL", dim=100)
+            _add(db, cow_id="914", event="SOLD", event_date=dt.date(2026, 10, 16), lact=2, remark="COF")
+            _add(db, cow_id="915", event="SOLD", event_date=dt.date(2026, 10, 17), lact=2, remark="PH")
+
+            _add(db, cow_id="916", event="SOLD", event_date=dt.date(2026, 11, 2), lact=2, remark="TB", dim=10, fdat=dt.date(2026, 10, 23))
+            _add(db, cow_id="917", event="SOLD", event_date=dt.date(2026, 11, 3), lact=2, remark="CAR11", dim=80)
+            _add(db, cow_id="918", event="DIED", event_date=dt.date(2026, 11, 4), lact=1, remark="OFS")
+            _add(db, cow_id="919", event="DIED", event_date=dt.date(2026, 11, 5), lact=3)
+            _add(db, cow_id="920", event="DIED", event_date=dt.date(2026, 11, 6), lact=2, remark="TB")
+            _add(db, cow_id="921", event="SOLD", event_date=dt.date(2026, 11, 7), lact=1, remark="CULL", dim=12, fdat=dt.date(2026, 10, 26))
+            _add(db, cow_id="922", event="DIED", event_date=dt.date(2026, 11, 8), lact=1)
+            _add(db, cow_id="923", event="SOLD", event_date=dt.date(2026, 11, 9), lact=1, remark="DAIRY", dim=5, fdat=dt.date(2026, 11, 4))
+            _add(db, cow_id="924", event="SOLD", event_date=dt.date(2026, 11, 10), lact=6, remark="BLADE", dim=20, fdat=dt.date(2026, 10, 21))
+            _add(
+                db,
+                cow_id="931",
+                etag="UK931",
+                event="SOLD",
+                event_date=dt.date(2026, 11, 16),
+                lact=2,
+                remark="CULL",
+                dim=80,
+            )
+            db.add(
+                StockPurchaseAnimal(
+                    farm="ALH",
+                    source_farm="COF",
+                    etag="UK931",
+                    edat=dt.date(2026, 11, 16),
+                    bdat=dt.date(2020, 1, 1),
+                    lact=2,
+                    stock_group=STOCK_GROUP_COWS,
+                    accrual_date=dt.date(2026, 11, 16),
+                )
+            )
+
+            _add(db, cow_id="925", event="FRESH", event_date=dt.date(2026, 10, 3), lact=1, fdat=dt.date(2026, 10, 3), bdat=dt.date(2024, 3, 1))
+            _add(db, cow_id="926", event="FRESH", event_date=dt.date(2026, 10, 4), lact=3, fdat=dt.date(2026, 10, 4), bdat=dt.date(2021, 4, 1))
+            _add(db, cow_id="927", event="FRESH", event_date=dt.date(2026, 10, 20), lact=2, fdat=dt.date(2026, 10, 20), bdat=dt.date(2022, 2, 1), etag="UK927")
+            _add(db, cow_id="928", event="FRESH", event_date=dt.date(2026, 10, 21), lact=2, fdat=dt.date(2026, 10, 21), bdat=dt.date(2022, 2, 2), etag="UK928")
+            _add(db, cow_id="929", etag="UK929", event="FRESH", event_date=dt.date(2026, 10, 22), lact=2, fdat=dt.date(2026, 10, 22), bdat=dt.date(2022, 2, 3))
+            _add(db, cow_id="930", etag="UK930", event="FRESH", event_date=dt.date(2026, 10, 22), lact=4, fdat=dt.date(2026, 10, 22), bdat=dt.date(2019, 2, 3))
+            db.add(HerdBirth(cow_id="c925", bdat=dt.date(2026, 10, 3), dam_id="925", farm="COF"))
+            db.add(HerdBirth(cow_id="c926", bdat=dt.date(2026, 10, 4), dam_id="926", farm="COF"))
+            db.add(HerdBirth(cow_id="c927", bdat=dt.date(2026, 10, 20), sire_id="SIRE", dam_etag="UK927", farm="ALH"))
+            db.add(HerdBirth(cow_id="c928", bdat=dt.date(2026, 10, 21), dam_id="928", sire_id="SIRE", farm="COF"))
+            db.add(HerdBirth(cow_id="old928", bdat=dt.date(2025, 10, 21), dam_id="928", farm="COF"))
+            db.add(HerdBirth(cow_id="c929", bdat=dt.date(2026, 10, 22), dam_id="", dam_etag="UK929", farm="COF"))
+            db.add(HerdBirth(cow_id="c930", bdat=dt.date(2026, 10, 22), dam_id="9999", dam_etag="UK930", sire_id="UK930", farm="COF"))
+            db.add(HerdBirth(cow_id="c901", bdat=dt.date(2026, 11, 20), dam_id="901", farm="COF"))
+
+            _add(db, cow_id="940", event="MAST", event_date=dt.date(2026, 10, 5), lact=2, remark="UDDKETL", dim=10)
+            _add(db, cow_id="940", event="MAST", event_date=dt.date(2026, 10, 8), lact=2, remark="SYNULOX", dim=13)
+            _add(db, cow_id="941", event="MAST", event_date=dt.date(2026, 10, 6), lact=2, remark="SYNULOX", dim=40)
+            _add(db, cow_id="942", event="DA", event_date=dt.date(2026, 10, 28), lact=3)
+            _add(db, cow_id="942", event="DA", event_date=dt.date(2026, 11, 2), lact=3)
+            _add(db, cow_id="943", event="MF", event_date=dt.date(2026, 11, 11), lact=2)
+            _add(db, cow_id="944", event="RP", event_date=dt.date(2026, 11, 12), lact=1)
+            _add(db, cow_id="950", event="PNEU", event_date=dt.date(2026, 11, 1), lact=0, bdat=dt.date(2026, 9, 1))
+            _add(db, cow_id="951", event="PNEU", event_date=dt.date(2026, 11, 1), lact=0, bdat=dt.date(2026, 8, 1))
+            _add(db, cow_id="952", event="SCOUR", event_date=dt.date(2026, 11, 3), lact=0, bdat=dt.date(2026, 10, 1))
+            _add(db, cow_id="952", event="SCOURS", event_date=dt.date(2026, 11, 5), lact=0, bdat=dt.date(2026, 10, 1))
+            _add(db, cow_id="953", event="PNEU", event_date=dt.date(2026, 11, 4), lact=2, bdat=dt.date(2024, 1, 1))
+            _add(db, cow_id="999", farm="ALH", event="MAST", event_date=dt.date(2026, 10, 5), lact=2, remark="SYNULOX", dim=3)
+
+    def _report(self, **kwargs):
+        with get_session() as db:
+            return build_sainsburys_report(db, today=TODAY, **kwargs)
+
+    def _row(self, report, label, which=0):
+        matches = [row for row in report["rows"] if row["label"] == label]
+        return matches[which]["figures"]
+
+    def test_defaults_to_the_last_two_full_months(self):
+        report = self._report()
+        self.assertEqual([month["iso"] for month in report["months"]], ["2026-10", "2026-11"])
+        self.assertNotIn("2026-12", [month["iso"] for month in report["slider"]["months"]])
+        self.assertEqual(report["slider"]["from"], "2026-10")
+        self.assertEqual(report["slider"]["to"], "2026-11")
+
+    def test_rows_and_the_lines_left_blank(self):
+        report = self._report()
+        labels = [row["label"] for row in report["rows"]]
+        self.assertEqual(labels.count("Total Numbers Culled and Died"), 2)
+        self.assertEqual(self._row(report, "Total Numbers Culled and Died", 0), self._row(report, "Total Numbers Culled and Died", 1))
+        self.assertEqual(self._row(report, "Deaths 1-28 Days"), [None, None])
+        self.assertEqual(self._row(report, "Caesareans Carried Out During the Month"), [None, None])
+        self.assertEqual(report["blank_labels"], ["Deaths 1-28 Days", "Caesareans Carried Out During the Month"])
+
+    def test_herd_milk_calvings_and_bought_in(self):
+        report = self._report()
+        self.assertEqual(self._row(report, "Cows in the Herd"), [13, 10])
+        self.assertEqual(self._row(report, "Cows in Milk"), [9, 9])
+        self.assertEqual(self._row(report, "Cows Calved"), [5, 0])
+        self.assertEqual(self._row(report, "Heifers Calved"), [1, 1])
+        self.assertEqual(self._row(report, "Cows In Milk Bought-In"), [1, 0])
+
+    def test_sales_deaths_and_heifers(self):
+        report = self._report()
+        self.assertEqual(self._row(report, "Cows Sold as Commercial Sales for Milking"), [4, 2])
+        self.assertEqual(self._row(report, "Total Numbers Culled and Died"), [2, 9])
+        self.assertEqual(self._row(report, "Cows that Died on Farm"), [0, 3])
+        self.assertEqual(self._row(report, "Cows Culled in First 30 Days in Milk"), [0, 3])
+        self.assertEqual(self._row(report, "Total First Lactation Heifers Culled in Month"), [0, 3])
+        self.assertEqual(self._row(report, "Culled for TB"), [0, 1])
+        self.assertEqual(self._row(report, "Still Births"), [2, 0])
+
+    def test_disease_matches_the_existing_rules(self):
+        report = self._report()
+        self.assertEqual(self._row(report, "Milk Fever Cases in the Month"), [0, 1])
+        self.assertEqual(self._row(report, "LDAs Treated in the Month"), [1, 0])
+        self.assertEqual(self._row(report, "Retained Placenta Cases in the Month"), [0, 1])
+        self.assertEqual(self._row(report, "Cases of Clinical Mastitis in the Month"), [2, 0])
+        self.assertEqual(self._row(report, "Cases of Mastitis in the Month Treated with Antibiotics"), [2, 0])
+        self.assertEqual(self._row(report, "Cases of Clinical Mastitis in the 1st 30 DIM"), [1, 0])
+        self.assertEqual(self._row(report, "Bovine Respiratory Disease Calf Treatments"), [0, 1])
+        self.assertEqual(self._row(report, "Neonatal Diarrhoea Calf Treatments"), [0, 1])
+
+
+class SainsburysPageTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            _add(db, cow_id="1", event="FRESH", event_date=dt.date(2026, 10, 2), lact=2, fdat=dt.date(2026, 10, 2))
+
+    def test_birth_import_keeps_the_dam_columns(self):
+        import io
+
+        import pandas as pd
+
+        from services.herd_birth_import import _clean_birth_dataframe, _dataframe_to_mappings
+        from services.sainsburys_report import _still_births
+
+        raw = (
+            "id,etag,bdat,cbrd,gndr, did ,dreg,sid\n"
+            "4401,UK4401,21/10/2026,1,F,928.0,UK928,BULL1\n"
+            "4402,UK4402,22/10/2026,1,M,,UK929,BULL2\n"
+            "4403,UK4403,23/10/2026,1,F,0,UK4400,0\n"
+        )
+        frame = pd.read_csv(io.StringIO(raw), encoding="windows-1252", dayfirst=True)
+        frame["Farm"] = "COF"
+        cleaned, _dropped = _clean_birth_dataframe(frame)
+        rows = _dataframe_to_mappings(cleaned, dt.datetime(2026, 12, 7, tzinfo=dt.timezone.utc))
+        by_calf = {row["cow_id"]: row for row in rows}
+        self.assertEqual(by_calf["4401"]["dam_id"], "928")
+        self.assertEqual(by_calf["4401"]["dam_etag"], "UK928")
+        self.assertEqual(by_calf["4401"]["sire_id"], "BULL1")
+        self.assertIsNone(by_calf["4402"]["dam_id"])
+        self.assertEqual(by_calf["4402"]["dam_etag"], "UK929")
+        self.assertEqual(by_calf["4402"]["sire_id"], "BULL2")
+        self.assertIsNone(by_calf["4403"]["dam_id"])
+        self.assertEqual(by_calf["4403"]["dam_etag"], "UK4400")
+        self.assertIsNone(by_calf["4403"]["sire_id"])
+
+        matched = _still_births(
+            [("cow", dt.date(2026, 10, 23), "100", "UK4400")],
+            [(dt.date(2026, 10, 23), by_calf["4403"]["dam_id"], by_calf["4403"]["dam_etag"])],
+        )
+        self.assertEqual(matched, {})
+        unmatched = _still_births(
+            [("cow", dt.date(2026, 10, 21), "100", "UK928")],
+            [(dt.date(2026, 10, 21), by_calf["4401"]["dam_id"], by_calf["4401"]["dam_etag"])],
+        )
+        self.assertEqual(unmatched, {dt.date(2026, 10, 1): 1})
+
+        older = pd.DataFrame(
+            {
+                "ID": ["1"],
+                "ETAG": ["UK1"],
+                "BDAT": ["01/10/2026"],
+                "CBRD": [1],
+                "GNDR": ["F"],
+                "Farm": ["COF"],
+            }
+        )
+        cleaned_old, _dropped_old = _clean_birth_dataframe(older)
+        old_rows = _dataframe_to_mappings(cleaned_old, dt.datetime(2026, 12, 7, tzinfo=dt.timezone.utc))
+        self.assertIsNone(old_rows[0]["dam_id"])
+        self.assertIsNone(old_rows[0]["dam_etag"])
+        self.assertIsNone(old_rows[0]["sire_id"])
+
+    def test_page_renders_the_cof_table(self):
+        from app import app
+        from services.database import User
+
+        with get_session() as db:
+            db.query(User).filter_by(email="sainsburys@example.com").delete()
+        create_user(email="sainsburys@example.com", password="password1", is_admin=True)
+        client = app.test_client()
+        with client.session_transaction() as sess:
+            with get_session() as db:
+                from services.database import User
+
+                user = db.query(User).filter_by(email="sainsburys@example.com").one()
+                sess["user_id"] = user.id
+        response = client.get("/office/sainsburys/cof")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertIn("Sainsbury's", page)
+        self.assertIn("COF", page)
+        self.assertIn("Müller", page)
+        self.assertIn("Not filled in yet: Deaths 1-28 Days; Caesareans Carried Out During the Month.", page)
+        self.assertIn("Oct 2026", page)
+        self.assertIn("Nov 2026", page)
+        self.assertNotIn("Dec 2026", page)
+        narrowed = client.get("/office/sainsburys/cof?from=2026-10&to=2026-10")
+        narrowed_page = narrowed.get_data(as_text=True)
+        self.assertIn("<th>Oct 2026</th>", narrowed_page)
+        self.assertNotIn("<th>Nov 2026</th>", narrowed_page)
+
+    def test_menu_has_a_sainsburys_submenu(self):
+        office = next(item for item in NAV_ITEMS if item["id"] == "office")
+        group = next(child for child in office["children"] if child["label"] == "Sainsbury's")
+        self.assertEqual(group["children"][0]["label"], "COF")
+        self.assertEqual(group["children"][0]["endpoint"], "office_sainsburys_cof")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+
+{% block title %}Sainsbury's · COF · {{ app_name }}{% endblock %}
+{% block page_title %}Sainsbury's{% endblock %}
+
+{% block extra_head %}
+  <style>
+    main { max-width: none; }
+    .month-range { display: grid; gap: 0.75rem; margin: 1rem 0; }
+    .month-range label {
+      display: grid;
+      grid-template-columns: 3.5rem 1fr auto;
+      gap: 0.75rem;
+      align-items: center;
+      font-size: 0.875rem;
+    }
+    .month-range input[type="range"] { width: 100%; }
+    .month-label { font-weight: 600; min-width: 5.5rem; text-align: right; }
+    .table-wrap {
+      overflow: auto;
+      max-height: calc(100vh - 16rem);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .sainsburys-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+    .sainsburys-table th,
+    .sainsburys-table td {
+      padding: 0.55rem 0.75rem;
+      white-space: nowrap;
+      border-bottom: 1px solid var(--line);
+    }
+    .sainsburys-table thead th {
+      position: sticky;
+      top: 0;
+      background: #1e3a5f;
+      color: #fff;
+      text-align: right;
+      z-index: 2;
+    }
+    .sainsburys-table .measure {
+      position: sticky;
+      left: 0;
+      text-align: left;
+      min-width: 18rem;
+      max-width: 24rem;
+      background: #fff;
+      box-shadow: 1px 0 0 var(--line);
+      z-index: 1;
+    }
+    .sainsburys-table thead .measure { z-index: 3; background: #1e3a5f; }
+    @media (max-width: 700px) {
+      .sainsburys-table .measure {
+        min-width: 11rem;
+        max-width: 12.5rem;
+        white-space: normal;
+      }
+    }
+    .sainsburys-table td { text-align: right; font-variant-numeric: tabular-nums; }
+    .sainsburys-table td.is-blank { background: #f7f7f5; }
+    .blank-note { color: var(--muted); font-size: 0.875rem; }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <section class="panel">
+    <h2>COF</h2>
+    <p class="lead">
+      Information submitted to Müller for Sainsbury's. Cherry Orchard only.
+      Cows in the herd and cows in milk are the figure at the end of the month.
+      The month still in progress is left out.
+    </p>
+
+    <form id="month-range" class="month-range" method="get">
+      <input type="hidden" name="from" id="from-value" value="{{ report.slider.from }}">
+      <input type="hidden" name="to" id="to-value" value="{{ report.slider.to }}">
+      <label>
+        From
+        <input type="range" id="from-slider" min="0" max="0" value="0" aria-label="From month">
+        <span class="month-label" id="from-label"></span>
+      </label>
+      <label>
+        To
+        <input type="range" id="to-slider" min="0" max="0" value="0" aria-label="To month">
+        <span class="month-label" id="to-label"></span>
+      </label>
+    </form>
+
+    <div class="table-wrap">
+      <table class="sainsburys-table">
+        <thead>
+          <tr>
+            <th class="measure">Measure</th>
+            {% for month in report.months %}
+            <th>{{ month.label }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.rows %}
+          <tr>
+            <th class="measure" scope="row">{{ row.label }}</th>
+            {% for value in row.figures %}
+              {% if value is none %}
+              <td class="is-blank"></td>
+              {% else %}
+              <td>{{ "{:,}".format(value) }}</td>
+              {% endif %}
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if report.blank_labels %}
+    <p class="blank-note">Not filled in yet: {{ report.blank_labels | join("; ") }}.</p>
+    {% endif %}
+  </section>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    const months = {{ report.slider.months | tojson }};
+    const selectedFrom = {{ report.slider.from | tojson }};
+    const selectedTo = {{ report.slider.to | tojson }};
+    const fromSlider = document.getElementById("from-slider");
+    const toSlider = document.getElementById("to-slider");
+    const fromLabel = document.getElementById("from-label");
+    const toLabel = document.getElementById("to-label");
+    const fromValue = document.getElementById("from-value");
+    const toValue = document.getElementById("to-value");
+    const form = document.getElementById("month-range");
+
+    function indexOf(iso) {
+      const found = months.findIndex((month) => month.iso === iso);
+      return found < 0 ? 0 : found;
+    }
+
+    function show() {
+      let from = Number(fromSlider.value);
+      let to = Number(toSlider.value);
+      if (from > to) {
+        if (document.activeElement === fromSlider) to = from;
+        else from = to;
+        fromSlider.value = String(from);
+        toSlider.value = String(to);
+      }
+      fromLabel.textContent = months[from] ? months[from].label : "";
+      toLabel.textContent = months[to] ? months[to].label : "";
+      fromValue.value = months[from] ? months[from].iso : "";
+      toValue.value = months[to] ? months[to].iso : "";
+    }
+
+    const last = Math.max(months.length - 1, 0);
+    fromSlider.max = String(last);
+    toSlider.max = String(last);
+    fromSlider.value = String(indexOf(selectedFrom));
+    toSlider.value = String(indexOf(selectedTo));
+    show();
+    fromSlider.addEventListener("input", show);
+    toSlider.addEventListener("input", show);
+    fromSlider.addEventListener("change", () => form.submit());
+    toSlider.addEventListener("change", () => form.submit());
+  </script>
+{% endblock %}

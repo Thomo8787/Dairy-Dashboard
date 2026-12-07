@@ -117,6 +117,7 @@ from services.herd_sync import (
     start_herd_import_job,
     trigger_herd_file_update,
 )
+from services.sainsburys_report import build_sainsburys_report
 from services.stock_pages import STOCK_PAGES, stock_template_extras
 from services.stock_accruals import build_stock_accruals_report
 from services.heifer_inventory import (
@@ -925,6 +926,35 @@ def office_api_unarchive_fallen_stock_invoice():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify({"ok": True})
+
+
+def _parse_month_arg(name: str) -> date | None:
+    raw = (request.args.get(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        if len(raw) == 7:
+            return date.fromisoformat(raw + "-01")
+        return date.fromisoformat(raw).replace(day=1)
+    except ValueError:
+        return None
+
+
+@app.route("/office/sainsburys/cof")
+@permission_required("perm_office")
+def office_sainsburys_cof():
+    with get_session() as session:
+        report = build_sainsburys_report(
+            session,
+            month_from=_parse_month_arg("from"),
+            month_to=_parse_month_arg("to"),
+        )
+    return render_template(
+        "office/sainsburys_cof.html",
+        page_heading="Sainsbury's",
+        report=report,
+        **_page_context(active_nav="office_sainsburys_cof"),
+    )
 
 
 @app.route("/office/stock-valuations")

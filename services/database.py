@@ -396,6 +396,11 @@ class HerdBirth(Base):
     gndr = Column(String(8))
     category = Column(String(16), index=True)
     event = Column(String(64))
+    # Dam and sire from the birth file. DID, then DREG when DID is blank.
+    # SID is stored and not used for matching yet.
+    dam_id = Column(String(64), index=True)
+    dam_etag = Column(String(64), index=True)
+    sire_id = Column(String(64))
     farm = Column(String(8), nullable=False, index=True)
     fiscal_year = Column(Integer, index=True)
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
@@ -1492,6 +1497,25 @@ def _ensure_stock_accrual_columns(engine) -> None:
             conn.execute(text(ddl))
 
 
+def _ensure_herd_birth_columns(engine) -> None:
+    """create_all will not add dam columns to an existing herd_births table."""
+    inspector = inspect(engine)
+    if "herd_births" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("herd_births")}
+    needed = {
+        "dam_id": "ALTER TABLE herd_births ADD COLUMN dam_id VARCHAR(64)",
+        "dam_etag": "ALTER TABLE herd_births ADD COLUMN dam_etag VARCHAR(64)",
+        "sire_id": "ALTER TABLE herd_births ADD COLUMN sire_id VARCHAR(64)",
+    }
+    statements = [ddl for column, ddl in needed.items() if column not in existing]
+    if not statements:
+        return
+    with engine.begin() as conn:
+        for ddl in statements:
+            conn.execute(text(ddl))
+
+
 def _ensure_stock_purchase_columns(engine) -> None:
     """create_all will not add columns to an existing stock_purchase_animals table."""
     inspector = inspect(engine)
@@ -1522,6 +1546,7 @@ def init_db():
     _ensure_embryo_batch_columns(engine)
     _ensure_embryo_implant_columns(engine)
     _ensure_herd_inventory_columns(engine)
+    _ensure_herd_birth_columns(engine)
     _ensure_nml_milk_result_columns(engine)
     _ensure_sales_payment_columns(engine)
     _ensure_cattle_sale_bonus_key(engine)

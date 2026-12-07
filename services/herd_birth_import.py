@@ -40,11 +40,54 @@ logger = logging.getLogger(__name__)
 
 _BIRTH_ENCODING = "windows-1252"
 _BIRTH_REQUIRED_COLUMNS = ("ID", "ETAG", "BDAT", "CBRD", "GNDR")
-_BIRTHS_SPLITTER = "bname-v1"
+# DID is the dam id, DREG the dam eartag, SID the sire id. Older files omit them.
+_BIRTH_PARENT_COLUMNS = ("DREG", "DID", "SID")
+_BIRTH_HEADER_NAMES = {
+    "ID": "ID",
+    "ETAG": "ETAG",
+    "BDAT": "BDAT",
+    "CBRD": "CBRD",
+    "GNDR": "GNDR",
+    "DREG": "DREG",
+    "DID": "DID",
+    "SID": "SID",
+    "BNAME": "BNAME",
+    "BARN NAME": "BNAME",
+    "BARNNAME": "BNAME",
+    "FARM": "Farm",
+}
+# DairyComp leaves a blank id as empty or 0. "nan" is what pandas writes for a blank cell.
+_BLANK_PARENT = {"", "NAN", "NONE", "<NA>", "NAT", "NULL", "0"}
+# Bump when birth parsing changes so Update herd files re-reads a file it already stored.
+# dam-v1 keeps DREG, DID, and SID. The previous import ignored those columns.
+_BIRTHS_SPLITTER = "bname-dam-v1"
+
+
+def _normalize_birth_columns(df: pd.DataFrame) -> pd.DataFrame:
+    rename: dict[Any, str] = {}
+    used: set[str] = set()
+    for col in df.columns:
+        key = str(col).strip().lstrip("\ufeff").upper()
+        target = _BIRTH_HEADER_NAMES.get(key)
+        if target is None or target in used:
+            continue
+        rename[col] = target
+        used.add(target)
+    if not rename:
+        return df
+    return df.rename(columns=rename)
+
+
+def _clean_parent_series(series: pd.Series) -> pd.Series:
+    text = series.astype("string").str.strip()
+    whole = text.str.match(r"^\d+\.0$", na=False)
+    text = text.where(~whole, text.str.replace(r"\.0$", "", regex=True))
+    blank = text.isna() | text.str.upper().isin(_BLANK_PARENT)
+    return text.mask(blank, pd.NA)
 
 
 def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    df = drop_unnamed_columns(df)
+    df = _normalize_birth_columns(drop_unnamed_columns(df))
 
     missing = [col for col in _BIRTH_REQUIRED_COLUMNS if col not in df.columns]
     if missing:
@@ -59,7 +102,11 @@ def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
             .apply(lambda col: col.str.strip())
         )
 
-    keep = list(_BIRTH_REQUIRED_COLUMNS) + ["Farm"]
+    for col in _BIRTH_PARENT_COLUMNS:
+        if col not in df.columns:
+            continue
+        df[col] = _clean_parent_series(df[col])
+    keep = list(_BIRTH_REQUIRED_COLUMNS) + [col for col in _BIRTH_PARENT_COLUMNS if col in df.columns] + ["Farm"]
     df = df[[col for col in keep if col in df.columns]].copy()
     df = remove_invalid_id_rows(df)
 
@@ -100,6 +147,9 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             "cbrd": series_int("CBRD"),
             "gndr": series_str("GNDR"),
             "category": series_str("Category"),
+            "dam_etag": series_str("DREG"),
+            "dam_id": series_str("DID"),
+            "sire_id": series_str("SID"),
             "farm": series_str("Farm"),
             "fiscal_year": series_int("Fiscal Year"),
             "import_timestamp": import_time,

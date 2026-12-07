@@ -70,6 +70,20 @@ NAV_ITEMS = [
                 "endpoint": "office_calf_reconciliation",
                 "permission": "perm_office",
             },
+            {
+                "id": "office_sainsburys",
+                "label": "Sainsbury's",
+                "endpoint": "office_sainsburys_cof",
+                "permission": "perm_office",
+                "children": [
+                    {
+                        "id": "office_sainsburys_cof",
+                        "label": "COF",
+                        "endpoint": "office_sainsburys_cof",
+                        "permission": "perm_office",
+                    },
+                ],
+            },
         ],
     },
     {
