@@ -128,6 +128,7 @@ class HealthTileCountTests(unittest.TestCase):
         self._add(db, event="DIED", cow_id="d-cert-ys", lact=0, months=9, days_ago=2, remark="OFS")
         self._add(db, event="DIED", cow_id="d-cert-12", lact=0, months=13, days_ago=3, remark="CERT")
         self._add(db, event="DIED", cow_id="d-tb", lact=0, months=2, days_ago=1, remark="TB")
+        # Two days old. Calf mortality counts from day 1, so this is included.
         self._add(db, event="DIED", cow_id="d-young", lact=0, months=None, days_ago=0)
         self._add(db, event="DIED", cow_id="d-cow", lact=2, months=40, days_ago=1, farm="BNK")
 
@@ -142,7 +143,7 @@ class HealthTileCountTests(unittest.TestCase):
         self.assertEqual(calves["scours"], 3)
         self.assertEqual(calves["scours_avg_30d_120"], 0.3)
         self.assertEqual(calves["pneumonia"], 0)
-        self.assertEqual(calves["mortality"], 1)
+        self.assertEqual(calves["mortality"], 2)
         self.assertEqual(calves["certs"], 1)
 
         self.assertEqual(young["mortality"], 3)
@@ -1460,6 +1461,76 @@ class BeefCalfSplitTests(unittest.TestCase):
             "/events/disease?farm=ALH&farm=BNK&disease=PNEU&parity=primiparous&y_min=0&y_max=90",
         )
         self.assertFalse(any(issue["farm"] == "BNK beef calves" for issue in issues))
+
+    def test_calf_mortality_counts_from_day_1(self):
+        def died(
+            db,
+            cow_id: str,
+            age_days: int,
+            *,
+            farm: str = "PRK",
+            cbrd: int | None = 121,
+            gndr: str | None = "F",
+            remark: str | None = None,
+            dest: str | None = None,
+            lact: int = 0,
+            months: int | None = None,
+        ) -> None:
+            event_day = self.today - dt.timedelta(days=1)
+            born = _birthday(event_day, months) if months is not None else event_day - dt.timedelta(days=age_days)
+            db.add(
+                CowEvent(
+                    cow_id=cow_id,
+                    event="DIED",
+                    event_date=event_day,
+                    bdat=born,
+                    lact=lact,
+                    farm=farm,
+                    cbrd=cbrd,
+                    gndr=gndr,
+                    remark=remark,
+                    dest=dest,
+                    month_label=event_day.strftime("%b-%y"),
+                )
+            )
+
+        with get_session() as db:
+            died(db, "day0", 0)
+            died(db, "day1", 1, farm="ALH", cbrd=1, gndr="F")
+            died(db, "day3", 3)
+            died(db, "other", 10, remark="OTHER")
+            died(db, "small", 6, remark="SMALL")
+            died(db, "bvd", 8, remark="BVD")
+            died(db, "cert", 2, remark="CERT")
+            died(db, "ofs", 2, dest="CNEILD")
+            died(db, "tb", 5, remark="TB")
+            died(db, "turned", 0, months=3)
+            died(db, "cow", 2, lact=2, cbrd=1, gndr="F", farm="ALH")
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = health_issues(db)
+            deaths = build_events_page_report(
+                db,
+                page_slug="deaths",
+                event_from=self.today - dt.timedelta(days=30),
+                event_to=self.today,
+            )
+        dairy = summary["calves"]
+        beef = {row["farm"]: row for row in summary["beef_calves"]}
+        alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
+        self.assertEqual(dairy["mortality"], 1)
+        self.assertEqual(dairy["certs"], 0)
+        self.assertEqual(beef["PRK"]["mortality"], 1)
+        self.assertEqual(beef["PRK"]["certs"], 2)
+        self.assertEqual(summary["youngstock"]["mortality"], 1)
+        self.assertEqual(alh["mortality"], 1)
+        young_mortality = next(issue for issue in issues if issue["metric"] == "ys_mortality")
+        self.assertEqual(young_mortality["value"], 1)
+        self.assertFalse(any(issue["metric"].endswith("calf_mortality") for issue in issues))
+        # Same helper as the tiles: day 1 and day 3, the 3-month death, and the cow.
+        # The birth-date death, OTHER / SMALL / BVD, CERT, OFS, and TB stay out.
+        self.assertEqual(deaths["grand_total"]["total"], 4)
 
 
 class ScourAliasTests(unittest.TestCase):
