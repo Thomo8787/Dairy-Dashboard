@@ -335,19 +335,28 @@
       <h3 class="home-farm-label">Beef calves</h3>
       <p class="home-row-label">0-3 months</p>
       <div class="home-widgets home-widgets-beef">
-        {% for code in beef_calf_farms %}
-        {% for metric, label, page in [
-          ('mortality', 'Mortality', 'deaths'),
-          ('certs', 'Certs', 'certs'),
-          ('scours', 'Scours', 'scours'),
-          ('pneumonia', 'Pneumonia', 'pneumonia'),
-        ] %}
-        <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef calves {{ code }} - {{ label }}">
-          <p class="widget-kicker">{{ code }} - {{ label }}</p>
-          <p class="widget-title">—</p>
-          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
-        </a>
-        {% endfor %}
+        {% for row in (beef_calf_farms[:2], beef_calf_farms[2:]) %}
+        <div class="home-beef-row">
+          {% for code in row %}
+          {% if not loop.first %}
+          <div class="home-beef-gap" aria-hidden="true"></div>
+          {% endif %}
+          <div class="home-beef-farm">
+            {% for metric, label, page in [
+              ('mortality', 'Mortality', 'deaths'),
+              ('certs', 'Certs', 'certs'),
+              ('scours', 'Scours', 'scours'),
+              ('pneumonia', 'Pneumonia', 'pneumonia'),
+            ] %}
+            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef calves {{ code }} - {{ label }}">
+              <p class="widget-kicker">{{ code }} - {{ label }}</p>
+              <p class="widget-title">—</p>
+              <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+            </a>
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
         {% endfor %}
       </div>
     </div>

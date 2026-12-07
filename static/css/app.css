@@ -933,11 +933,32 @@ html.is-pwa .pwa-refresh {
 }
 
 #home-health .home-widgets-beef {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
 }
 
-#home-health .home-widgets-beef .home-widget {
+#home-health .home-beef-row {
+  --beef-tile-gap: 0.65rem;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+#home-health .home-beef-farm {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--beef-tile-gap);
+}
+
+/* The blank between the two farms is the width of one tile. */
+#home-health .home-beef-gap {
+  flex: 0 0 calc((100% - 6 * var(--beef-tile-gap)) / 9);
+}
+
+#home-health .home-beef-row .home-widget {
   min-width: 0;
   max-width: none;
 }
@@ -957,7 +978,23 @@ html.is-pwa .pwa-refresh {
 }
 
 @media (max-width: 800px) {
-  #home-health .home-widgets-beef {
+  #home-health .home-beef-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+
+  #home-health .home-beef-farm {
+    display: contents;
+  }
+
+  #home-health .home-beef-gap {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  #home-health .home-beef-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

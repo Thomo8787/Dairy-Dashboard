@@ -607,6 +607,20 @@ class HealthPageTests(unittest.TestCase):
             for part in beef.split('class="widget-kicker">')[1:]
         ]
         self.assertEqual(beef_kickers, beef_labels)
+        beef_rows = beef.split('class="home-beef-row"')[1:]
+        self.assertEqual(len(beef_rows), 2)
+        self.assertNotIn('class="home-beef-row"', calves)
+        first_row, second_row = beef_rows
+        self.assertEqual(first_row.count('class="home-beef-gap"'), 1)
+        self.assertLess(first_row.find(">ALH - Pneumonia<"), first_row.find('class="home-beef-gap"'))
+        self.assertLess(first_row.find('class="home-beef-gap"'), first_row.find(">COF - Mortality<"))
+        self.assertNotIn(">SFR -", first_row)
+        self.assertNotIn(">PRK -", first_row)
+        self.assertEqual(second_row.count('class="home-beef-gap"'), 1)
+        self.assertLess(second_row.find(">SFR - Pneumonia<"), second_row.find('class="home-beef-gap"'))
+        self.assertLess(second_row.find('class="home-beef-gap"'), second_row.find(">PRK - Mortality<"))
+        self.assertNotIn(">ALH -", second_row)
+        self.assertNotIn(">COF -", second_row)
         young = health.split(">Youngstock<", 1)[1]
         cows = health.split(">Dairy calves<", 1)[0]
         self.assertNotIn("Displaced abomasum", calves)
