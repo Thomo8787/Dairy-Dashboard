@@ -261,9 +261,10 @@ def death_report_event_clause():
     """True DIED events for deaths/fallen-stock reports (exclude TB/OFS sales-deaths)."""
     return and_(CowEvent.event == "DIED", ~died_as_sales_clause())
 
-# Deaths report: for youngstock (lact == 0) exclude very-early deaths and
-# deaths recorded with generic/unwanted reasons so they don't skew the report.
-DEATHS_YOUNGSTOCK_MIN_AGE_DAYS = 4
+# Lactation 0 deaths before day 1, and deaths recorded as OTHER / SMALL / BVD,
+# stay off calf mortality and the Deaths report. Day 1 is the first day that
+# counts (age = event date - birth date). A death on the birth date stays out.
+DEATHS_YOUNGSTOCK_MIN_AGE_DAYS = 1
 DEATHS_YOUNGSTOCK_EXCLUDED_REMARKS: tuple[str, ...] = ("OTHER", "SMALL", "BVD")
 
 
@@ -1092,12 +1093,13 @@ def _exclude_youngstock_death(
     event_date: Any,
     bdat: Any,
 ) -> bool:
-    """Whether a lact==0 (youngstock) death should be excluded from the report.
+    """Whether a lact==0 death should be excluded from calf mortality and the Deaths report.
 
-    Excludes deaths recorded with remarks OTHER / SMALL / BVD, and deaths that
-    occur under DEATHS_YOUNGSTOCK_MIN_AGE_DAYS days old (age = event date - birth
-    date). Records with no birth date can't be aged, so they're kept unless the
-    remark rule applies.
+    Excludes deaths recorded with remarks OTHER / SMALL / BVD, and deaths
+    before day 1 (age = event date - birth date). A death on the birth date
+    stays out. Records with no birth date can't be aged, so they're kept
+    unless the remark rule applies. Calf mortality then still requires a
+    birth date and an age under 3 completed months.
     """
     if remark and remark.strip().upper() in DEATHS_YOUNGSTOCK_EXCLUDED_REMARKS:
         return True
@@ -1119,11 +1121,11 @@ def _build_deaths_pivot(
     selected_parity_groups: list[str] | None,
     fiscal_year: int | None,
 ) -> dict[str, dict[str, int]]:
-    """Month/farm pivot of DIED events with youngstock exclusions applied.
+    """Month/farm pivot of DIED events with the lactation-0 exclusions applied.
 
-    For lact == 0 animals, drops deaths under DEATHS_YOUNGSTOCK_MIN_AGE_DAYS days
-    old and deaths with remarks OTHER / SMALL / BVD. Counts are built in Python to
-    keep age math portable across SQLite and PostgreSQL.
+    For lact == 0 animals, drops deaths before day 1 and deaths with remarks
+    OTHER / SMALL / BVD. Counts are built in Python to keep age math portable
+    across SQLite and PostgreSQL.
     """
     query = (
         select(
