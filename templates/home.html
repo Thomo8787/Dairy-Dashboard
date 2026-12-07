@@ -296,12 +296,12 @@
         {% for metric, label, href in [
           ('mortality', 'Mortality', url_for('events_deaths') ~ '?farm=' ~ farm.code),
           ('certs', 'Certs', url_for('events_sales') ~ '?farm=' ~ farm.code ~ '&reason=OFS'),
-          ('mastitis', 'Mastitis', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=MAST'),
-          ('lameness', 'Lameness', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=LAME'),
-          ('metritis', 'Metritis', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=METR'),
-          ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=PNEU'),
-          ('da', 'Displaced abomasum', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=DA'),
-          ('milk_fever', 'Milk fever', url_for('events_disease') ~ '?farm=' ~ farm.code ~ '&disease=MF'),
+          ('mastitis', 'Mastitis', health_disease_href('MAST', farms=[farm.code], stock='cows')),
+          ('lameness', 'Lameness', health_disease_href('LAME', farms=[farm.code], stock='cows')),
+          ('metritis', 'Metritis', health_disease_href('METR', farms=[farm.code], stock='cows')),
+          ('pneumonia', 'Pneumonia', health_disease_href('PNEU', farms=[farm.code], stock='cows')),
+          ('da', 'Displaced abomasum', health_disease_href('DA', farms=[farm.code], stock='cows')),
+          ('milk_fever', 'Milk fever', health_disease_href('MF', farms=[farm.code], stock='cows')),
           ('foot_trim', 'Foot trim', url_for('events_hooftrimming') ~ '?farm=' ~ farm.code),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" aria-label="{{ farm.code }} cow {{ label }}">
@@ -320,8 +320,8 @@
         {% for metric, label, href in [
           ('mortality', 'Mortality', url_for('events_deaths')),
           ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
-          ('scours', 'Scours', url_for('events_disease') ~ '?disease=SCOURS'),
-          ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?disease=PNEU'),
+          ('scours', 'Scours', health_disease_href('SCOURS', stock='calves')),
+          ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='calves')),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" aria-label="Dairy calves {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
@@ -367,9 +367,9 @@
         {% for metric, label, href in [
           ('mortality', 'Mortality', url_for('events_deaths')),
           ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
-          ('scours', 'Scours', url_for('events_disease') ~ '?disease=SCOURS'),
-          ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?disease=PNEU'),
-          ('da', 'Displaced abomasum', url_for('events_disease') ~ '?disease=DA'),
+          ('scours', 'Scours', health_disease_href('SCOURS', stock='youngstock')),
+          ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='youngstock')),
+          ('da', 'Displaced abomasum', health_disease_href('DA', stock='youngstock')),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
@@ -911,14 +911,15 @@
     "ys_pneumonia",
     "ys_da",
   ]);
+  const healthDiseaseQuery = {{ health_disease_query | tojson }};
   const healthHrefs = {
-    calf_scours: "/events/disease?disease=SCOURS",
-    calf_pneumonia: "/events/disease?disease=PNEU",
+    calf_scours: `/events/disease?disease=SCOURS&${healthDiseaseQuery.calves}`,
+    calf_pneumonia: `/events/disease?disease=PNEU&${healthDiseaseQuery.calves}`,
     ys_mortality: "/events/deaths",
     ys_certs: "/events/sales?reason=OFS",
-    ys_scours: "/events/disease?disease=SCOURS",
-    ys_pneumonia: "/events/disease?disease=PNEU",
-    ys_da: "/events/disease?disease=DA",
+    ys_scours: `/events/disease?disease=SCOURS&${healthDiseaseQuery.youngstock}`,
+    ys_pneumonia: `/events/disease?disease=PNEU&${healthDiseaseQuery.youngstock}`,
+    ys_da: `/events/disease?disease=DA&${healthDiseaseQuery.youngstock}`,
   };
   const issueGroups = [
     ["Production", "milk"],
@@ -996,14 +997,14 @@
       if (!herd && failed.milk) return;
       let href = `/milk-quality/collections?farm=${encodeURIComponent(farm)}`;
       if (metric === "mastitis") {
-        href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=MAST`;
+        href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=MAST&${healthDiseaseQuery.cows}`;
       } else if (metric === "pneumonia") {
-        href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=PNEU`;
+        href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=PNEU&${healthDiseaseQuery.cows}`;
       } else if (metric === "beef_calf_scours" || metric === "beef_calf_pneumonia") {
         const disease = metric === "beef_calf_scours" ? "SCOURS" : "PNEU";
         const code = farm.replace(/ beef calves$/, "");
         const farms = code === "ALH" ? ["ALH", "BNK"] : [code];
-        href = `/events/disease?${farms.map((item) => `farm=${encodeURIComponent(item)}`).join("&")}&disease=${disease}`;
+        href = `/events/disease?${farms.map((item) => `farm=${encodeURIComponent(item)}`).join("&")}&disease=${disease}&${healthDiseaseQuery.calves}`;
       } else if (healthHrefs[metric]) href = healthHrefs[metric];
       else if (metric === "sire_conception") href = "/fertility/sire";
       else if (metric === "technician_conception") href = "/fertility/technician";

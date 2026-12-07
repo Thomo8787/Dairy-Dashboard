@@ -7,7 +7,7 @@ from typing import Any
 
 from flask import has_request_context, request
 
-from services.events_common import DISEASE_EVENT_LABELS, DISEASE_FILTER_OPTIONS
+from services.events_common import DISEASE_EVENT_LABELS, DISEASE_FILTER_OPTIONS, PARITY_GROUPS
 from services.farms import FARM_CHART_COLORS, FARMS, HERD_FARM_OPTIONS
 
 EVENT_PAGES: dict[str, dict[str, Any]] = {
@@ -101,8 +101,86 @@ def initial_disease_from_request() -> str:
     return ""
 
 
+# High enough that a Health-link age (0–90 or 91 upward) is a valid input
+# before the report knows the oldest animal.
+_Y_INPUT_CEILING = 20000
+
+
+def _non_negative_int_arg(name: str) -> int | None:
+    if not has_request_context() or name not in request.args:
+        return None
+    raw = (request.args.get(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    if value < 0:
+        return None
+    return value
+
+
+def disease_link_state() -> dict[str, Any]:
+    """Parity and age box a Health tile puts on the Disease page.
+
+    No parity in the URL keeps the page default: Cows on, DIM filled in
+    after the data loads. A cow tile sends parity only, which selects Cows
+    and leaves the DIM box empty. Youngstock and calf tiles also send the
+    age-in-days From / To.
+    """
+    parity: list[str] = []
+    y_min: int | None = None
+    y_max: int | None = None
+    if has_request_context():
+        parity = [group for group in request.args.getlist("parity") if group in PARITY_GROUPS]
+        y_min = _non_negative_int_arg("y_min")
+        y_max = _non_negative_int_arg("y_max")
+    y_from_url = y_min is not None or y_max is not None
+    leave_y_unset = bool(parity) and not y_from_url
+    if y_from_url:
+        y_input_min: int | str = 0 if y_min is None else y_min
+        y_input_max: int | str = "" if y_max is None else y_max
+        y_input_ceiling = _Y_INPUT_CEILING
+        y_open_ended = y_max is None and y_min is not None
+    elif leave_y_unset:
+        y_input_min = ""
+        y_input_max = ""
+        y_input_ceiling = _Y_INPUT_CEILING
+        y_open_ended = False
+    else:
+        y_input_min = 0
+        y_input_max = 0
+        y_input_ceiling = 0
+        y_open_ended = False
+    return {
+        "initial_parity": parity,
+        "initial_y_min": y_min,
+        "initial_y_max": y_max,
+        "y_from_url": y_from_url,
+        "leave_y_unset": leave_y_unset,
+        "age_axis": parity == ["primiparous"],
+        "y_input_min": y_input_min,
+        "y_input_max": y_input_max,
+        "y_input_ceiling": y_input_ceiling,
+        "y_open_ended": y_open_ended,
+    }
+
+
 def events_template_extras(slug: str, *, is_admin: bool) -> dict[str, Any]:
     page = EVENT_PAGES[slug]
+    link = disease_link_state() if slug == "disease" else {
+        "initial_parity": [],
+        "initial_y_min": None,
+        "initial_y_max": None,
+        "y_from_url": False,
+        "leave_y_unset": False,
+        "age_axis": False,
+        "y_input_min": 0,
+        "y_input_max": 0,
+        "y_input_ceiling": 0,
+        "y_open_ended": False,
+    }
     extras = {
         "page_heading": page["heading"],
         "chart_title": page["chart_title"],
@@ -130,6 +208,7 @@ def events_template_extras(slug: str, *, is_admin: bool) -> dict[str, Any]:
         "initial_disease": (
             initial_disease_from_request() if page.get("show_disease_filter") else ""
         ),
+        **link,
     }
     return extras
 

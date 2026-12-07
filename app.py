@@ -45,7 +45,9 @@ from services.auth import (
 )
 from services.events_common import (
     BEEF_CALF_FARMS,
+    HEALTH_DISEASE_QUERY,
     beef_calf_href,
+    health_disease_href,
     build_events_page_report,
 )
 from services.events_pages import EVENT_PAGES, _parse_date_arg, _parse_int_arg, events_template_extras
@@ -487,6 +489,8 @@ def home():
         herd_file_status=herd_file_status,
         beef_calf_farms=BEEF_CALF_FARMS,
         beef_calf_href=beef_calf_href,
+        health_disease_href=health_disease_href,
+        health_disease_query=HEALTH_DISEASE_QUERY,
         show_issues=issue_farms != set(),
         issue_farms=""
         if issue_farms is None
