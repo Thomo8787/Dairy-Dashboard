@@ -578,11 +578,17 @@ class HealthPageTests(unittest.TestCase):
         for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
             self.assertEqual(health.count(f'aria-label="Youngstock {label}"'), 1)
             self.assertEqual(health.count(f'aria-label="Dairy calves {label}"'), 1)
+        self.assertIn(">Beef calves<", health)
+        self.assertEqual(health.count(">0-3 months<"), 2)
+        beef_labels = []
         for code in ("ALH", "COF", "SFR", "PRK"):
-            self.assertIn(f">{code} beef calves<", health)
+            self.assertNotIn(f">{code} beef calves<", health)
             for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
-                self.assertEqual(health.count(f'aria-label="{code} beef calves {label}"'), 1)
+                beef_labels.append(f"{code} - {label}")
+                self.assertEqual(health.count(f'aria-label="Beef calves {code} - {label}"'), 1)
+                self.assertEqual(health.count(f">{code} - {label}<"), 1)
         self.assertNotIn(">BNK beef calves<", health)
+        self.assertNotIn(">BNK -", health)
         self.assertIn('href="/events/deaths?farm=ALH&amp;farm=BNK"', health)
         self.assertIn('href="/events/sales?farm=ALH&amp;farm=BNK&amp;reason=OFS"', health)
         self.assertIn('href="/events/disease?farm=ALH&amp;farm=BNK&amp;disease=SCOURS"', health)
@@ -594,8 +600,13 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">Lameness<", health)
         self.assertIn(">Metritis<", health)
         self.assertIn(">Foot trim<", health)
-        calves = health.split(">Dairy calves<", 1)[1].split(">ALH beef calves<", 1)[0]
-        beef = health.split(">ALH beef calves<", 1)[1].split(">Youngstock<", 1)[0]
+        calves = health.split(">Dairy calves<", 1)[1].split(">Beef calves<", 1)[0]
+        beef = health.split(">Beef calves<", 1)[1].split(">Youngstock<", 1)[0]
+        beef_kickers = [
+            part.split("<", 1)[0]
+            for part in beef.split('class="widget-kicker">')[1:]
+        ]
+        self.assertEqual(beef_kickers, beef_labels)
         young = health.split(">Youngstock<", 1)[1]
         cows = health.split(">Dairy calves<", 1)[0]
         self.assertNotIn("Displaced abomasum", calves)

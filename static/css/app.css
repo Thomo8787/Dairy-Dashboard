@@ -932,6 +932,16 @@ html.is-pwa .pwa-refresh {
   padding-bottom: 0.75rem;
 }
 
+#home-health .home-widgets-beef {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+#home-health .home-widgets-beef .home-widget {
+  min-width: 0;
+  max-width: none;
+}
+
 .home-widget .widget-icon {
   width: 1.75rem;
   height: 1.75rem;
@@ -944,6 +954,12 @@ html.is-pwa .pwa-refresh {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+@media (max-width: 800px) {
+  #home-health .home-widgets-beef {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 560px) {
