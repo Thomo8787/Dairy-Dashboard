@@ -7,6 +7,9 @@ The month that is still in progress is left out.
 
 Deaths 1-28 Days follows the calf mortality count: an on-farm death, not
 OFS, at 1 to 28 days old. Caesareans stay blank.
+
+A stillbirth is a fresh with no calf within 14 days. A calf on another farm
+counts when she moved, including the farm she calved at before she arrived.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from services.cows_in_milk import (
     cows_in_milk_for_dates,
     load_transfer_dates,
 )
+from services.duplicate_animals import ear_tag_key
 from services.database import CowEvent, HerdBirth, HerdInventory, StockPurchaseAnimal
 from services.events_common import (
     DEATHS_YOUNGSTOCK_EXCLUDED_REMARKS,
@@ -47,6 +51,7 @@ _MOVE_EVENTS = frozenset({"SOLD", "MOVEOFF", "TRANSF"})
 _DIM_LIMIT = 30
 _DEATHS_1_28_MIN_DAYS = 1
 _DEATHS_1_28_MAX_DAYS = 28
+_STILL_BIRTH_DAYS = 14
 
 # label, key, blank. The culled-and-died line is listed twice on purpose.
 ROW_SPECS: tuple[tuple[str, str, bool], ...] = (
@@ -347,41 +352,178 @@ def _plain_id(value: object) -> str:
     return text
 
 
-def _still_births(
-    freshes: list[tuple[str, dt.date, object, object]],
-    births: list[tuple[object, object, object]],
-) -> dict[dt.date, int]:
-    """A fresh with no birth for that dam on that day.
+def _birth_farm(birth: tuple) -> str:
+    """Births passed without a farm are COF, as the older tests recorded them."""
+    if len(birth) < 4:
+        return FARM
+    return str(birth[3] or "").strip() or FARM
 
-    The birth file names the dam as DID, and as DREG when DID is blank.
-    SID is not used.
-    """
-    by_dam_id: set[tuple[dt.date, str]] = set()
-    by_dam_etag: set[tuple[dt.date, str]] = set()
-    for born, dam_id, dam_etag in births:
-        day = _as_date(born)
+
+def _extra_farms(fresh: tuple) -> set[str]:
+    """Farms, other than COF, whose births can belong to this fresh."""
+    if len(fresh) < 5 or not fresh[4]:
+        return set()
+    return {str(farm) for farm in fresh[4] if farm and str(farm) != FARM}
+
+
+def _within_stillbirth_window(fresh_day: dt.date, born: dt.date) -> bool:
+    return abs((born - fresh_day).days) <= _STILL_BIRTH_DAYS
+
+
+def _open_freshes(freshes: list[tuple], births: list[tuple]) -> list[tuple]:
+    """Freshes with no calf inside the window. One row per cow per day."""
+    by_dam_id: dict[str, list[tuple[dt.date, str]]] = defaultdict(list)
+    by_dam_etag: dict[str, list[tuple[dt.date, str]]] = defaultdict(list)
+    for birth in births:
+        day = _as_date(birth[0])
         if day is None:
             continue
-        did = _plain_id(dam_id)
+        farm = _birth_farm(birth)
+        did = _plain_id(birth[1])
         if did:
-            by_dam_id.add((day, did))
+            by_dam_id[did].append((day, farm))
             continue
-        dreg = _plain_id(dam_etag)
+        dreg = _plain_id(birth[2])
         if dreg:
-            by_dam_etag.add((day, dreg))
+            by_dam_etag[dreg].append((day, farm))
 
-    counts: dict[dt.date, int] = defaultdict(int)
+    def matched(day: dt.date, cow_id: object, etag: object, farms: set[str]) -> bool:
+        def hits(candidates: list[tuple[dt.date, str]]) -> bool:
+            return any(
+                _within_stillbirth_window(day, born) and (farm == FARM or farm in farms)
+                for born, farm in candidates
+            )
+
+        did = _plain_id(cow_id)
+        if did and hits(by_dam_id.get(did, [])):
+            return True
+        dreg = _plain_id(etag)
+        return bool(dreg) and hits(by_dam_etag.get(dreg, []))
+
+    open_rows: list[tuple] = []
     seen: set[tuple[str, dt.date]] = set()
-    for animal, day, cow_id, etag in freshes:
+    for fresh in freshes:
+        animal, day, cow_id, etag = fresh[:4]
         if (animal, day) in seen:
             continue
         seen.add((animal, day))
-        did = _plain_id(cow_id)
-        if did and (day, did) in by_dam_id:
+        if matched(day, cow_id, etag, _extra_farms(fresh)):
             continue
-        dreg = _plain_id(etag)
-        if dreg and (day, dreg) in by_dam_etag:
+        open_rows.append(fresh)
+    return open_rows
+
+
+def _still_births(
+    freshes: list[tuple],
+    births: list[tuple],
+) -> dict[dt.date, int]:
+    """A fresh with no calf for that dam within 14 days.
+
+    The birth file names the dam as DID, and as DREG when DID is blank.
+    SID is not used. Same day is inside the window. A birth more than 14
+    days away is not her calf. A birth on COF counts. A birth on another
+    farm counts when that farm is named on the fresh: she moved there, or
+    it is the farm she calved at on a fresh copied before she arrived.
+    """
+    counts: dict[dt.date, int] = defaultdict(int)
+    for fresh in _open_freshes(freshes, births):
+        counts[_month_start(fresh[1])] += 1
+    return counts
+
+
+def _other_farms_by_etag(db: Session, raw_etags: list[str]) -> dict[str, set[str]]:
+    """Farms other than COF where this ear tag has an event or a purchase."""
+    found: dict[str, set[str]] = defaultdict(set)
+    wanted = {ear_tag_key(etag) for etag in raw_etags if ear_tag_key(etag)}
+    if not wanted:
+        return found
+    rows = db.execute(
+        select(CowEvent.farm, CowEvent.etag).where(
+            CowEvent.farm != FARM,
+            CowEvent.etag.in_(raw_etags),
+        )
+    ).all()
+    purchases = db.execute(
+        select(
+            StockPurchaseAnimal.farm,
+            StockPurchaseAnimal.source_farm,
+            StockPurchaseAnimal.etag,
+        ).where(StockPurchaseAnimal.etag.in_(raw_etags))
+    ).all()
+    for farm, etag in rows:
+        key = ear_tag_key(etag)
+        if farm and key in wanted:
+            found[key].add(str(farm))
+    for farm, source_farm, etag in purchases:
+        key = ear_tag_key(etag)
+        if key not in wanted:
             continue
+        if farm and str(farm) != FARM:
+            found[key].add(str(farm))
+        if source_farm and str(source_farm) != FARM:
+            found[key].add(str(source_farm))
+    return found
+
+
+def _freshes_with_farms(db: Session, freshes: list[tuple], transfers: Any) -> list[tuple]:
+    """Attach the other farms whose calves can clear each fresh."""
+    visited = _other_farms_by_etag(db, [fresh[3] for fresh in freshes if fresh[3]])
+    calved_at: dict[tuple[str, dt.date], str] = {}
+    for other_farm, key, fresh_day, _arrived in transfers.calved_before_arrival:
+        if other_farm and str(other_farm) != FARM and fresh_day is not None:
+            calved_at[(key, fresh_day)] = str(other_farm)
+    detailed = []
+    for animal, day, cow_id, etag in freshes:
+        key = ear_tag_key(etag)
+        extra = set(visited.get(key, ()))
+        calved = calved_at.get((key, day))
+        if calved:
+            extra.add(calved)
+        detailed.append((animal, day, cow_id, etag, extra))
+    return detailed
+
+
+def _candidate_freshes(events: list[CowEvent], transfers: Any) -> list[tuple]:
+    """COF freshes at lactation 1 or above, after copies and leavers are removed."""
+    freshes = []
+    seen: set[tuple[str, dt.date]] = set()
+    for row in events:
+        day = _adjusted_day(transfers, row)
+        if day is None or _event_name(row) != "FRESH":
+            continue
+        lact_n = _lact(row.lact)
+        if lact_n is None or lact_n < 1:
+            continue
+        animal = _animal_key(row.cow_id, row.etag)
+        if (animal, day) in seen:
+            continue
+        seen.add((animal, day))
+        freshes.append((animal, day, row.cow_id, row.etag))
+    return freshes
+
+
+def _unmatched_stillbirths(
+    db: Session,
+    events: list[CowEvent],
+    transfers: Any,
+) -> list[tuple[dt.date, object, object]]:
+    """Freshes the stillbirth row counts, as (day, cow id, eartag)."""
+    freshes = _freshes_with_farms(db, _candidate_freshes(events, transfers), transfers)
+    births = list(
+        db.execute(
+            select(HerdBirth.bdat, HerdBirth.dam_id, HerdBirth.dam_etag, HerdBirth.farm)
+        ).all()
+    )
+    return [(fresh[1], fresh[2], fresh[3]) for fresh in _open_freshes(freshes, births)]
+
+
+def _stillbirth_counts(
+    db: Session,
+    events: list[CowEvent],
+    transfers: Any,
+) -> dict[dt.date, int]:
+    counts: dict[dt.date, int] = defaultdict(int)
+    for day, _cow_id, _etag in _unmatched_stillbirths(db, events, transfers):
         counts[_month_start(day)] += 1
     return counts
 
@@ -444,7 +586,6 @@ def _measure_counts(
         if not blank
     }
     seen: dict[str, set[tuple[Any, ...]]] = defaultdict(set)
-    freshes: list[tuple[str, dt.date, object, object]] = []
     disease_records: list[dict[str, Any]] = []
     commercial_animals = _commercial_animals(db, events, transfers)
 
@@ -461,7 +602,6 @@ def _measure_counts(
         ofs = _is_ofs(remark, row.dest)
 
         if name == "FRESH" and lact_n is not None and lact_n >= 1:
-            freshes.append((animal, day, row.cow_id, row.etag))
             if lact_n == 1:
                 _add(counts["heifers_calved"], month, seen["heifers_calved"], animal, day)
             elif lact_n >= 2:
@@ -513,10 +653,7 @@ def _measure_counts(
     for month, animal in commercial_animals:
         _add(counts["commercial_sales"], month, seen["commercial_sales"], animal)
 
-    births = db.execute(
-        select(HerdBirth.bdat, HerdBirth.dam_id, HerdBirth.dam_etag).where(HerdBirth.farm == FARM)
-    ).all()
-    for month, count in _still_births(freshes, births).items():
+    for month, count in _stillbirth_counts(db, events, transfers).items():
         if month in counts["still_births"]:
             counts["still_births"][month] += count
 
