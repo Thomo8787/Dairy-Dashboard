@@ -84,6 +84,10 @@ DISEASE_FILTER_OPTIONS: tuple[str, ...] = (
     "DIED",
 )
 
+# COF records scours as SCOUR. The other farms use SCOURS. Both spellings are
+# one disease: the Scours filter, the tiles, the issues, and the 7-day gap.
+SCOURS_EVENT_CODES: tuple[str, ...] = ("SCOURS", "SCOUR")
+
 DEFAULT_DISEASE_EPISODE_GAP_DAYS = 7
 
 # Minimum days between counted episodes for the same cow and disease type.
@@ -307,9 +311,26 @@ def normalize_disease_type(disease: str | None) -> str | None:
     return disease
 
 
+def disease_episode_code(event: str | None) -> str:
+    """Code that shares an episode gap. SCOUR counts as SCOURS."""
+    text = event or ""
+    if text.strip().upper() == "SCOUR":
+        return "SCOURS"
+    return text
+
+
 def disease_db_event_types(event_types: tuple[str, ...]) -> tuple[str, ...]:
-    """Map disease filter codes (incl. virtual) to CowEvent.event values."""
-    mapped = [DISEASE_VIRTUAL_EVENT_MAP.get(code, code) for code in event_types]
+    """Map disease filter codes (incl. virtual) to CowEvent.event values.
+
+    The Scours filter includes both recorded spellings.
+    """
+    mapped: list[str] = []
+    for code in event_types:
+        base = DISEASE_VIRTUAL_EVENT_MAP.get(code, code)
+        if base == "SCOURS":
+            mapped.extend(SCOURS_EVENT_CODES)
+        else:
+            mapped.append(base)
     return tuple(dict.fromkeys(mapped))
 
 
@@ -634,13 +655,17 @@ def _disease_event_date(record: dict[str, Any]) -> dt.date | None:
 
 
 def filter_disease_episode_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop repeat disease rows within each disease-specific episode gap for one animal."""
+    """Drop repeat disease rows within each disease-specific episode gap for one animal.
+
+    SCOUR and SCOURS share that gap, so a treatment of either code inside 7
+    days is the same scours episode. The row keeps the code that was recorded.
+    """
     sorted_records = sorted(
         records,
         key=lambda record: (
             record.get("farm") or "",
             _animal_identifier(record.get("cow_id"), record.get("etag")) or "",
-            record.get("event") or "",
+            disease_episode_code(record.get("event")),
             _disease_event_date(record) or dt.date.min,
         ),
     )
@@ -649,7 +674,7 @@ def filter_disease_episode_records(records: list[dict[str, Any]]) -> list[dict[s
     for record in sorted_records:
         event_date = _disease_event_date(record)
         farm = record.get("farm")
-        event = record.get("event")
+        event = disease_episode_code(record.get("event"))
         if event_date is None or not farm or not event:
             continue
         animal = _animal_identifier(record.get("cow_id"), record.get("etag"))
@@ -2271,7 +2296,8 @@ _YS_CERT_FOR_BAND = {
     "ys_12_plus": "ys_cert_12_plus",
 }
 # DA is youngstock only here. Calves have no displaced-abomasum tile, and
-# milk fever is cows only, so MF is not in this list.
+# milk fever is cows only, so MF is not in this list. SCOUR is the COF
+# spelling of SCOURS and is counted on these same tiles.
 _REARING_DISEASE_CODES = ("SCOURS", "PNEU", "DA")
 _REARING_DISEASE_METRIC = {
     ("calf", "SCOURS"): "calf_scours",
@@ -3285,7 +3311,11 @@ def _count_home_health(
             CowEvent.cbrd,
             CowEvent.gndr,
         )
-        .where(CowEvent.event.in_((*_HOME_HERD_DISEASE_KEYS, *_REARING_DISEASE_CODES)))
+        .where(
+            CowEvent.event.in_(
+                (*_HOME_HERD_DISEASE_KEYS, *_REARING_DISEASE_CODES, *SCOURS_EVENT_CODES)
+            )
+        )
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= lookback)
         .where(CowEvent.event_date <= today)
@@ -3318,7 +3348,7 @@ def _count_home_health(
     for record in kept:
         event_day = _disease_event_date(record)
         farm = record.get("farm")
-        event = record.get("event")
+        event = disease_episode_code(record.get("event"))
         if not isinstance(event_day, dt.date) or farm not in health_30 or event_day < start_120:
             continue
         cow_metric = _HOME_HERD_DISEASE_KEYS.get(event)
@@ -3834,10 +3864,11 @@ def _pneumonia_history(
     farms: list[str],
     today: dt.date,
 ) -> tuple[dict[tuple[str, str], list[dt.date]], dict[tuple[str, str], list[dt.date]]]:
-    """Episode dates for PNEU, and SCOURS event dates, by farm and animal.
+    """Episode dates for PNEU, and scours event dates, by farm and animal.
 
-    A repeat is a later kept episode. The 7-day gap is the same one the tiles
-    use, so a second treatment inside that gap is not a repeat case.
+    SCOUR and SCOURS are both earlier scours. A repeat is a later kept
+    episode. The 7-day gap is the same one the tiles use, so a second
+    treatment inside that gap is not a repeat case.
     """
     rows = db.execute(
         select(
@@ -3847,7 +3878,7 @@ def _pneumonia_history(
             CowEvent.event_date,
             CowEvent.farm,
         )
-        .where(CowEvent.event.in_(("PNEU", "SCOURS")))
+        .where(CowEvent.event.in_(("PNEU", *SCOURS_EVENT_CODES)))
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date <= today)
         .where(CowEvent.farm.in_(farms))
@@ -3859,7 +3890,7 @@ def _pneumonia_history(
         animal = _animal_identifier(cow_id, etag)
         if not isinstance(event_day, dt.date) or not farm or not animal:
             continue
-        if event == "SCOURS":
+        if disease_episode_code(event) == "SCOURS":
             scours.setdefault((str(farm), animal), []).append(event_day)
             continue
         pneu_records.append(

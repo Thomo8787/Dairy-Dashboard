@@ -16,9 +16,14 @@ os.environ.pop("WERKZEUG_RUN_MAIN", None)
 from services.auth import create_user  # noqa: E402
 from services.database import CowEvent, HerdInventory, get_session, init_db  # noqa: E402
 from services.events_common import (  # noqa: E402
+    DISEASE_FILTER_OPTIONS,
     _rearing_age_band,
     _short_day,
+    build_events_page_report,
     build_home_herd_summary,
+    disease_db_event_types,
+    disease_episode_code,
+    filter_disease_episode_records,
     health_issues,
     youngstock_health_issues,
 )
@@ -98,7 +103,7 @@ class HealthTileCountTests(unittest.TestCase):
         self._add(db, event="SCOURS", cow_id="c2", lact=0, months=1, days_ago=10)
         # Inside the 120-day window only.
         self._add(db, event="SCOURS", cow_id="c3", lact=0, months=2, days_ago=50)
-        # SCOUR is not the Scours code.
+        # SCOUR is the same disease as SCOURS.
         self._add(db, event="SCOUR", cow_id="c4", lact=0, months=1, days_ago=1)
         # Cow scours stay off the calf and youngstock tiles.
         self._add(db, event="SCOURS", cow_id="cow-s", lact=1, months=30, days_ago=1)
@@ -134,8 +139,8 @@ class HealthTileCountTests(unittest.TestCase):
         alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
         bnk = next(row for row in summary["farms"] if row["farm"] == "BNK")
 
-        self.assertEqual(calves["scours"], 2)
-        self.assertEqual(calves["scours_avg_30d_120"], 0.8)
+        self.assertEqual(calves["scours"], 3)
+        self.assertEqual(calves["scours_avg_30d_120"], 1.0)
         self.assertEqual(calves["pneumonia"], 0)
         self.assertEqual(calves["mortality"], 1)
         self.assertEqual(calves["certs"], 1)
@@ -367,7 +372,7 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
             self._add(db, event="SCOURS", cow_id="c1", lact=0, months=1, days_ago=1)
             self._add(db, event="SCOURS", cow_id="c1", lact=0, months=1, days_ago=6)
             self._add(db, event="SCOURS", cow_id="c2", lact=0, months=2, days_ago=8)
-            # SCOUR is not the tile code. A cow case stays off the calf tile.
+            # SCOUR is the same tile code. A cow case stays off the calf tile.
             self._add(db, event="SCOUR", cow_id="c3", lact=0, months=1, days_ago=1)
             self._add(db, event="SCOURS", cow_id="cow", lact=2, months=40, days_ago=1)
             # Pneumonia repeats inside 7 days count once. An older case is the baseline.
@@ -381,14 +386,14 @@ class MastitisAndCalfIssueTests(unittest.TestCase):
             issues = health_issues(db)
         calves = summary["calves"]
         by_metric = {issue["metric"]: issue for issue in issues}
-        self.assertEqual(calves["scours"], 2)
+        self.assertEqual(calves["scours"], 3)
         self.assertEqual(calves["scours_status"], "red")
         self.assertEqual(calves["pneumonia"], 1)
         self.assertEqual(calves["pneumonia_status"], "green")
         self.assertEqual(by_metric["calf_scours"]["farm"], "Dairy calves")
         self.assertEqual(by_metric["calf_scours"]["label"], "Scours")
         self.assertEqual(by_metric["calf_scours"]["value"], calves["scours"])
-        self.assertEqual(by_metric["calf_scours"]["value_text"], "2")
+        self.assertEqual(by_metric["calf_scours"]["value_text"], "3")
         self.assertEqual(by_metric["calf_scours"]["href"], "/events/disease?disease=SCOURS")
         self.assertEqual(by_metric["calf_scours"]["comment"], "")
         self.assertNotIn("calf_pneumonia", by_metric)
@@ -836,7 +841,8 @@ class HealthIssueNoteTests(unittest.TestCase):
             self._pneu(db, "c2", 2, lact=0, months=2, farm="COF")
             self._pneu(db, "c3", 10, lact=0, months=1, farm="COF")
             self._pneu(db, "c4", 25, lact=0, months=2, farm="ALH")
-            # Before this pneumonia. A same-day scours, a later one, and SCOUR do not count.
+            # Before this pneumonia. A same-day scours and a later one do not count.
+            # A SCOUR before the case does: it is the same disease as SCOURS.
             self._pneu(db, "c2", 12, lact=0, months=2, farm="COF", event="SCOURS")
             self._pneu(db, "c1", 1, lact=0, months=1, farm="COF", event="SCOURS")
             self._pneu(db, "c3", 0, lact=0, months=1, farm="COF", event="SCOURS")
@@ -853,7 +859,7 @@ class HealthIssueNoteTests(unittest.TestCase):
         self.assertEqual(calves["value"], 4)
         self.assertEqual(
             calves["comment"],
-            "3 of 4 were at COF. All were dairy calves. 1 was a repeat case. 1 had scours before.",
+            "3 of 4 were at COF. All were dairy calves. 1 was a repeat case. 2 had scours before.",
         )
         # Pen 12 holds most of the cases. That share does not name it.
         self.assertNotIn("pen", calves["comment"])
@@ -1241,6 +1247,139 @@ class BeefCalfSplitTests(unittest.TestCase):
         self.assertIn("at ALH", beef_issue["comment"])
         self.assertEqual(beef_issue["href"], "/events/disease?farm=ALH&farm=BNK&disease=PNEU")
         self.assertFalse(any(issue["farm"] == "BNK beef calves" for issue in issues))
+
+
+class ScourAliasTests(unittest.TestCase):
+    """COF records scours as SCOUR. That spelling is the same disease as SCOURS."""
+
+    def test_seven_day_gap_is_shared_by_both_codes(self):
+        start = dt.date(2026, 5, 1)
+        records = [
+            {
+                "farm": "COF",
+                "cow_id": "calf",
+                "event": "SCOUR",
+                "event_date": start + dt.timedelta(days=8),
+            },
+            {"farm": "COF", "cow_id": "calf", "event": "SCOURS", "event_date": start},
+            {
+                "farm": "COF",
+                "cow_id": "calf",
+                "event": "SCOUR",
+                "event_date": start + dt.timedelta(days=7),
+            },
+            {"farm": "COF", "cow_id": "other", "event": "SCOUR", "event_date": start},
+            {"farm": "ALH", "cow_id": "calf", "event": "SCOURS", "event_date": start},
+            {"farm": "COF", "cow_id": "calf", "event": "PNEU", "event_date": start},
+        ]
+        kept = filter_disease_episode_records(records)
+        calf = [
+            record
+            for record in kept
+            if record["cow_id"] == "calf"
+            and record["farm"] == "COF"
+            and disease_episode_code(record["event"]) == "SCOURS"
+        ]
+        self.assertEqual(
+            [record["event_date"] for record in calf],
+            [start, start + dt.timedelta(days=8)],
+        )
+        self.assertEqual(calf[0]["event"], "SCOURS")
+        self.assertEqual(len(kept), 5)
+
+    def test_scours_filter_includes_scour_and_stays_one_option(self):
+        self.assertIn("SCOURS", DISEASE_FILTER_OPTIONS)
+        self.assertNotIn("SCOUR", DISEASE_FILTER_OPTIONS)
+        self.assertEqual(disease_db_event_types(("SCOURS",)), ("SCOURS", "SCOUR"))
+        self.assertEqual(
+            disease_db_event_types(("ILL", "SCOURS", "SCOUR", "PNEU")),
+            ("ILL", "SCOURS", "SCOUR", "PNEU"),
+        )
+
+    def test_tiles_issues_and_disease_filter_count_scour(self):
+        init_db()
+        today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdInventory).delete()
+
+            def add(
+                event: str,
+                cow_id: str,
+                *,
+                days_ago: int,
+                months: int,
+                lact: int = 0,
+                farm: str = "COF",
+                cbrd: int | None = 200,
+                gndr: str | None = "M",
+            ) -> None:
+                event_day = today - dt.timedelta(days=days_ago)
+                db.add(
+                    CowEvent(
+                        cow_id=cow_id,
+                        event=event,
+                        event_date=event_day,
+                        bdat=_birthday(event_day, months),
+                        lact=lact,
+                        farm=farm,
+                        cbrd=cbrd,
+                        gndr=gndr,
+                        month_label=event_day.strftime("%b-%y"),
+                    )
+                )
+
+            # Two spellings inside 7 days are one beef episode. Eight days is another.
+            add("SCOUR", "beef-gap", days_ago=1, months=1)
+            add("SCOURS", "beef-gap", days_ago=6, months=1)
+            add("SCOUR", "beef-gap", days_ago=9, months=1)
+            add("SCOUR", "beef-only", days_ago=2, months=1)
+            # A cow case stays off the calf tile. A youngstock SCOUR is that tile.
+            add("SCOUR", "cow", days_ago=1, months=40, lact=2, cbrd=1, gndr="F")
+            add("SCOUR", "heifer", days_ago=1, months=4, cbrd=1, gndr="F")
+            add("PNEU", "lung", days_ago=1, months=1)
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            issues = health_issues(db)
+            scours = build_events_page_report(
+                db,
+                page_slug="disease",
+                farms=["COF"],
+                disease="SCOURS",
+                event_from=today - dt.timedelta(days=30),
+                event_to=today,
+            )
+            pneumonia = build_events_page_report(
+                db,
+                page_slug="disease",
+                farms=["COF"],
+                disease="PNEU",
+                event_from=today - dt.timedelta(days=30),
+                event_to=today,
+            )
+        beef = {row["farm"]: row for row in summary["beef_calves"]}
+        self.assertEqual(beef["COF"]["scours"], 3)
+        self.assertEqual(summary["calves"]["scours"], 0)
+        self.assertEqual(summary["youngstock"]["scours"], 1)
+        self.assertEqual(summary["youngstock"]["pneumonia"], 0)
+        cof = next(row for row in summary["farms"] if row["farm"] == "COF")
+        self.assertEqual(cof["pneumonia"], 0)
+
+        beef_issue = next(
+            issue for issue in issues if issue["metric"] == "beef_calf_scours" and issue["farm"] == "COF beef calves"
+        )
+        self.assertEqual(beef_issue["value"], 3)
+        self.assertEqual(beef_issue["href"], "/events/disease?farm=COF&disease=SCOURS")
+        young = next(issue for issue in issues if issue["metric"] == "ys_scours")
+        self.assertEqual(young["value"], 1)
+        self.assertEqual(young["href"], "/events/disease?disease=SCOURS")
+
+        # The pair on beef-gap is one episode, plus the later one, beef-only,
+        # the cow, and the heifer. Pneumonia stays on its own filter.
+        self.assertEqual(scours["grand_total"]["COF"], 5)
+        self.assertEqual(scours["grand_total"]["total"], 5)
+        self.assertEqual(pneumonia["grand_total"]["total"], 1)
 
 
 if __name__ == "__main__":
