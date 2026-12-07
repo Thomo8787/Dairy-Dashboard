@@ -303,7 +303,7 @@ NAV_ITEMS = [
             },
             {
                 "id": "genetics_flushes",
-                "label": "Flushes",
+                "label": "Upcoming flushes",
                 "endpoint": "genetics_flushes",
                 "permission": "perm_genetics",
             },
