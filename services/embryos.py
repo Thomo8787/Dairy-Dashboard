@@ -1155,13 +1155,30 @@ def get_flush(session: Session, batch_id: int) -> dict[str, Any]:
 
 def list_stock(session: Session) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    dams = _dam_trait_index(session)
+    bulls = _bull_trait_index(session)
     for batch in _load_batches(session):
-        item = _batch_dict(batch)
+        item = _batch_dict(batch, dams, bulls)
         if item["frozen_grade_1"] + item["frozen_grade_2"] <= 0:
             continue
         rows.append(item)
     rows.sort(key=lambda item: (item["frozen_left"] == 0, item["dam"].casefold()))
     return rows
+
+
+def stock_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Embryos still in the tank, and each mating's existing flush parent average."""
+    in_tank = [item for item in rows if item["frozen_left"] > 0]
+    return {
+        "grade_1": sum(item["frozen_left_1"] for item in in_tank),
+        "grade_2": sum(item["frozen_left_2"] for item in in_tank),
+        "flushes": sum(1 for item in in_tank if item["kind"] == "flush"),
+        "matings": [
+            {"dam": item["dam"], "parent_averages": item["parent_averages"]}
+            for item in in_tank
+            if item["parent_averages"]
+        ],
+    }
 
 
 _EVENT_NAMES = ("PREG", "PD", "OPEN", "FRESH", "ABORT", "DIED", "SOLD")

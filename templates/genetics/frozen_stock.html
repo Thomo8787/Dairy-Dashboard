@@ -8,9 +8,18 @@
 
 {% block content %}
   <div class="embryo-page">
-    <section class="embryo-panel">
+    <div class="embryo-actions">
+      <button
+        class="btn"
+        type="button"
+        id="openAddStock"
+        aria-controls="addStockPanel"
+        aria-expanded="false"
+      >Add stock</button>
+    </div>
+    <section class="embryo-panel" id="addStockPanel" hidden>
       <h2>Add embryos already in the tank, or purchased</h2>
-      <form class="embryo-form two" method="post" style="margin-top: 0.8rem;">
+      <form class="embryo-form two" id="addStockForm" method="post" style="margin-top: 0.8rem;">
         <input type="hidden" name="action" value="add">
         <label class="embryo-field">
           <span>Where from</span>
@@ -57,13 +66,48 @@
         </label>
         <div class="embryo-actions embryo-field wide">
           <button class="btn" type="submit">Add to stock</button>
+          <button class="btn ghost" type="button" id="cancelAddStock">Cancel</button>
         </div>
       </form>
     </section>
 
-    {% if stock %}
-      <div class="embryo-grid">
-        {% for batch in stock %}
+    <div class="embryo-grid">
+      <article class="embryo-card stock-summary" id="stockSummary">
+        <h2>In stock</h2>
+        <div class="stock-summary-counts">
+          <div class="stock-line">
+            <span>Grade 1</span>
+            <span class="stock-count" id="stockGrade1">{{ summary.grade_1 }}</span>
+          </div>
+          <div class="stock-line">
+            <span>Grade 2</span>
+            <span class="stock-count" id="stockGrade2">{{ summary.grade_2 }}</span>
+          </div>
+          <div class="stock-line">
+            <span>Flushes</span>
+            <span class="stock-count" id="stockFlushes">{{ summary.flushes }}</span>
+          </div>
+        </div>
+        {% for mating in summary.matings %}
+          <div class="embryo-average">
+            <p class="embryo-average-sire"><a href="{{ url_for('genetics_females', q=mating.dam) }}">{{ mating.dam }}</a></p>
+            <p class="embryo-average-title">Parent Average:</p>
+            {% for average in mating.parent_averages %}
+              <p class="embryo-average-sire">
+                {% if average.hbn %}
+                  <a href="{{ url_for('genetics_bull_search', q=average.hbn) }}">{{ average.sire }}</a>
+                {% else %}
+                  {{ average.sire }}
+                {% endif %}
+              </p>
+              <p class="embryo-average-traits">
+                {% for trait in average.traits %}{{ trait.label }} {{ trait.value }}{% if not loop.last %} {% endif %}{% endfor %}
+              </p>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </article>
+      {% for batch in stock %}
           <article class="embryo-card">
             <p class="embryo-kicker">{{ batch.kind_label }}{% if batch.event_date_label %} · {{ batch.event_date_label }}{% endif %}</p>
             <p class="embryo-dam">{{ batch.dam }}</p>
@@ -128,9 +172,9 @@
               </div>
             {% endif %}
           </article>
-        {% endfor %}
-      </div>
-    {% else %}
+      {% endfor %}
+    </div>
+    {% if not stock %}
       <p class="empty">No frozen embryos in stock.</p>
     {% endif %}
   </div>
@@ -175,7 +219,10 @@
   </script>
   <script src="{{ url_for('static', filename='js/embryo_sire_picker.js') }}" data-bulls-url="{{ url_for('genetics_api_bull_search') }}"></script>
   <script>
-    const stockForm = document.querySelector(".embryo-page form.embryo-form");
+    const stockForm = document.getElementById("addStockForm");
+    const addStockPanel = document.getElementById("addStockPanel");
+    const openAddStock = document.getElementById("openAddStock");
+    const cancelAddStock = document.getElementById("cancelAddStock");
     const damInput = stockForm.querySelector("[name=dam]");
     const sire1Input = stockForm.querySelector("[name=sire_1]");
     const sire1Hbn = stockForm.querySelector("[name=sire_1_hbn]");
@@ -230,5 +277,23 @@
     stockForm.addEventListener("submit", (event) => {
       if (addStock.disabled) event.preventDefault();
     });
+    function setAddStockOpen(open) {
+      addStockPanel.hidden = !open;
+      openAddStock.hidden = open;
+      openAddStock.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        damInput.focus();
+        return;
+      }
+      parentCheck += 1;
+      clearTimeout(parentTimer);
+      stockForm.reset();
+      showParent(damStatus, "", "");
+      showParent(sire1Status, "", "");
+      showParent(sire2Status, "", "");
+      addStock.disabled = false;
+    }
+    openAddStock.addEventListener("click", () => setAddStockOpen(true));
+    cancelAddStock.addEventListener("click", () => setAddStockOpen(false));
   </script>
 {% endblock %}

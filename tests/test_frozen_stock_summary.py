@@ -1,0 +1,212 @@
+"""Frozen stock summary reuses the flush parent average, and the add form starts closed."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+_fd, _DB_PATH = tempfile.mkstemp(prefix="frozen-summary-", suffix=".sqlite")
+os.close(_fd)
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+os.environ["FLASK_USE_RELOADER"] = "true"
+os.environ.pop("WERKZEUG_RUN_MAIN", None)
+
+import app as dashboard  # noqa: E402
+from services.auth import create_user  # noqa: E402
+from services.database import AhdbBull, EmbryoBatch, EmbryoImplant, GenomicResult, get_session, init_db  # noqa: E402
+from services.embryos import (  # noqa: E402
+    add_frozen_recipient,
+    create_flush,
+    create_stock,
+    list_flushes,
+    list_stock,
+    save_flush_counts,
+    save_frozen_counts,
+    stock_summary,
+)
+
+
+def _freeze(session, batch_id: int, grade_1: int, grade_2: int) -> None:
+    counts = {"grade_1": str(grade_1), "grade_2": str(grade_2), "unfertilised": "0"}
+    save_flush_counts(session, batch_id, counts)
+    save_frozen_counts(
+        session,
+        batch_id,
+        {"frozen_grade_1": str(grade_1), "frozen_grade_2": str(grade_2)},
+    )
+
+
+class FrozenStockSummaryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        create_user(
+            email="frozen-summary@example.com",
+            password="test-pass-123",
+            permissions={"perm_genetics": True, "perm_home": True},
+        )
+        cls.client = dashboard.app.test_client()
+        login = cls.client.post(
+            "/login",
+            data={"email": "frozen-summary@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 302
+
+    def setUp(self):
+        init_db()
+        with get_session() as session:
+            session.query(EmbryoImplant).delete()
+            session.query(EmbryoBatch).delete()
+            session.query(AhdbBull).delete()
+            session.query(GenomicResult).delete()
+            session.add_all(
+                [
+                    AhdbBull(
+                        list_type="genomic",
+                        hbn="HB1",
+                        bull_name="PEAK ALTASPRING",
+                        bull_name_full="PEAK ALTASPRING",
+                        rank=1,
+                        pli=200,
+                        milk_kg=100,
+                        fat_pct=0.20,
+                        protein_pct=0.15,
+                        lifespan_days=50,
+                    ),
+                    AhdbBull(
+                        list_type="proven",
+                        hbn="HB2",
+                        bull_name="RIVER BOY",
+                        bull_name_full="RIVER BOY",
+                        rank=2,
+                        pli=100,
+                        milk_kg=50,
+                        fat_pct=0.30,
+                        protein_pct=0.25,
+                        lifespan_days=20,
+                    ),
+                ]
+            )
+            session.add(
+                GenomicResult(
+                    hbn="123456789012",
+                    visual_id="4521",
+                    animal_name="Willow",
+                    pli=400,
+                    milk_kg=200,
+                    fat_pct=0.10,
+                    protein_pct=0.05,
+                    life_span=100,
+                )
+            )
+            session.flush()
+            main = create_flush(
+                session,
+                {
+                    "dam": "4521",
+                    "sire_1": "PEAK ALTASPRING",
+                    "sire_1_hbn": "HB1",
+                    "sire_2": "RIVER BOY",
+                    "sire_2_hbn": "HB2",
+                    "flush_date": "2026-12-01",
+                },
+            )
+            _freeze(session, main.id, 3, 1)
+            other = create_flush(
+                session,
+                {
+                    "dam": "OTHER",
+                    "sire_1": "PEAK ALTASPRING",
+                    "sire_1_hbn": "HB1",
+                    "flush_date": "2026-12-02",
+                },
+            )
+            _freeze(session, other.id, 0, 4)
+            used = create_flush(
+                session,
+                {
+                    "dam": "USED",
+                    "sire_1": "PEAK ALTASPRING",
+                    "sire_1_hbn": "HB1",
+                    "flush_date": "2026-11-01",
+                },
+            )
+            _freeze(session, used.id, 1, 0)
+            add_frozen_recipient(
+                session,
+                used.id,
+                {"recipient_id": "9001", "implant_date": "2026-12-03"},
+            )
+            create_stock(
+                session,
+                {
+                    "kind": "purchased",
+                    "dam": "OUTSIDE",
+                    "sire_1": "RIVER BOY",
+                    "sire_1_hbn": "",
+                    "sire_2": "",
+                    "sire_2_hbn": "",
+                    "grade_1": "2",
+                    "grade_2": "0",
+                    "event_date": "2026-12-04",
+                    "note": "",
+                },
+            )
+
+    def test_summary_counts_stock_and_reuses_flush_parent_averages(self):
+        with get_session() as session:
+            rows = list_stock(session)
+            summary = stock_summary(rows)
+            _planned, recorded = list_flushes(session)
+        self.assertEqual(summary["grade_1"], 5)
+        self.assertEqual(summary["grade_2"], 5)
+        self.assertEqual(summary["flushes"], 2)
+        self.assertEqual([mating["dam"] for mating in summary["matings"]], ["4521"])
+        flush = next(item for item in recorded if item["dam"] == "4521")
+        self.assertEqual(summary["matings"][0]["parent_averages"], flush["parent_averages"])
+        self.assertEqual(
+            [trait["value"] for trait in summary["matings"][0]["parent_averages"][0]["traits"]],
+            ["£300", "150kg", "0.15%", "0.10%", "75"],
+        )
+        self.assertTrue(any(item["dam"] == "USED" and item["frozen_left"] == 0 for item in rows))
+        self.assertTrue(any(item["dam"] == "OUTSIDE" and item["kind"] == "purchased" for item in rows))
+
+    def test_frozen_stock_page_hides_the_form_and_shows_the_summary(self):
+        page = self.client.get("/genetics/frozen-stock")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn('id="addStockPanel" hidden', html)
+        self.assertIn('id="openAddStock"', html)
+        self.assertIn(">Add stock</button>", html)
+        self.assertIn('id="cancelAddStock">Cancel</button>', html)
+        self.assertIn('type="button" id="cancelAddStock"', html)
+        self.assertIn('id="stockGrade1">5</span>', html)
+        self.assertIn('id="stockGrade2">5</span>', html)
+        self.assertIn('id="stockFlushes">2</span>', html)
+        self.assertIn("Parent Average:", html)
+        self.assertIn("PLI £300", html)
+        self.assertIn("Milk 150kg", html)
+        self.assertIn(">PEAK ALTASPRING</a>", html)
+        self.assertIn(">RIVER BOY</a>", html)
+        summary_html = html.split('id="stockSummary"', 1)[1].split("</article>", 1)[0]
+        self.assertIn("4521", summary_html)
+        self.assertNotIn("OUTSIDE", summary_html)
+        self.assertNotIn("OTHER", summary_html)
+
+    def test_flushes_heading_is_upcoming_flushes(self):
+        page = self.client.get("/genetics/flushes")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("<h1 class=\"page-title\">Upcoming flushes</h1>", html)
+        self.assertIn("<title>Upcoming flushes ·", html)
+        self.assertIn('href="/genetics/flushes"', html)
+        self.assertIn("Flushes already recorded", html)
+        self.assertRegex(html, r'href="/genetics/flushes"\s*>\s*Upcoming flushes\s*</a>')
+        self.assertNotRegex(html, r'href="/genetics/flushes"\s*>\s*Flushes\s*</a>')
+        self.assertNotIn('<h1 class="page-title">Flushes</h1>', html)
+
+
+if __name__ == "__main__":
+    unittest.main()

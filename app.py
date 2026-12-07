@@ -165,6 +165,7 @@ from services.embryos import (
     list_implants,
     list_stock,
     stock_parent_check,
+    stock_summary,
     save_flush_counts,
     save_frozen_counts,
     recipient_inventory_status,
@@ -2211,7 +2212,7 @@ def genetics_flushes():
         planned, recorded = list_flushes(session)
     return render_template(
         "genetics/flushes.html",
-        **_page_context(active_nav="genetics_flushes", page_heading="Flushes"),
+        **_page_context(active_nav="genetics_flushes", page_heading="Upcoming flushes"),
         planned=planned,
         recorded=recorded,
         today=datetime.now().date().isoformat(),
@@ -2388,10 +2389,12 @@ def genetics_frozen_stock():
         return redirect(target)
     with get_session() as session:
         stock = list_stock(session)
+        summary = stock_summary(stock)
     return render_template(
         "genetics/frozen_stock.html",
         **_page_context(active_nav="genetics_frozen_stock", page_heading="Frozen Stock"),
         stock=stock,
+        summary=summary,
         today=datetime.now().date().isoformat(),
         implant_batch=request.args.get("implant", type=int),
     )
