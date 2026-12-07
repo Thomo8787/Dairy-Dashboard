@@ -2185,6 +2185,7 @@ _HOME_FARM_HEALTH_METRICS = (
 )
 # Calves are lactation 0 and under 3 completed months. Counts stay on their
 # own keys so they do not collide with the cow mortality and cert tiles.
+# Dairy calves stay one herd total. Beef calves are one set per farm.
 _CALF_HEALTH_METRICS = (
     "calf_mortality",
     "calf_certs",
@@ -2197,6 +2198,28 @@ _CALF_PUBLIC_METRICS = (
     ("calf_scours", "scours"),
     ("calf_pneumonia", "pneumonia"),
 )
+# Animals recorded as BNK are counted in the ALH calf set. There is no BNK group.
+_CALF_FARM_ALIAS = {"BNK": "ALH"}
+BEEF_CALF_FARMS: tuple[str, ...] = ("ALH", "COF", "SFR", "PRK")
+_BEEF_CALF_HEALTH_METRICS = (
+    "beef_calf_mortality",
+    "beef_calf_certs",
+    "beef_calf_scours",
+    "beef_calf_pneumonia",
+)
+_BEEF_CALF_PUBLIC_METRICS = (
+    ("beef_calf_mortality", "mortality"),
+    ("beef_calf_certs", "certs"),
+    ("beef_calf_scours", "scours"),
+    ("beef_calf_pneumonia", "pneumonia"),
+)
+_DAIRY_CALF_ISSUE_FARM = "Dairy calves"
+_BEEF_CALF_COUNT_KEY = {
+    "calf_mortality": "beef_calf_mortality",
+    "calf_certs": "beef_calf_certs",
+    "calf_scours": "beef_calf_scours",
+    "calf_pneumonia": "beef_calf_pneumonia",
+}
 # Youngstock bands stay in the counts so a red tile can name them. The Home
 # tiles add the three bands into one figure per measure.
 _YS_MORTALITY_BANDS = ("ys_3_6", "ys_6_12", "ys_12_plus")
@@ -2230,10 +2253,16 @@ _CALF_DISEASE_ISSUES = (
     ("scours", "Scours", "/events/disease?disease=SCOURS", "calf_scours"),
     ("pneumonia", "Pneumonia", "/events/disease?disease=PNEU", "calf_pneumonia"),
 )
+# Beef calf issues are one per farm. public name, label, metric, disease code.
+_BEEF_CALF_DISEASE_ISSUES = (
+    ("scours", "Scours", "beef_calf_scours", "SCOURS"),
+    ("pneumonia", "Pneumonia", "beef_calf_pneumonia", "PNEU"),
+)
 # Issue metrics the Issues page files under Health. Mastitis stays one issue
 # per farm. Cow pneumonia is one issue per farm. The note names the split.
 HEALTH_ISSUE_METRICS = frozenset(
     {"mastitis", "pneumonia", *(item[3] for item in _CALF_DISEASE_ISSUES)}
+    | {item[2] for item in _BEEF_CALF_DISEASE_ISSUES}
     | {item[4] for item in _YOUNGSTOCK_MEASURES}
 )
 _YS_CERT_FOR_BAND = {
@@ -2258,8 +2287,31 @@ _REARING_DISEASE_METRIC = {
     ("ys_12_plus", "DA"): "ys_da_12_plus",
 }
 _HOME_HEALTH_METRICS = (
-    _HOME_FARM_HEALTH_METRICS + _CALF_HEALTH_METRICS + _HOME_YOUNGSTOCK_METRICS
+    _HOME_FARM_HEALTH_METRICS
+    + _CALF_HEALTH_METRICS
+    + _BEEF_CALF_HEALTH_METRICS
+    + _HOME_YOUNGSTOCK_METRICS
 )
+
+
+def calf_tile_farm(farm: str | None) -> str:
+    """Farm a calf tile uses. A calf recorded as BNK is counted with ALH."""
+    code = str(farm or "")
+    return _CALF_FARM_ALIAS.get(code, code)
+
+
+def beef_calf_href(farm: str, page: str) -> str:
+    """Link for one beef-calf farm set. ALH also includes animals recorded as BNK."""
+    codes = ("ALH", "BNK") if farm == "ALH" else (farm,)
+    farm_query = "&".join(f"farm={code}" for code in codes)
+    if page == "deaths":
+        return f"/events/deaths?{farm_query}"
+    if page == "certs":
+        return f"/events/sales?{farm_query}&reason=OFS"
+    disease = "SCOURS" if page == "scours" else "PNEU"
+    return f"/events/disease?{farm_query}&disease={disease}"
+
+
 _SPLIT_YOUNGSTOCK_KEYS = (
     "ys_0_2",
     "ys_2_6",
@@ -3074,6 +3126,60 @@ def _empty_home_herd_row(farm: str) -> dict[str, Any]:
     }
 
 
+def _recorded_calf_kind(
+    farm: str | None,
+    cow_id: str | None,
+    etag: str | None,
+    cbrd: Any,
+    gndr: Any,
+    facts: dict[tuple[str, str], _AnimalFact],
+) -> str | None:
+    """Beef or dairy, using the same split as the calf pneumonia note.
+
+    The herd file wins when this animal is on that farm. Otherwise a recorded
+    breed under 105 on a female is dairy, and any other recorded breed is beef.
+    A calf with no herd row and no breed is left out of both calf tiles.
+    """
+    animal = _animal_identifier(cow_id, etag)
+    fact = facts.get((str(farm or ""), animal)) if farm and animal else None
+    if fact is not None and fact.kind:
+        return fact.kind
+    return _event_calf_kind(cbrd, gndr)
+
+
+def _place_calf_count(
+    health_30: dict[str, dict[str, int]],
+    health_120: dict[str, dict[str, int]],
+    *,
+    farm: str,
+    metric: str,
+    kind: str | None,
+    in_30: bool,
+) -> str | None:
+    """Count one calf episode on the dairy total or a beef farm set.
+
+    Returns ``dairy`` or the beef farm code. Dairy stays on the farm where
+    the event was recorded and is added up later. Beef recorded as BNK is
+    stored on ALH. An unclassified calf is not counted.
+    """
+    if kind == "dairy":
+        bucket, key, placed = farm, metric, "dairy"
+    elif kind == "beef":
+        bucket = calf_tile_farm(farm)
+        key = _BEEF_CALF_COUNT_KEY.get(metric)
+        if key is None:
+            return None
+        placed = bucket
+    else:
+        return None
+    if bucket not in health_120:
+        return None
+    health_120[bucket][key] += 1
+    if in_30:
+        health_30[bucket][key] += 1
+    return placed
+
+
 def _count_home_health(
     db: Session,
     farms: list[str],
@@ -3084,15 +3190,20 @@ def _count_home_health(
     start_120 = today - dt.timedelta(days=120)
     health_30 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
     health_120 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
+    facts, _pen_counts, _bull_counts = _calf_context(db, farms, today)
 
     death_rows = db.execute(
         select(
             CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
             CowEvent.lact,
             CowEvent.remark,
             CowEvent.dest,
             CowEvent.event_date,
             CowEvent.bdat,
+            CowEvent.cbrd,
+            CowEvent.gndr,
         )
         .where(CowEvent.event == "DIED")
         .where(CowEvent.event_date.isnot(None))
@@ -3100,7 +3211,7 @@ def _count_home_health(
         .where(CowEvent.event_date <= today)
         .where(CowEvent.farm.in_(farms))
     ).all()
-    for farm, lact, remark, dest, event_date, bdat in death_rows:
+    for farm, cow_id, etag, lact, remark, dest, event_date, bdat, cbrd, gndr in death_rows:
         if farm not in health_30:
             continue
         event_day = _coerce_date(event_date)
@@ -3113,11 +3224,20 @@ def _count_home_health(
                 if in_30:
                     health_30[farm]["certs"] += 1
             elif lact == 0:
-                cert_metric = _rearing_death_metric(
-                    _rearing_age_band(_coerce_date(bdat), event_day),
-                    cert=True,
-                )
-                if cert_metric is not None:
+                band = _rearing_age_band(_coerce_date(bdat), event_day)
+                cert_metric = _rearing_death_metric(band, cert=True)
+                if cert_metric is None:
+                    continue
+                if band == "calf":
+                    _place_calf_count(
+                        health_30,
+                        health_120,
+                        farm=farm,
+                        metric=cert_metric,
+                        kind=_recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts),
+                        in_30=in_30,
+                    )
+                else:
                     health_120[farm][cert_metric] += 1
                     if in_30:
                         health_30[farm][cert_metric] += 1
@@ -3131,12 +3251,23 @@ def _count_home_health(
             continue
         if lact != 0 or _exclude_youngstock_death(remark, event_date, bdat):
             continue
-        metric = _rearing_death_metric(_rearing_age_band(_coerce_date(bdat), event_day), cert=False)
+        band = _rearing_age_band(_coerce_date(bdat), event_day)
+        metric = _rearing_death_metric(band, cert=False)
         if metric is None:
             continue
-        health_120[farm][metric] += 1
-        if in_30:
-            health_30[farm][metric] += 1
+        if band == "calf":
+            _place_calf_count(
+                health_30,
+                health_120,
+                farm=farm,
+                metric=metric,
+                kind=_recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts),
+                in_30=in_30,
+            )
+        else:
+            health_120[farm][metric] += 1
+            if in_30:
+                health_30[farm][metric] += 1
 
     lookback = start_120 - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
     disease_rows = db.execute(
@@ -3182,6 +3313,7 @@ def _count_home_health(
     mastitis_episodes = {code: [] for code in farms}
     cow_pneu_episodes = {code: [] for code in farms}
     calf_pneu: list[dict[str, Any]] = []
+    beef_calf_pneu = {code: [] for code in BEEF_CALF_FARMS}
     ys_pneu: list[dict[str, Any]] = []
     for record in kept:
         event_day = _disease_event_date(record)
@@ -3208,20 +3340,39 @@ def _count_home_health(
         disease_metric = _REARING_DISEASE_METRIC.get((band, event))
         if disease_metric is None:
             continue
+        in_30 = event_day >= start_30
+        if band == "calf":
+            placed = _place_calf_count(
+                health_30,
+                health_120,
+                farm=farm,
+                metric=disease_metric,
+                kind=_recorded_calf_kind(
+                    farm,
+                    record.get("cow_id"),
+                    record.get("etag"),
+                    record.get("cbrd"),
+                    record.get("gndr"),
+                    facts,
+                ),
+                in_30=in_30,
+            )
+            if in_30 and event == "PNEU" and placed == "dairy":
+                calf_pneu.append(_health_episode(record))
+            elif in_30 and event == "PNEU" and placed in beef_calf_pneu:
+                beef_calf_pneu[placed].append(_health_episode(record))
+            continue
         health_120[farm][disease_metric] += 1
-        if event_day >= start_30:
+        if in_30:
             health_30[farm][disease_metric] += 1
             if event == "PNEU":
-                episode = _health_episode(record)
-                if band == "calf":
-                    calf_pneu.append(episode)
-                else:
-                    ys_pneu.append(episode)
+                ys_pneu.append(_health_episode(record))
 
     return health_30, health_120, {
         "mastitis": mastitis_episodes,
         "cow_pneu": cow_pneu_episodes,
         "calf_pneu": calf_pneu,
+        "beef_calf_pneu": beef_calf_pneu,
         "ys_pneu": ys_pneu,
     }
 
@@ -3232,9 +3383,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     Each compared tile shows the last 30 days against the last 120 days.
     Farm fertility and health are cows (lactation 1 and above). Cow health
     includes pneumonia, displaced abomasum, and milk fever. Lactation 0
-    under 3 months is calves. Youngstock is lactation 0 over 3 months, one
-    tile each for mortality, certs, scours, pneumonia, and displaced
-    abomasum. Milk fever is not a calf or youngstock tile.
+    under 3 months is calves. Dairy calves are one herd total. Beef calves
+    are the same four tiles for ALH (including animals recorded as BNK),
+    COF, SFR, and PRK. The beef or dairy split is the one the calf pneumonia
+    note uses. Youngstock is lactation 0 over 3 months, one tile each for
+    mortality, certs, scours, pneumonia, and displaced abomasum. Milk fever
+    is not a calf or youngstock tile.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -3354,6 +3508,18 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             sum(health_120[farm][source] for farm in farms),
         )
 
+    beef_calves: list[dict[str, Any]] = []
+    for farm in BEEF_CALF_FARMS:
+        row: dict[str, Any] = {"farm": farm}
+        for source, public in _BEEF_CALF_PUBLIC_METRICS:
+            _apply_lower_count(
+                row,
+                public,
+                health_30[farm][source],
+                health_120[farm][source],
+            )
+        beef_calves.append(row)
+
     youngstock: dict[str, Any] = {}
     for public, bands, _label, _href, _issue_metric in _YOUNGSTOCK_MEASURES:
         _apply_lower_count(
@@ -3398,6 +3564,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         "farms": [rows[code] for code in farms],
         "youngstock": youngstock,
         "calves": calves,
+        "beef_calves": beef_calves,
     }
 
 
@@ -3630,6 +3797,15 @@ def _farm_sentence(episodes: list[dict[str, Any]]) -> str:
     return _grouped_sentence(
         episodes,
         [str(episode.get("farm") or "") for episode in episodes],
+        place="at",
+    )
+
+
+def _calf_farm_sentence(episodes: list[dict[str, Any]]) -> str:
+    """Name the calf farm set. An animal recorded as BNK is said as ALH."""
+    return _grouped_sentence(
+        episodes,
+        [calf_tile_farm(str(episode.get("farm") or "")) for episode in episodes],
         place="at",
     )
 
@@ -3890,7 +4066,7 @@ def _calf_pen_sentence(
     for episode in episodes:
         key = _animal_key(episode)
         pen = pens.get(key) if key is not None else None
-        farm = str(episode.get("farm") or "")
+        farm = calf_tile_farm(str(episode.get("farm") or ""))
         if not pen or not farm:
             continue
         groups[(farm, pen)] = groups.get((farm, pen), 0) + 1
@@ -3898,7 +4074,10 @@ def _calf_pen_sentence(
         return ""
     measured: list[tuple[str, str, int, float]] = []
     for (farm, pen), count in groups.items():
-        population = max(pen_counts.get((farm, pen), 0), count)
+        population = pen_counts.get((farm, pen), 0)
+        if farm == "ALH":
+            population += pen_counts.get(("BNK", pen), 0)
+        population = max(population, count)
         measured.append((farm, pen, count, count / population))
     average = sum(item[3] for item in measured) / len(measured)
     if average <= 0:
@@ -3906,7 +4085,9 @@ def _calf_pen_sentence(
     hot = [item for item in measured if item[3] >= average * _CALF_PEN_INCIDENCE_RATIO]
     if len(hot) == 0 or len(hot) > 2:
         return ""
-    majority = _majority_farm(episodes)
+    majority = _majority_farm(
+        [{"farm": calf_tile_farm(str(episode.get("farm") or ""))} for episode in episodes]
+    )
     named_farms = {item[0] for item in hot}
     with_farm = len(named_farms) > 1 or any(farm != majority for farm in named_farms)
     hot.sort(key=lambda item: (-item[2], item[1], item[0]))
@@ -4038,11 +4219,14 @@ def _calf_context(
 
 
 def _case_kind(episode: dict[str, Any], facts: dict[tuple[str, str], _AnimalFact]) -> str | None:
-    key = _animal_key(episode)
-    fact = facts.get(key) if key is not None else None
-    if fact is not None and fact.kind:
-        return fact.kind
-    return _event_calf_kind(episode.get("cbrd"), episode.get("gndr"))
+    return _recorded_calf_kind(
+        episode.get("farm"),
+        episode.get("animal"),
+        None,
+        episode.get("cbrd"),
+        episode.get("gndr"),
+        facts,
+    )
 
 
 def _case_bull(episode: dict[str, Any], facts: dict[tuple[str, str], _AnimalFact]) -> str | None:
@@ -4186,7 +4370,7 @@ class _HealthNotes:
         total = len(episodes)
         parts = []
         if herdwide:
-            parts.append(_farm_sentence(episodes))
+            parts.append(_calf_farm_sentence(episodes) if calves else _farm_sentence(episodes))
         if calves:
             parts.append(_calf_pen_sentence(episodes, self._pens, self._pen_counts))
             parts.append(_beef_dairy_sentence(episodes, self._facts))
@@ -4261,12 +4445,12 @@ def _calf_disease_issues(
     calf_pneu: list[dict[str, Any]],
     notes: _HealthNotes,
 ) -> list[dict[str, Any]]:
-    """Red calf Scours and Pneumonia tiles. One issue for the herd."""
+    """Red dairy-calf Scours and Pneumonia tiles. One issue for the herd."""
     issues: list[dict[str, Any]] = []
     for _public, label, href, metric in _CALF_DISEASE_ISSUES:
         comment = notes(calf_pneu, herdwide=True, calves=True) if metric == "calf_pneumonia" else ""
         issue = _issue_from_counts(
-            farm="Calves",
+            farm=_DAIRY_CALF_ISSUE_FARM,
             metric=metric,
             label=label,
             href=href,
@@ -4276,6 +4460,34 @@ def _calf_disease_issues(
         )
         if issue is not None:
             issues.append(issue)
+    return issues
+
+
+def _beef_calf_disease_issues(
+    health_30: dict[str, dict[str, int]],
+    health_120: dict[str, dict[str, int]],
+    beef_pneu: dict[str, list[dict[str, Any]]],
+    notes: _HealthNotes,
+) -> list[dict[str, Any]]:
+    """Red beef-calf Scours and Pneumonia tiles. One issue per farm set."""
+    issues: list[dict[str, Any]] = []
+    for farm in BEEF_CALF_FARMS:
+        for _public, label, metric, disease in _BEEF_CALF_DISEASE_ISSUES:
+            page = "scours" if disease == "SCOURS" else "pneumonia"
+            comment = ""
+            if metric == "beef_calf_pneumonia":
+                comment = notes(beef_pneu.get(farm, []), herdwide=True, calves=True)
+            issue = _issue_from_counts(
+                farm=f"{farm} beef calves",
+                metric=metric,
+                label=label,
+                href=beef_calf_href(farm, page),
+                count_30=health_30[farm][metric],
+                count_120=health_120[farm][metric],
+                comment=comment,
+            )
+            if issue is not None:
+                issues.append(issue)
     return issues
 
 
@@ -4354,11 +4566,14 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
     on the same animal and farm within 7 days is already one episode in those
     counts. A mastitis note says the treatment, how many were 30 days in milk
     or less, how many were repeats, and a pen that holds more than a quarter
-    of the cases. A calf pneumonia note names a pen only when its incidence
-    is about twice the average, and gives the beef and dairy split. A cow or
-    youngstock pneumonia note still names a shared pen. Pneumonia notes keep
-    repeat cases and earlier scours. A youngstock comment still names the age
-    band: 3 to 6 months, 6 to 12 months, or 12 months and over.
+    of the cases. Dairy calf scours and pneumonia follow the dairy calf tiles.
+    Beef calf scours and pneumonia follow each beef farm set, with animals
+    recorded as BNK named as ALH. A calf pneumonia note names a pen only when
+    its incidence is about twice the average, and gives the beef and dairy
+    split of the cases on that tile. A cow or youngstock pneumonia note still
+    names a shared pen. Pneumonia notes keep repeat cases and earlier scours.
+    A youngstock comment still names the age band: 3 to 6 months, 6 to 12
+    months, or 12 months and over.
     """
     today = today or dt.date.today()
     farms = list(HERD_FARM_OPTIONS)
@@ -4368,6 +4583,12 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
         _mastitis_issues(farms, health_30, health_120, episodes["mastitis"], notes)
         + _cow_pneumonia_issues(farms, health_30, health_120, episodes["cow_pneu"], notes)
         + _calf_disease_issues(farms, health_30, health_120, episodes["calf_pneu"], notes)
+        + _beef_calf_disease_issues(
+            health_30,
+            health_120,
+            episodes["beef_calf_pneu"],
+            notes,
+        )
         + _youngstock_issues_from_counts(
             farms,
             health_30,

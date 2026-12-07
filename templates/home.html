@@ -196,7 +196,7 @@
     </div>
     <p class="home-issues-empty" id="home-issues-loading">Checking the latest figures…</p>
     <div id="home-issues-list"></div>
-    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no mastitis, cow pneumonia, calf scours, calf pneumonia, or youngstock health tile is red.</p>
+    <p class="home-issues-empty" id="home-issues-empty" hidden>No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no mastitis, cow pneumonia, dairy calf scours, dairy calf pneumonia, beef calf scours, beef calf pneumonia, or youngstock health tile is red.</p>
     <button type="button" class="secondary" id="home-issues-archived-toggle" hidden aria-expanded="false">Archived</button>
     <div id="home-issues-archived" hidden></div>
   </section>
@@ -314,7 +314,7 @@
     </div>
     {% endfor %}
     <div class="home-farm-block">
-      <h3 class="home-farm-label">Calves</h3>
+      <h3 class="home-farm-label">Dairy calves</h3>
       <p class="home-row-label">0-3 months</p>
       <div class="home-widgets">
         {% for metric, label, href in [
@@ -323,7 +323,7 @@
           ('scours', 'Scours', url_for('events_disease') ~ '?disease=SCOURS'),
           ('pneumonia', 'Pneumonia', url_for('events_disease') ~ '?disease=PNEU'),
         ] %}
-        <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" aria-label="Calves {{ label }}">
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" aria-label="Dairy calves {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
@@ -331,6 +331,26 @@
         {% endfor %}
       </div>
     </div>
+    {% for code in beef_calf_farms %}
+    <div class="home-farm-block">
+      <h3 class="home-farm-label">{{ code }} beef calves</h3>
+      <p class="home-row-label">0-3 months</p>
+      <div class="home-widgets">
+        {% for metric, label, page in [
+          ('mortality', 'Mortality', 'deaths'),
+          ('certs', 'Certs', 'certs'),
+          ('scours', 'Scours', 'scours'),
+          ('pneumonia', 'Pneumonia', 'pneumonia'),
+        ] %}
+        <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="{{ code }} beef calves {{ label }}">
+          <p class="widget-kicker">{{ label }}</p>
+          <p class="widget-title">—</p>
+          <p class="widget-sub" title="120-day count ÷ 4 (average per 30 days)">—</p>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
     <div class="home-farm-block">
       <h3 class="home-farm-label">Youngstock</h3>
       <p class="home-row-label">3 months and over</p>
@@ -472,12 +492,18 @@
       for (const row of data.farms || []) {
         if (row && row.farm) byFarm[row.farm] = row;
       }
+      const beefByFarm = {};
+      for (const row of data.beef_calves || []) {
+        if (row && row.farm) beefByFarm[row.farm] = row;
+      }
       tiles.forEach((tile) => {
         const row = tile.dataset.scope === "youngstock"
           ? (data.youngstock || null)
           : tile.dataset.scope === "calves"
             ? (data.calves || null)
-            : byFarm[tile.dataset.farm];
+            : tile.dataset.scope === "beef-calves"
+              ? (beefByFarm[tile.dataset.farm] || null)
+              : byFarm[tile.dataset.farm];
         const metric = tile.dataset.metric;
         const value = row ? row[metric] : null;
         const title = tile.querySelector(".widget-title");
@@ -868,6 +894,8 @@
     "pneumonia",
     "calf_scours",
     "calf_pneumonia",
+    "beef_calf_scours",
+    "beef_calf_pneumonia",
     "ys_mortality",
     "ys_certs",
     "ys_scours",
@@ -962,6 +990,11 @@
         href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=MAST`;
       } else if (metric === "pneumonia") {
         href = `/events/disease?farm=${encodeURIComponent(farm)}&disease=PNEU`;
+      } else if (metric === "beef_calf_scours" || metric === "beef_calf_pneumonia") {
+        const disease = metric === "beef_calf_scours" ? "SCOURS" : "PNEU";
+        const code = farm.replace(/ beef calves$/, "");
+        const farms = code === "ALH" ? ["ALH", "BNK"] : [code];
+        href = `/events/disease?${farms.map((item) => `farm=${encodeURIComponent(item)}`).join("&")}&disease=${disease}`;
       } else if (healthHrefs[metric]) href = healthHrefs[metric];
       else if (metric === "sire_conception") href = "/fertility/sire";
       else if (metric === "technician_conception") href = "/fertility/technician";
@@ -1132,7 +1165,7 @@
       if (showEmpty) {
         if (errorText) empty.textContent = errorText;
         else if (parkedRows.length) empty.textContent = "Nothing on the current list. Archived issues are below.";
-        else empty.textContent = "No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no mastitis, cow pneumonia, calf scours, calf pneumonia, or youngstock health tile is red.";
+        else empty.textContent = "No issues. Milk tiles are clear, no conception rate is red, no 21-day pregnancy or heat detection rate is 5 points under the previous six windows, no sire or technician is under 40% across 50 or more services, and no mastitis, cow pneumonia, dairy calf scours, dairy calf pneumonia, beef calf scours, beef calf pneumonia, or youngstock health tile is red.";
       }
     }
     if (archivedToggle) {

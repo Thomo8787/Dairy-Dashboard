@@ -41,7 +41,7 @@ _KEYS = {
     "herd_issues": "home.tiles.herd_issues",
 }
 # Snapshots saved before the latest mastitis and calf pneumonia notes are rebuilt once.
-_HERD_ISSUES_VERSION = "health-notes-2"
+_HERD_ISSUES_VERSION = "health-notes-3"
 
 
 def _read(db: Session, name: str) -> dict[str, Any] | None:
@@ -132,21 +132,26 @@ def stored_dairy_semen(db: Session) -> dict[str, Any]:
 def stored_herd_summary(db: Session) -> dict[str, Any]:
     """Fertility and Health tiles saved by the herd import.
 
-    A snapshot from before calves were split out, or from when youngstock
-    still had a tile per age band, is rebuilt once so the combined tiles
-    have figures.
+    A snapshot from before calves were split out, from before beef calves
+    had their own tiles, or from when youngstock still had a tile per age
+    band, is rebuilt once so the tiles have figures.
     """
     found = _read(db, "herd_summary")
     if found is None:
-        return {"farms": [], "youngstock": {}, "calves": {}}
-    if "calves" not in found or youngstock_health_snapshot_is_split(found.get("youngstock")):
+        return {"farms": [], "youngstock": {}, "calves": {}, "beef_calves": []}
+    if (
+        "calves" not in found
+        or "beef_calves" not in found
+        or youngstock_health_snapshot_is_split(found.get("youngstock"))
+    ):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")
     if found is None:
-        return {"farms": [], "youngstock": {}, "calves": {}}
+        return {"farms": [], "youngstock": {}, "calves": {}, "beef_calves": []}
     public = _public(found)
     public.setdefault("youngstock", {})
     public.setdefault("calves", {})
+    public.setdefault("beef_calves", [])
     return public
 
 

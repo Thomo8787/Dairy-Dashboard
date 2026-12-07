@@ -44,6 +44,8 @@ from services.auth import (
     PermissionContext,
 )
 from services.events_common import (
+    BEEF_CALF_FARMS,
+    beef_calf_href,
     build_events_page_report,
 )
 from services.events_pages import EVENT_PAGES, _parse_date_arg, _parse_int_arg, events_template_extras
@@ -481,6 +483,8 @@ def home():
         "home.html",
         farm_chart_colors=FARM_CHART_COLORS,
         herd_file_status=herd_file_status,
+        beef_calf_farms=BEEF_CALF_FARMS,
+        beef_calf_href=beef_calf_href,
         show_issues=issue_farms != set(),
         issue_farms=""
         if issue_farms is None

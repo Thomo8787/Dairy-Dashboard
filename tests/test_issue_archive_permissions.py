@@ -60,7 +60,7 @@ class VisibleArchiveKeyTests(unittest.TestCase):
     def test_health_issues_follow_events(self):
         scours = "Youngstock|ys_scours|Scours"
         mastitis = "ALH|mastitis|Mastitis"
-        pneumonia = "Calves|calf_pneumonia|Pneumonia"
+        pneumonia = "Dairy calves|calf_pneumonia|Pneumonia"
         keys = [scours, mastitis, pneumonia, MILK_ALH]
         self.assertEqual(
             visible_archive_keys(keys, milk=False, fertility=True),
