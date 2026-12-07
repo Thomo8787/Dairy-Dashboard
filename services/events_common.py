@@ -3160,7 +3160,7 @@ def _recorded_calf_kind(
     gndr: Any,
     facts: dict[tuple[str, str], _AnimalFact],
 ) -> str | None:
-    """Beef or dairy, using the same split as the calf pneumonia note.
+    """Beef or dairy for one calf, for the dairy and beef calf tiles.
 
     The herd file wins when this animal is on that farm. Otherwise a recorded
     breed under 105 on a female is dairy, and any other recorded breed is beef.
@@ -3831,15 +3831,6 @@ def _farm_sentence(episodes: list[dict[str, Any]]) -> str:
     )
 
 
-def _calf_farm_sentence(episodes: list[dict[str, Any]]) -> str:
-    """Name the calf farm set. An animal recorded as BNK is said as ALH."""
-    return _grouped_sentence(
-        episodes,
-        [calf_tile_farm(str(episode.get("farm") or "")) for episode in episodes],
-        place="at",
-    )
-
-
 def _inventory_pens(db: Session, farms: list[str]) -> dict[tuple[str, str], str]:
     """Current pen stored for each animal. Blank pens are left out."""
     rows = db.execute(
@@ -4270,39 +4261,6 @@ def _case_bull(episode: dict[str, Any], facts: dict[tuple[str, str], _AnimalFact
     return fact.bull
 
 
-def _beef_dairy_sentence(
-    episodes: list[dict[str, Any]],
-    facts: dict[tuple[str, str], _AnimalFact],
-) -> str:
-    """Percent of the cases that are beef calves and dairy calves."""
-    beef = 0
-    dairy = 0
-    for episode in episodes:
-        kind = _case_kind(episode, facts)
-        if kind == "beef":
-            beef += 1
-        elif kind == "dairy":
-            dairy += 1
-    classified = beef + dairy
-    if classified == 0:
-        return ""
-    if beef and not dairy and classified == len(episodes):
-        return "It was a beef calf." if beef == 1 else "All were beef calves."
-    if dairy and not beef and classified == len(episodes):
-        return "It was a dairy calf." if dairy == 1 else "All were dairy calves."
-    beef_pct = int(round(100 * beef / classified))
-    if beef and dairy:
-        dairy_pct = 100 - beef_pct
-        if beef_pct == 0:
-            beef_pct, dairy_pct = 1, 99
-        elif dairy_pct == 0:
-            beef_pct, dairy_pct = 99, 1
-        return f"{beef_pct}% were beef and {dairy_pct}% were dairy."
-    percent = beef_pct if beef else 100 - beef_pct
-    word = "beef" if beef else "dairy"
-    return f"{percent}% were {word}."
-
-
 def _dairy_bull_sentence(
     episodes: list[dict[str, Any]],
     facts: dict[tuple[str, str], _AnimalFact],
@@ -4400,11 +4358,12 @@ class _HealthNotes:
         self._load()
         total = len(episodes)
         parts = []
-        if herdwide:
-            parts.append(_calf_farm_sentence(episodes) if calves else _farm_sentence(episodes))
+        # Calf tiles already say dairy or beef, and each beef tile names its
+        # farm. Dairy calves are all at ALH, so a calf note skips both.
+        if herdwide and not calves:
+            parts.append(_farm_sentence(episodes))
         if calves:
             parts.append(_calf_pen_sentence(episodes, self._pens, self._pen_counts))
-            parts.append(_beef_dairy_sentence(episodes, self._facts))
             parts.append(_dairy_bull_sentence(episodes, self._facts, self._bull_counts))
         else:
             parts.append(_pen_sentence(episodes, self._pens))
@@ -4599,10 +4558,11 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
     or less, how many were repeats, and a pen that holds more than a quarter
     of the cases. Dairy calf scours and pneumonia follow the dairy calf tiles.
     Beef calf scours and pneumonia follow each beef farm set, with animals
-    recorded as BNK named as ALH. A calf pneumonia note names a pen only when
-    its incidence is about twice the average, and gives the beef and dairy
-    split of the cases on that tile. A cow or youngstock pneumonia note still
-    names a shared pen. Pneumonia notes keep repeat cases and earlier scours.
+    recorded as BNK counted with ALH. A calf pneumonia note names a pen only
+    when its incidence is about twice the average, and a dairy bull when his
+    heifers are about twice the other bulls. A cow or youngstock pneumonia
+    note still names a shared pen. Pneumonia notes keep repeat cases and
+    earlier scours.
     A youngstock comment still names the age band: 3 to 6 months, 6 to 12
     months, or 12 months and over.
     """
