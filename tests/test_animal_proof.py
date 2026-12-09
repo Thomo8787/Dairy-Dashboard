@@ -502,7 +502,14 @@ class ProofPageTests(unittest.TestCase):
                     eartag="UK123456789012",
                     pli=300,
                     traits=json.dumps(
-                        {"sci": 180, "customindex": 455, "mgs": "GRAND", "dam": "DAISY"}
+                        {
+                            "sci": 180,
+                            "customindex": 455,
+                            "mgs": "GRAND",
+                            "dam": "DAISY",
+                            "plireliability": 66,
+                            "milkrel": 81,
+                        }
                     ),
                 )
             )
@@ -550,7 +557,8 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn(">-2</span><span>-1</span><span>0</span><span>1</span><span>2</span>", html)
         pli = _html_row(html, "PLI (£)")
         self.assertIn("512", pli)
-        self.assertIn("Rel 72", pli)
+        self.assertNotIn("Rel", pli)
+        self.assertNotIn("Rel ", html)
         milk = _html_row(html, "Milk (Kgs)")
         self.assertIn("614", milk)
         self.assertNotIn("Rel", milk)
@@ -609,6 +617,11 @@ class ProofPageTests(unittest.TestCase):
         female = self.client.get("/genetics/proof/female/123456789012?from=females")
         self.assertEqual(female.status_code, 200)
         female_html = female.get_data(as_text=True)
+        female_pli = _html_row(female_html, "PLI (£)")
+        self.assertIn("300", female_pli)
+        self.assertNotIn("Rel", female_pli)
+        self.assertNotIn("Rel", _html_row(female_html, "Milk (Kgs)"))
+        self.assertNotIn("Rel ", female_html)
         self.assertIn('class="proof-name">4521<', female_html)
         self.assertIn('class="btn proof-back"', female_html)
         self.assertIn("Back to Females", female_html)

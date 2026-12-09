@@ -91,7 +91,7 @@
       align-items: center;
     }
     .bar-row, .scale-row { column-gap: 0.7rem; }
-    /* Label, equal gap, centred kilograms, equal gap (reliability sits here), percent at the right edge. */
+    /* Label, equal gap, centred kilograms, equal gap, percent at the right edge. */
     .proof-production .proof-list {
       display: grid;
       grid-template-columns: max-content minmax(0.75rem, 1fr) auto minmax(0.75rem, 1fr) auto;
@@ -106,10 +106,9 @@
     .prod-row:last-child { border-bottom: 0; }
     .prod-label { grid-column: 1; grid-row: 1; min-width: 0; }
     .prod-figure[data-part="primary"] { grid-column: 3; grid-row: 1; text-align: center; }
-    .proof-rel { grid-column: 4; grid-row: 1; justify-self: start; }
     .prod-figure[data-part="secondary"] { grid-column: 5; grid-row: 1; }
     .prod-label, .bar-label { font-weight: 650; }
-    .prod-figure, .bar-value, .proof-rel {
+    .prod-figure, .bar-value {
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
@@ -133,12 +132,11 @@
       align-content: start;
       min-width: 0;
     }
-    .prod-figure .unit, .proof-rel {
+    .prod-figure .unit {
       color: var(--muted);
       font-weight: 600;
       font-size: 0.82rem;
     }
-    .proof-rel { text-align: right; }
     .bar-row, .scale-row {
       grid-template-columns: 9.6rem minmax(6.5rem, 1fr) 3.5rem 6.6rem;
       padding: 0.28rem 0;
@@ -243,7 +241,6 @@
               <span class="prod-label">{{ row.label }}</span>
               <span class="prod-figure" data-part="primary">{% if row.primary %}{{ row.primary }}{% if row.primary_unit %} <span class="unit">{{ row.primary_unit }}</span>{% endif %}{% endif %}</span>
               <span class="prod-figure" data-part="secondary">{% if row.secondary %}{{ row.secondary }}{% if row.secondary_unit %} <span class="unit">{{ row.secondary_unit }}</span>{% endif %}{% endif %}</span>
-              <span class="proof-rel">{% if row.rel %}Rel {{ row.rel }}{% endif %}</span>
             </li>
           {% endfor %}
         </ol>
