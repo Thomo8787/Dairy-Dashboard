@@ -284,6 +284,11 @@ function proofMark(value) {
 }
 
 function cellHtml(row, col) {
+  if ((col.key === "visual_id" || col.key === "eartag") && row.hbn && row[col.key]) {
+    const from = PAGE.mode === "embryo" ? "embryo-calves" : "females";
+    const href = String(PAGE.proofUrl || "").replace("__ID__", encodeURIComponent(row.hbn)) + "?from=" + from;
+    return '<a class="proof-link" href="' + escapeHtml(href) + '">' + escapeHtml(String(row[col.key])) + "</a>";
+  }
   if (col.type === "mark") return proofMark(row.data_type);
   if (col.type === "date") {
     if (col.key === "due_date") return escapeHtml(row.due_label || "—");

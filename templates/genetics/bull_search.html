@@ -328,6 +328,12 @@
     .message.ok { color: #047857; }
     .message.err { color: #b91c1c; }
     a.ext-link { color: inherit; }
+    a.proof-link {
+      color: var(--info);
+      font-weight: 650;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
   </style>
 {% endblock %}
 
@@ -557,6 +563,7 @@
     const BULLS_INDEX_URL = {{ url_for('genetics_api_bull_index_settings') | tojson }};
     const BULLS_INDEX_RESET_URL = {{ url_for('genetics_api_bull_index_reset') | tojson }};
     const BULLS_COLOURS_URL = {{ url_for('genetics_api_bull_colours') | tojson }};
+    const BULL_PROOF_URL = {{ url_for('genetics_animal_proof', kind='bull', animal_id='__ID__') | tojson }};
     const FIXED_COLUMNS = [
       { key: "proof", label: "Proof", type: "text" },
       { key: "bull_name", label: "Bull Name", type: "text" },
@@ -887,6 +894,10 @@
     }
 
     function cellHtml(row, col) {
+      if (col.key === "bull_name" && row.hbn && row.bull_name) {
+        const href = BULL_PROOF_URL.replace("__ID__", encodeURIComponent(row.hbn)) + "?from=bull-search";
+        return '<a class="proof-link" href="' + escapeHtml(href) + '">' + escapeHtml(row.bull_name) + "</a>";
+      }
       if (col.key === "proof") {
         return '<span class="list-pill ' + escapeHtml(row.list_type) + '">' +
           escapeHtml(row.proof || row.list_label) + "</span>";
