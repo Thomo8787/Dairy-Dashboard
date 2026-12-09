@@ -376,7 +376,7 @@ class BullUploadKeepTests(unittest.TestCase):
         self.assertEqual(management["Locomotion"]["value"], "+0.4")
         self.assertEqual(management["Temperament"]["word"], "Below Ave")
         self.assertEqual(management["Milk Spd"]["value"], "+1.2")
-        self.assertEqual(management["BCS"]["word"], "Above Ave")
+        self.assertEqual(management["Condition Score"]["word"], "Above Ave")
         self.assertEqual(management["Direct CE"]["value"], "+1.4")
         shown = [row["value"] for row in proof["management"]["rows"] + proof["conformation"]["rows"]]
         self.assertNotIn("+99", shown)

@@ -1,7 +1,16 @@
 {% extends "base.html" %}
 
 {% block title %}{{ proof.title }} · {{ app_name }}{% endblock %}
-{% block page_title %}{{ proof.title }}{% endblock %}
+{% block page_title %}
+  <span class="proof-name">{{ proof.title }}</span>
+  <span class="proof-ci">
+    <span class="proof-ci-label">Custom Index</span>
+    <span class="proof-ci-value">{{ proof.custom_index or "" }}</span>
+  </span>
+{% endblock %}
+{% block topbar_extra %}
+  <a class="btn proof-back" href="{{ back_href }}">Back to {{ back_label }}</a>
+{% endblock %}
 
 {% block extra_head %}
   <style>
@@ -17,12 +26,37 @@
       align-items: start;
     }
     .proof-card { min-width: 0; }
-    .proof-back {
-      color: var(--info);
-      font-weight: 650;
-      text-decoration: none;
+    .page-title:has(.proof-ci) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.3rem 0.9rem;
     }
-    .proof-back:hover { text-decoration: underline; }
+    .proof-name {
+      font-size: 1.55rem;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .proof-ci {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.05rem;
+      line-height: 0.95;
+    }
+    .proof-ci-label,
+    .proof-ci-value {
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .proof-ci-label { font-size: 2.05rem; }
+    .proof-ci-value {
+      min-height: 0.9em;
+      font-size: 2.7rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .topbar:has(.proof-back) { flex-wrap: wrap; row-gap: 0.45rem; }
+    a.proof-back { white-space: nowrap; }
     .proof-details {
       margin: -0.35rem 0 0;
       color: var(--muted);
@@ -73,10 +107,10 @@
       align-items: center;
     }
     .bar-row, .scale-row { column-gap: 0.7rem; }
-    /* Label, kilograms (same column as PLI and Milk), reliability, flexible gap, percent at the right edge. */
+    /* Label, equal gap, centred kilograms, equal gap (reliability sits here), percent at the right edge. */
     .proof-production .proof-list {
       display: grid;
-      grid-template-columns: minmax(0, max-content) auto auto minmax(0.7rem, 1fr) auto;
+      grid-template-columns: max-content minmax(0.75rem, 1fr) auto minmax(0.75rem, 1fr) auto;
       column-gap: 0.7rem;
     }
     .prod-row {
@@ -87,8 +121,8 @@
     }
     .prod-row:last-child { border-bottom: 0; }
     .prod-label { grid-column: 1; grid-row: 1; min-width: 0; }
-    .prod-figure[data-part="primary"] { grid-column: 2; grid-row: 1; }
-    .proof-rel { grid-column: 3; grid-row: 1; }
+    .prod-figure[data-part="primary"] { grid-column: 3; grid-row: 1; text-align: center; }
+    .proof-rel { grid-column: 4; grid-row: 1; justify-self: start; }
     .prod-figure[data-part="secondary"] { grid-column: 5; grid-row: 1; }
     .prod-label, .bar-label { font-weight: 650; }
     .prod-figure, .bar-value, .proof-rel {
@@ -96,6 +130,19 @@
       white-space: nowrap;
     }
     .prod-figure { text-align: right; }
+    .pedigree-list {
+      list-style: disc;
+      margin: 0.35rem 0 0.55rem;
+      padding-left: 1.25rem;
+    }
+    .pedigree-list li { padding: 0.12rem 0; }
+    .pedigree-list strong { font-weight: 750; margin-right: 0.35rem; }
+    .proof-side {
+      display: grid;
+      gap: 0.85rem;
+      align-content: start;
+      min-width: 0;
+    }
     .prod-figure .unit, .proof-rel {
       color: var(--muted);
       font-weight: 600;
@@ -152,10 +199,13 @@
     .bar-value { text-align: right; font-weight: 650; }
     .bar-word { color: #243128; font-size: 0.84rem; }
     @media (max-width: 640px) {
+      .proof-name { font-size: 1.15rem; }
+      .proof-ci-label { font-size: 1.5rem; }
+      .proof-ci-value { font-size: 1.95rem; }
       .proof-card { padding: 0.8rem 0.7rem 0.25rem; }
       .proof-production .proof-list {
         column-gap: 0.4rem;
-        grid-template-columns: minmax(0, max-content) auto auto minmax(0.35rem, 1fr) auto;
+        grid-template-columns: max-content minmax(0.45rem, 1fr) auto minmax(0.45rem, 1fr) auto;
       }
       .prod-row { font-size: 0.86rem; }
       .bar-row, .scale-row {
@@ -172,7 +222,7 @@
       }
       .proof-production { grid-column: 1; grid-row: 1; }
       .proof-management { grid-column: 1; grid-row: 2; }
-      .proof-conformation { grid-column: 2; grid-row: 1 / span 2; }
+      .proof-side { grid-column: 2; grid-row: 1 / span 2; gap: 0.55rem; }
       .proof-card { padding: 0.55rem 0.9rem 0.15rem; }
       .proof-head { padding-bottom: 0.22rem; margin-bottom: 0; }
       .proof-head h2 { font-size: 1.05rem; }
@@ -190,7 +240,6 @@
 
 {% block content %}
   <div class="proof-page">
-    <a class="proof-back" href="{{ back_href }}">Back to {{ back_label }}</a>
     {% if proof.details %}
       <p class="proof-details">{{ proof.details | join(" · ") }}</p>
     {% endif %}
@@ -242,6 +291,18 @@
         </ol>
       </section>
 
+      <div class="proof-side">
+      <section class="proof-card proof-pedigree" aria-labelledby="pedigree-title">
+        <header class="proof-head">
+          <h2 id="pedigree-title">Pedigree</h2>
+        </header>
+        <ul class="pedigree-list">
+          {% for row in proof.pedigree %}
+            <li data-label="{{ row.label }}"><strong>{{ row.label }}</strong>{% if row.name %} {{ row.name }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </section>
+
       <section class="proof-card proof-conformation" aria-labelledby="conformation-title">
         <header class="proof-head">
           <h2 id="conformation-title">Conformation</h2>
@@ -281,6 +342,7 @@
           {% endfor %}
         </ol>
       </section>
+      </div>
     </div>
   </div>
 {% endblock %}

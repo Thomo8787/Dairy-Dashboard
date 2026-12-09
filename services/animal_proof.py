@@ -153,8 +153,8 @@ _MANAGEMENT: tuple[dict[str, Any], ...] = (
         "positive": "Easy",
     },
     {
-        "label": "BCS",
-        "aliases": ("bcs", "body condition", "body condition score"),
+        "label": "Condition Score",
+        "aliases": ("bcs", "body condition", "body condition score", "condition score"),
         "digits": 1,
         "scale": 2,
         "negative": "Below Ave",
@@ -246,8 +246,16 @@ _CONFORMATION: tuple[dict[str, Any], ...] = (
         "positive": "Wide",
     },
     {
-        "label": "Rear Legs",
-        "aliases": ("rear_legs", "rear legs", "rear leg side", "rearlegs", "rls"),
+        "label": "Rear Legs Side View",
+        "aliases": (
+            "rear_legs",
+            "rear legs",
+            "rear leg side",
+            "rear leg side view",
+            "rear legs side view",
+            "rearlegs",
+            "rls",
+        ),
         "negative": "Straight",
         "positive": "Sickle",
     },
@@ -306,6 +314,16 @@ _PRODUCTION_HERDS = ("herds", "herd count", "uk herds", "herds uk", "no herds")
 _CONF_DTRS = ("conf dtrs", "conformation daughters", "conformation dtrs", "type daughters", "type dtrs", "conf daughters")
 _CONF_HERDS = ("conf herds", "conformation herds", "type herds")
 _CONF_REL = ("conf rel", "conf_rel", "conformation rel", "conformation reliability", "type reliability", "tm rel")
+_CE_LABELS = frozenset({"Direct CE", "Maternal CE"})
+_CUSTOM_INDEX = "customindex"
+_PEDIGREE_LINES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("SIRE", ("sire_name", "sire name", "sire full name", "sire")),
+    ("DAM", ("dam_name", "dam name", "dam full name", "dam")),
+    ("MGS", ("grandsire_name", "mgs name", "maternal grandsire", "maternal grand sire", "mgs")),
+    ("MGD", ("mgd_name", "mgd name", "maternal granddam", "maternal grand dam", "granddam", "mgd")),
+    ("MGGS", ("mggs_name", "mggs name", "maternal great grandsire", "maternal great grand sire", "mggs")),
+)
+_UNSET = object()
 
 
 def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, Any] | None:
@@ -315,8 +333,15 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
         bull = session.scalar(select(AhdbBull).where(AhdbBull.hbn == key))
         if bull is None:
             return None
-        extras = (load_bull_upload(session).get("extras") or {}).get(bull.hbn)
-        return build_bull_proof(bull, extras if isinstance(extras, dict) else None)
+        upload = load_bull_upload(session)
+        extras = (upload.get("extras") or {}).get(bull.hbn)
+        # Bull search shows the uploaded index map, not a calculated figure.
+        custom_index = (upload.get("indexes") or {}).get(bull.hbn)
+        return build_bull_proof(
+            bull,
+            extras if isinstance(extras, dict) else None,
+            custom_index=custom_index,
+        )
     if kind == "female":
         genomic = session.scalar(select(GenomicResult).where(GenomicResult.hbn == key))
         if genomic is None:
@@ -325,14 +350,23 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
     return None
 
 
-def build_bull_proof(bull: AhdbBull, extras: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_bull_proof(
+    bull: AhdbBull,
+    extras: dict[str, Any] | None = None,
+    custom_index: Any = _UNSET,
+) -> dict[str, Any]:
     """Proof for one bull.
 
     ``extras`` is the saved upload row. A number there fills a trait the
-    marketed row does not have. Text and blank cells add nothing.
+    marketed row does not have. A stored name fills a blank pedigree line.
+    Blank cells add nothing.
+
+    ``custom_index`` is the figure Bull search shows. When the caller does
+    not pass one, the saved upload row is used. A missing figure stays blank.
     """
     payload = bull.to_dict()
     _fill_missing_figures(payload, extras)
+    _fill_missing_names(payload, extras)
     title = _clean_bull_name(payload.get("bull_name")) or bull.hbn
     details: list[str] = []
     if bull.hbn and bull.hbn != title:
@@ -340,7 +374,18 @@ def build_bull_proof(bull: AhdbBull, extras: dict[str, Any] | None = None) -> di
     sire = str(payload.get("sire_name") or "").strip()
     if sire:
         details.append(sire)
-    return _proof(title, details, _index_values(payload))
+    if custom_index is _UNSET:
+        stored_index = (extras or {}).get("custom_index") if isinstance(extras, dict) else None
+    else:
+        stored_index = custom_index
+    return _proof(
+        title,
+        details,
+        _index_values(payload),
+        pedigree=_pedigree(_name_index(payload)),
+        custom_index=_format_index(stored_index, digits=0),
+        hide_blank_ce=False,
+    )
 
 
 def build_female_proof(
@@ -349,20 +394,45 @@ def build_female_proof(
 ) -> dict[str, Any]:
     values = {field: getattr(genomic, field) for field in _FEMALE_FIELDS}
     values.update(_trait_values(genomic.traits))
+    sire = str(genomic.sire_name or "").strip()
+    if sire:
+        values["sire_name"] = sire
     title = _female_title(genomic)
-    return _proof(title, _female_details(genomic, title), _index_values(values, columns))
+    return _proof(
+        title,
+        _female_details(genomic, title),
+        _index_values(values, columns),
+        pedigree=_pedigree(_name_index(values, columns)),
+        custom_index=_format_index(_female_custom_index(values, columns), digits=2),
+        hide_blank_ce=True,
+    )
 
 
-def _proof(title: str, details: list[str], index: dict[str, float]) -> dict[str, Any]:
+def _proof(
+    title: str,
+    details: list[str],
+    index: dict[str, float],
+    *,
+    pedigree: list[dict[str, Any]],
+    custom_index: str | None,
+    hide_blank_ce: bool,
+) -> dict[str, Any]:
+    management = [_management_row(spec, index) for spec in _MANAGEMENT]
+    if hide_blank_ce:
+        management = [
+            row for row in management if row["label"] not in _CE_LABELS or row["value"] is not None
+        ]
     return {
         "title": title,
         "details": details,
+        "custom_index": custom_index,
+        "pedigree": pedigree,
         "production": {
             "dtrs": _format_count(_first(index, _PRODUCTION_DTRS)),
             "herds": _format_count(_first(index, _PRODUCTION_HERDS)),
             "rows": _production_rows(index),
         },
-        "management": {"rows": [_management_row(spec, index) for spec in _MANAGEMENT]},
+        "management": {"rows": management},
         "conformation": {
             "dtrs": _format_count(_first(index, _CONF_DTRS)),
             "herds": _format_count(_first(index, _CONF_HERDS)),
@@ -381,6 +451,17 @@ def _fill_missing_figures(payload: dict[str, Any], extras: dict[str, Any] | None
         if number is None:
             continue
         payload[key] = number
+
+
+def _fill_missing_names(payload: dict[str, Any], extras: dict[str, Any] | None) -> None:
+    """Copy stored upload names into pedigree lines the bull row left empty."""
+    for key, raw in (extras or {}).items():
+        if _as_name(payload.get(key)):
+            continue
+        name = _as_name(raw)
+        if name is None:
+            continue
+        payload[key] = name
 
 
 def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
@@ -404,7 +485,7 @@ def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
             index,
             ("fat_kg", "fat kg", "fatkg", "pta fat", "fat"),
             1,
-            "Kgs",
+            None,
             ("fat_pct", "fat %", "fatpct", "fat pc", "pta fat %"),
             2,
             "%",
@@ -415,25 +496,20 @@ def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
             index,
             ("protein_kg", "protein kg", "prot kg", "protkg", "protein", "prot", "pro"),
             1,
-            "Kgs",
+            None,
             ("protein_pct", "protein %", "prot %", "protpct", "prot pc"),
             2,
             "%",
             ("protein_reliability", "protein reliability", "protrel"),
         ),
-        _pair(
-            "FeedAdvantage (Kgs and %)",
+        _single(
+            "FeedAdvantage (Kgs)",
             index,
             ("feed_advantage", "feed advantage", "feedadvantage", "feed adv"),
             0,
-            "Kgs",
-            ("feed_advantage_pct", "feed advantage %", "feedadvantage %", "feed adv %"),
-            2,
-            "%",
+            (),
         ),
         _single("EnviroCow", index, ("envirocow", "enviro cow"), 1, ()),
-        _single("ACI", index, ("aci", "autumn calving index"), 0, ()),
-        _single("SCI", index, ("sci", "spring calving index"), 0, ()),
     ]
 
 
@@ -461,7 +537,7 @@ def _pair(
     index: dict[str, float],
     left_aliases: tuple[str, ...],
     left_digits: int,
-    left_unit: str,
+    left_unit: str | None,
     right_aliases: tuple[str, ...],
     right_digits: int,
     right_unit: str,
@@ -602,6 +678,89 @@ def _format_rel(value: float | None) -> str | None:
         return None
     percent = value * 100 if abs(value) <= 1 else value
     return str(int(round(percent)))
+
+
+def _pedigree(names: dict[str, str]) -> list[dict[str, Any]]:
+    return [{"label": label, "name": _first_name(names, aliases)} for label, aliases in _PEDIGREE_LINES]
+
+
+def _first_name(names: dict[str, str], aliases: tuple[str, ...]) -> str | None:
+    for alias in aliases:
+        found = names.get(_norm(alias))
+        if found:
+            return found
+    return None
+
+
+def _name_index(
+    values: dict[str, Any],
+    columns: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
+    """Map stored text, including a column label, to a pedigree name."""
+    named: dict[str, str] = {}
+
+    def put(key: Any, raw: Any) -> None:
+        name = _as_name(raw)
+        norm = _norm(key)
+        if name and norm and norm not in named:
+            named[norm] = name
+
+    for key, raw in values.items():
+        put(key, raw)
+    for column in columns or []:
+        if not isinstance(column, dict):
+            continue
+        key = column.get("key")
+        if not key or key not in values:
+            continue
+        put(column.get("label"), values.get(key))
+    return named
+
+
+def _as_name(value: Any) -> str | None:
+    """A stored relative's name. Numbers are proofs, not names."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"nan", "none", "-", "—", "–"}:
+        return None
+    return text
+
+
+def _female_custom_index(
+    values: dict[str, Any],
+    columns: list[dict[str, Any]] | None,
+) -> Any:
+    """The Custom Index column the female table already shows."""
+    for column in columns or []:
+        if not isinstance(column, dict):
+            continue
+        key = column.get("key")
+        label = column.get("label")
+        if _norm(key) == _CUSTOM_INDEX or _norm(label) == _CUSTOM_INDEX:
+            if key in values:
+                return values.get(key)
+    for key, raw in values.items():
+        if _norm(key) == _CUSTOM_INDEX:
+            return raw
+    return None
+
+
+def _format_index(value: Any, *, digits: int) -> str | None:
+    """Show a stored Custom Index the way its list already does.
+
+    Bull search uses no decimal places. The female table keeps up to two.
+    """
+    number = _as_float(value)
+    if number is None:
+        return None
+    if digits <= 0:
+        return str(int(round(number)))
+    rounded = round(float(number), digits)
+    text = f"{rounded:,.{digits}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
 
 
 def _trait_values(raw: str | None) -> dict[str, Any]:
