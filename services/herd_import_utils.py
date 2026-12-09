@@ -212,12 +212,9 @@ def drop_unnamed_columns(df: pd.DataFrame) -> pd.DataFrame:
 def remove_invalid_id_rows(df: pd.DataFrame, id_column: str = "ID") -> pd.DataFrame:
     if id_column not in df.columns:
         return df
-    ids = df[id_column].astype(str).str.strip()
-    return df[
-        ids.str.upper().ne("ID")
-        & ids.ne("")
-        & ids.str.lower().ne("nan")
-    ].copy()
+    ids = df[id_column].astype("string").str.strip()
+    invalid = ids.isna() | ids.str.upper().isin({"", "ID", "NAN", "NONE", "<NA>", "NAT", "NULL"})
+    return df.loc[~invalid].copy()
 
 
 def dedupe_birth_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
