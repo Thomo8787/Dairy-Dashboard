@@ -14,9 +14,10 @@ os.environ["FLASK_USE_RELOADER"] = "true"
 os.environ.pop("WERKZEUG_RUN_MAIN", None)
 
 import app as dashboard  # noqa: E402
-from services.animal_proof import build_bull_proof, build_female_proof  # noqa: E402
+from services.animal_proof import build_bull_proof, build_female_proof, load_animal_proof  # noqa: E402
 from services.auth import create_user  # noqa: E402
-from services.database import AhdbBull, GenomicResult, get_session, init_db  # noqa: E402
+from services.bull_upload import BULL_UPLOAD_KEY, import_bull_workbook  # noqa: E402
+from services.database import AhdbBull, AppSetting, GenomicResult, get_session, init_db  # noqa: E402
 
 
 def _find(rows: list[dict], label: str) -> dict:
@@ -223,6 +224,45 @@ class ProofFigureTests(unittest.TestCase):
         self.assertEqual(_find(percent["production"]["rows"], "PLI (£)")["rel"], "85")
         self.assertEqual(_find(fraction["production"]["rows"], "PLI (£)")["rel"], "85")
 
+    def test_upload_figures_fill_blanks_without_replacing_or_inventing(self):
+        proof = build_bull_proof(
+            AhdbBull(
+                list_type="proven",
+                hbn="30",
+                bull_name="FILE",
+                fertility_index=6.1,
+                type_merit=-0.4,
+            ),
+            {
+                "fertility_index": 9.9,
+                "type_merit": 2,
+                "stature": "1.5",
+                "chest_width": -0.4,
+                "rump_width": None,
+                "locomotion": 0,
+                "comment": "note",
+                "extra": 99,
+            },
+        )
+        self.assertEqual(_find(proof["management"]["rows"], "Dtr Fertility")["value"], "+6.1")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Type")["value"], "-0.4")
+        stature = _find(proof["conformation"]["rows"], "Stature")
+        self.assertEqual(stature["value"], "+1.5")
+        self.assertEqual(stature["word"], "Tall")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Chest Width")["word"], "Narrow")
+        self.assertIsNone(_find(proof["conformation"]["rows"], "Rump Width")["value"])
+        locomotion = _find(proof["management"]["rows"], "Locomotion")
+        self.assertEqual(locomotion["value"], "0")
+        self.assertIsNone(locomotion["word"])
+        self.assertIsNone(locomotion["side"])
+        shown = [
+            row.get("value") or row.get("primary") or row.get("secondary")
+            for section in ("management", "conformation")
+            for row in proof[section]["rows"]
+        ]
+        self.assertNotIn("+99", shown)
+        self.assertNotIn("99", shown)
+
     def test_female_proof_reads_traits_without_inventing_aci_from_cci(self):
         proof = build_female_proof(
             GenomicResult(
@@ -377,6 +417,7 @@ class ProofPageTests(unittest.TestCase):
         with get_session() as session:
             session.query(AhdbBull).delete()
             session.query(GenomicResult).delete()
+            session.query(AppSetting).filter(AppSetting.key == BULL_UPLOAD_KEY).delete()
             session.add(
                 AhdbBull(
                     list_type="proven",
@@ -478,6 +519,127 @@ class ProofPageTests(unittest.TestCase):
         script = self.client.get("/static/js/females.js").get_data(as_text=True)
         self.assertIn('col.key === "visual_id" || col.key === "eartag"', script)
         self.assertIn('PAGE.mode === "embryo" ? "embryo-calves" : "females"', script)
+
+    def test_uploaded_bull_file_fills_the_proof_and_leaves_a_blank_cell_blank(self):
+        headers = [
+            "HBN",
+            "Name",
+            "CI",
+            "Fertility Index",
+            "Type Merit",
+            "Mammary",
+            "L&F",
+            "Stature",
+            "Chest Width",
+            "Body Depth",
+            "Angularity",
+            "Rump Angle",
+            "Rump Width",
+            "Rear Legs",
+            "Foot Angle",
+            "Fore Udder",
+            "Rear Udder",
+            "Udder Support",
+            "Udder Depth",
+            "Front Teat Pl",
+            "Teat Length",
+            "Rear Teat Pl",
+            "Locomotion",
+            "Temperament",
+            "Milk Spd",
+            "BCS",
+            "Conf Dtrs",
+            "Conf Rel",
+            "Comment",
+            "Extra",
+        ]
+        values = [
+            "555",
+            "FILE NAME",
+            "700",
+            "9.9",
+            "2",
+            "0.2",
+            "-0.2",
+            "1.5",
+            "-0.4",
+            "0.8",
+            "1.2",
+            "-0.3",
+            "",
+            "0.6",
+            "-0.5",
+            "-0.2",
+            "1.1",
+            "-0.7",
+            "0.4",
+            "0.9",
+            "1.3",
+            "-0.8",
+            "0.4",
+            "-0.6",
+            "1.2",
+            "0.3",
+            "12",
+            "62",
+            "note",
+            "99",
+        ]
+        workbook = ("\n".join((",".join(headers), ",".join(values))) + "\n").encode()
+        with get_session() as session:
+            summary = import_bull_workbook(session, workbook, "thomasson-bulls.csv")
+            self.assertEqual(summary["matched"], 1)
+            self.assertEqual(summary["added"], 0)
+
+        proof = None
+        with get_session() as session:
+            proof = load_animal_proof(session, "bull", "555")
+        self.assertEqual(proof["title"], "KEEPER")
+        self.assertEqual(_find(proof["management"]["rows"], "Dtr Fertility")["value"], "+6.1")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Type")["value"], "-0.4")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Mammary")["value"], "+0.2")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Legs & Feet")["value"], "-0.2")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Stature")["value"], "+1.5")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Chest Width")["word"], "Narrow")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Body Depth")["word"], "Deep")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Angularity")["word"], "Angular")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Rump Angle")["word"], "High")
+        self.assertIsNone(_find(proof["conformation"]["rows"], "Rump Width")["value"])
+        self.assertEqual(_find(proof["conformation"]["rows"], "Rear Legs")["word"], "Sickle")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Foot Angle")["word"], "Low")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Fore Udder")["word"], "Loose")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Rear Udder")["word"], "High")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Udder Support")["word"], "Weak")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Udder Depth")["word"], "Shallow")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Front Teat Pl")["word"], "Close")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Teat Length")["word"], "Long")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Rear Teat Pl")["word"], "Wide")
+        self.assertEqual(_find(proof["management"]["rows"], "Locomotion")["word"], "Improver")
+        self.assertEqual(_find(proof["management"]["rows"], "Temperament")["word"], "Below Ave")
+        self.assertEqual(_find(proof["management"]["rows"], "Milk Spd")["word"], "Easy")
+        self.assertEqual(_find(proof["management"]["rows"], "BCS")["word"], "Above Ave")
+        self.assertEqual(proof["conformation"]["dtrs"], "12")
+        self.assertIsNone(proof["conformation"]["herds"])
+        self.assertEqual(proof["conformation"]["rel"], "62")
+        shown = [
+            row.get("value")
+            for row in proof["management"]["rows"] + proof["conformation"]["rows"]
+        ]
+        self.assertNotIn("+99", shown)
+
+        page = self.client.get("/genetics/proof/bull/555?from=bull-search")
+        html = page.get_data(as_text=True)
+        self.assertLess(html.index(">Production</h2>"), html.index(">Management Traits</h2>"))
+        self.assertLess(html.index(">Management Traits</h2>"), html.index(">Conformation</h2>"))
+        stature = _html_row(html, "Stature")
+        self.assertIn("+1.5", stature)
+        self.assertIn("Tall", stature)
+        self.assertNotIn("is-blank", stature)
+        self.assertIn("is-blank", _html_row(html, "Rump Width"))
+        self.assertNotIn("bar-fill", _html_row(html, "Rump Width"))
+        self.assertIn("bar-fill", _html_row(html, "Locomotion"))
+        self.assertIn("+6.1", _html_row(html, "Dtr Fertility"))
+        self.assertNotIn("+9.9", _html_row(html, "Dtr Fertility"))
 
 
 if __name__ == "__main__":

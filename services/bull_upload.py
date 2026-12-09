@@ -2,9 +2,11 @@
 
 Every bull in the workbook is kept in AppSetting (genetics.bull_upload),
 including bulls that already matched an AHDB herd book number. The keep-set
-stores the name and the other workbook fields used to rebuild a bull, plus the
-custom index. An AHDB refresh rebuilds the marketed lists, then puts that bull
-back when the new lists no longer include him.
+stores the name, the custom index, and the production, management, and
+conformation figures in that file. An AHDB refresh rebuilds the marketed
+lists, then puts that bull back when the new lists no longer include him.
+The proof page uses a saved figure when the marketed row does not have one.
+A blank cell is not stored.
 """
 
 from __future__ import annotations
@@ -35,6 +37,9 @@ _SUPPLIER_ALIASES = ("AIco GB", "AIco", "Supplier", "Supplier GB")
 _SIRE_ALIASES = ("Sire Name", "Sire")
 _MGS_ALIASES = ("MGS Name", "MGS", "Grandsire Name")
 
+# Canonical key -> workbook headers. A key is stored only when that column
+# has a number. Headers follow the Thomasson bull file and the AHDB proof
+# names the proof page already understands.
 _TRAIT_ALIASES: dict[str, tuple[str, ...]] = {
     "rank": ("Rank",),
     "pli": ("PLI", "£PLI"),
@@ -43,24 +48,68 @@ _TRAIT_ALIASES: dict[str, tuple[str, ...]] = {
     "protein_kg": ("Prot Kg", "Protein Kg", "Prot kg"),
     "fat_pct": ("Fat Pc", "Fat %", "Fat%"),
     "protein_pct": ("Prot Pc", "Prot %", "Protein %", "Prot%"),
-    "fertility_index": ("Fertility Index", "FI"),
-    "lifespan_days": ("Lifespan Days", "Lifespan", "LS"),
+    "daughters": ("Daughters", "Dtrs", "Daughter Count", "UK Daughters", "No Daughters"),
+    "herds": ("Herds", "Herd Count", "UK Herds", "No Herds"),
+    "fertility_index": ("Fertility Index", "FI", "Dtr Fertility"),
+    "lifespan_days": ("Lifespan Days", "Lifespan", "LS", "Lifespan (Days)"),
     "mastitis": ("Mastitis",),
-    "lameness": ("Lameness", "Lame"),
+    "lameness": ("Lameness", "Lame", "Lameness Advantage", "Lame Adv"),
     "envirocow": ("EnviroCow",),
-    "healthycow": ("HealthyCow",),
-    "calf_survival": ("CalfSurvival", "Calf Surv"),
-    "scc": ("SCC",),
-    "digital_dermatitis": ("DigitalDermatitis", "DD"),
-    "gestation_length": ("GestationLength", "GL"),
+    "healthycow": ("HealthyCow", "Healthy Cow"),
+    "calf_survival": ("CalfSurvival", "Calf Surv", "Calf Survival"),
+    "scc": ("SCC", "Somatic Cell Count"),
+    "digital_dermatitis": ("DigitalDermatitis", "DD", "Digital Dermatitis"),
+    "gestation_length": ("GestationLength", "GL", "Gest Len", "Gestation Length"),
     "feed_advantage": ("FeedAdvantage", "Feed Adv"),
     "maintenance": ("Maint", "Maintenance"),
-    "direct_ce": ("dCE",),
-    "maternal_ce": ("mCE",),
-    "tb_advantage": ("TB Adv", "TB"),
-    "legs": ("L&F", "Legs"),
+    "direct_ce": ("dCE", "Direct CE", "Direct Calving Ease"),
+    "maternal_ce": ("mCE", "Maternal CE", "Maternal Calving Ease"),
+    "tb_advantage": ("TB Adv", "TB", "TB Advantage"),
+    "locomotion": ("Locomotion", "Locomotion Score", "LOC", "Loco"),
+    "temperament": ("Temperament", "Temp"),
+    "milking_speed": (
+        "Milking Speed",
+        "Milk Spd",
+        "Milk Speed",
+        "Ease of Milk",
+        "Ease of Milking",
+        "MSP",
+    ),
+    "bcs": ("BCS", "Body Condition", "Body Condition Score", "Condition Score", "Body Cond"),
+    "legs": ("L&F", "Legs", "Legs & Feet", "Legs and Feet"),
     "udder": ("Mammary", "Udder"),
-    "type_merit": ("Type Merit", "TM"),
+    "type_merit": ("Type Merit", "TM", "Type"),
+    "stature": ("Stature", "STA", "Stat"),
+    "chest_width": ("Chest Width", "CW"),
+    "body_depth": ("Body Depth", "BD"),
+    "angularity": ("Angularity", "ANG"),
+    "rump_angle": ("Rump Angle", "RA"),
+    "rump_width": ("Rump Width", "RW"),
+    "rear_legs": ("Rear Legs", "Rear Leg Side", "Rear Leg Side View", "RLS"),
+    "foot_angle": ("Foot Angle", "FA"),
+    "fore_udder": ("Fore Udder", "Fore Udder Attachment", "FUA"),
+    "rear_udder": ("Rear Udder", "Rear Udder Height", "RUH"),
+    "udder_support": ("Udder Support", "Central Ligament", "US", "CL"),
+    "udder_depth": ("Udder Depth", "UD"),
+    "front_teat_pl": ("Front Teat Pl", "Front Teat Placement", "FTP"),
+    "teat_length": ("Teat Length", "TL"),
+    "rear_teat_pl": ("Rear Teat Pl", "Rear Teat Placement", "RTP"),
+    "conf_dtrs": (
+        "Conf Dtrs",
+        "Conformation Daughters",
+        "Conformation Dtrs",
+        "Type Daughters",
+        "Type Dtrs",
+        "Conf Daughters",
+    ),
+    "conf_herds": ("Conf Herds", "Conformation Herds", "Type Herds"),
+    "conf_rel": (
+        "Conf Rel",
+        "Conformation Rel",
+        "Conformation Reliability",
+        "Type Reliability",
+        "TM Rel",
+    ),
 }
 
 
