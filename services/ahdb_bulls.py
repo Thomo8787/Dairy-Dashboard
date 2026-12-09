@@ -257,17 +257,28 @@ def _recalculate_ranks(bulls: list[AhdbBull]) -> None:
         bull.rank = index
 
 
-def _attach_custom_index_ranks(rows: list[tuple[AhdbBull, dict[str, Any]]]) -> None:
+def _attach_figure_ranks(
+    rows: list[tuple[AhdbBull, dict[str, Any]]],
+    figure_key: str,
+    rank_key: str,
+) -> None:
+    """Number every bull. A missing figure is last. Ties break by name, then HBN."""
     ordered = sorted(
         rows,
         key=lambda pair: _rank_sort_key(
-            pair[1].get("custom_index"),
+            pair[1].get(figure_key),
             pair[0].bull_name,
             pair[0].hbn,
         ),
     )
     for index, (_bull, item) in enumerate(ordered, start=1):
-        item["ci_rank"] = index
+        item[rank_key] = index
+
+
+def _attach_search_ranks(rows: list[tuple[AhdbBull, dict[str, Any]]]) -> None:
+    """Rank £PLI and Custom Index on the full list, not the stored AHDB or upload rank."""
+    _attach_figure_ranks(rows, "pli", "rank")
+    _attach_figure_ranks(rows, "custom_index", "ci_rank")
 
 
 def import_reports(db: Session, reports: list[AhdbReport]) -> dict[str, Any]:
@@ -409,7 +420,7 @@ def list_bulls(db: Session) -> dict[str, Any]:
         attach_custom_index(item, indexes)
         paired.append((row, item))
         payload_rows.append(item)
-    _attach_custom_index_ranks(paired)
+    _attach_search_ranks(paired)
     return {
         "rows": payload_rows,
         "count": len(rows),
