@@ -1167,17 +1167,16 @@ def list_stock(session: Session) -> list[dict[str, Any]]:
 
 
 def stock_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Embryos still in the tank, and each mating's existing flush parent average."""
+    """Embryos still in the tank, and how many stock batches those embryos come from.
+
+    A batch counts as a flush when it still has embryos left. That includes
+    flushes, embryos already in the tank, and purchased stock. The parent
+    average stays on each batch, not in this summary.
+    """
     in_tank = [item for item in rows if item["frozen_left"] > 0]
     return {
-        "grade_1": sum(item["frozen_left_1"] for item in in_tank),
-        "grade_2": sum(item["frozen_left_2"] for item in in_tank),
-        "flushes": sum(1 for item in in_tank if item["kind"] == "flush"),
-        "matings": [
-            {"dam": item["dam"], "parent_averages": item["parent_averages"]}
-            for item in in_tank
-            if item["parent_averages"]
-        ],
+        "embryos": sum(item["frozen_left"] for item in in_tank),
+        "flushes": len(in_tank),
     }
 
 

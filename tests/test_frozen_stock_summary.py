@@ -1,4 +1,4 @@
-"""Frozen stock summary reuses the flush parent average, and the add form starts closed."""
+"""Frozen stock summary counts embryos still in the tank, and the add form starts closed."""
 
 from __future__ import annotations
 
@@ -155,19 +155,47 @@ class FrozenStockSummaryTests(unittest.TestCase):
                 },
             )
 
-    def test_summary_counts_stock_and_reuses_flush_parent_averages(self):
+    def test_summary_counts_tank_batches_and_not_the_dam_id(self):
+        rows = [
+            {
+                "dam": "30833",
+                "kind": "existing",
+                "frozen_left": 4,
+                "frozen_left_1": 3,
+                "frozen_left_2": 1,
+            },
+            {
+                "dam": "32424",
+                "kind": "existing",
+                "frozen_left": 2,
+                "frozen_left_1": 0,
+                "frozen_left_2": 2,
+            },
+            {
+                "dam": "USED",
+                "kind": "flush",
+                "frozen_left": 0,
+                "frozen_left_1": 0,
+                "frozen_left_2": 0,
+            },
+        ]
+        self.assertEqual(stock_summary(rows), {"embryos": 6, "flushes": 2})
+
+    def test_summary_counts_embryos_still_in_stock_and_their_flushes(self):
         with get_session() as session:
             rows = list_stock(session)
             summary = stock_summary(rows)
             _planned, recorded = list_flushes(session)
-        self.assertEqual(summary["grade_1"], 5)
-        self.assertEqual(summary["grade_2"], 5)
-        self.assertEqual(summary["flushes"], 2)
-        self.assertEqual([mating["dam"] for mating in summary["matings"]], ["4521"])
+        # 4521 has 4 left, OTHER has 4, purchased OUTSIDE has 2. USED is implanted.
+        self.assertEqual(summary["embryos"], 10)
+        self.assertEqual(summary["flushes"], 3)
+        self.assertNotIn("grade_1", summary)
+        self.assertNotIn("matings", summary)
         flush = next(item for item in recorded if item["dam"] == "4521")
-        self.assertEqual(summary["matings"][0]["parent_averages"], flush["parent_averages"])
+        stock = next(item for item in rows if item["dam"] == "4521")
+        self.assertEqual(stock["parent_averages"], flush["parent_averages"])
         self.assertEqual(
-            [trait["value"] for trait in summary["matings"][0]["parent_averages"][0]["traits"]],
+            [trait["value"] for trait in stock["parent_averages"][0]["traits"]],
             ["£300", "150kg", "0.15%", "0.10%", "75"],
         )
         self.assertTrue(any(item["dam"] == "USED" and item["frozen_left"] == 0 for item in rows))
@@ -182,18 +210,27 @@ class FrozenStockSummaryTests(unittest.TestCase):
         self.assertIn(">Add stock</button>", html)
         self.assertIn('id="cancelAddStock">Cancel</button>', html)
         self.assertIn('type="button" id="cancelAddStock"', html)
-        self.assertIn('id="stockGrade1">5</span>', html)
-        self.assertIn('id="stockGrade2">5</span>', html)
-        self.assertIn('id="stockFlushes">2</span>', html)
-        self.assertIn("Parent Average:", html)
-        self.assertIn("PLI £300", html)
-        self.assertIn("Milk 150kg", html)
-        self.assertIn(">PEAK ALTASPRING</a>", html)
-        self.assertIn(">RIVER BOY</a>", html)
+        self.assertIn('id="stockEmbryos">10</span>', html)
+        self.assertIn('id="stockFlushes">3</span>', html)
+        self.assertNotIn("stockGrade1", html)
+        self.assertNotIn("stockGrade2", html)
         summary_html = html.split('id="stockSummary"', 1)[1].split("</article>", 1)[0]
-        self.assertIn("4521", summary_html)
+        self.assertNotIn("Parent Average:", summary_html)
+        self.assertNotIn("4521", summary_html)
+        self.assertNotIn("PEAK ALTASPRING", summary_html)
         self.assertNotIn("OUTSIDE", summary_html)
         self.assertNotIn("OTHER", summary_html)
+        self.assertNotIn(">Grade 1</span>", summary_html)
+        self.assertNotIn(">Grade 2</span>", summary_html)
+        cards = html.split('<article class="embryo-card">')
+        willow = next(card for card in cards if ">4521</p>" in card)
+        self.assertIn("Parent Average:", willow)
+        self.assertIn("PLI £300", willow)
+        self.assertIn("Milk 150kg", willow)
+        self.assertIn(">PEAK ALTASPRING</a>", willow)
+        self.assertIn(">RIVER BOY</a>", willow)
+        other = next(card for card in cards if ">OTHER</p>" in card)
+        self.assertNotIn("Parent Average:", other)
 
     def test_flushes_heading_is_upcoming_flushes(self):
         page = self.client.get("/genetics/flushes")
