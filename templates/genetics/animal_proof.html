@@ -28,9 +28,18 @@
     .proof-card { min-width: 0; }
     .page-title:has(.proof-ci) {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.3rem 0.9rem;
+      flex-wrap: nowrap;
+      align-items: baseline;
+      gap: 0.35rem 0.7rem;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .proof-name {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .proof-name,
     .proof-ci-label,
@@ -41,10 +50,11 @@
     }
     .proof-ci {
       display: inline-flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.05rem;
-      line-height: 1.1;
+      flex-direction: row;
+      flex: 0 0 auto;
+      align-items: baseline;
+      gap: 0.4rem;
+      white-space: nowrap;
     }
     .proof-ci-label,
     .proof-ci-value { letter-spacing: -0.02em; }
@@ -75,24 +85,6 @@
       margin: 0;
       font-size: 1.2rem;
       letter-spacing: 0.01em;
-    }
-    .proof-stats {
-      display: flex;
-      gap: 0.95rem;
-      margin: 0;
-    }
-    .proof-stats div { min-width: 3.1rem; text-align: right; }
-    .proof-stats dt {
-      font-size: 0.72rem;
-      font-weight: 700;
-      color: var(--muted);
-      letter-spacing: 0.02em;
-    }
-    .proof-stats dd {
-      margin: 0.05rem 0 0;
-      min-height: 1.15rem;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
     }
     .prod-row, .bar-row, .scale-row {
       display: grid;
@@ -207,10 +199,12 @@
       }
       .prod-row { font-size: 0.86rem; }
       .bar-row, .scale-row {
-        grid-template-columns: 6.7rem minmax(3.4rem, 1fr) 2.7rem 4.5rem;
+        grid-template-columns: 6.7rem minmax(3.4rem, 1fr) 2.7rem;
         column-gap: 0.35rem;
       }
-      .bar-label, .bar-word { font-size: 0.75rem; line-height: 1.15; }
+      .bar-word,
+      .scale-row > :last-child { display: none; }
+      .bar-label { font-size: 0.75rem; line-height: 1.15; }
       .bar-value { font-size: 0.78rem; }
     }
     @container (min-width: 54rem) {
@@ -242,16 +236,6 @@
       <section class="proof-card proof-production" aria-labelledby="production-title">
         <header class="proof-head">
           <h2 id="production-title">Production</h2>
-          <dl class="proof-stats">
-            <div>
-              <dt>Dtrs</dt>
-              <dd>{{ proof.production.dtrs or "" }}</dd>
-            </div>
-            <div>
-              <dt>Herds</dt>
-              <dd>{{ proof.production.herds or "" }}</dd>
-            </div>
-          </dl>
         </header>
         <ol class="proof-list">
           {% for row in proof.production.rows %}
@@ -300,20 +284,6 @@
       <section class="proof-card proof-conformation" aria-labelledby="conformation-title">
         <header class="proof-head">
           <h2 id="conformation-title">Conformation</h2>
-          <dl class="proof-stats">
-            <div>
-              <dt>Dtrs</dt>
-              <dd>{{ proof.conformation.dtrs or "" }}</dd>
-            </div>
-            <div>
-              <dt>Herds</dt>
-              <dd>{{ proof.conformation.herds or "" }}</dd>
-            </div>
-            <div>
-              <dt>Conf Rel</dt>
-              <dd>{{ proof.conformation.rel or "" }}</dd>
-            </div>
-          </dl>
         </header>
         <div class="scale-row" aria-hidden="true">
           <span></span>
