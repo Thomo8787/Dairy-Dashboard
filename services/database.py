@@ -401,6 +401,8 @@ class HerdBirth(Base):
     dam_id = Column(String(64), index=True)
     dam_etag = Column(String(64), index=True)
     sire_id = Column(String(64))
+    # BRTHW from the birth file, kilograms. Older files leave this empty.
+    birth_weight_kg = Column(Float)
     farm = Column(String(8), nullable=False, index=True)
     fiscal_year = Column(Integer, index=True)
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
@@ -1498,7 +1500,7 @@ def _ensure_stock_accrual_columns(engine) -> None:
 
 
 def _ensure_herd_birth_columns(engine) -> None:
-    """create_all will not add dam columns to an existing herd_births table."""
+    """create_all will not add columns to an existing herd_births table."""
     inspector = inspect(engine)
     if "herd_births" not in inspector.get_table_names():
         return
@@ -1507,6 +1509,7 @@ def _ensure_herd_birth_columns(engine) -> None:
         "dam_id": "ALTER TABLE herd_births ADD COLUMN dam_id VARCHAR(64)",
         "dam_etag": "ALTER TABLE herd_births ADD COLUMN dam_etag VARCHAR(64)",
         "sire_id": "ALTER TABLE herd_births ADD COLUMN sire_id VARCHAR(64)",
+        "birth_weight_kg": "ALTER TABLE herd_births ADD COLUMN birth_weight_kg FLOAT",
     }
     statements = [ddl for column, ddl in needed.items() if column not in existing]
     if not statements:
