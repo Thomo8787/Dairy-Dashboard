@@ -71,14 +71,25 @@
     .prod-row, .bar-row, .scale-row {
       display: grid;
       align-items: center;
+    }
+    .bar-row, .scale-row { column-gap: 0.7rem; }
+    /* Label, kilograms (same column as PLI and Milk), reliability, flexible gap, percent at the right edge. */
+    .proof-production .proof-list {
+      display: grid;
+      grid-template-columns: minmax(0, max-content) auto auto minmax(0.7rem, 1fr) auto;
       column-gap: 0.7rem;
     }
     .prod-row {
-      grid-template-columns: minmax(8.5rem, 1.35fr) minmax(4.6rem, auto) minmax(4.2rem, auto) 4.4rem;
+      grid-template-columns: subgrid;
+      grid-column: 1 / -1;
       padding: 0.48rem 0;
       border-bottom: 1px solid var(--line);
     }
     .prod-row:last-child { border-bottom: 0; }
+    .prod-label { grid-column: 1; grid-row: 1; min-width: 0; }
+    .prod-figure[data-part="primary"] { grid-column: 2; grid-row: 1; }
+    .proof-rel { grid-column: 3; grid-row: 1; }
+    .prod-figure[data-part="secondary"] { grid-column: 5; grid-row: 1; }
     .prod-label, .bar-label { font-weight: 650; }
     .prod-figure, .bar-value, .proof-rel {
       font-variant-numeric: tabular-nums;
@@ -142,11 +153,11 @@
     .bar-word { color: #243128; font-size: 0.84rem; }
     @media (max-width: 640px) {
       .proof-card { padding: 0.8rem 0.7rem 0.25rem; }
-      .prod-row {
-        grid-template-columns: minmax(0, 1.2fr) auto auto 3.4rem;
+      .proof-production .proof-list {
         column-gap: 0.4rem;
-        font-size: 0.86rem;
+        grid-template-columns: minmax(0, max-content) auto auto minmax(0.35rem, 1fr) auto;
       }
+      .prod-row { font-size: 0.86rem; }
       .bar-row, .scale-row {
         grid-template-columns: 6.7rem minmax(3.4rem, 1fr) 2.7rem 4.5rem;
         column-gap: 0.35rem;
