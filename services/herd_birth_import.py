@@ -89,6 +89,62 @@ def _clean_parent_series(series: pd.Series) -> pd.Series:
     return text.mask(blank, pd.NA)
 
 
+def _normalize_birth_id(series: pd.Series) -> pd.Series:
+    """Keep a whole-number id when a blank cell made pandas read the column as float."""
+    text = series.astype("string").str.strip()
+    whole = text.str.match(r"^\d+\.0$", na=False)
+    return text.where(~whole, text.str.replace(r"\.0$", "", regex=True))
+
+
+_EMPTY_CELL = {"", "NAN", "NONE", "<NA>", "NAT", "NULL"}
+
+
+def _blank_cells(series: pd.Series) -> pd.Series:
+    text = series.astype("string").str.strip()
+    return series.isna() | text.isna() | text.str.upper().isin(_EMPTY_CELL)
+
+
+def _drop_fully_blank_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Skip a row with no birth data. The file farm is already stamped and does not count."""
+    columns = [col for col in df.columns if col != "Farm"]
+    if df.empty or not columns:
+        return df
+    blank = _blank_cells(df[columns[0]])
+    for col in columns[1:]:
+        blank = blank & _blank_cells(df[col])
+    if not bool(blank.any()):
+        return df
+    return df.loc[~blank].copy()
+
+
+_BIRTH_VALUE_FIELDS = (
+    "cow_id",
+    "etag",
+    "bdat",
+    "cbrd",
+    "gndr",
+    "birth_weight_kg",
+    "dam_etag",
+    "dam_id",
+    "sire_id",
+)
+
+
+def _value_missing(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() == ""
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _record_is_blank(row: dict[str, Any]) -> bool:
+    return all(_value_missing(row.get(field)) for field in _BIRTH_VALUE_FIELDS)
+
+
 def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     df = _normalize_birth_columns(drop_unnamed_columns(df))
 
@@ -104,6 +160,9 @@ def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
             .apply(lambda col: col.str.replace(r"[\s\xa0\t\r\n]+", " ", regex=True))
             .apply(lambda col: col.str.strip())
         )
+
+    df["ID"] = _normalize_birth_id(df["ID"])
+    df = _drop_fully_blank_rows(df)
 
     for col in _BIRTH_PARENT_COLUMNS:
         if col not in df.columns:
@@ -134,25 +193,33 @@ def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
 
 
 def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[dict[str, Any]]:
+    # Bulk insert slices with iloc, which keeps the cleaned index (0, then 2000, ...).
+    # A missing column used to be a Series indexed from 0. On a later batch pandas
+    # aligned that into extra rows whose farm was null. COF has no BRTHW column.
+    df = df.reset_index(drop=True)
+
+    def empty() -> pd.Series:
+        return pd.Series([None] * len(df), index=df.index, dtype="object")
+
     def series_str(col: str) -> pd.Series:
         if col not in df.columns:
-            return pd.Series([None] * len(df))
+            return empty()
         s = df[col].astype("string").str.strip()
         return s.where(s.notna() & (s != ""), None)
 
     def series_date(col: str) -> pd.Series:
         if col not in df.columns:
-            return pd.Series([None] * len(df))
+            return empty()
         return parse_date_series(df[col]).dt.date.replace({pd.NaT: None})
 
     def series_int(col: str) -> pd.Series:
         if col not in df.columns:
-            return pd.Series([None] * len(df))
+            return empty()
         return pd.to_numeric(df[col], errors="coerce").astype("Int64")
 
     def series_float(col: str) -> pd.Series:
         if col not in df.columns:
-            return pd.Series([None] * len(df))
+            return empty()
         return pd.to_numeric(df[col], errors="coerce")
 
     out = pd.DataFrame(
@@ -172,11 +239,14 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             "import_timestamp": import_time,
         }
     )
-    records = out.to_dict(orient="records")
-    for row in records:
+    records = []
+    for row in out.to_dict(orient="records"):
         # A float column turns a blank into NaN. The birth row stores that as empty.
-        if pd.isna(row["birth_weight_kg"]):
+        if _value_missing(row["birth_weight_kg"]):
             row["birth_weight_kg"] = None
+        if _record_is_blank(row):
+            continue
+        records.append(row)
     return records
 
 

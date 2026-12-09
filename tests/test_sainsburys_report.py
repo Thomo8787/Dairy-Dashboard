@@ -443,6 +443,98 @@ class SainsburysPageTests(unittest.TestCase):
         self.assertEqual(by_calf["5"]["dam_id"], "105")
         self.assertEqual(by_calf["1"]["dam_etag"], "UKD1")
         self.assertEqual(by_calf["1"]["sire_id"], "S1")
+        self.assertEqual(by_calf["1"]["farm"], "COF")
+
+    def test_cof_birth_file_skips_a_blank_row_and_sets_farm(self):
+        import io
+
+        import pandas as pd
+
+        from services.herd_birth_import import _clean_birth_dataframe, _dataframe_to_mappings
+        from services.herd_import_utils import bulk_insert_dataframe
+
+        when = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
+
+        def load(header, data_rows, farm):
+            width = len(header)
+            lines = [",".join(header)]
+            for row in data_rows:
+                self.assertEqual(len(row), width)
+                lines.append(",".join(row))
+            frame = pd.read_csv(
+                io.StringIO("\n".join(lines) + "\n"),
+                encoding="windows-1252",
+                dayfirst=True,
+            )
+            frame["Farm"] = farm
+            cleaned, dropped = _clean_birth_dataframe(frame)
+            self.assertEqual(dropped, 0)
+            # A later upload batch keeps this index. BRTHW is missing on COF.
+            cleaned.index = range(2000, 2000 + len(cleaned))
+            rows = _dataframe_to_mappings(cleaned, when)
+            return cleaned, rows
+
+        brthw_header = [
+            "ID", "ETAG", "BDAT", "FDAT", "LACT", "CBRD", "GNDR", "BRTHW",
+            "DREG", "DID", "SID", "EDAT", "BNAME", "Event", "AGE", "Date", "Remark", "Proto",
+        ]
+        blank = [""] * len(brthw_header)
+        heavy = [
+            "7", "UK7", "07/10/2026", "", "", "121", "M", "39",
+            "UKD7", "107", "S7", "", "", "", "", "", "", "",
+        ]
+        light = [
+            "8", "UK8", "08/10/2026", "", "", "1", "F", "",
+            "UKD8", "108", "S8", "", "", "", "", "", "", "",
+        ]
+        cleaned, rows = load(brthw_header, [heavy, blank, light], "COF")
+        self.assertEqual(len(cleaned), 2)
+        self.assertEqual([row["cow_id"] for row in rows], ["7", "8"])
+        self.assertEqual([row["farm"] for row in rows], ["COF", "COF"])
+        self.assertEqual(rows[0]["birth_weight_kg"], 39)
+        self.assertIsNone(rows[1]["birth_weight_kg"])
+        self.assertEqual(rows[0]["gndr"], "M")
+        self.assertEqual(rows[0]["dam_etag"], "UKD7")
+        self.assertEqual(rows[0]["dam_id"], "107")
+        self.assertEqual(rows[0]["sire_id"], "S7")
+        self.assertEqual(rows[1]["etag"], "UK8")
+
+        _, alh_rows = load(brthw_header, [heavy, blank, light], "ALH")
+        self.assertEqual([row["cow_id"] for row in alh_rows], ["7", "8"])
+        self.assertEqual([row["farm"] for row in alh_rows], ["ALH", "ALH"])
+        self.assertEqual(alh_rows[0]["birth_weight_kg"], 39)
+        self.assertEqual(alh_rows[0]["dam_etag"], "UKD7")
+
+        plain_header = [column for column in brthw_header if column != "BRTHW"]
+        plain_blank = [""] * len(plain_header)
+        plain_heavy = [cell for cell, name in zip(heavy, brthw_header) if name != "BRTHW"]
+        plain_light = [cell for cell, name in zip(light, brthw_header) if name != "BRTHW"]
+        plain_cleaned, plain_rows = load(plain_header, [plain_heavy, plain_blank, plain_light], "COF")
+        self.assertEqual([row["cow_id"] for row in plain_rows], ["7", "8"])
+        self.assertEqual([row["farm"] for row in plain_rows], ["COF", "COF"])
+        self.assertIsNone(plain_rows[0]["birth_weight_kg"])
+        self.assertIsNone(plain_rows[1]["birth_weight_kg"])
+        self.assertEqual(plain_rows[0]["dam_etag"], "UKD7")
+        self.assertEqual(plain_rows[1]["etag"], "UK8")
+
+        with get_session() as db:
+            db.query(HerdBirth).delete()
+            bulk_insert_dataframe(db, HerdBirth, cleaned, _dataframe_to_mappings, when)
+        with get_session() as db:
+            stored = [
+                (row.cow_id, row.farm, row.birth_weight_kg, row.dam_etag)
+                for row in db.query(HerdBirth).order_by(HerdBirth.cow_id)
+            ]
+            db.query(HerdBirth).delete()
+            bulk_insert_dataframe(db, HerdBirth, plain_cleaned, _dataframe_to_mappings, when)
+        with get_session() as db:
+            plain_stored = [
+                (row.cow_id, row.farm, row.birth_weight_kg, row.dam_etag)
+                for row in db.query(HerdBirth).order_by(HerdBirth.cow_id)
+            ]
+            db.query(HerdBirth).delete()
+        self.assertEqual(stored, [("7", "COF", 39.0, "UKD7"), ("8", "COF", None, "UKD8")])
+        self.assertEqual(plain_stored, [("7", "COF", None, "UKD7"), ("8", "COF", None, "UKD8")])
 
     def test_stillbirth_matches_inside_14_days_and_on_a_named_farm(self):
         from services.sainsburys_report import _still_births
