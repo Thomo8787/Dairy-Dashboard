@@ -39,8 +39,11 @@ _HERD = {
         "scours": 1,
         "pneumonia": 1,
         "da": 0,
+        "dlwg_6": 0.8,
+        "dlwg_11": 0.7,
+        "under_390": 1,
     },
-    "calves": {"scours": 4, "pneumonia": 2},
+    "calves": {"scours": 4, "pneumonia": 2, "growth": 0.9, "unweighed": 0},
     "beef_calves": [{"farm": "ALH", "scours": 1, "pneumonia": 0}],
 }
 _ISSUES = [
@@ -172,8 +175,17 @@ class StoredHerdTilesTests(unittest.TestCase):
             )
         rebuilt = {
             "farms": [{"farm": "ALH", "mastitis": 1}],
-            "youngstock": {"mortality": 2, "certs": 0, "scours": 1, "pneumonia": 1, "da": 0},
-            "calves": {"scours": 5, "pneumonia": 1},
+            "youngstock": {
+                "mortality": 2,
+                "certs": 0,
+                "scours": 1,
+                "pneumonia": 1,
+                "da": 0,
+                "dlwg_6": 0.8,
+                "dlwg_11": 0.7,
+                "under_390": 1,
+            },
+            "calves": {"scours": 5, "pneumonia": 1, "growth": 0.9, "unweighed": 0},
             "beef_calves": [],
         }
         mocks = self._mocks()
@@ -208,8 +220,18 @@ class StoredHerdTilesTests(unittest.TestCase):
             )
         rebuilt = {
             "farms": [{"farm": "ALH", "mastitis": 4}],
-            "youngstock": {"mortality": 3, "certs": 2, "scours": 0, "pneumonia": 0, "da": 0, "conception_rate": 40},
-            "calves": {"mortality": 1},
+            "youngstock": {
+                "mortality": 3,
+                "certs": 2,
+                "scours": 0,
+                "pneumonia": 0,
+                "da": 0,
+                "conception_rate": 40,
+                "dlwg_6": 0.8,
+                "dlwg_11": 0.7,
+                "under_390": 1,
+            },
+            "calves": {"mortality": 1, "growth": 0.9, "unweighed": 0},
             "beef_calves": [],
         }
         mocks = self._mocks()
@@ -222,6 +244,50 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(first["youngstock"]["mortality"], 3)
         self.assertNotIn("ys_3_6", second["youngstock"])
         self.assertEqual(second["youngstock"]["certs"], 2)
+
+    def test_a_snapshot_without_weight_tiles_is_rebuilt_once(self):
+        from datetime import datetime, timezone
+
+        old = {
+            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "youngstock": {"mortality": 1, "certs": 0, "scours": 0, "pneumonia": 0, "da": 0},
+            "calves": {"scours": 1, "pneumonia": 0},
+            "beef_calves": [],
+        }
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(old),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        rebuilt = {
+            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "youngstock": {
+                "mortality": 1,
+                "certs": 0,
+                "scours": 0,
+                "pneumonia": 0,
+                "da": 0,
+                "dlwg_6": 0.8,
+                "dlwg_11": 0.7,
+                "under_390": 1,
+            },
+            "calves": {"scours": 1, "pneumonia": 0, "growth": 0.9, "unweighed": 2},
+            "beef_calves": [],
+        }
+        mocks = self._mocks()
+        mocks["build_home_herd_summary"].return_value = rebuilt
+        with self._patched(mocks):
+            with get_session() as db:
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
+        self.assertEqual(mocks["build_home_herd_summary"].call_count, 1)
+        self.assertEqual(first["calves"]["growth"], 0.9)
+        self.assertEqual(first["calves"]["unweighed"], 2)
+        self.assertEqual(second["youngstock"]["dlwg_6"], 0.8)
+        self.assertEqual(second["youngstock"]["under_390"], 1)
 
     def test_an_issues_snapshot_without_mastitis_is_rebuilt_once(self):
         from datetime import datetime, timezone

@@ -3495,7 +3495,11 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     COF, SFR, and PRK. The beef or dairy split is the one the calf pneumonia
     note uses. Youngstock is lactation 0 over 3 months, one tile each for
     mortality, certs, scours, pneumonia, and displaced abomasum. Milk fever
-    is not a calf or youngstock tile.
+    is not a calf or youngstock tile. Dairy calves also show daily gain from
+    MEASURE weights, and how many reach 100 days with no weight in the 30
+    days up to that day. Youngstock also show daily gain to the weight
+    nearest 6 months and 11 months, and how many are under 390 kg at 11
+    months. Gain tiles are not divided by 3. The weight tiles do not name pens.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -3666,6 +3670,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         )
         rows[farm]["heat_detection_title"] = tile["heat_title"]
         rows[farm]["heat_detection_avg_120_title"] = tile["heat_baseline_title"]
+
+    from services.health_weight_tiles import weight_health_tiles
+
+    calf_weight_tiles, young_weight_tiles = weight_health_tiles(db, farms, today)
+    calves.update(calf_weight_tiles)
+    youngstock.update(young_weight_tiles)
 
     return {
         "farms": [rows[code] for code in farms],

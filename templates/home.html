@@ -329,6 +329,16 @@
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
+        <a href="#home-health" class="home-widget status-loading" data-scope="calves" data-metric="growth" data-decimals="2" aria-label="Dairy calves Growth">
+          <p class="widget-kicker">Growth</p>
+          <p class="widget-title" title="Average daily gain (kg/day) for dairy calves with two weights in the last 30 days">—</p>
+          <p class="widget-sub" title="Average daily gain for dairy calves with two weights in the 90 days before that">—</p>
+        </a>
+        <a href="#home-health" class="home-widget status-loading" data-scope="calves" data-metric="unweighed" aria-label="Dairy calves Not weighed">
+          <p class="widget-kicker">Not weighed</p>
+          <p class="widget-title" title="Dairy calves who reached 100 days in the last 30 days with no weight in the 30 days up to that day">—</p>
+          <p class="widget-sub" title="Same count over the 90 days before that ÷ 3">—</p>
+        </a>
       </div>
     </div>
     <div class="home-farm-block">
@@ -377,6 +387,21 @@
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
+        <a href="#home-health" class="home-widget status-loading" data-scope="youngstock" data-metric="dlwg_6" data-decimals="2" aria-label="Youngstock 6 month DLWG">
+          <p class="widget-kicker">6 month DLWG</p>
+          <p class="widget-title" title="Average daily gain to the weight nearest 183 days (within 30 days of that age), weighed in the last 30 days">—</p>
+          <p class="widget-sub" title="Average daily gain to the weight nearest 183 days (within 30 days of that age), weighed in the 90 days before that">—</p>
+        </a>
+        <a href="#home-health" class="home-widget status-loading" data-scope="youngstock" data-metric="dlwg_11" data-decimals="2" aria-label="Youngstock 11 month DLWG">
+          <p class="widget-kicker">11 month DLWG</p>
+          <p class="widget-title" title="Average daily gain to the weight nearest 335 days (within 30 days of that age), weighed in the last 30 days">—</p>
+          <p class="widget-sub" title="Average daily gain to the weight nearest 335 days (within 30 days of that age), weighed in the 90 days before that">—</p>
+        </a>
+        <a href="#home-health" class="home-widget status-loading" data-scope="youngstock" data-metric="under_390" aria-label="Youngstock Under 390 kg">
+          <p class="widget-kicker">Under 390 kg</p>
+          <p class="widget-title" title="Youngstock under 390 kg at the weight nearest 335 days (within 30 days of that age) in the last 30 days">—</p>
+          <p class="widget-sub" title="Same count over the 90 days before that ÷ 3">—</p>
+        </a>
       </div>
     </div>
   </section>
@@ -452,6 +477,11 @@
     pneumonia: "pneumonia_avg_30d_120",
     da: "da_avg_30d_120",
     milk_fever: "milk_fever_avg_30d_120",
+    growth: "growth_avg_30d_120",
+    unweighed: "unweighed_avg_30d_120",
+    dlwg_6: "dlwg_6_avg_30d_120",
+    dlwg_11: "dlwg_11_avg_30d_120",
+    under_390: "under_390_avg_30d_120",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
