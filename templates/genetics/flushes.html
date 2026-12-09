@@ -8,25 +8,32 @@
 
 {% block content %}
   <div class="embryo-page">
+    {% set proof_query = 'from=flushes' %}
     <section class="embryo-panel">
       <h2>Heifers to flush</h2>
-      <p class="embryo-note">This is the list for the people serving heifers before a flush. The sire shown here is the bull to use. The heifer opens her genomic results. A sire opens Bull Search when he was picked from that list.</p>
+      <p class="embryo-note">This is the list for the people serving heifers before a flush. The sire shown here is the bull to use. The heifer opens her genetics proof. A sire opens his genetics proof when he was picked from the bull list.</p>
       {% if planned %}
         <div class="embryo-grid" style="margin-top: 0.9rem;">
           {% for flush in planned %}
             <article class="embryo-card">
               <p class="embryo-kicker">{{ flush.event_date_label }}</p>
-              <p class="embryo-dam"><a href="{{ url_for('genetics_females', q=flush.dam) }}">{{ flush.dam }}</a></p>
+              <p class="embryo-dam">
+                {% if flush.dam_hbn %}
+                  <a href="{{ url_for('genetics_animal_proof', kind='female', animal_id=flush.dam_hbn) }}?{{ proof_query }}">{{ flush.dam }}</a>
+                {% else %}
+                  {{ flush.dam }}
+                {% endif %}
+              </p>
               <p class="embryo-meta">Serve to
                 {% if flush.sire_1_hbn %}
-                  <a href="{{ url_for('genetics_bull_search', q=flush.sire_1_hbn) }}"><strong>{{ flush.sire_1 }}</strong></a>
+                  <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_1_hbn) }}?{{ proof_query }}"><strong>{{ flush.sire_1 }}</strong></a>
                 {% else %}
                   <strong>{{ flush.sire_1 }}</strong>
                 {% endif %}
                 {% if flush.sire_2 %}
                   or
                   {% if flush.sire_2_hbn %}
-                    <a href="{{ url_for('genetics_bull_search', q=flush.sire_2_hbn) }}"><strong>{{ flush.sire_2 }}</strong></a>
+                    <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_2_hbn) }}?{{ proof_query }}"><strong>{{ flush.sire_2 }}</strong></a>
                   {% else %}
                     <strong>{{ flush.sire_2 }}</strong>
                   {% endif %}
@@ -38,7 +45,7 @@
                   {% for average in flush.parent_averages %}
                     <p class="embryo-average-sire">
                       {% if average.hbn %}
-                        <a href="{{ url_for('genetics_bull_search', q=average.hbn) }}">{{ average.sire }}</a>
+                        <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=average.hbn) }}?{{ proof_query }}">{{ average.sire }}</a>
                       {% else %}
                         {{ average.sire }}
                       {% endif %}
@@ -113,17 +120,23 @@
               {% for flush in recorded %}
                 <tr>
                   <td>{{ flush.event_date_label }}</td>
-                  <td><a href="{{ url_for('genetics_females', q=flush.dam) }}">{{ flush.dam }}</a></td>
+                  <td>
+                    {% if flush.dam_hbn %}
+                      <a href="{{ url_for('genetics_animal_proof', kind='female', animal_id=flush.dam_hbn) }}?{{ proof_query }}">{{ flush.dam }}</a>
+                    {% else %}
+                      {{ flush.dam }}
+                    {% endif %}
+                  </td>
                   <td>
                     {% if flush.sire_1_hbn %}
-                      <a href="{{ url_for('genetics_bull_search', q=flush.sire_1_hbn) }}">{{ flush.sire_1 }}</a>
+                      <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_1_hbn) }}?{{ proof_query }}">{{ flush.sire_1 }}</a>
                     {% else %}
                       {{ flush.sire_1 }}
                     {% endif %}
                     {% if flush.sire_2 %}
                       or
                       {% if flush.sire_2_hbn %}
-                        <a href="{{ url_for('genetics_bull_search', q=flush.sire_2_hbn) }}">{{ flush.sire_2 }}</a>
+                        <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_2_hbn) }}?{{ proof_query }}">{{ flush.sire_2 }}</a>
                       {% else %}
                         {{ flush.sire_2 }}
                       {% endif %}

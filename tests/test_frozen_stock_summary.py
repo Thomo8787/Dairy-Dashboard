@@ -244,6 +244,128 @@ class FrozenStockSummaryTests(unittest.TestCase):
         self.assertNotRegex(html, r'href="/genetics/flushes"\s*>\s*Flushes\s*</a>')
         self.assertNotIn('<h1 class="page-title">Flushes</h1>', html)
 
+    def test_flush_animals_open_proofs_and_back_returns_to_that_flush(self):
+        with get_session() as session:
+            genomic = session.query(GenomicResult).filter_by(hbn="123456789012").one()
+            genomic.eartag = "UK123456789012"
+            named = create_flush(
+                session,
+                {
+                    "dam": "Willow",
+                    "sire_1": "NOT ON THE LIST",
+                    "flush_date": "2026-12-20",
+                },
+            )
+            tagged = create_flush(
+                session,
+                {
+                    "dam": "UK123456789012",
+                    "sire_1": "PEAK ALTASPRING",
+                    "sire_1_hbn": "HB1",
+                    "flush_date": "2026-12-21",
+                },
+            )
+            averaged = create_flush(
+                session,
+                {
+                    "dam": "4521",
+                    "sire_1": "PEAK ALTASPRING",
+                    "sire_1_hbn": "HB1",
+                    "sire_2": "RIVER BOY",
+                    "sire_2_hbn": "HB2",
+                    "flush_date": "2026-12-22",
+                },
+            )
+            planned, recorded = list_flushes(session)
+        by_id = {item["id"]: item for item in planned}
+        self.assertEqual(by_id[named.id]["dam_hbn"], "123456789012")
+        self.assertEqual(by_id[named.id]["sire_1_hbn"], "")
+        self.assertEqual(by_id[tagged.id]["dam_hbn"], "123456789012")
+        self.assertEqual(by_id[averaged.id]["dam_hbn"], "123456789012")
+        main = next(item for item in recorded if item["dam"] == "4521")
+        self.assertEqual(main["dam_hbn"], "123456789012")
+        self.assertEqual(next(item for item in recorded if item["dam"] == "OTHER")["dam_hbn"], "")
+
+        page = self.client.get("/genetics/flushes")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True).split('<div class="embryo-page">', 1)[1]
+        female = 'href="/genetics/proof/female/123456789012?from=flushes"'
+        bull_1 = 'href="/genetics/proof/bull/HB1?from=flushes"'
+        bull_2 = 'href="/genetics/proof/bull/HB2?from=flushes"'
+        self.assertIn(female, html)
+        self.assertIn(bull_1, html)
+        self.assertIn(bull_2, html)
+        self.assertIn(">Willow</a>", html)
+        self.assertIn(">UK123456789012</a>", html)
+        self.assertNotIn("/genetics/females?", html)
+        self.assertNotIn("/genetics/bull-search?", html)
+        self.assertNotRegex(html, r">OTHER</a>")
+        self.assertNotRegex(html, r">USED</a>")
+        self.assertIn("<strong>NOT ON THE LIST</strong>", html)
+        card = next(
+            part
+            for part in html.split('<article class="embryo-card">')
+            if "Parent Average:" in part and ">4521</a>" in part
+        )
+        self.assertIn(female, card)
+        self.assertIn(bull_1, card)
+        self.assertIn(bull_2, card)
+
+        batch = main["id"]
+        day = self.client.get(f"/genetics/flushes/{batch}")
+        self.assertEqual(day.status_code, 200)
+        day_html = day.get_data(as_text=True).split('<div class="embryo-page">', 1)[1]
+        self.assertIn(
+            f'href="/genetics/proof/female/123456789012?from=flush-day&amp;batch={batch}"',
+            day_html,
+        )
+        self.assertIn(
+            f'href="/genetics/proof/bull/HB1?from=flush-day&amp;batch={batch}"',
+            day_html,
+        )
+        self.assertIn(
+            f'href="/genetics/proof/bull/HB2?from=flush-day&amp;batch={batch}"',
+            day_html,
+        )
+        self.assertNotIn("/genetics/females?", day_html)
+        self.assertNotIn("/genetics/bull-search?", day_html)
+        self.assertNotIn("from=flushes", day_html)
+
+        from_list = self.client.get("/genetics/proof/female/123456789012?from=flushes")
+        self.assertEqual(from_list.status_code, 200)
+        list_proof = from_list.get_data(as_text=True)
+        self.assertIn('class="btn proof-back" href="/genetics/flushes"', list_proof)
+        self.assertIn("Back to Upcoming flushes", list_proof)
+        self.assertNotIn("Back to Females", list_proof)
+
+        from_day = self.client.get(f"/genetics/proof/bull/HB1?from=flush-day&batch={batch}")
+        self.assertEqual(from_day.status_code, 200)
+        day_proof = from_day.get_data(as_text=True)
+        self.assertIn(f'class="btn proof-back" href="/genetics/flushes/{batch}"', day_proof)
+        self.assertIn("Back to Flush day", day_proof)
+        self.assertNotIn("Back to Bull search", day_proof)
+
+        missing_batch = self.client.get("/genetics/proof/bull/HB1?from=flush-day")
+        missing_html = missing_batch.get_data(as_text=True)
+        self.assertIn('class="btn proof-back" href="/genetics/flushes"', missing_html)
+        self.assertIn("Back to Upcoming flushes", missing_html)
+        self.assertNotIn("Back to Bull search", missing_html)
+
+        from_bulls = self.client.get("/genetics/proof/bull/HB1?from=bull-search")
+        bulls_html = from_bulls.get_data(as_text=True)
+        self.assertIn('class="btn proof-back" href="/genetics/bull-search"', bulls_html)
+        self.assertIn("Back to Bull search", bulls_html)
+
+        from_females = self.client.get("/genetics/proof/female/123456789012?from=females")
+        females_html = from_females.get_data(as_text=True)
+        self.assertIn('class="btn proof-back" href="/genetics/females"', females_html)
+        self.assertIn("Back to Females", females_html)
+
+        from_calves = self.client.get("/genetics/proof/female/123456789012?from=embryo-calves")
+        calves_html = from_calves.get_data(as_text=True)
+        self.assertIn('class="btn proof-back" href="/genetics/embryo-calves"', calves_html)
+        self.assertIn("Back to Embryo calves", calves_html)
+
 
 if __name__ == "__main__":
     unittest.main()

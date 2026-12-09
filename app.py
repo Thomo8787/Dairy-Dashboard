@@ -2250,27 +2250,44 @@ _PROOF_BACK = {
 }
 
 
+def _proof_back(kind: str, source: str) -> tuple[str, str, str]:
+    """Nav id, back href, and back label for the proof page."""
+    if source == "flushes":
+        return "genetics_flushes", url_for("genetics_flushes"), "Upcoming flushes"
+    if source == "flush-day":
+        batch_id = request.args.get("batch", type=int)
+        if batch_id and batch_id > 0:
+            return (
+                "genetics_flushes",
+                url_for("genetics_flush_day", batch_id=batch_id),
+                "Flush day",
+            )
+        return "genetics_flushes", url_for("genetics_flushes"), "Upcoming flushes"
+    endpoint, label = _PROOF_BACK.get(
+        source,
+        ("genetics_bull_search", "Bull search")
+        if kind == "bull"
+        else ("genetics_females", "Females"),
+    )
+    return endpoint, url_for(endpoint), label
+
+
 @app.route("/genetics/proof/<kind>/<animal_id>")
 @permission_required("perm_genetics")
 def genetics_animal_proof(kind: str, animal_id: str):
     if kind not in {"bull", "female"}:
         abort(404)
     source = (request.args.get("from") or "").strip()
-    back_endpoint, back_label = _PROOF_BACK.get(
-        source,
-        ("genetics_bull_search", "Bull search")
-        if kind == "bull"
-        else ("genetics_females", "Females"),
-    )
+    active_nav, back_href, back_label = _proof_back(kind, source)
     with get_session() as session:
         proof = load_animal_proof(session, kind, animal_id)
     if proof is None:
         abort(404)
     return render_template(
         "genetics/animal_proof.html",
-        **_page_context(active_nav=back_endpoint, page_heading=proof["title"]),
+        **_page_context(active_nav=active_nav, page_heading=proof["title"]),
         proof=proof,
-        back_href=url_for(back_endpoint),
+        back_href=back_href,
         back_label=back_label,
     )
 
@@ -2411,7 +2428,7 @@ def genetics_flush_day(batch_id: int):
         return redirect(target)
     try:
         with get_session() as session:
-            flush = get_flush(session, batch_id)
+            flush = get_flush(session, batch_id, link_dam=True)
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("genetics_flushes"))
