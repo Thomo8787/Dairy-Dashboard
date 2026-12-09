@@ -228,8 +228,9 @@
     #bulls-table thead th[data-sort]:hover { background: #274b73; }
     #bulls-table thead th.sorted-asc::after { content: " \25B2"; font-size: 0.7em; }
     #bulls-table thead th.sorted-desc::after { content: " \25BC"; font-size: 0.7em; }
+    #bulls-table th.num,
     #bulls-table td.num {
-      text-align: right;
+      text-align: center;
       font-variant-numeric: tabular-nums;
     }
     #bulls-table td.negative-pct {
@@ -302,7 +303,6 @@
     .colours-table th { color: var(--muted); font-weight: 600; }
     .colours-table select, .colours-table input { width: 100%; margin: 0; }
     .colours-table td:first-child { font-weight: 600; white-space: nowrap; }
-    #bulls-table th.num { text-align: right; }
     #bulls-table th.bull-name,
     #bulls-table td.bull-name {
       width: 1%;
