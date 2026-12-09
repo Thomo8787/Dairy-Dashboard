@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import tempfile
@@ -12,8 +13,13 @@ _fd, _DB_PATH = tempfile.mkstemp(prefix="bull-ranks-", suffix=".sqlite")
 os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
-from services.ahdb_bulls import _recalculate_ranks, list_bulls  # noqa: E402
-from services.bull_upload import BULL_UPLOAD_KEY  # noqa: E402
+from services.ahdb_bulls import (  # noqa: E402
+    AhdbReport,
+    _recalculate_ranks,
+    import_reports,
+    list_bulls,
+)
+from services.bull_upload import BULL_UPLOAD_KEY, import_bull_workbook  # noqa: E402
 from services.database import AhdbBull, AppSetting, get_session, init_db  # noqa: E402
 
 _TEMPLATE = (
@@ -58,6 +64,13 @@ class BullSearchRankTests(unittest.TestCase):
                         ),
                     )
                 )
+        with get_session() as session:
+            rows = list_bulls(session)["rows"]
+        return {row["hbn"]: row for row in rows}
+
+    def _insert(self, bulls: list[AhdbBull]) -> dict[str, dict]:
+        with get_session() as session:
+            session.add_all(bulls)
         with get_session() as session:
             rows = list_bulls(session)["rows"]
         return {row["hbn"]: row for row in rows}
@@ -110,6 +123,125 @@ class BullSearchRankTests(unittest.TestCase):
         self.assertEqual(by_hbn["2"]["rank"], 2)
         self.assertEqual(by_hbn["2"]["ci_rank"], 1)
         self.assertEqual(by_hbn["1"]["ci_rank"], 2)
+
+    def test_pli_rank_uses_the_full_list_not_the_stored_rank(self):
+        """Stored rank is the AHDB subset or the upload file. The column is neither."""
+        by_hbn = self._insert(
+            [
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="1",
+                    bull_name="AURORA GS WOODFORD",
+                    pli=955,
+                    rank=1,
+                ),
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="30",
+                    bull_name="DENOVO 169 ALFRED-ET",
+                    pli=877,
+                    rank=30,
+                ),
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="100",
+                    bull_name="Mango",
+                    pli=874,
+                    rank=5,
+                ),
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="20",
+                    bull_name="Mango",
+                    pli=874,
+                    rank=1,
+                ),
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="10",
+                    bull_name="GENOSOURCE LINGO",
+                    pli=874,
+                    rank=10,
+                ),
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="208",
+                    bull_name="WINSTAR HADDOCK-ET",
+                    pli=864,
+                    rank=208,
+                ),
+                AhdbBull(
+                    list_type="proven",
+                    hbn="4",
+                    bull_name="BOMAZ DIADEM-ET",
+                    pli=857,
+                    rank=4,
+                ),
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="9",
+                    bull_name="NO PLI",
+                    pli=None,
+                    rank=1,
+                ),
+            ]
+        )
+        self.assertEqual(
+            [row["hbn"] for row in sorted(by_hbn.values(), key=lambda row: row["rank"])],
+            ["1", "30", "10", "100", "20", "208", "4", "9"],
+        )
+        self.assertEqual(by_hbn["9"]["rank"], 8)
+        self.assertIsNone(by_hbn["9"]["pli"])
+
+    def test_uploaded_workbook_rank_is_not_pli_rank(self):
+        fetched_at = dt.datetime(2026, 12, 9, 12, 0, tzinfo=dt.timezone.utc)
+        with get_session() as session:
+            import_reports(
+                session,
+                [
+                    AhdbReport(
+                        key="genomic",
+                        table="genomic",
+                        label="genomic",
+                        rows=[
+                            {
+                                "bull_hbn_emn": "1",
+                                "bull_name": "AURORA GS WOODFORD",
+                                "pli": 955,
+                                "rank": 50,
+                            },
+                            {
+                                "bull_hbn_emn": "3",
+                                "bull_name": "GENOSOURCE LINGO",
+                                "pli": 874,
+                                "rank": 80,
+                            },
+                        ],
+                        columns=[],
+                        fetched_at=fetched_at,
+                    ),
+                    AhdbReport(
+                        key="proven",
+                        table="proven",
+                        label="proven",
+                        rows=[],
+                        columns=[],
+                        fetched_at=fetched_at,
+                    ),
+                ],
+            )
+        workbook = (
+            "HBN,Name,CI,PLI,Rank\n"
+            "2,DENOVO 169 ALFRED-ET,1,877,30\n"
+        ).encode("utf-8")
+        with get_session() as session:
+            import_bull_workbook(session, workbook, "bulls.csv")
+        with get_session() as session:
+            by_hbn = {row["hbn"]: row for row in list_bulls(session)["rows"]}
+        self.assertEqual(by_hbn["1"]["rank"], 1)
+        self.assertEqual(by_hbn["2"]["rank"], 2)
+        self.assertEqual(by_hbn["3"]["rank"], 3)
+        self.assertEqual(by_hbn["2"]["pli"], 877)
 
     def test_column_labels(self):
         text = _TEMPLATE.read_text(encoding="utf-8")
