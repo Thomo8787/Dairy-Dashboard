@@ -40,6 +40,8 @@ logger = logging.getLogger(__name__)
 
 _BIRTH_ENCODING = "windows-1252"
 _BIRTH_REQUIRED_COLUMNS = ("ID", "ETAG", "BDAT", "CBRD", "GNDR")
+# BRTHW is birth weight in kilograms. It sits between GNDR and DREG. Older files omit it.
+_BIRTH_WEIGHT_COLUMN = "BRTHW"
 # DID is the dam id, DREG the dam eartag, SID the sire id. Older files omit them.
 _BIRTH_PARENT_COLUMNS = ("DREG", "DID", "SID")
 _BIRTH_HEADER_NAMES = {
@@ -48,6 +50,7 @@ _BIRTH_HEADER_NAMES = {
     "BDAT": "BDAT",
     "CBRD": "CBRD",
     "GNDR": "GNDR",
+    "BRTHW": "BRTHW",
     "DREG": "DREG",
     "DID": "DID",
     "SID": "SID",
@@ -59,8 +62,8 @@ _BIRTH_HEADER_NAMES = {
 # DairyComp leaves a blank id as empty or 0. "nan" is what pandas writes for a blank cell.
 _BLANK_PARENT = {"", "NAN", "NONE", "<NA>", "NAT", "NULL", "0"}
 # Bump when birth parsing changes so Update herd files re-reads a file it already stored.
-# dam-v1 keeps DREG, DID, and SID. The previous import ignored those columns.
-_BIRTHS_SPLITTER = "bname-dam-v1"
+# brthw-v1 keeps BRTHW as well as DREG, DID, and SID.
+_BIRTHS_SPLITTER = "bname-dam-brthw-v1"
 
 
 def _normalize_birth_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -106,7 +109,15 @@ def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         if col not in df.columns:
             continue
         df[col] = _clean_parent_series(df[col])
-    keep = list(_BIRTH_REQUIRED_COLUMNS) + [col for col in _BIRTH_PARENT_COLUMNS if col in df.columns] + ["Farm"]
+    if _BIRTH_WEIGHT_COLUMN in df.columns:
+        df[_BIRTH_WEIGHT_COLUMN] = pd.to_numeric(df[_BIRTH_WEIGHT_COLUMN], errors="coerce")
+    weight = [_BIRTH_WEIGHT_COLUMN] if _BIRTH_WEIGHT_COLUMN in df.columns else []
+    keep = (
+        list(_BIRTH_REQUIRED_COLUMNS)
+        + weight
+        + [col for col in _BIRTH_PARENT_COLUMNS if col in df.columns]
+        + ["Farm"]
+    )
     df = df[[col for col in keep if col in df.columns]].copy()
     df = remove_invalid_id_rows(df)
 
@@ -139,6 +150,11 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             return pd.Series([None] * len(df))
         return pd.to_numeric(df[col], errors="coerce").astype("Int64")
 
+    def series_float(col: str) -> pd.Series:
+        if col not in df.columns:
+            return pd.Series([None] * len(df))
+        return pd.to_numeric(df[col], errors="coerce")
+
     out = pd.DataFrame(
         {
             "cow_id": series_str("ID"),
@@ -147,6 +163,7 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             "cbrd": series_int("CBRD"),
             "gndr": series_str("GNDR"),
             "category": series_str("Category"),
+            "birth_weight_kg": series_float("BRTHW"),
             "dam_etag": series_str("DREG"),
             "dam_id": series_str("DID"),
             "sire_id": series_str("SID"),
@@ -155,7 +172,12 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             "import_timestamp": import_time,
         }
     )
-    return out.to_dict(orient="records")
+    records = out.to_dict(orient="records")
+    for row in records:
+        # A float column turns a blank into NaN. The birth row stores that as empty.
+        if pd.isna(row["birth_weight_kg"]):
+            row["birth_weight_kg"] = None
+    return records
 
 
 def _import_farm_file(

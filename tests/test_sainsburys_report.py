@@ -406,6 +406,43 @@ class SainsburysPageTests(unittest.TestCase):
         self.assertIsNone(old_rows[0]["dam_id"])
         self.assertIsNone(old_rows[0]["dam_etag"])
         self.assertIsNone(old_rows[0]["sire_id"])
+        self.assertIsNone(old_rows[0]["birth_weight_kg"])
+
+    def test_birth_import_keeps_birth_weight_between_gender_and_dam(self):
+        import io
+
+        import pandas as pd
+
+        from services.herd_birth_import import _clean_birth_dataframe, _dataframe_to_mappings
+
+        raw = (
+            "id,etag,bdat,cbrd,gndr, brthw ,dreg,did,sid,unused\n"
+            "1,UK1,01/10/2026,1,F,25,UKD1,101,S1,drop\n"
+            "2,UK2,02/10/2026,1,F,46,UKD2,102,S2,drop\n"
+            "3,UK3,03/10/2026,1,M,39,UKD3,103,S3,drop\n"
+            "4,UK4,04/10/2026,1,F,42,UKD4,104,S4,drop\n"
+            "5,UK5,05/10/2026,1,F,32,UKD5,105.0,S5,drop\n"
+            "6,UK6,06/10/2026,1,F,,UKD6,106,S6,drop\n"
+        )
+        frame = pd.read_csv(io.StringIO(raw), encoding="windows-1252", dayfirst=True)
+        frame["Farm"] = "COF"
+        cleaned, dropped = _clean_birth_dataframe(frame)
+        self.assertEqual(dropped, 0)
+        self.assertNotIn("unused", cleaned.columns)
+        self.assertEqual(
+            list(cleaned.columns),
+            ["ID", "ETAG", "BDAT", "CBRD", "GNDR", "BRTHW", "DREG", "DID", "SID", "Farm", "Fiscal Year", "Category"],
+        )
+        rows = _dataframe_to_mappings(cleaned, dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc))
+        by_calf = {row["cow_id"]: row for row in rows}
+        self.assertEqual(
+            [by_calf[str(calf)]["birth_weight_kg"] for calf in range(1, 6)],
+            [25, 46, 39, 42, 32],
+        )
+        self.assertIsNone(by_calf["6"]["birth_weight_kg"])
+        self.assertEqual(by_calf["5"]["dam_id"], "105")
+        self.assertEqual(by_calf["1"]["dam_etag"], "UKD1")
+        self.assertEqual(by_calf["1"]["sire_id"], "S1")
 
     def test_stillbirth_matches_inside_14_days_and_on_a_named_farm(self):
         from services.sainsburys_report import _still_births
