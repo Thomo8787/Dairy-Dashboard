@@ -32,7 +32,9 @@
       align-items: center;
       gap: 0.3rem 0.9rem;
     }
-    .proof-name {
+    .proof-name,
+    .proof-ci-label,
+    .proof-ci-value {
       font-size: 1.55rem;
       font-weight: 700;
       line-height: 1.1;
@@ -42,26 +44,16 @@
       flex-direction: column;
       align-items: flex-start;
       gap: 0.05rem;
-      line-height: 0.95;
+      line-height: 1.1;
     }
     .proof-ci-label,
+    .proof-ci-value { letter-spacing: -0.02em; }
     .proof-ci-value {
-      font-weight: 800;
-      letter-spacing: -0.02em;
-    }
-    .proof-ci-label { font-size: 2.05rem; }
-    .proof-ci-value {
-      min-height: 0.9em;
-      font-size: 2.7rem;
+      min-height: 1.1em;
       font-variant-numeric: tabular-nums;
     }
     .topbar:has(.proof-back) { flex-wrap: wrap; row-gap: 0.45rem; }
     a.proof-back { white-space: nowrap; }
-    .proof-details {
-      margin: -0.35rem 0 0;
-      color: var(--muted);
-      font-size: 0.92rem;
-    }
     .proof-list { list-style: none; margin: 0; padding: 0; }
     .proof-card {
       background: var(--card);
@@ -205,9 +197,9 @@
     .bar-value { text-align: right; font-weight: 650; }
     .bar-word { color: #243128; font-size: 0.84rem; }
     @media (max-width: 640px) {
-      .proof-name { font-size: 1.15rem; }
-      .proof-ci-label { font-size: 1.5rem; }
-      .proof-ci-value { font-size: 1.95rem; }
+      .proof-name,
+      .proof-ci-label,
+      .proof-ci-value { font-size: 1.15rem; }
       .proof-card { padding: 0.8rem 0.7rem 0.25rem; }
       .proof-production .proof-list {
         column-gap: 0.4rem;
@@ -246,10 +238,6 @@
 
 {% block content %}
   <div class="proof-page">
-    {% if proof.details %}
-      <p class="proof-details">{{ proof.details | join(" · ") }}</p>
-    {% endif %}
-
     <div class="proof-board">
       <section class="proof-card proof-production" aria-labelledby="production-title">
         <header class="proof-head">

@@ -325,6 +325,8 @@ _PEDIGREE_LINES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("MGD", ("mgd_name", "mgd name", "maternal granddam", "maternal grand dam", "granddam", "mgd")),
     ("MGGS", ("mggs_name", "mggs name", "maternal great grandsire", "maternal great grand sire", "mggs")),
 )
+# Bull proofs show the sire line only. Dam and MGD stay on female proofs.
+_BULL_PEDIGREE_LINES = tuple(line for line in _PEDIGREE_LINES if line[0] not in {"DAM", "MGD"})
 _UNSET = object()
 
 
@@ -339,11 +341,13 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
         extras = (upload.get("extras") or {}).get(bull.hbn)
         # Bull search shows the uploaded index map, not a calculated figure.
         custom_index = (upload.get("indexes") or {}).get(bull.hbn)
-        return build_bull_proof(
+        proof = build_bull_proof(
             bull,
             extras if isinstance(extras, dict) else None,
             custom_index=custom_index,
         )
+        _link_bull_pedigree(session, proof)
+        return proof
     if kind == "female":
         genomic = session.scalar(select(GenomicResult).where(GenomicResult.hbn == key))
         if genomic is None:
@@ -372,21 +376,20 @@ def build_bull_proof(
     _fill_missing_figures(payload, extras)
     _fill_missing_names(payload, extras)
     title = _clean_bull_name(payload.get("bull_name")) or bull.hbn
-    details: list[str] = []
-    if bull.hbn and bull.hbn != title:
-        details.append(f"HBN {bull.hbn}")
-    sire = str(payload.get("sire_name") or "").strip()
-    if sire:
-        details.append(sire)
     if custom_index is _UNSET:
         stored_index = (extras or {}).get("custom_index") if isinstance(extras, dict) else None
     else:
         stored_index = custom_index
+    # MGGS is the sire of the MGS, filled once the bull file is available.
+    pedigree = _pedigree(_name_index(payload), _BULL_PEDIGREE_LINES)
+    for row in pedigree:
+        if row["label"] == "MGGS":
+            row["name"] = None
     return _proof(
         title,
-        details,
+        [],
         _index_values(payload),
-        pedigree=_pedigree(_name_index(payload)),
+        pedigree=pedigree,
         custom_index=_format_index(stored_index, digits=0),
         hide_blank_ce=False,
     )
@@ -404,7 +407,7 @@ def build_female_proof(
     title = _female_title(genomic)
     return _proof(
         title,
-        _female_details(genomic, title),
+        [],
         _index_values(values, columns),
         pedigree=_pedigree(_name_index(values, columns)),
         custom_index=_format_index(_female_custom_index(values, columns), digits=2),
@@ -684,33 +687,135 @@ def _format_rel(value: float | None) -> str | None:
     return str(int(round(percent)))
 
 
-def _pedigree(names: dict[str, str]) -> list[dict[str, Any]]:
+def _pedigree(
+    names: dict[str, str],
+    lines: tuple[tuple[str, tuple[str, ...]], ...] = _PEDIGREE_LINES,
+) -> list[dict[str, Any]]:
     return [
         {"label": label, "name": _first_name(names, aliases), "href": None}
-        for label, aliases in _PEDIGREE_LINES
+        for label, aliases in lines
     ]
 
 
-def _link_female_pedigree(session: Session, genomic: GenomicResult, proof: dict[str, Any]) -> None:
-    """Fill dam ids from DairyComp and link relatives that are already on file.
+def _link_bull_pedigree(session: Session, proof: dict[str, Any]) -> None:
+    """Link SIRE, MGS and MGGS, and set MGGS from the MGS bull's stored sire.
 
-    The dam id is the birth row's DID. Her dam id is the maternal granddam.
-    A link is added only when that id is a stored female, or the sire, MGS, or
-    MGGS name is one bull in Bull search. Anything else stays plain text.
+    MGGS stays blank when the MGS is not one bull in the file, or that bull
+    has no sire stored. A name links only when it is one bull in Bull search.
     """
-    dam_id, mgd_id = _dcomp_dam_ids(session, genomic)
+    by_name, by_hbn = _bulls_by_name(session)
+    sires = _bull_sire_names(session)
+    rows = {row.get("label"): row for row in proof.get("pedigree") or []}
+    mgs = rows.get("MGS")
+    mggs = rows.get("MGGS")
+    if mggs is not None:
+        mggs["name"] = None
+        mggs["href"] = None
+        mgs_hbn = _matching_bull((mgs or {}).get("name"), by_name, by_hbn)
+        if mgs_hbn:
+            sire = sires.get(mgs_hbn)
+            if sire:
+                mggs["name"] = sire
+    for label in ("SIRE", "MGS", "MGGS"):
+        row = rows.get(label)
+        if row is None:
+            continue
+        hbn = _matching_bull(row.get("name"), by_name, by_hbn)
+        if hbn:
+            row["href"] = _proof_href("bull", hbn, "bull-search")
+
+
+def _link_female_pedigree(session: Session, genomic: GenomicResult, proof: dict[str, Any]) -> None:
+    """Fill the dam from DairyComp, then the rest of the maternal line from her.
+
+    When the dam is in the female file, her sire is the MGS and her dam is the
+    MGD. When that MGD is also in the female file, her sire is the MGGS.
+    A line the lookup cannot fill stays blank. A female links when she is in
+    the female file. A bull links when he is one bull in Bull search.
+    """
     females = _females_by_id(session)
+    by_hbn = _genomics_by_hbn(session)
     bulls_by_name, bulls_by_hbn = _bulls_by_name(session)
-    for row in proof.get("pedigree") or []:
-        label = row.get("label")
-        if label == "DAM":
-            _link_dam_row(row, dam_id, females)
-        elif label == "MGD":
-            _link_dam_row(row, mgd_id, females)
-        elif label in {"SIRE", "MGS", "MGGS"}:
-            hbn = _matching_bull(row.get("name"), bulls_by_name, bulls_by_hbn)
-            if hbn:
-                row["href"] = _proof_href("bull", hbn, "bull-search")
+    rows = {row.get("label"): row for row in proof.get("pedigree") or []}
+
+    dam_id, _unused = _dcomp_dam_ids(session, genomic)
+    dam_row = rows.get("DAM")
+    if dam_row is not None:
+        _link_dam_row(dam_row, dam_id, females)
+    dam_hbn = _matching_female(dam_id or (dam_row or {}).get("name"), females)
+
+    for label in ("MGS", "MGD", "MGGS"):
+        row = rows.get(label)
+        if row is not None:
+            row["name"] = None
+            row["href"] = None
+
+    dam = by_hbn.get(dam_hbn) if dam_hbn else None
+    if dam is not None:
+        mgs_name = _recorded_sire(dam)
+        mgs_row = rows.get("MGS")
+        if mgs_row is not None and mgs_name:
+            mgs_row["name"] = mgs_name
+        mgd_row = rows.get("MGD")
+        mgd_hbn = None
+        if mgd_row is not None:
+            mgd_id, _ignored = _dcomp_dam_ids(session, dam)
+            stored_dam = _recorded_relative(dam, "DAM")
+            if stored_dam:
+                mgd_row["name"] = stored_dam
+            _link_dam_row(mgd_row, mgd_id, females)
+            mgd_hbn = _matching_female(mgd_id or mgd_row.get("name"), females)
+        mgd = by_hbn.get(mgd_hbn) if mgd_hbn else None
+        mggs_row = rows.get("MGGS")
+        if mgd is not None and mggs_row is not None:
+            mggs_name = _recorded_sire(mgd)
+            if mggs_name:
+                mggs_row["name"] = mggs_name
+
+    for label in ("SIRE", "MGS", "MGGS"):
+        row = rows.get(label)
+        if row is None:
+            continue
+        hbn = _matching_bull(row.get("name"), bulls_by_name, bulls_by_hbn)
+        if hbn:
+            row["href"] = _proof_href("bull", hbn, "bull-search")
+
+
+def _genomics_by_hbn(session: Session) -> dict[str, GenomicResult]:
+    rows = session.scalars(select(GenomicResult)).all()
+    return {str(row.hbn): row for row in rows if row.hbn}
+
+
+def _recorded_sire(genomic: GenomicResult) -> str | None:
+    """Sire stored on this female. A missing sire stays blank."""
+    direct = _as_name(genomic.sire_name)
+    if direct:
+        return direct
+    return _recorded_relative(genomic, "SIRE")
+
+
+def _recorded_relative(genomic: GenomicResult, label: str) -> str | None:
+    aliases = next((found for name, found in _PEDIGREE_LINES if name == label), ())
+    return _first_name(_name_index(_trait_values(genomic.traits)), aliases)
+
+
+def _bull_sire_names(session: Session) -> dict[str, str]:
+    """Stored sire of each bull. The bull row wins; the upload fills a blank."""
+    names: dict[str, str] = {}
+    for hbn, sire in session.execute(select(AhdbBull.hbn, AhdbBull.sire_name)):
+        key = str(hbn or "").strip()
+        name = _as_name(sire)
+        if key and name:
+            names[key] = name
+    extras = load_bull_upload(session).get("extras") or {}
+    for hbn, snapshot in extras.items():
+        key = str(hbn or "").strip()
+        if not key or key in names or not isinstance(snapshot, dict):
+            continue
+        name = _as_name(snapshot.get("sire_name"))
+        if name:
+            names[key] = name
+    return names
 
 
 def _link_dam_row(row: dict[str, Any], dam_id: str | None, females: dict[str, str]) -> None:
@@ -924,21 +1029,6 @@ def _female_title(genomic: GenomicResult) -> str:
     name = str(genomic.animal_name or "").strip()
     eartag = str(genomic.eartag or "").strip()
     return visual or name or eartag or genomic.hbn
-
-
-def _female_details(genomic: GenomicResult, title: str) -> list[str]:
-    details: list[str] = []
-    eartag = str(genomic.eartag or "").strip()
-    name = str(genomic.animal_name or "").strip()
-    visual = _trim_id(genomic.visual_id)
-    if eartag and eartag != title:
-        details.append(eartag)
-    if name and name not in {title, visual, eartag}:
-        details.append(name)
-    sire = str(genomic.sire_name or "").strip()
-    if sire:
-        details.append(sire)
-    return details
 
 
 def _trim_id(value: Any) -> str:

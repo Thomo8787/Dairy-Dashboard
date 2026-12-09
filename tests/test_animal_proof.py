@@ -72,7 +72,7 @@ class ProofFigureTests(unittest.TestCase):
             )
         )
         self.assertEqual(proof["title"], "HUL-STEIN COWBOY")
-        self.assertEqual(proof["details"], ["HBN 927928915", "PARK"])
+        self.assertEqual(proof["details"], [])
         self.assertIsNone(proof["production"]["dtrs"])
         self.assertIsNone(proof["production"]["herds"])
         self.assertIsNone(proof["conformation"]["dtrs"])
@@ -105,11 +105,10 @@ class ProofFigureTests(unittest.TestCase):
         self.assertNotIn("ACI", labels)
         self.assertNotIn("SCI", labels)
         self.assertIsNone(proof["custom_index"])
+        self.assertEqual([row["label"] for row in proof["pedigree"]], ["SIRE", "MGS", "MGGS"])
         pedigree = {row["label"]: row["name"] for row in proof["pedigree"]}
         self.assertEqual(pedigree["SIRE"], "PARK")
-        self.assertIsNone(pedigree["DAM"])
         self.assertIsNone(pedigree["MGS"])
-        self.assertIsNone(pedigree["MGD"])
         self.assertIsNone(pedigree["MGGS"])
 
         management = proof["management"]["rows"]
@@ -337,8 +336,7 @@ class ProofFigureTests(unittest.TestCase):
             )
         )
         self.assertEqual(proof["title"], "4521")
-        self.assertIn("UK123456789012", proof["details"])
-        self.assertIn("ROSE", proof["details"])
+        self.assertEqual(proof["details"], [])
         self.assertEqual(proof["production"]["dtrs"], "14")
         self.assertEqual(proof["production"]["herds"], "3")
         self.assertEqual(proof["conformation"]["dtrs"], "9")
@@ -414,21 +412,19 @@ class ProofFigureTests(unittest.TestCase):
             custom_index=700,
         )
         self.assertEqual(bull["custom_index"], "700")
+        self.assertEqual([row["label"] for row in bull["pedigree"]], ["SIRE", "MGS", "MGGS"])
         pedigree = {row["label"]: row["name"] for row in bull["pedigree"]}
         self.assertEqual(pedigree["SIRE"], "SIRE")
-        self.assertEqual(pedigree["DAM"], "DAM NAME")
-        self.assertEqual(pedigree["MGD"], "MGD NAME")
         self.assertIsNone(pedigree["MGS"])
         self.assertIsNone(pedigree["MGGS"])
         from_upload = build_bull_proof(
             AhdbBull(list_type="proven", hbn="41", bull_name="FILE", pli=1),
-            {"custom_index": 640, "grandsire_name": "MGS NAME"},
+            {"custom_index": 640, "grandsire_name": "MGS NAME", "mggs": "INVENTED"},
         )
         self.assertEqual(from_upload["custom_index"], "640")
-        self.assertEqual(
-            {row["label"]: row["name"] for row in from_upload["pedigree"]}["MGS"],
-            "MGS NAME",
-        )
+        uploaded = {row["label"]: row["name"] for row in from_upload["pedigree"]}
+        self.assertEqual(uploaded["MGS"], "MGS NAME")
+        self.assertIsNone(uploaded["MGGS"])
         missing = build_bull_proof(AhdbBull(list_type="proven", hbn="42", bull_name="NONE", pli=9))
         self.assertIsNone(missing["custom_index"])
 
@@ -518,6 +514,11 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn('class="proof-name">KEEPER<', html)
         self.assertIn("Custom Index", html)
         self.assertIn('class="proof-ci-value"></span>', html)
+        self.assertIn(".proof-name,\n    .proof-ci-label,\n    .proof-ci-value {\n      font-size: 1.55rem;", html)
+        self.assertNotIn("font-size: 2.7rem", html)
+        self.assertNotIn("font-size: 2.05rem", html)
+        self.assertNotIn("proof-details", html)
+        self.assertNotIn("HBN 555", html)
         self.assertIn('class="btn proof-back"', html)
         self.assertIn("Back to Bull search", html)
         self.assertIn("/genetics/bull-search", html)
@@ -559,8 +560,10 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn('data-label="Rear Legs Side View"', html)
         self.assertIn("<strong>SIRE</strong> PARK", _html_row(html, "SIRE"))
         self.assertNotIn("pedigree-link", _html_row(html, "SIRE"))
-        self.assertIn("<strong>DAM</strong>", _html_row(html, "DAM"))
-        self.assertNotIn("PARK", _html_row(html, "DAM"))
+        self.assertNotIn('data-label="DAM"', html)
+        self.assertNotIn('data-label="MGD"', html)
+        self.assertTrue(_html_row(html, "MGS").endswith("<strong>MGS</strong>"))
+        self.assertTrue(_html_row(html, "MGGS").endswith("<strong>MGGS</strong>"))
         self.assertIn("is-blank", _html_row(html, "Locomotion"))
         self.assertNotIn("bar-fill", _html_row(html, "Locomotion"))
         self.assertIn("Above Ave", _html_row(html, "Dtr Fertility"))
@@ -597,12 +600,14 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn("Back to Females", female_html)
         self.assertIn("/genetics/females", female_html)
         self.assertIn('class="proof-ci-value">455</span>', female_html)
+        self.assertNotIn("proof-details", female_html)
+        self.assertNotIn("UK123456789012", female_html)
         self.assertNotIn('data-label="SCI"', female_html)
         self.assertNotIn('data-label="ACI"', female_html)
         self.assertNotIn('data-label="Direct CE"', female_html)
         self.assertNotIn('data-label="Maternal CE"', female_html)
-        self.assertIn("<strong>MGS</strong> GRAND", _html_row(female_html, "MGS"))
         self.assertIn("<strong>DAM</strong> DAISY", _html_row(female_html, "DAM"))
+        self.assertTrue(_html_row(female_html, "MGS").endswith("<strong>MGS</strong>"))
         self.assertTrue(_html_row(female_html, "MGD").endswith("<strong>MGD</strong>"))
         self.assertTrue(_html_row(female_html, "MGGS").endswith("<strong>MGGS</strong>"))
 
@@ -752,17 +757,137 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn("+6.1", _html_row(html, "Dtr Fertility"))
         self.assertNotIn("+9.9", _html_row(html, "Dtr Fertility"))
 
-    def test_female_pedigree_links_dcomp_dams_and_bulls_already_on_file(self):
+    def test_bull_pedigree_links_sire_mgs_and_the_mgs_sire(self):
+        with get_session() as session:
+            keeper = session.scalar(select(AhdbBull).where(AhdbBull.hbn == "555"))
+            keeper.grandsire_name = "PARK"
+            session.add(AhdbBull(list_type="proven", hbn="700", bull_name="PARK", sire_name="OLD PARK"))
+            session.add(AhdbBull(list_type="proven", hbn="701", bull_name="OLD PARK"))
+            session.add(
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="800",
+                    bull_name="NO SIRE MGS",
+                    sire_name="KEEPER",
+                    grandsire_name="LONER",
+                )
+            )
+            session.add(AhdbBull(list_type="genomic", hbn="801", bull_name="LONER"))
+            session.add(AhdbBull(list_type="genomic", hbn="802", bull_name="FILE SIRE"))
+            session.add(
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="810",
+                    bull_name="MISSING MGS",
+                    sire_name="PARK",
+                    grandsire_name="NOT IN FILE",
+                )
+            )
+            session.add(AhdbBull(list_type="genomic", hbn="820", bull_name="TWIN", sire_name="ONE"))
+            session.add(AhdbBull(list_type="genomic", hbn="821", bull_name="TWIN", sire_name="TWO"))
+            session.add(
+                AhdbBull(
+                    list_type="genomic",
+                    hbn="830",
+                    bull_name="AMBIGUOUS",
+                    sire_name="PARK",
+                    grandsire_name="TWIN",
+                )
+            )
+            session.add(
+                AppSetting(
+                    key=BULL_UPLOAD_KEY,
+                    value=json.dumps(
+                        {
+                            "indexes": {},
+                            "extras": {
+                                "700": {"sire_name": "FILE SHOULD NOT WIN"},
+                                "801": {"sire_name": "FILE SIRE"},
+                                "810": {"mggs": "INVENTED"},
+                            },
+                        }
+                    ),
+                )
+            )
+
+        page = self.client.get("/genetics/proof/bull/555?from=bull-search")
+        html = page.get_data(as_text=True)
+        self.assertNotIn("proof-details", html)
+        self.assertNotIn("HBN 555", html)
+        self.assertNotIn('data-label="DAM"', html)
+        self.assertNotIn('data-label="MGD"', html)
+        sire = _html_row(html, "SIRE")
+        self.assertIn(">PARK</a>", sire)
+        self.assertIn("/genetics/proof/bull/700?from=bull-search", sire)
+        mgs = _html_row(html, "MGS")
+        self.assertIn(">PARK</a>", mgs)
+        self.assertIn("/genetics/proof/bull/700?from=bull-search", mgs)
+        mggs = _html_row(html, "MGGS")
+        self.assertIn(">OLD PARK</a>", mggs)
+        self.assertIn("/genetics/proof/bull/701?from=bull-search", mggs)
+        self.assertNotIn("FILE SHOULD NOT WIN", html)
+
+        from_file = self.client.get("/genetics/proof/bull/800").get_data(as_text=True)
+        linked_sire = _html_row(from_file, "SIRE")
+        self.assertIn(">KEEPER</a>", linked_sire)
+        self.assertIn("/genetics/proof/bull/555?from=bull-search", linked_sire)
+        linked_mgs = _html_row(from_file, "MGS")
+        self.assertIn(">LONER</a>", linked_mgs)
+        self.assertIn("/genetics/proof/bull/801?from=bull-search", linked_mgs)
+        linked_mggs = _html_row(from_file, "MGGS")
+        self.assertIn(">FILE SIRE</a>", linked_mggs)
+        self.assertIn("/genetics/proof/bull/802?from=bull-search", linked_mggs)
+
+        missing = self.client.get("/genetics/proof/bull/810").get_data(as_text=True)
+        plain_mgs = _html_row(missing, "MGS")
+        self.assertIn("NOT IN FILE", plain_mgs)
+        self.assertNotIn("pedigree-link", plain_mgs)
+        self.assertTrue(_html_row(missing, "MGGS").endswith("<strong>MGGS</strong>"))
+        self.assertNotIn("INVENTED", missing)
+
+        ambiguous = self.client.get("/genetics/proof/bull/830").get_data(as_text=True)
+        twin = _html_row(ambiguous, "MGS")
+        self.assertIn("TWIN", twin)
+        self.assertNotIn("pedigree-link", twin)
+        self.assertTrue(_html_row(ambiguous, "MGGS").endswith("<strong>MGGS</strong>"))
+
+    def test_female_pedigree_follows_the_dam_when_she_is_on_file(self):
         with get_session() as session:
             session.add(HerdBirth(cow_id="4521", etag="UK123456789012", dam_id="1001", farm="BNK"))
             session.add(HerdBirth(cow_id="1001", etag="UK000000001001", dam_id="2002", farm="BNK"))
-            session.add(GenomicResult(hbn="111111111001", visual_id="1001", eartag="UK000000001001"))
-            session.add(GenomicResult(hbn="111111112002", visual_id="2002", eartag="UK000000002002"))
+            session.add(HerdBirth(cow_id="5555", etag="UK000000005555", dam_id="4444", farm="BNK"))
+            session.add(HerdBirth(cow_id="4444", etag="UK000000004444", dam_id="3003", farm="BNK"))
+            session.add(
+                GenomicResult(
+                    hbn="111111111001",
+                    visual_id="1001",
+                    eartag="UK000000001001",
+                    sire_name="DAM SIRE",
+                )
+            )
+            session.add(
+                GenomicResult(
+                    hbn="111111112002",
+                    visual_id="2002",
+                    eartag="UK000000002002",
+                    sire_name="MGD SIRE",
+                )
+            )
+            session.add(
+                GenomicResult(
+                    hbn="111111114444",
+                    visual_id="4444",
+                    eartag="UK000000004444",
+                    sire_name="PLAIN BULL",
+                )
+            )
             session.add(AhdbBull(list_type="genomic", hbn="900", bull_name="COWBOY"))
-            session.add(AhdbBull(list_type="genomic", hbn="901", bull_name="GRAND"))
+            session.add(AhdbBull(list_type="genomic", hbn="902", bull_name="DAM SIRE"))
+            session.add(AhdbBull(list_type="genomic", hbn="903", bull_name="MGD SIRE"))
             heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
             heifer.sire_name = "COWBOY"
             traits = json.loads(heifer.traits)
+            traits["mgs"] = "GRAND"
             traits["mggs"] = "NO SUCH BULL"
             heifer.traits = json.dumps(traits)
             session.add(
@@ -770,6 +895,15 @@ class ProofPageTests(unittest.TestCase):
                     hbn="333333333333",
                     visual_id="3333",
                     traits=json.dumps({"dam": "1001", "mgd": "9999", "mgs": "901"}),
+                )
+            )
+            session.add(
+                GenomicResult(
+                    hbn="555555555555",
+                    visual_id="5555",
+                    eartag="UK000000005555",
+                    sire_name="COWBOY",
+                    traits=json.dumps({"mgd": "SHOULD NOT SHOW", "mggs": "ALSO NOT"}),
                 )
             )
 
@@ -780,34 +914,44 @@ class ProofPageTests(unittest.TestCase):
         dam = _html_row(html, "DAM")
         self.assertIn(">DAISY</a>", dam)
         self.assertIn("/genetics/proof/female/111111111001?from=females", dam)
-        mgd = _html_row(html, "MGD")
-        self.assertIn(">2002</a>", mgd)
-        self.assertIn("/genetics/proof/female/111111112002?from=females", mgd)
         sire = _html_row(html, "SIRE")
         self.assertIn(">COWBOY</a>", sire)
         self.assertIn("/genetics/proof/bull/900?from=bull-search", sire)
         mgs = _html_row(html, "MGS")
-        self.assertIn(">GRAND</a>", mgs)
-        self.assertIn("/genetics/proof/bull/901?from=bull-search", mgs)
+        self.assertIn(">DAM SIRE</a>", mgs)
+        self.assertIn("/genetics/proof/bull/902?from=bull-search", mgs)
+        self.assertNotIn("GRAND", mgs)
+        mgd = _html_row(html, "MGD")
+        self.assertIn(">2002</a>", mgd)
+        self.assertIn("/genetics/proof/female/111111112002?from=females", mgd)
         mggs = _html_row(html, "MGGS")
-        self.assertIn("NO SUCH BULL", mggs)
-        self.assertNotIn("pedigree-link", mggs)
+        self.assertIn(">MGD SIRE</a>", mggs)
+        self.assertIn("/genetics/proof/bull/903?from=bull-search", mggs)
+        self.assertNotIn("NO SUCH BULL", html)
 
         named = self.client.get("/genetics/proof/female/333333333333").get_data(as_text=True)
         stored_dam = _html_row(named, "DAM")
         self.assertIn(">1001</a>", stored_dam)
         self.assertIn("/genetics/proof/female/111111111001?from=females", stored_dam)
-        stored_mgd = _html_row(named, "MGD")
-        self.assertIn("9999", stored_mgd)
-        self.assertNotIn("pedigree-link", stored_mgd)
         stored_mgs = _html_row(named, "MGS")
-        self.assertIn(">901</a>", stored_mgs)
-        self.assertIn("/genetics/proof/bull/901?from=bull-search", stored_mgs)
+        self.assertIn(">DAM SIRE</a>", stored_mgs)
+        self.assertNotIn("901", stored_mgs)
+        stored_mgd = _html_row(named, "MGD")
+        self.assertIn(">2002</a>", stored_mgd)
+        self.assertNotIn("9999", stored_mgd)
+        stored_mggs = _html_row(named, "MGGS")
+        self.assertIn(">MGD SIRE</a>", stored_mggs)
 
-        with get_session() as session:
-            proof = load_animal_proof(session, "bull", "900")
-        cowboy = _find(proof["pedigree"], "SIRE")
-        self.assertIsNone(cowboy["href"])
+        partial = self.client.get("/genetics/proof/female/555555555555").get_data(as_text=True)
+        plain_mgs = _html_row(partial, "MGS")
+        self.assertIn("PLAIN BULL", plain_mgs)
+        self.assertNotIn("pedigree-link", plain_mgs)
+        plain_mgd = _html_row(partial, "MGD")
+        self.assertIn("3003", plain_mgd)
+        self.assertNotIn("pedigree-link", plain_mgd)
+        self.assertNotIn("SHOULD NOT SHOW", partial)
+        self.assertTrue(_html_row(partial, "MGGS").endswith("<strong>MGGS</strong>"))
+        self.assertNotIn("ALSO NOT", partial)
 
     def test_a_dam_id_that_is_not_on_file_stays_plain_text(self):
         with get_session() as session:
@@ -819,15 +963,22 @@ class ProofPageTests(unittest.TestCase):
             heifer.sire_name = "COWBOY"
             traits = json.loads(heifer.traits)
             traits.pop("dam", None)
+            traits["mgs"] = "GRAND"
+            traits["mgd"] = "OLD DAM"
+            traits["mggs"] = "GREAT"
             heifer.traits = json.dumps(traits)
 
         html = self.client.get("/genetics/proof/female/123456789012").get_data(as_text=True)
         dam = _html_row(html, "DAM")
         self.assertIn("7777", dam)
         self.assertNotIn("pedigree-link", dam)
-        mgd = _html_row(html, "MGD")
-        self.assertIn("8888", mgd)
-        self.assertNotIn("pedigree-link", mgd)
+        self.assertTrue(_html_row(html, "MGS").endswith("<strong>MGS</strong>"))
+        self.assertTrue(_html_row(html, "MGD").endswith("<strong>MGD</strong>"))
+        self.assertTrue(_html_row(html, "MGGS").endswith("<strong>MGGS</strong>"))
+        self.assertNotIn("8888", html)
+        self.assertNotIn("GRAND", html)
+        self.assertNotIn("OLD DAM", html)
+        self.assertNotIn("GREAT", html)
         sire = _html_row(html, "SIRE")
         self.assertIn("COWBOY", sire)
         self.assertNotIn("pedigree-link", sire)
