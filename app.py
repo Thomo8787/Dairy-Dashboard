@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from flask import (
     Flask,
     Response,
+    abort,
     flash,
     jsonify,
     redirect,
@@ -144,6 +145,7 @@ from services.ahdb_bulls import (
 )
 from services.bull_upload import import_bull_workbook
 from services.genomic_import import import_female_results_workbook
+from services.animal_proof import load_animal_proof
 from services.female_genomics import list_females
 from services.custom_indexes import reset_index_settings, save_index_settings
 from services.genetics_colours import BULL_COLOURS_KEY, FEMALE_COLOURS_KEY, save_colour_rules
@@ -2208,6 +2210,7 @@ def genetics_females():
                 "canUpload": True,
                 "storageKey": "genetics-female-columns",
                 "coloursUrl": url_for("genetics_api_female_colours"),
+                "proofUrl": url_for("genetics_animal_proof", kind="female", animal_id="__ID__"),
                 "noun": {"one": "female", "many": "females"},
             },
         ),
@@ -2233,9 +2236,42 @@ def genetics_embryo_calves():
                 "canUpload": False,
                 "storageKey": "genetics-female-columns",
                 "coloursUrl": url_for("genetics_api_female_colours"),
+                "proofUrl": url_for("genetics_animal_proof", kind="female", animal_id="__ID__"),
                 "noun": {"one": "embryo calf", "many": "embryo calves"},
             },
         ),
+    )
+
+
+_PROOF_BACK = {
+    "bull-search": ("genetics_bull_search", "Bull search"),
+    "females": ("genetics_females", "Females"),
+    "embryo-calves": ("genetics_embryo_calves", "Embryo calves"),
+}
+
+
+@app.route("/genetics/proof/<kind>/<animal_id>")
+@permission_required("perm_genetics")
+def genetics_animal_proof(kind: str, animal_id: str):
+    if kind not in {"bull", "female"}:
+        abort(404)
+    source = (request.args.get("from") or "").strip()
+    back_endpoint, back_label = _PROOF_BACK.get(
+        source,
+        ("genetics_bull_search", "Bull search")
+        if kind == "bull"
+        else ("genetics_females", "Females"),
+    )
+    with get_session() as session:
+        proof = load_animal_proof(session, kind, animal_id)
+    if proof is None:
+        abort(404)
+    return render_template(
+        "genetics/animal_proof.html",
+        **_page_context(active_nav=back_endpoint, page_heading=proof["title"]),
+        proof=proof,
+        back_href=url_for(back_endpoint),
+        back_label=back_label,
     )
 
 

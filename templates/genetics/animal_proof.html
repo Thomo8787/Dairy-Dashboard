@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+
+{% block title %}{{ proof.title }} · {{ app_name }}{% endblock %}
+{% block page_title %}{{ proof.title }}{% endblock %}
+
+{% block extra_head %}
+  <style>
+    .proof-page {
+      max-width: 46rem;
+      display: grid;
+      gap: 0.85rem;
+    }
+    .proof-back {
+      color: var(--info);
+      font-weight: 650;
+      text-decoration: none;
+    }
+    .proof-back:hover { text-decoration: underline; }
+    .proof-details {
+      margin: -0.35rem 0 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .proof-list { list-style: none; margin: 0; padding: 0; }
+    .proof-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      padding: 0.95rem 1.05rem 0.35rem;
+    }
+    .proof-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 1rem;
+      border-bottom: 2px solid #1f3a2c;
+      padding-bottom: 0.4rem;
+      margin-bottom: 0.15rem;
+    }
+    .proof-head h2 {
+      margin: 0;
+      font-size: 1.2rem;
+      letter-spacing: 0.01em;
+    }
+    .proof-stats {
+      display: flex;
+      gap: 0.95rem;
+      margin: 0;
+    }
+    .proof-stats div { min-width: 3.1rem; text-align: right; }
+    .proof-stats dt {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.02em;
+    }
+    .proof-stats dd {
+      margin: 0.05rem 0 0;
+      min-height: 1.15rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .prod-row, .bar-row, .scale-row {
+      display: grid;
+      align-items: center;
+      column-gap: 0.7rem;
+    }
+    .prod-row {
+      grid-template-columns: minmax(8.5rem, 1.35fr) minmax(4.6rem, auto) minmax(4.2rem, auto) 4.4rem;
+      padding: 0.48rem 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .prod-row:last-child { border-bottom: 0; }
+    .prod-label, .bar-label { font-weight: 650; }
+    .prod-figure, .bar-value, .proof-rel {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .prod-figure { text-align: right; }
+    .prod-figure .unit, .proof-rel {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.82rem;
+    }
+    .proof-rel { text-align: right; }
+    .bar-row, .scale-row {
+      grid-template-columns: 9.6rem minmax(6.5rem, 1fr) 3.5rem 6.6rem;
+      padding: 0.28rem 0;
+    }
+    .scale-row {
+      padding-top: 0.45rem;
+      color: var(--muted);
+      font-size: 0.72rem;
+      font-weight: 650;
+    }
+    .scale-track {
+      display: flex;
+      justify-content: space-between;
+    }
+    .bar-track {
+      position: relative;
+      height: 1.05rem;
+    }
+    .bar-row:not(.is-blank) .bar-track {
+      background: linear-gradient(90deg, #f4f7f5 0%, #f4f7f5 100%);
+      border-radius: 2px;
+    }
+    .bar-row:not(.is-blank) .bar-track::before {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: #1c2b22;
+    }
+    .bar-fill {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      border-radius: 1px;
+      background: #1e4d73;
+    }
+    .bar-row.is-strong .bar-fill {
+      top: 2px;
+      bottom: 2px;
+      background: #102a43;
+    }
+    .bar-row.is-linear .bar-fill { background: #9ec0d6; }
+    .bar-fill.is-pos { left: 50%; }
+    .bar-fill.is-neg { right: 50%; }
+    .bar-value { text-align: right; font-weight: 650; }
+    .bar-word { color: #243128; font-size: 0.84rem; }
+    @media (max-width: 640px) {
+      .proof-card { padding: 0.8rem 0.7rem 0.25rem; }
+      .prod-row {
+        grid-template-columns: minmax(0, 1.2fr) auto auto 3.4rem;
+        column-gap: 0.4rem;
+        font-size: 0.86rem;
+      }
+      .bar-row, .scale-row {
+        grid-template-columns: 6.7rem minmax(3.4rem, 1fr) 2.7rem 4.5rem;
+        column-gap: 0.35rem;
+      }
+      .bar-label, .bar-word { font-size: 0.75rem; line-height: 1.15; }
+      .bar-value { font-size: 0.78rem; }
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <div class="proof-page">
+    <a class="proof-back" href="{{ back_href }}">Back to {{ back_label }}</a>
+    {% if proof.details %}
+      <p class="proof-details">{{ proof.details | join(" · ") }}</p>
+    {% endif %}
+
+    <section class="proof-card" aria-labelledby="production-title">
+      <header class="proof-head">
+        <h2 id="production-title">Production</h2>
+        <dl class="proof-stats">
+          <div>
+            <dt>Dtrs</dt>
+            <dd>{{ proof.production.dtrs or "" }}</dd>
+          </div>
+          <div>
+            <dt>Herds</dt>
+            <dd>{{ proof.production.herds or "" }}</dd>
+          </div>
+        </dl>
+      </header>
+      <ol class="proof-list">
+        {% for row in proof.production.rows %}
+          <li class="prod-row{% if not row.primary and not row.secondary and not row.rel %} is-blank{% endif %}" data-label="{{ row.label }}">
+            <span class="prod-label">{{ row.label }}</span>
+            <span class="prod-figure" data-part="primary">{% if row.primary %}{{ row.primary }}{% if row.primary_unit %} <span class="unit">{{ row.primary_unit }}</span>{% endif %}{% endif %}</span>
+            <span class="prod-figure" data-part="secondary">{% if row.secondary %}{{ row.secondary }}{% if row.secondary_unit %} <span class="unit">{{ row.secondary_unit }}</span>{% endif %}{% endif %}</span>
+            <span class="proof-rel">{% if row.rel %}Rel {{ row.rel }}{% endif %}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+
+    <section class="proof-card" aria-labelledby="management-title">
+      <header class="proof-head">
+        <h2 id="management-title">Management Traits</h2>
+      </header>
+      <ol class="proof-list">
+        {% for row in proof.management.rows %}
+          <li class="bar-row{% if not row.value %} is-blank{% endif %}" data-label="{{ row.label }}">
+            <span class="bar-label">{{ row.label }}</span>
+            <span class="bar-track" aria-hidden="true">
+              {% if row.side %}
+                <span class="bar-fill is-{{ row.side }}" style="width: {{ row.width }}%"></span>
+              {% endif %}
+            </span>
+            <span class="bar-value">{{ row.value or "" }}</span>
+            <span class="bar-word">{{ row.word or "" }}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+
+    <section class="proof-card" aria-labelledby="conformation-title">
+      <header class="proof-head">
+        <h2 id="conformation-title">Conformation</h2>
+        <dl class="proof-stats">
+          <div>
+            <dt>Dtrs</dt>
+            <dd>{{ proof.conformation.dtrs or "" }}</dd>
+          </div>
+          <div>
+            <dt>Herds</dt>
+            <dd>{{ proof.conformation.herds or "" }}</dd>
+          </div>
+          <div>
+            <dt>Conf Rel</dt>
+            <dd>{{ proof.conformation.rel or "" }}</dd>
+          </div>
+        </dl>
+      </header>
+      <div class="scale-row" aria-hidden="true">
+        <span></span>
+        <span class="scale-track"><span>-2</span><span>-1</span><span>0</span><span>1</span><span>2</span></span>
+        <span></span>
+        <span></span>
+      </div>
+      <ol class="proof-list">
+        {% for row in proof.conformation.rows %}
+          <li class="bar-row{% if row.strong %} is-strong{% else %} is-linear{% endif %}{% if not row.value %} is-blank{% endif %}" data-label="{{ row.label }}">
+            <span class="bar-label">{{ row.label }}</span>
+            <span class="bar-track" aria-hidden="true">
+              {% if row.side %}
+                <span class="bar-fill is-{{ row.side }}" style="width: {{ row.width }}%"></span>
+              {% endif %}
+            </span>
+            <span class="bar-value">{{ row.value or "" }}</span>
+            <span class="bar-word">{{ row.word or "" }}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+{% endblock %}
