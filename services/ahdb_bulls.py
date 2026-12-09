@@ -235,17 +235,39 @@ def _snapshot_bull(bull: AhdbBull) -> AhdbBull:
     return AhdbBull(**values)
 
 
+def _rank_sort_key(
+    value: float | None,
+    name: str | None,
+    hbn: str | None,
+) -> tuple[float, str, str]:
+    """Higher figure first. A missing figure sorts last. Ties break by name, then HBN."""
+    return (
+        -(value if value is not None else float("-inf")),
+        name or "",
+        hbn or "",
+    )
+
+
 def _recalculate_ranks(bulls: list[AhdbBull]) -> None:
     ordered = sorted(
         bulls,
-        key=lambda item: (
-            -(item.pli if item.pli is not None else float("-inf")),
-            item.bull_name or "",
-            item.hbn,
-        ),
+        key=lambda item: _rank_sort_key(item.pli, item.bull_name, item.hbn),
     )
     for index, bull in enumerate(ordered, start=1):
         bull.rank = index
+
+
+def _attach_custom_index_ranks(rows: list[tuple[AhdbBull, dict[str, Any]]]) -> None:
+    ordered = sorted(
+        rows,
+        key=lambda pair: _rank_sort_key(
+            pair[1].get("custom_index"),
+            pair[0].bull_name,
+            pair[0].hbn,
+        ),
+    )
+    for index, (_bull, item) in enumerate(ordered, start=1):
+        item["ci_rank"] = index
 
 
 def import_reports(db: Session, reports: list[AhdbReport]) -> dict[str, Any]:
@@ -381,10 +403,13 @@ def list_bulls(db: Session) -> dict[str, Any]:
     }
     fetched_at = db.scalar(select(func.max(AhdbBull.fetched_at)))
     payload_rows = []
+    paired: list[tuple[AhdbBull, dict[str, Any]]] = []
     for row in rows:
         item = attach_custom_indexes(row.to_dict(), settings)
         attach_custom_index(item, indexes)
+        paired.append((row, item))
         payload_rows.append(item)
+    _attach_custom_index_ranks(paired)
     return {
         "rows": payload_rows,
         "count": len(rows),
