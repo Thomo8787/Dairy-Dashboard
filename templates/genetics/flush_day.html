@@ -8,18 +8,25 @@
 
 {% block content %}
   <div class="embryo-page">
+    {% set proof_query = 'from=flush-day&batch=' ~ flush.id %}
     <section class="embryo-panel">
-      <p class="embryo-kicker">{{ flush.event_date_label }} · <a href="{{ url_for('genetics_females', q=flush.dam) }}">{{ flush.dam }}</a></p>
+      <p class="embryo-kicker">{{ flush.event_date_label }} ·
+        {% if flush.dam_hbn %}
+          <a href="{{ url_for('genetics_animal_proof', kind='female', animal_id=flush.dam_hbn) }}?{{ proof_query }}">{{ flush.dam }}</a>
+        {% else %}
+          {{ flush.dam }}
+        {% endif %}
+      </p>
       <h2>Serve to
         {% if flush.sire_1_hbn %}
-          <a href="{{ url_for('genetics_bull_search', q=flush.sire_1_hbn) }}">{{ flush.sire_1 }}</a>
+          <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_1_hbn) }}?{{ proof_query }}">{{ flush.sire_1 }}</a>
         {% else %}
           {{ flush.sire_1 }}
         {% endif %}
         {% if flush.sire_2 %}
           or
           {% if flush.sire_2_hbn %}
-            <a href="{{ url_for('genetics_bull_search', q=flush.sire_2_hbn) }}">{{ flush.sire_2 }}</a>
+            <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_2_hbn) }}?{{ proof_query }}">{{ flush.sire_2 }}</a>
           {% else %}
             {{ flush.sire_2 }}
           {% endif %}

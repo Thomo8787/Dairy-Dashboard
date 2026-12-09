@@ -979,6 +979,61 @@ def _format_average(key: str, value: float) -> str:
     return f"{int(round(value)):,}"
 
 
+def _dam_hbn_index(session: Session) -> dict[str, str]:
+    """Map a dam name, id, or eartag to one herd book number.
+
+    A key that matches two different females is left out, so a flush does
+    not open the wrong proof.
+    """
+    found: dict[str, str] = {}
+    ambiguous: set[str] = set()
+
+    def remember(value: Any, hbn: str) -> None:
+        text = str(value or "").strip().casefold()
+        if not text or text in ambiguous:
+            return
+        current = found.get(text)
+        if current is None:
+            found[text] = hbn
+            return
+        if current != hbn:
+            ambiguous.add(text)
+            found.pop(text, None)
+
+    rows = session.execute(
+        select(
+            GenomicResult.visual_id,
+            GenomicResult.animal_name,
+            GenomicResult.hbn,
+            GenomicResult.eartag,
+        )
+    )
+    for visual_id, animal_name, hbn, eartag in rows:
+        herd_book = str(hbn or "").strip()
+        if not herd_book:
+            continue
+        for value in (visual_id, animal_name, hbn, eartag):
+            remember(value, herd_book)
+        for value in (eartag, hbn):
+            remember(eartag_match_key(value), herd_book)
+    return found
+
+
+def _dam_hbn(index: dict[str, str] | None, dam: str) -> str:
+    if not index:
+        return ""
+    text = (dam or "").strip()
+    if not text:
+        return ""
+    found = index.get(text.casefold())
+    if found:
+        return found
+    tag = eartag_match_key(text)
+    if not tag:
+        return ""
+    return index.get(tag.casefold(), "")
+
+
 def _dam_trait_index(session: Session) -> dict[str, dict[str, float | None]]:
     found: dict[str, dict[str, float | None]] = {}
     rows = session.execute(
@@ -1073,6 +1128,7 @@ def _batch_dict(
     batch: EmbryoBatch,
     dams: dict[str, dict[str, float | None]] | None = None,
     bulls: dict[str, dict[str, float | None]] | None = None,
+    dam_hbns: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     suggest_1, suggest_2 = suggest_freeze(batch)
     left_1, left_2 = _frozen_remaining(batch)
@@ -1085,6 +1141,7 @@ def _batch_dict(
         "kind": batch.kind,
         "kind_label": _KIND_LABELS.get(batch.kind, batch.kind),
         "dam": batch.dam,
+        "dam_hbn": _dam_hbn(dam_hbns, batch.dam),
         "sire_1": batch.sire_1,
         "sire_2": batch.sire_2 or "",
         "sire_1_hbn": batch.sire_1_hbn or "",
@@ -1133,10 +1190,11 @@ def list_flushes(session: Session) -> tuple[list[dict[str, Any]], list[dict[str,
     recorded: list[dict[str, Any]] = []
     dams = _dam_trait_index(session)
     bulls = _bull_trait_index(session)
+    dam_hbns = _dam_hbn_index(session)
     for batch in _load_batches(session):
         if batch.kind != "flush":
             continue
-        item = _batch_dict(batch, dams, bulls)
+        item = _batch_dict(batch, dams, bulls, dam_hbns)
         if item["planned"]:
             planned.append(item)
         else:
@@ -1146,11 +1204,12 @@ def list_flushes(session: Session) -> tuple[list[dict[str, Any]], list[dict[str,
     return planned, recorded
 
 
-def get_flush(session: Session, batch_id: int) -> dict[str, Any]:
+def get_flush(session: Session, batch_id: int, *, link_dam: bool = False) -> dict[str, Any]:
     batch = _load_batch(session, batch_id)
     if batch.kind != "flush":
         raise ValueError("That is frozen stock, not a flush.")
-    return _batch_dict(batch)
+    dam_hbns = _dam_hbn_index(session) if link_dam else None
+    return _batch_dict(batch, dam_hbns=dam_hbns)
 
 
 def list_stock(session: Session) -> list[dict[str, Any]]:
