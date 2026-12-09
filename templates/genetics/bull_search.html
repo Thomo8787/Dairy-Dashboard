@@ -556,6 +556,7 @@
     const BULLS_UPLOAD_URL = {{ url_for('genetics_api_bull_search_upload') | tojson }};
     const BULLS_INDEX_URL = {{ url_for('genetics_api_bull_index_settings') | tojson }};
     const BULLS_INDEX_RESET_URL = {{ url_for('genetics_api_bull_index_reset') | tojson }};
+    const BULLS_COLOURS_URL = {{ url_for('genetics_api_bull_colours') | tojson }};
     const FIXED_COLUMNS = [
       { key: "proof", label: "Proof", type: "text" },
       { key: "bull_name", label: "Bull Name", type: "text" },
@@ -603,7 +604,7 @@
       "sire_name", "grandsire_name",
     ];
     const COLUMN_STORAGE_KEY = "genetics-bull-columns";
-    const COLOUR_STORAGE_KEY = "genetics-bull-colours";
+    const COLOURS_NOTE = document.getElementById("colours-note").textContent;
     const SEARCH_KEYS = [
       "bull_name", "bull_name_full", "sire_name", "grandsire_name",
       "hbn", "supplier_gb", "proof",
@@ -632,7 +633,7 @@
     let showCurrentOnly = false;
     let picked = new Set();
     let displayedKeys = loadDisplayed();
-    let colourRules = loadColourRules();
+    let colourRules = {};
     let draftKeys = [];
     let selectedAvailable = new Set();
     let selectedDisplayed = new Set();
@@ -650,13 +651,10 @@
       }
     }
 
-    function loadColourRules() {
-      try {
-        const saved = JSON.parse(localStorage.getItem(COLOUR_STORAGE_KEY) || "{}");
-        return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-      } catch (err) {
-        return {};
-      }
+    function applyColourRules(data) {
+      if (!data || !Object.prototype.hasOwnProperty.call(data, "colour_rules")) return;
+      const saved = data.colour_rules;
+      colourRules = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
     }
 
     function catalogByKey(key) {
@@ -698,6 +696,7 @@
       currentBulls = new Set(data.current_bulls || []);
       resetPicked();
       fillIndexForm(data.index_settings);
+      applyColourRules(data);
       updateCurrentControls();
       renderSupplierSlicers();
       renderTraitFilters();
@@ -1007,6 +1006,7 @@
     }
 
     function openColours() {
+      document.getElementById("colours-note").textContent = COLOURS_NOTE;
       document.getElementById("colours-overlay").hidden = false;
       renderColourRows();
     }
@@ -1328,7 +1328,7 @@
           row.querySelectorAll("input").forEach((input) => { input.value = ""; });
         });
       });
-      document.getElementById("colours-update").addEventListener("click", () => {
+      document.getElementById("colours-update").addEventListener("click", async () => {
         const next = Object.assign({}, colourRules);
         document.querySelectorAll("#colours-rows tr[data-key]").forEach((row) => {
           const key = row.dataset.key;
@@ -1338,10 +1338,29 @@
           if (direction === "high" && green === "" && red === "") delete next[key];
           else next[key] = { direction: direction, green: green, red: red };
         });
-        colourRules = next;
-        localStorage.setItem(COLOUR_STORAGE_KEY, JSON.stringify(colourRules));
-        closeColours();
-        renderTable();
+        const btn = document.getElementById("colours-update");
+        const note = document.getElementById("colours-note");
+        btn.disabled = true;
+        try {
+          const res = await fetch(BULLS_COLOURS_URL, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(next),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "Could not save colours");
+          if (!Object.prototype.hasOwnProperty.call(data, "colour_rules")) {
+            throw new Error("Could not save colours");
+          }
+          applyColourRules(data);
+          closeColours();
+          renderTable();
+          showMessage("Colours updated.", "ok");
+        } catch (err) {
+          note.textContent = err.message || "Could not save colours";
+        } finally {
+          btn.disabled = false;
+        }
       });
       document.getElementById("settings-toggle").addEventListener("click", () => {
         const panel = document.getElementById("index-settings-panel");

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from services.bull_upload import apply_upload_to_bulls, attach_custom_index, load_bull_upload
 from services.custom_indexes import attach_custom_indexes, load_index_settings
+from services.genetics_colours import BULL_COLOURS_KEY, load_colour_rules
 from services.database import (
     AhdbBull,
     AppSetting,
@@ -390,6 +391,7 @@ def list_bulls(db: Session) -> dict[str, Any]:
         "counts": counts,
         "fetched_at": fetched_at.isoformat() if fetched_at else None,
         "index_settings": settings,
+        "colour_rules": load_colour_rules(db, BULL_COLOURS_KEY),
         "current_bulls": current_bulls_for_list(db, {row.hbn for row in rows if row.hbn}),
         "bull_upload": {
             "filename": upload.get("filename") or "",

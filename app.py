@@ -146,6 +146,7 @@ from services.bull_upload import import_bull_workbook
 from services.genomic_import import import_female_results_workbook
 from services.female_genomics import list_females
 from services.custom_indexes import reset_index_settings, save_index_settings
+from services.genetics_colours import BULL_COLOURS_KEY, FEMALE_COLOURS_KEY, save_colour_rules
 from services.genomic_progress import (
     build_genomic_progress,
     build_genomic_scatter,
@@ -2015,6 +2016,19 @@ def _genetics_json_user():
     return user, None
 
 
+def _save_genetics_colours(key: str):
+    """Store one shared colour palette and return the rules every browser should paint."""
+    _user, error = _genetics_json_user()
+    if error:
+        return error
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Colour settings must be a JSON object."}), 400
+    with get_session() as session:
+        rules = save_colour_rules(session, key, body)
+    return jsonify({"colour_rules": rules})
+
+
 @app.route("/genetics")
 @permission_required("perm_genetics")
 def genetics():
@@ -2169,6 +2183,11 @@ def genetics_api_bull_index_settings():
         return jsonify(list_bulls(session))
 
 
+@app.route("/genetics/api/bull-search/colours", methods=["PUT"])
+def genetics_api_bull_colours():
+    return _save_genetics_colours(BULL_COLOURS_KEY)
+
+
 @app.route("/genetics/females")
 @permission_required("perm_genetics")
 def genetics_females():
@@ -2188,6 +2207,7 @@ def genetics_females():
                 "uploadUrl": url_for("genetics_api_females_import"),
                 "canUpload": True,
                 "storageKey": "genetics-female-columns",
+                "coloursUrl": url_for("genetics_api_female_colours"),
                 "noun": {"one": "female", "many": "females"},
             },
         ),
@@ -2212,6 +2232,7 @@ def genetics_embryo_calves():
                 "apiUrl": url_for("genetics_api_embryo_calves"),
                 "canUpload": False,
                 "storageKey": "genetics-female-columns",
+                "coloursUrl": url_for("genetics_api_female_colours"),
                 "noun": {"one": "embryo calf", "many": "embryo calves"},
             },
         ),
@@ -2252,6 +2273,11 @@ def genetics_api_embryo_calves():
         return error
     with get_session() as session:
         return jsonify(list_females(session, embryo_only=True))
+
+
+@app.route("/genetics/api/females/colours", methods=["PUT"])
+def genetics_api_female_colours():
+    return _save_genetics_colours(FEMALE_COLOURS_KEY)
 
 
 @app.route("/genetics/api/bull-search/index-settings/reset", methods=["POST"])

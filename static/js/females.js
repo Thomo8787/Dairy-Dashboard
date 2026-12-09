@@ -21,14 +21,14 @@ const FIXED_COLUMNS = PAGE.mode === "embryo" ? [
 const SEARCH_KEYS = PAGE.mode === "embryo"
   ? ["visual_id", "eartag", "sire_name", "flush_sire", "recipient_id", "dam", "hbn", "herd_farm"]
   : ["visual_id", "eartag", "sire_name", "cow_id", "hbn", "herd_farm"];
-const COLOUR_STORAGE_KEY = "genetics-female-colours";
+const COLOURS_NOTE = document.getElementById("colours-note").textContent;
 const PAGE_SIZE = 100;
 const sortState = { key: "customindex", dir: -1 };
 let sortTouched = false;
 let rows = [];
 let catalog = [];
 let displayedKeys = loadDisplayed();
-let colourRules = loadColourRules();
+let colourRules = {};
 let draftKeys = [];
 let selectedAvailable = new Set();
 let selectedDisplayed = new Set();
@@ -47,13 +47,10 @@ function loadDisplayed() {
   }
 }
 
-function loadColourRules() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(COLOUR_STORAGE_KEY) || "{}");
-    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-  } catch (err) {
-    return {};
-  }
+function applyColourRules(data) {
+  if (!data || !Object.prototype.hasOwnProperty.call(data, "colour_rules")) return;
+  const saved = data.colour_rules;
+  colourRules = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
 }
 
 function numericColumns() {
@@ -382,6 +379,7 @@ function applyPayload(data) {
     sortState.dir = -1;
   }
   syncDobSliders(false);
+  applyColourRules(data);
   renderTraitFilters();
   renderTable();
 }
@@ -534,6 +532,7 @@ function renderColourRows() {
 }
 
 function openColours() {
+  document.getElementById("colours-note").textContent = COLOURS_NOTE;
   document.getElementById("colours-overlay").hidden = false;
   renderColourRows();
 }
@@ -551,7 +550,7 @@ document.getElementById("colours-clear").addEventListener("click", () => {
     row.querySelectorAll("input").forEach((input) => { input.value = ""; });
   });
 });
-document.getElementById("colours-update").addEventListener("click", () => {
+document.getElementById("colours-update").addEventListener("click", async () => {
   const next = Object.assign({}, colourRules);
   document.querySelectorAll("#colours-rows tr[data-key]").forEach((row) => {
     const key = row.dataset.key;
@@ -561,10 +560,29 @@ document.getElementById("colours-update").addEventListener("click", () => {
     if (direction === "high" && green === "" && red === "") delete next[key];
     else next[key] = { direction: direction, green: green, red: red };
   });
-  colourRules = next;
-  localStorage.setItem(COLOUR_STORAGE_KEY, JSON.stringify(colourRules));
-  closeColours();
-  renderTable();
+  const btn = document.getElementById("colours-update");
+  const note = document.getElementById("colours-note");
+  btn.disabled = true;
+  try {
+    const res = await fetch(PAGE.coloursUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not save colours");
+    if (!Object.prototype.hasOwnProperty.call(data, "colour_rules")) {
+      throw new Error("Could not save colours");
+    }
+    applyColourRules(data);
+    closeColours();
+    renderTable();
+    showMessage("Colours updated.", "ok");
+  } catch (err) {
+    note.textContent = err.message || "Could not save colours";
+  } finally {
+    btn.disabled = false;
+  }
 });
 document.getElementById("columns-close").addEventListener("click", closeColumns);
 document.getElementById("columns-default").addEventListener("click", () => {
