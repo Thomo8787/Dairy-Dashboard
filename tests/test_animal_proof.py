@@ -7,6 +7,8 @@ import os
 import tempfile
 import unittest
 
+from sqlalchemy import select
+
 _fd, _DB_PATH = tempfile.mkstemp(prefix="animal-proof-", suffix=".sqlite")
 os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
@@ -17,7 +19,7 @@ import app as dashboard  # noqa: E402
 from services.animal_proof import build_bull_proof, build_female_proof, load_animal_proof  # noqa: E402
 from services.auth import create_user  # noqa: E402
 from services.bull_upload import BULL_UPLOAD_KEY, import_bull_workbook  # noqa: E402
-from services.database import AhdbBull, AppSetting, GenomicResult, get_session, init_db  # noqa: E402
+from services.database import AhdbBull, AppSetting, GenomicResult, HerdBirth, get_session, init_db  # noqa: E402
 
 
 def _find(rows: list[dict], label: str) -> dict:
@@ -86,20 +88,29 @@ class ProofFigureTests(unittest.TestCase):
         self.assertIsNone(milk["rel"])
         fat = _find(production, "Fat (Kgs and %)")
         self.assertEqual(fat["primary"], "43.9")
-        self.assertEqual(fat["primary_unit"], "Kgs")
+        self.assertIsNone(fat["primary_unit"])
         self.assertEqual(fat["secondary"], "0.22")
         self.assertEqual(fat["secondary_unit"], "%")
         protein = _find(production, "Pro (Kgs and %)")
         self.assertEqual(protein["primary"], "26.3")
+        self.assertIsNone(protein["primary_unit"])
         self.assertEqual(protein["secondary"], "0.07")
-        feed = _find(production, "FeedAdvantage (Kgs and %)")
+        feed = _find(production, "FeedAdvantage (Kgs)")
         self.assertEqual(feed["primary"], "89")
-        self.assertEqual(feed["primary_unit"], "Kgs")
+        self.assertIsNone(feed["primary_unit"])
         self.assertIsNone(feed["secondary"])
         self.assertIsNone(feed["secondary_unit"])
         self.assertEqual(_find(production, "EnviroCow")["primary"], "3.3")
-        self.assertIsNone(_find(production, "ACI")["primary"])
-        self.assertIsNone(_find(production, "SCI")["primary"])
+        labels = [row["label"] for row in production]
+        self.assertNotIn("ACI", labels)
+        self.assertNotIn("SCI", labels)
+        self.assertIsNone(proof["custom_index"])
+        pedigree = {row["label"]: row["name"] for row in proof["pedigree"]}
+        self.assertEqual(pedigree["SIRE"], "PARK")
+        self.assertIsNone(pedigree["DAM"])
+        self.assertIsNone(pedigree["MGS"])
+        self.assertIsNone(pedigree["MGD"])
+        self.assertIsNone(pedigree["MGGS"])
 
         management = proof["management"]["rows"]
         fertility = _find(management, "Dtr Fertility")
@@ -135,7 +146,7 @@ class ProofFigureTests(unittest.TestCase):
         self.assertIsNone(locomotion["side"])
         self.assertIsNone(_find(management, "Temperament")["value"])
         self.assertIsNone(_find(management, "Milk Spd")["value"])
-        self.assertIsNone(_find(management, "BCS")["value"])
+        self.assertIsNone(_find(management, "Condition Score")["value"])
 
         conformation = proof["conformation"]["rows"]
         type_row = _find(conformation, "Type")
@@ -213,6 +224,8 @@ class ProofFigureTests(unittest.TestCase):
         type_row = _find(proof["conformation"]["rows"], "Type")
         self.assertEqual(type_row["value"], "0")
         self.assertIsNone(type_row["word"])
+        self.assertIsNone(_find(proof["management"]["rows"], "Direct CE")["value"])
+        self.assertIsNone(_find(proof["management"]["rows"], "Maternal CE")["value"])
 
     def test_reliability_accepts_a_fraction_or_a_percent(self):
         percent = build_bull_proof(
@@ -297,6 +310,12 @@ class ProofFigureTests(unittest.TestCase):
                         "protein%": -0.04,
                         "feedadvantage": 40,
                         "feedadvantage%": 1.25,
+                        "customindex": 455.5,
+                        "dam": "DAISY",
+                        "mgs": "PARK",
+                        "mgd": "OLD DAM",
+                        "mggs": "GREAT",
+                        "direct_ce": 1.4,
                         "plireliability": 64,
                         "milkrel": 81,
                         "angularity": 1.2,
@@ -332,17 +351,29 @@ class ProofFigureTests(unittest.TestCase):
         self.assertEqual(_find(production, "Milk (Kgs)")["rel"], "81")
         self.assertEqual(_find(production, "Fat (Kgs and %)")["secondary"], "0.15")
         self.assertEqual(_find(production, "Pro (Kgs and %)")["secondary"], "-0.04")
-        self.assertEqual(_find(production, "FeedAdvantage (Kgs and %)")["secondary"], "1.25")
-        self.assertEqual(_find(production, "ACI")["primary"], "210")
-        self.assertEqual(_find(production, "SCI")["primary"], "180")
-        self.assertNotEqual(_find(production, "ACI")["primary"], "99")
+        feed = _find(production, "FeedAdvantage (Kgs)")
+        self.assertEqual(feed["primary"], "40")
+        self.assertIsNone(feed["secondary"])
+        labels = [row["label"] for row in production]
+        self.assertNotIn("ACI", labels)
+        self.assertNotIn("SCI", labels)
+        self.assertNotIn("99", [row["primary"] for row in production])
+        self.assertEqual(proof["custom_index"], "455.5")
+        pedigree = {row["label"]: row["name"] for row in proof["pedigree"]}
+        self.assertEqual(pedigree["SIRE"], "COWBOY")
+        self.assertEqual(pedigree["DAM"], "DAISY")
+        self.assertEqual(pedigree["MGS"], "PARK")
+        self.assertEqual(pedigree["MGD"], "OLD DAM")
+        self.assertEqual(pedigree["MGGS"], "GREAT")
 
         management = proof["management"]["rows"]
         self.assertEqual(_find(management, "Dtr Fertility")["word"], "Below Ave")
         self.assertEqual(_find(management, "Milk Spd")["word"], "Easy")
         self.assertEqual(_find(management, "Locomotion")["word"], "Improver")
         self.assertEqual(_find(management, "Temperament")["word"], "Below Ave")
-        self.assertEqual(_find(management, "BCS")["word"], "Above Ave")
+        self.assertEqual(_find(management, "Condition Score")["word"], "Above Ave")
+        self.assertEqual(_find(management, "Direct CE")["value"], "+1.4")
+        self.assertNotIn("Maternal CE", [row["label"] for row in management])
 
         conformation = proof["conformation"]["rows"]
         self.assertEqual(_find(conformation, "Type")["word"], "Excellent")
@@ -355,7 +386,7 @@ class ProofFigureTests(unittest.TestCase):
         self.assertEqual(_find(conformation, "Angularity")["word"], "Angular")
         self.assertEqual(_find(conformation, "Rump Angle")["word"], "High")
         self.assertEqual(_find(conformation, "Udder Depth")["word"], "Shallow")
-        self.assertEqual(_find(conformation, "Rear Legs")["word"], "Sickle")
+        self.assertEqual(_find(conformation, "Rear Legs Side View")["word"], "Sickle")
         self.assertEqual(_find(conformation, "Foot Angle")["word"], "Low")
         self.assertEqual(_find(conformation, "Fore Udder")["word"], "Loose")
         self.assertEqual(_find(conformation, "Rear Udder")["word"], "High")
@@ -376,14 +407,44 @@ class ProofFigureTests(unittest.TestCase):
         self.assertIsNone(protein["primary"])
         self.assertEqual(protein["secondary"], "0.1")
 
-    def test_cci_is_aci_only_when_the_column_says_so(self):
-        genomic = GenomicResult(hbn="21", visual_id="21", cci=210, traits=json.dumps({"cci": 210}))
-        plain = build_female_proof(genomic)
-        self.assertIsNone(_find(plain["production"]["rows"], "ACI")["primary"])
-        labelled = build_female_proof(genomic, [{"key": "cci", "label": "ACI"}])
-        self.assertEqual(_find(labelled["production"]["rows"], "ACI")["primary"], "210")
-        named_cci = build_female_proof(genomic, [{"key": "cci", "label": "CCI"}])
-        self.assertIsNone(_find(named_cci["production"]["rows"], "ACI")["primary"])
+    def test_custom_index_and_pedigree_use_stored_names_only(self):
+        bull = build_bull_proof(
+            AhdbBull(list_type="proven", hbn="40", bull_name="INDEX", pli=512, sire_name="SIRE"),
+            {"custom_index": 640, "dam": "DAM NAME", "mgd": "MGD NAME"},
+            custom_index=700,
+        )
+        self.assertEqual(bull["custom_index"], "700")
+        pedigree = {row["label"]: row["name"] for row in bull["pedigree"]}
+        self.assertEqual(pedigree["SIRE"], "SIRE")
+        self.assertEqual(pedigree["DAM"], "DAM NAME")
+        self.assertEqual(pedigree["MGD"], "MGD NAME")
+        self.assertIsNone(pedigree["MGS"])
+        self.assertIsNone(pedigree["MGGS"])
+        from_upload = build_bull_proof(
+            AhdbBull(list_type="proven", hbn="41", bull_name="FILE", pli=1),
+            {"custom_index": 640, "grandsire_name": "MGS NAME"},
+        )
+        self.assertEqual(from_upload["custom_index"], "640")
+        self.assertEqual(
+            {row["label"]: row["name"] for row in from_upload["pedigree"]}["MGS"],
+            "MGS NAME",
+        )
+        missing = build_bull_proof(AhdbBull(list_type="proven", hbn="42", bull_name="NONE", pli=9))
+        self.assertIsNone(missing["custom_index"])
+
+        labelled = build_female_proof(
+            GenomicResult(hbn="21", visual_id="21", cci=210, traits=json.dumps({"col3": 321, "cci": 210})),
+            [{"key": "col3", "label": "Custom Index"}, {"key": "cci", "label": "ACI"}],
+        )
+        self.assertEqual(labelled["custom_index"], "321")
+        self.assertNotIn("ACI", [row["label"] for row in labelled["production"]["rows"]])
+        self.assertNotIn("210", [row["primary"] for row in labelled["production"]["rows"]])
+        plain = build_female_proof(
+            GenomicResult(hbn="23", visual_id="23", cci=99, traits=json.dumps({"cci": 99}))
+        )
+        self.assertIsNone(plain["custom_index"])
+        self.assertNotIn("Direct CE", [row["label"] for row in plain["management"]["rows"]])
+        self.assertNotIn("Maternal CE", [row["label"] for row in plain["management"]["rows"]])
 
     def test_catalog_label_maps_a_stored_column(self):
         proof = build_female_proof(
@@ -417,15 +478,23 @@ class ProofPageTests(unittest.TestCase):
         with get_session() as session:
             session.query(AhdbBull).delete()
             session.query(GenomicResult).delete()
+            session.query(HerdBirth).delete()
             session.query(AppSetting).filter(AppSetting.key == BULL_UPLOAD_KEY).delete()
             session.add(
                 AhdbBull(
                     list_type="proven",
                     hbn="555",
                     bull_name="KEEPER",
+                    sire_name="PARK",
                     pli=512,
                     pli_reliability=72,
                     milk_kg=614,
+                    fat_kg=39.2,
+                    fat_pct=0.16,
+                    protein_kg=29.6,
+                    protein_pct=0.11,
+                    feed_advantage=162,
+                    envirocow=3.1,
                     fertility_index=6.1,
                     type_merit=-0.4,
                 )
@@ -436,7 +505,9 @@ class ProofPageTests(unittest.TestCase):
                     visual_id="4521",
                     eartag="UK123456789012",
                     pli=300,
-                    traits=json.dumps({"sci": 180}),
+                    traits=json.dumps(
+                        {"sci": 180, "customindex": 455, "mgs": "GRAND", "dam": "DAISY"}
+                    ),
                 )
             )
 
@@ -444,13 +515,21 @@ class ProofPageTests(unittest.TestCase):
         page = self.client.get("/genetics/proof/bull/555?from=bull-search")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn("<h1 class=\"page-title\">KEEPER</h1>", html)
+        self.assertIn('class="proof-name">KEEPER<', html)
+        self.assertIn("Custom Index", html)
+        self.assertIn('class="proof-ci-value"></span>', html)
+        self.assertIn('class="btn proof-back"', html)
         self.assertIn("Back to Bull search", html)
+        self.assertIn("/genetics/bull-search", html)
         self.assertIn(">Production</h2>", html)
         self.assertIn(">Management Traits</h2>", html)
+        self.assertIn(">Pedigree</h2>", html)
         self.assertIn(">Conformation</h2>", html)
         self.assertLess(html.index(">Production</h2>"), html.index(">Management Traits</h2>"))
-        self.assertLess(html.index(">Management Traits</h2>"), html.index(">Conformation</h2>"))
+        self.assertLess(html.index(">Management Traits</h2>"), html.index(">Pedigree</h2>"))
+        self.assertLess(html.index(">Pedigree</h2>"), html.index(">Conformation</h2>"))
+        self.assertIn("proof-side", html)
+        self.assertIn("minmax(0.75rem, 1fr) auto minmax(0.75rem, 1fr)", html)
         self.assertIn('class="proof-board"', html)
         self.assertIn("proof-conformation", html)
         self.assertIn(">-2</span><span>-1</span><span>0</span><span>1</span><span>2</span>", html)
@@ -460,7 +539,28 @@ class ProofPageTests(unittest.TestCase):
         milk = _html_row(html, "Milk (Kgs)")
         self.assertIn("614", milk)
         self.assertNotIn("Rel", milk)
-        self.assertIn("is-blank", _html_row(html, "SCI"))
+        fat = _html_row(html, "Fat (Kgs and %)")
+        self.assertIn(">39.2<", fat)
+        self.assertNotIn("Kgs<", fat)
+        self.assertIn("0.16", fat)
+        self.assertIn("%", fat)
+        protein = _html_row(html, "Pro (Kgs and %)")
+        self.assertIn(">29.6<", protein)
+        self.assertIn("0.11", protein)
+        feed = _html_row(html, "FeedAdvantage (Kgs)")
+        self.assertIn(">162<", feed)
+        self.assertNotIn("%", feed)
+        self.assertNotIn('data-label="ACI"', html)
+        self.assertNotIn('data-label="SCI"', html)
+        self.assertNotIn("FeedAdvantage (Kgs and %)", html)
+        self.assertIn('data-label="Direct CE"', html)
+        self.assertIn('data-label="Maternal CE"', html)
+        self.assertIn('data-label="Condition Score"', html)
+        self.assertIn('data-label="Rear Legs Side View"', html)
+        self.assertIn("<strong>SIRE</strong> PARK", _html_row(html, "SIRE"))
+        self.assertNotIn("pedigree-link", _html_row(html, "SIRE"))
+        self.assertIn("<strong>DAM</strong>", _html_row(html, "DAM"))
+        self.assertNotIn("PARK", _html_row(html, "DAM"))
         self.assertIn("is-blank", _html_row(html, "Locomotion"))
         self.assertNotIn("bar-fill", _html_row(html, "Locomotion"))
         self.assertIn("Above Ave", _html_row(html, "Dtr Fertility"))
@@ -492,10 +592,19 @@ class ProofPageTests(unittest.TestCase):
         female = self.client.get("/genetics/proof/female/123456789012?from=females")
         self.assertEqual(female.status_code, 200)
         female_html = female.get_data(as_text=True)
-        self.assertIn("<h1 class=\"page-title\">4521</h1>", female_html)
+        self.assertIn('class="proof-name">4521<', female_html)
+        self.assertIn('class="btn proof-back"', female_html)
         self.assertIn("Back to Females", female_html)
-        self.assertIn("180", _html_row(female_html, "SCI"))
-        self.assertIn("is-blank", _html_row(female_html, "ACI"))
+        self.assertIn("/genetics/females", female_html)
+        self.assertIn('class="proof-ci-value">455</span>', female_html)
+        self.assertNotIn('data-label="SCI"', female_html)
+        self.assertNotIn('data-label="ACI"', female_html)
+        self.assertNotIn('data-label="Direct CE"', female_html)
+        self.assertNotIn('data-label="Maternal CE"', female_html)
+        self.assertIn("<strong>MGS</strong> GRAND", _html_row(female_html, "MGS"))
+        self.assertIn("<strong>DAM</strong> DAISY", _html_row(female_html, "DAM"))
+        self.assertTrue(_html_row(female_html, "MGD").endswith("<strong>MGD</strong>"))
+        self.assertTrue(_html_row(female_html, "MGGS").endswith("<strong>MGGS</strong>"))
 
     def test_missing_animal_is_not_found_and_the_page_requires_genetics(self):
         missing = self.client.get("/genetics/proof/bull/missing")
@@ -605,7 +714,7 @@ class ProofPageTests(unittest.TestCase):
         self.assertEqual(_find(proof["conformation"]["rows"], "Angularity")["word"], "Angular")
         self.assertEqual(_find(proof["conformation"]["rows"], "Rump Angle")["word"], "High")
         self.assertIsNone(_find(proof["conformation"]["rows"], "Rump Width")["value"])
-        self.assertEqual(_find(proof["conformation"]["rows"], "Rear Legs")["word"], "Sickle")
+        self.assertEqual(_find(proof["conformation"]["rows"], "Rear Legs Side View")["word"], "Sickle")
         self.assertEqual(_find(proof["conformation"]["rows"], "Foot Angle")["word"], "Low")
         self.assertEqual(_find(proof["conformation"]["rows"], "Fore Udder")["word"], "Loose")
         self.assertEqual(_find(proof["conformation"]["rows"], "Rear Udder")["word"], "High")
@@ -617,7 +726,7 @@ class ProofPageTests(unittest.TestCase):
         self.assertEqual(_find(proof["management"]["rows"], "Locomotion")["word"], "Improver")
         self.assertEqual(_find(proof["management"]["rows"], "Temperament")["word"], "Below Ave")
         self.assertEqual(_find(proof["management"]["rows"], "Milk Spd")["word"], "Easy")
-        self.assertEqual(_find(proof["management"]["rows"], "BCS")["word"], "Above Ave")
+        self.assertEqual(_find(proof["management"]["rows"], "Condition Score")["word"], "Above Ave")
         self.assertEqual(proof["conformation"]["dtrs"], "12")
         self.assertIsNone(proof["conformation"]["herds"])
         self.assertEqual(proof["conformation"]["rel"], "62")
@@ -630,7 +739,9 @@ class ProofPageTests(unittest.TestCase):
         page = self.client.get("/genetics/proof/bull/555?from=bull-search")
         html = page.get_data(as_text=True)
         self.assertLess(html.index(">Production</h2>"), html.index(">Management Traits</h2>"))
-        self.assertLess(html.index(">Management Traits</h2>"), html.index(">Conformation</h2>"))
+        self.assertLess(html.index(">Management Traits</h2>"), html.index(">Pedigree</h2>"))
+        self.assertLess(html.index(">Pedigree</h2>"), html.index(">Conformation</h2>"))
+        self.assertIn('class="proof-ci-value">700</span>', html)
         stature = _html_row(html, "Stature")
         self.assertIn("+1.5", stature)
         self.assertIn("Tall", stature)
@@ -640,6 +751,94 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn("bar-fill", _html_row(html, "Locomotion"))
         self.assertIn("+6.1", _html_row(html, "Dtr Fertility"))
         self.assertNotIn("+9.9", _html_row(html, "Dtr Fertility"))
+
+    def test_female_pedigree_links_dcomp_dams_and_bulls_already_on_file(self):
+        with get_session() as session:
+            session.add(HerdBirth(cow_id="4521", etag="UK123456789012", dam_id="1001", farm="BNK"))
+            session.add(HerdBirth(cow_id="1001", etag="UK000000001001", dam_id="2002", farm="BNK"))
+            session.add(GenomicResult(hbn="111111111001", visual_id="1001", eartag="UK000000001001"))
+            session.add(GenomicResult(hbn="111111112002", visual_id="2002", eartag="UK000000002002"))
+            session.add(AhdbBull(list_type="genomic", hbn="900", bull_name="COWBOY"))
+            session.add(AhdbBull(list_type="genomic", hbn="901", bull_name="GRAND"))
+            heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
+            heifer.sire_name = "COWBOY"
+            traits = json.loads(heifer.traits)
+            traits["mggs"] = "NO SUCH BULL"
+            heifer.traits = json.dumps(traits)
+            session.add(
+                GenomicResult(
+                    hbn="333333333333",
+                    visual_id="3333",
+                    traits=json.dumps({"dam": "1001", "mgd": "9999", "mgs": "901"}),
+                )
+            )
+
+        page = self.client.get("/genetics/proof/female/123456789012?from=females")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertLess(html.index(">Pedigree</h2>"), html.index(">Conformation</h2>"))
+        dam = _html_row(html, "DAM")
+        self.assertIn(">DAISY</a>", dam)
+        self.assertIn("/genetics/proof/female/111111111001?from=females", dam)
+        mgd = _html_row(html, "MGD")
+        self.assertIn(">2002</a>", mgd)
+        self.assertIn("/genetics/proof/female/111111112002?from=females", mgd)
+        sire = _html_row(html, "SIRE")
+        self.assertIn(">COWBOY</a>", sire)
+        self.assertIn("/genetics/proof/bull/900?from=bull-search", sire)
+        mgs = _html_row(html, "MGS")
+        self.assertIn(">GRAND</a>", mgs)
+        self.assertIn("/genetics/proof/bull/901?from=bull-search", mgs)
+        mggs = _html_row(html, "MGGS")
+        self.assertIn("NO SUCH BULL", mggs)
+        self.assertNotIn("pedigree-link", mggs)
+
+        named = self.client.get("/genetics/proof/female/333333333333").get_data(as_text=True)
+        stored_dam = _html_row(named, "DAM")
+        self.assertIn(">1001</a>", stored_dam)
+        self.assertIn("/genetics/proof/female/111111111001?from=females", stored_dam)
+        stored_mgd = _html_row(named, "MGD")
+        self.assertIn("9999", stored_mgd)
+        self.assertNotIn("pedigree-link", stored_mgd)
+        stored_mgs = _html_row(named, "MGS")
+        self.assertIn(">901</a>", stored_mgs)
+        self.assertIn("/genetics/proof/bull/901?from=bull-search", stored_mgs)
+
+        with get_session() as session:
+            proof = load_animal_proof(session, "bull", "900")
+        cowboy = _find(proof["pedigree"], "SIRE")
+        self.assertIsNone(cowboy["href"])
+
+    def test_a_dam_id_that_is_not_on_file_stays_plain_text(self):
+        with get_session() as session:
+            session.add(HerdBirth(cow_id="4521", etag="UK123456789012", dam_id="7777", farm="BNK"))
+            session.add(HerdBirth(cow_id="7777", etag="UK7777", dam_id="8888", farm="BNK"))
+            session.add(AhdbBull(list_type="genomic", hbn="910", bull_name="COWBOY"))
+            session.add(AhdbBull(list_type="genomic", hbn="911", bull_name="COWBOY"))
+            heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
+            heifer.sire_name = "COWBOY"
+            traits = json.loads(heifer.traits)
+            traits.pop("dam", None)
+            heifer.traits = json.dumps(traits)
+
+        html = self.client.get("/genetics/proof/female/123456789012").get_data(as_text=True)
+        dam = _html_row(html, "DAM")
+        self.assertIn("7777", dam)
+        self.assertNotIn("pedigree-link", dam)
+        mgd = _html_row(html, "MGD")
+        self.assertIn("8888", mgd)
+        self.assertNotIn("pedigree-link", mgd)
+        sire = _html_row(html, "SIRE")
+        self.assertIn("COWBOY", sire)
+        self.assertNotIn("pedigree-link", sire)
+
+        with get_session() as session:
+            session.add(HerdBirth(cow_id="4521", etag="UK999999999999", dam_id="1111", farm="SFR"))
+            heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
+            heifer.traits = json.dumps({"customindex": 455})
+        html = self.client.get("/genetics/proof/female/123456789012").get_data(as_text=True)
+        self.assertTrue(_html_row(html, "DAM").endswith("<strong>DAM</strong>"))
+        self.assertTrue(_html_row(html, "MGD").endswith("<strong>MGD</strong>"))
 
 
 if __name__ == "__main__":

@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from services.bull_upload import load_bull_upload
-from services.database import AhdbBull, GenomicResult, _clean_bull_name
-from services.genomic_import import load_female_columns
+from services.database import AhdbBull, GenomicResult, HerdBirth, _clean_bull_name
+from services.genomic_import import eartag_match_key, load_female_columns
 
 _FEMALE_FIELDS = (
     "pli",
@@ -153,8 +155,8 @@ _MANAGEMENT: tuple[dict[str, Any], ...] = (
         "positive": "Easy",
     },
     {
-        "label": "BCS",
-        "aliases": ("bcs", "body condition", "body condition score"),
+        "label": "Condition Score",
+        "aliases": ("bcs", "body condition", "body condition score", "condition score"),
         "digits": 1,
         "scale": 2,
         "negative": "Below Ave",
@@ -246,8 +248,16 @@ _CONFORMATION: tuple[dict[str, Any], ...] = (
         "positive": "Wide",
     },
     {
-        "label": "Rear Legs",
-        "aliases": ("rear_legs", "rear legs", "rear leg side", "rearlegs", "rls"),
+        "label": "Rear Legs Side View",
+        "aliases": (
+            "rear_legs",
+            "rear legs",
+            "rear leg side",
+            "rear leg side view",
+            "rear legs side view",
+            "rearlegs",
+            "rls",
+        ),
         "negative": "Straight",
         "positive": "Sickle",
     },
@@ -306,6 +316,16 @@ _PRODUCTION_HERDS = ("herds", "herd count", "uk herds", "herds uk", "no herds")
 _CONF_DTRS = ("conf dtrs", "conformation daughters", "conformation dtrs", "type daughters", "type dtrs", "conf daughters")
 _CONF_HERDS = ("conf herds", "conformation herds", "type herds")
 _CONF_REL = ("conf rel", "conf_rel", "conformation rel", "conformation reliability", "type reliability", "tm rel")
+_CE_LABELS = frozenset({"Direct CE", "Maternal CE"})
+_CUSTOM_INDEX = "customindex"
+_PEDIGREE_LINES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("SIRE", ("sire_name", "sire name", "sire full name", "sire")),
+    ("DAM", ("dam_name", "dam name", "dam full name", "dam")),
+    ("MGS", ("grandsire_name", "mgs name", "maternal grandsire", "maternal grand sire", "mgs")),
+    ("MGD", ("mgd_name", "mgd name", "maternal granddam", "maternal grand dam", "granddam", "mgd")),
+    ("MGGS", ("mggs_name", "mggs name", "maternal great grandsire", "maternal great grand sire", "mggs")),
+)
+_UNSET = object()
 
 
 def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, Any] | None:
@@ -315,24 +335,42 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
         bull = session.scalar(select(AhdbBull).where(AhdbBull.hbn == key))
         if bull is None:
             return None
-        extras = (load_bull_upload(session).get("extras") or {}).get(bull.hbn)
-        return build_bull_proof(bull, extras if isinstance(extras, dict) else None)
+        upload = load_bull_upload(session)
+        extras = (upload.get("extras") or {}).get(bull.hbn)
+        # Bull search shows the uploaded index map, not a calculated figure.
+        custom_index = (upload.get("indexes") or {}).get(bull.hbn)
+        return build_bull_proof(
+            bull,
+            extras if isinstance(extras, dict) else None,
+            custom_index=custom_index,
+        )
     if kind == "female":
         genomic = session.scalar(select(GenomicResult).where(GenomicResult.hbn == key))
         if genomic is None:
             return None
-        return build_female_proof(genomic, load_female_columns(session))
+        proof = build_female_proof(genomic, load_female_columns(session))
+        _link_female_pedigree(session, genomic, proof)
+        return proof
     return None
 
 
-def build_bull_proof(bull: AhdbBull, extras: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_bull_proof(
+    bull: AhdbBull,
+    extras: dict[str, Any] | None = None,
+    custom_index: Any = _UNSET,
+) -> dict[str, Any]:
     """Proof for one bull.
 
     ``extras`` is the saved upload row. A number there fills a trait the
-    marketed row does not have. Text and blank cells add nothing.
+    marketed row does not have. A stored name fills a blank pedigree line.
+    Blank cells add nothing.
+
+    ``custom_index`` is the figure Bull search shows. When the caller does
+    not pass one, the saved upload row is used. A missing figure stays blank.
     """
     payload = bull.to_dict()
     _fill_missing_figures(payload, extras)
+    _fill_missing_names(payload, extras)
     title = _clean_bull_name(payload.get("bull_name")) or bull.hbn
     details: list[str] = []
     if bull.hbn and bull.hbn != title:
@@ -340,7 +378,18 @@ def build_bull_proof(bull: AhdbBull, extras: dict[str, Any] | None = None) -> di
     sire = str(payload.get("sire_name") or "").strip()
     if sire:
         details.append(sire)
-    return _proof(title, details, _index_values(payload))
+    if custom_index is _UNSET:
+        stored_index = (extras or {}).get("custom_index") if isinstance(extras, dict) else None
+    else:
+        stored_index = custom_index
+    return _proof(
+        title,
+        details,
+        _index_values(payload),
+        pedigree=_pedigree(_name_index(payload)),
+        custom_index=_format_index(stored_index, digits=0),
+        hide_blank_ce=False,
+    )
 
 
 def build_female_proof(
@@ -349,20 +398,45 @@ def build_female_proof(
 ) -> dict[str, Any]:
     values = {field: getattr(genomic, field) for field in _FEMALE_FIELDS}
     values.update(_trait_values(genomic.traits))
+    sire = str(genomic.sire_name or "").strip()
+    if sire:
+        values["sire_name"] = sire
     title = _female_title(genomic)
-    return _proof(title, _female_details(genomic, title), _index_values(values, columns))
+    return _proof(
+        title,
+        _female_details(genomic, title),
+        _index_values(values, columns),
+        pedigree=_pedigree(_name_index(values, columns)),
+        custom_index=_format_index(_female_custom_index(values, columns), digits=2),
+        hide_blank_ce=True,
+    )
 
 
-def _proof(title: str, details: list[str], index: dict[str, float]) -> dict[str, Any]:
+def _proof(
+    title: str,
+    details: list[str],
+    index: dict[str, float],
+    *,
+    pedigree: list[dict[str, Any]],
+    custom_index: str | None,
+    hide_blank_ce: bool,
+) -> dict[str, Any]:
+    management = [_management_row(spec, index) for spec in _MANAGEMENT]
+    if hide_blank_ce:
+        management = [
+            row for row in management if row["label"] not in _CE_LABELS or row["value"] is not None
+        ]
     return {
         "title": title,
         "details": details,
+        "custom_index": custom_index,
+        "pedigree": pedigree,
         "production": {
             "dtrs": _format_count(_first(index, _PRODUCTION_DTRS)),
             "herds": _format_count(_first(index, _PRODUCTION_HERDS)),
             "rows": _production_rows(index),
         },
-        "management": {"rows": [_management_row(spec, index) for spec in _MANAGEMENT]},
+        "management": {"rows": management},
         "conformation": {
             "dtrs": _format_count(_first(index, _CONF_DTRS)),
             "herds": _format_count(_first(index, _CONF_HERDS)),
@@ -381,6 +455,17 @@ def _fill_missing_figures(payload: dict[str, Any], extras: dict[str, Any] | None
         if number is None:
             continue
         payload[key] = number
+
+
+def _fill_missing_names(payload: dict[str, Any], extras: dict[str, Any] | None) -> None:
+    """Copy stored upload names into pedigree lines the bull row left empty."""
+    for key, raw in (extras or {}).items():
+        if _as_name(payload.get(key)):
+            continue
+        name = _as_name(raw)
+        if name is None:
+            continue
+        payload[key] = name
 
 
 def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
@@ -404,7 +489,7 @@ def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
             index,
             ("fat_kg", "fat kg", "fatkg", "pta fat", "fat"),
             1,
-            "Kgs",
+            None,
             ("fat_pct", "fat %", "fatpct", "fat pc", "pta fat %"),
             2,
             "%",
@@ -415,25 +500,20 @@ def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
             index,
             ("protein_kg", "protein kg", "prot kg", "protkg", "protein", "prot", "pro"),
             1,
-            "Kgs",
+            None,
             ("protein_pct", "protein %", "prot %", "protpct", "prot pc"),
             2,
             "%",
             ("protein_reliability", "protein reliability", "protrel"),
         ),
-        _pair(
-            "FeedAdvantage (Kgs and %)",
+        _single(
+            "FeedAdvantage (Kgs)",
             index,
             ("feed_advantage", "feed advantage", "feedadvantage", "feed adv"),
             0,
-            "Kgs",
-            ("feed_advantage_pct", "feed advantage %", "feedadvantage %", "feed adv %"),
-            2,
-            "%",
+            (),
         ),
         _single("EnviroCow", index, ("envirocow", "enviro cow"), 1, ()),
-        _single("ACI", index, ("aci", "autumn calving index"), 0, ()),
-        _single("SCI", index, ("sci", "spring calving index"), 0, ()),
     ]
 
 
@@ -461,7 +541,7 @@ def _pair(
     index: dict[str, float],
     left_aliases: tuple[str, ...],
     left_digits: int,
-    left_unit: str,
+    left_unit: str | None,
     right_aliases: tuple[str, ...],
     right_digits: int,
     right_unit: str,
@@ -602,6 +682,231 @@ def _format_rel(value: float | None) -> str | None:
         return None
     percent = value * 100 if abs(value) <= 1 else value
     return str(int(round(percent)))
+
+
+def _pedigree(names: dict[str, str]) -> list[dict[str, Any]]:
+    return [
+        {"label": label, "name": _first_name(names, aliases), "href": None}
+        for label, aliases in _PEDIGREE_LINES
+    ]
+
+
+def _link_female_pedigree(session: Session, genomic: GenomicResult, proof: dict[str, Any]) -> None:
+    """Fill dam ids from DairyComp and link relatives that are already on file.
+
+    The dam id is the birth row's DID. Her dam id is the maternal granddam.
+    A link is added only when that id is a stored female, or the sire, MGS, or
+    MGGS name is one bull in Bull search. Anything else stays plain text.
+    """
+    dam_id, mgd_id = _dcomp_dam_ids(session, genomic)
+    females = _females_by_id(session)
+    bulls_by_name, bulls_by_hbn = _bulls_by_name(session)
+    for row in proof.get("pedigree") or []:
+        label = row.get("label")
+        if label == "DAM":
+            _link_dam_row(row, dam_id, females)
+        elif label == "MGD":
+            _link_dam_row(row, mgd_id, females)
+        elif label in {"SIRE", "MGS", "MGGS"}:
+            hbn = _matching_bull(row.get("name"), bulls_by_name, bulls_by_hbn)
+            if hbn:
+                row["href"] = _proof_href("bull", hbn, "bull-search")
+
+
+def _link_dam_row(row: dict[str, Any], dam_id: str | None, females: dict[str, str]) -> None:
+    if dam_id and not row.get("name"):
+        row["name"] = dam_id
+    # A DairyComp id decides the link. The stored name is used only when no id was stored.
+    hbn = _matching_female(dam_id or row.get("name"), females)
+    if hbn:
+        row["href"] = _proof_href("female", hbn, "females")
+
+
+def _dcomp_dam_ids(session: Session, genomic: GenomicResult) -> tuple[str | None, str | None]:
+    """Dam id, then that dam's dam id, from stored DairyComp births."""
+    births = session.execute(
+        select(HerdBirth.cow_id, HerdBirth.etag, HerdBirth.dam_id)
+    ).all()
+    dam_ids = [
+        _cow_key(dam_id)
+        for cow_id, etag, dam_id in births
+        if _birth_is_animal(cow_id, etag, genomic) and _cow_key(dam_id)
+    ]
+    dam_id = _one_id(dam_ids)
+    if dam_id is None:
+        return None, None
+    mgd_ids = [
+        _cow_key(parent)
+        for cow_id, _etag, parent in births
+        if _cow_key(cow_id) == dam_id and _cow_key(parent)
+    ]
+    return dam_id, _one_id(mgd_ids)
+
+
+def _birth_is_animal(cow_id: Any, etag: Any, genomic: GenomicResult) -> bool:
+    visual = _cow_key(genomic.visual_id)
+    if visual and _cow_key(cow_id) == visual:
+        return True
+    tag = eartag_match_key(etag)
+    if not tag:
+        return False
+    hbn = str(genomic.hbn or "").strip()
+    own_tag = eartag_match_key(genomic.eartag)
+    return tag == hbn or (own_tag is not None and tag == own_tag)
+
+
+def _one_id(values: list[str]) -> str | None:
+    found = {value for value in values if value}
+    if len(found) != 1:
+        return None
+    return next(iter(found))
+
+
+def _females_by_id(session: Session) -> dict[str, str]:
+    """Map a stored female id or eartag to her proof id when that id is unique."""
+    rows = session.execute(
+        select(GenomicResult.hbn, GenomicResult.visual_id, GenomicResult.eartag)
+    ).all()
+    buckets: dict[str, set[str]] = defaultdict(set)
+    for hbn, visual, eartag in rows:
+        if not hbn:
+            continue
+        for key in (_cow_key(visual), eartag_match_key(eartag), str(hbn).strip()):
+            if key:
+                buckets[key].add(str(hbn))
+    return {key: next(iter(hbns)) for key, hbns in buckets.items() if len(hbns) == 1}
+
+
+def _matching_female(value: Any, females: dict[str, str]) -> str | None:
+    text = _cow_key(value)
+    if not text:
+        return None
+    if text in females:
+        return females[text]
+    tag = eartag_match_key(text)
+    if tag and tag in females:
+        return females[tag]
+    return None
+
+
+def _bulls_by_name(session: Session) -> tuple[dict[str, str], dict[str, str]]:
+    rows = session.execute(select(AhdbBull.hbn, AhdbBull.bull_name)).all()
+    by_name: dict[str, set[str]] = defaultdict(set)
+    by_hbn: dict[str, str] = {}
+    for hbn, name in rows:
+        if not hbn:
+            continue
+        key = str(hbn).strip()
+        by_hbn[key] = key
+        cleaned = (_clean_bull_name(name) or "").casefold()
+        if cleaned:
+            by_name[cleaned].add(key)
+    unique = {name: next(iter(hbns)) for name, hbns in by_name.items() if len(hbns) == 1}
+    return unique, by_hbn
+
+
+def _matching_bull(
+    value: Any,
+    by_name: dict[str, str],
+    by_hbn: dict[str, str],
+) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    cleaned = (_clean_bull_name(text) or text).casefold()
+    if cleaned in by_name:
+        return by_name[cleaned]
+    return by_hbn.get(text)
+
+
+def _proof_href(kind: str, animal_id: str, source: str) -> str:
+    return f"/genetics/proof/{kind}/{quote(animal_id, safe='')}?from={source}"
+
+
+def _cow_key(value: Any) -> str:
+    text = str(value or "").strip()
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
+
+
+def _first_name(names: dict[str, str], aliases: tuple[str, ...]) -> str | None:
+    for alias in aliases:
+        found = names.get(_norm(alias))
+        if found:
+            return found
+    return None
+
+
+def _name_index(
+    values: dict[str, Any],
+    columns: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
+    """Map stored text, including a column label, to a pedigree name."""
+    named: dict[str, str] = {}
+
+    def put(key: Any, raw: Any) -> None:
+        name = _as_name(raw)
+        norm = _norm(key)
+        if name and norm and norm not in named:
+            named[norm] = name
+
+    for key, raw in values.items():
+        put(key, raw)
+    for column in columns or []:
+        if not isinstance(column, dict):
+            continue
+        key = column.get("key")
+        if not key or key not in values:
+            continue
+        put(column.get("label"), values.get(key))
+    return named
+
+
+def _as_name(value: Any) -> str | None:
+    """A stored relative's name. Numbers are proofs, not names."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"nan", "none", "-", "—", "–"}:
+        return None
+    return text
+
+
+def _female_custom_index(
+    values: dict[str, Any],
+    columns: list[dict[str, Any]] | None,
+) -> Any:
+    """The Custom Index column the female table already shows."""
+    for column in columns or []:
+        if not isinstance(column, dict):
+            continue
+        key = column.get("key")
+        label = column.get("label")
+        if _norm(key) == _CUSTOM_INDEX or _norm(label) == _CUSTOM_INDEX:
+            if key in values:
+                return values.get(key)
+    for key, raw in values.items():
+        if _norm(key) == _CUSTOM_INDEX:
+            return raw
+    return None
+
+
+def _format_index(value: Any, *, digits: int) -> str | None:
+    """Show a stored Custom Index the way its list already does.
+
+    Bull search uses no decimal places. The female table keeps up to two.
+    """
+    number = _as_float(value)
+    if number is None:
+        return None
+    if digits <= 0:
+        return str(int(round(number)))
+    rounded = round(float(number), digits)
+    text = f"{rounded:,.{digits}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
 
 
 def _trait_values(raw: str | None) -> dict[str, Any]:
