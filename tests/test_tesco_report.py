@@ -179,9 +179,8 @@ class TescoReportTests(unittest.TestCase):
         )
         for label in report["pending_labels"]:
             self.assertEqual(self._row(report, label), [None, None])
-        self.assertEqual(self._row(report, "Estimated Number of Angus Calves Sold"), [None, None])
-        self.assertIn("CBRD 21", report["ambiguous_note"])
-        self.assertIn("CBRD 121", report["ambiguous_note"])
+        self.assertNotIn("Estimated Number of Angus Calves Sold", report["pending_labels"])
+        self.assertFalse(report["ambiguous_note"])
         self.assertNotIn("Otherr", " ".join(labels))
 
     def test_dry_therapy_and_mastitis_tubes(self):
@@ -206,6 +205,79 @@ class TescoReportTests(unittest.TestCase):
         report = self._report()
         self.assertEqual(self._row(report, "Total Number of Dairy Replacements Less than 6 Months"), [1, 3])
         self.assertEqual(self._row(report, "Total Number of Dairy Replacements Greater than 6 Months"), [2, 1])
+
+    def test_angus_calves_sold_are_cbrd_121_under_60_days(self):
+        report = self._report()
+        self.assertEqual(self._row(report, "Estimated Number of Angus Calves Sold"), [1, 4])
+        with get_session() as db:
+            _add(
+                db,
+                cow_id="aa",
+                event="SOLD",
+                event_date=dt.date(2026, 10, 22),
+                lact=0,
+                cbrd=21,
+                gndr="M",
+                bdat=dt.date(2026, 10, 10),
+                remark="CULL",
+            )
+            _add(
+                db,
+                cow_id="day60",
+                event="SOLD",
+                event_date=dt.date(2026, 11, 10),
+                lact=0,
+                cbrd=121,
+                gndr="M",
+                bdat=dt.date(2026, 9, 11),
+                remark="CULL",
+            )
+            _add(
+                db,
+                cow_id="day59",
+                event="SOLD",
+                event_date=dt.date(2026, 11, 10),
+                lact=0,
+                cbrd=121,
+                gndr="F",
+                bdat=dt.date(2026, 9, 12),
+                remark="CULL",
+            )
+            _add(
+                db,
+                cow_id="nosire",
+                event="SOLD",
+                event_date=dt.date(2026, 11, 12),
+                lact=0,
+                cbrd=121,
+                bdat=dt.date(2026, 11, 1),
+                remark="CULL",
+            )
+            _add(
+                db,
+                cow_id="alh-aax",
+                farm="ALH",
+                event="SOLD",
+                event_date=dt.date(2026, 11, 12),
+                lact=0,
+                cbrd=121,
+                gndr="M",
+                bdat=dt.date(2026, 11, 1),
+                remark="CULL",
+            )
+            _add(
+                db,
+                cow_id="died-aax",
+                event="DIED",
+                event_date=dt.date(2026, 11, 14),
+                lact=0,
+                cbrd=121,
+                gndr="M",
+                bdat=dt.date(2026, 11, 1),
+            )
+        report = self._report()
+        self.assertEqual(self._row(report, "Estimated Number of Angus Calves Sold"), [3, 4])
+        self.assertEqual(self._row(self._report("SFR"), "Estimated Number of Angus Calves Sold"), [0, 0])
 
     def test_sfr_uses_its_own_herd(self):
         report = self._report("SFR")
@@ -252,12 +324,13 @@ class TescoPageTests(unittest.TestCase):
         self.assertIn("kept separate from ALH", page)
         self.assertIn("Not filled in yet: Cows - Injections;", page)
         self.assertIn("Antibiotics to Dairy Replacement Less than 6 Months - Other", page)
-        self.assertIn("CBRD 21 is Aberdeen Angus", page)
+        self.assertIn("Estimated Number of Angus Calves Sold", page)
+        self.assertNotIn("Angus is not a single breed code", page)
         self.assertNotIn("Deaths 1-28 Days", page)
         self.assertLess(page.index("<th>Nov 2026</th>"), page.index("<th>Oct 2026</th>"))
         self.assertIn("nth-child(even)", page)
         self.assertNotIn("min-width: 100%", page)
-        self.assertEqual(page.count('class="is-blank"'), 12)
+        self.assertEqual(page.count('class="is-blank"'), 10)
         self.assertNotIn("Dec 2026", page)
         self.assertIn('href="/office/tesco/sfr?from=2026-10&amp;to=2026-11"', page)
         self.assertIn('href="/office/tesco/prk?from=2026-10&amp;to=2026-11"', page)

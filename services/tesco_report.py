@@ -6,8 +6,8 @@ events and inventory on their own farm.
 
 Herd rows are the animals still there at the end of the month. The other
 rows count what happened during the calendar month. The month still in
-progress is left out. Caesarean-style gaps stay blank: rows Mark left
-undefined, and the Angus row, whose breed is not one code.
+progress is left out. Caesarean-style gaps stay blank where Mark left the
+event undefined. Angus calves sold are CBRD 121 only.
 """
 
 from __future__ import annotations
@@ -40,6 +40,8 @@ _MOVE_EVENTS = frozenset({"SOLD", "MOVEOFF", "TRANSF"})
 _LEAVE_EVENTS = frozenset({"SOLD", "DIED"})
 _CULL_DIM_LIMIT = 100
 _OFS_MAX_AGE_DAYS = 42
+_ANGUS_CROSS_CBRD = 121
+_ANGUS_MAX_AGE_DAYS = 60
 
 _INTRO = {
     "BNK": "Information for Tesco. Bank Farm only, taken from the BNK barn name and kept separate from ALH.",
@@ -65,15 +67,10 @@ ROW_SPECS: tuple[tuple[str, str, bool], ...] = (
     ("Total Number of Dairy Replacements Greater than 6 Months", "replacements_over_6", False),
     ("Number of Youngstock Culls Due to TB", "youngstock_tb", False),
     ("Total Number Of Viable Calves 1-42 days Euthanised", "ofs_under_42", False),
-    ("Estimated Number of Angus Calves Sold", "angus_calves", True),
+    ("Estimated Number of Angus Calves Sold", "angus_calves", False),
 )
 
 _PENDING_KEYS = frozenset({"injections", "abx_over_6", "abx_scour", "abx_pneumonia", "abx_other"})
-_ANGUS_NOTE = (
-    "Estimated Number of Angus Calves Sold is blank. "
-    "Angus is not a single breed code on the herd file: "
-    "CBRD 21 is Aberdeen Angus (AA) and CBRD 121 is Angus cross (AAX)."
-)
 
 
 def _month_start(value: dt.date) -> dt.date:
@@ -122,6 +119,15 @@ def _event_name(row: CowEvent) -> str:
 
 def _is_cow(lact: int | None) -> bool:
     return lact is not None and lact >= 1
+
+
+def _cbrd(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _is_orb(remark: str | None) -> bool:
@@ -567,6 +573,13 @@ def _measure_counts(
             and age < _OFS_MAX_AGE_DAYS
         ):
             _add(counts["ofs_under_42"], month, seen["ofs_under_42"], animal, day)
+        if (
+            name == "SOLD"
+            and _cbrd(row.cbrd) == _ANGUS_CROSS_CBRD
+            and age is not None
+            and age < _ANGUS_MAX_AGE_DAYS
+        ):
+            _add(counts["angus_calves"], month, seen["angus_calves"], animal, day)
 
     kept = filter_disease_episode_records(
         [record for record in mastitis if not is_uddermint_mastitis_remark(record.get("remark"))]
@@ -657,5 +670,5 @@ def build_tesco_report(
             "to": selected_to.isoformat()[:7],
         },
         "pending_labels": pending,
-        "ambiguous_note": _ANGUS_NOTE,
+        "ambiguous_note": "",
     }
