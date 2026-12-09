@@ -76,36 +76,14 @@
         <h2>In stock</h2>
         <div class="stock-summary-counts">
           <div class="stock-line">
-            <span>Grade 1</span>
-            <span class="stock-count" id="stockGrade1">{{ summary.grade_1 }}</span>
-          </div>
-          <div class="stock-line">
-            <span>Grade 2</span>
-            <span class="stock-count" id="stockGrade2">{{ summary.grade_2 }}</span>
+            <span>Embryos</span>
+            <span class="stock-count" id="stockEmbryos">{{ summary.embryos }}</span>
           </div>
           <div class="stock-line">
             <span>Flushes</span>
             <span class="stock-count" id="stockFlushes">{{ summary.flushes }}</span>
           </div>
         </div>
-        {% for mating in summary.matings %}
-          <div class="embryo-average">
-            <p class="embryo-average-sire"><a href="{{ url_for('genetics_females', q=mating.dam) }}">{{ mating.dam }}</a></p>
-            <p class="embryo-average-title">Parent Average:</p>
-            {% for average in mating.parent_averages %}
-              <p class="embryo-average-sire">
-                {% if average.hbn %}
-                  <a href="{{ url_for('genetics_bull_search', q=average.hbn) }}">{{ average.sire }}</a>
-                {% else %}
-                  {{ average.sire }}
-                {% endif %}
-              </p>
-              <p class="embryo-average-traits">
-                {% for trait in average.traits %}{{ trait.label }} {{ trait.value }}{% if not loop.last %} {% endif %}{% endfor %}
-              </p>
-            {% endfor %}
-          </div>
-        {% endfor %}
       </article>
       {% for batch in stock %}
           <article class="embryo-card">
@@ -127,6 +105,23 @@
               {% endif %}
             </p>
             {% if batch.note %}<p class="embryo-note">{{ batch.note }}</p>{% endif %}
+            {% if batch.parent_averages %}
+              <div class="embryo-average">
+                <p class="embryo-average-title">Parent Average:</p>
+                {% for average in batch.parent_averages %}
+                  <p class="embryo-average-sire">
+                    {% if average.hbn %}
+                      <a href="{{ url_for('genetics_bull_search', q=average.hbn) }}">{{ average.sire }}</a>
+                    {% else %}
+                      {{ average.sire }}
+                    {% endif %}
+                  </p>
+                  <p class="embryo-average-traits">
+                    {% for trait in average.traits %}{{ trait.label }} {{ trait.value }}{% if not loop.last %} {% endif %}{% endfor %}
+                  </p>
+                {% endfor %}
+              </div>
+            {% endif %}
             <div class="stock-line">
               <span>Grade 1 left</span>
               <span class="stock-count {% if batch.frozen_left_1 == 0 %}is-empty{% endif %}">{{ batch.frozen_left_1 }}</span>
