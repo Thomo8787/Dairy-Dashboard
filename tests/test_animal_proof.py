@@ -109,14 +109,23 @@ class ProofFigureTests(unittest.TestCase):
         self.assertEqual(_find(management, "Lifespan (Days)")["word"], "Above Ave")
         self.assertEqual(_find(management, "Direct CE")["word"], "Easy")
         self.assertEqual(_find(management, "Maternal CE")["word"], "Difficult")
-        self.assertEqual(_find(management, "Gest Len (d)")["word"], "Short")
+        gest = _find(management, "Gest Len (d)")
+        self.assertEqual(gest["word"], "Short")
+        self.assertEqual(gest["side"], "pos")
         self.assertEqual(_find(management, "Calf Survival")["word"], "Improver")
-        self.assertEqual(_find(management, "SCC")["word"], "Improver")
-        self.assertEqual(_find(management, "Mastitis")["word"], "Improver")
+        scc = _find(management, "SCC")
+        self.assertEqual(scc["word"], "Improver")
+        self.assertEqual(scc["side"], "pos")
+        mastitis = _find(management, "Mastitis")
+        self.assertEqual(mastitis["word"], "Improver")
+        self.assertEqual(mastitis["side"], "pos")
         self.assertEqual(_find(management, "Lameness")["word"], "Improver")
-        self.assertEqual(_find(management, "Digital Dermatitis")["word"], "Non Improver")
-        self.assertEqual(_find(management, "Maintenance")["value"], "-12")
-        self.assertEqual(_find(management, "Maintenance")["word"], "Reduced Size")
+        self.assertEqual(_find(management, "Digital Dermatitis")["side"], "neg")
+        self.assertEqual(_find(management, "Maternal CE")["side"], "neg")
+        maintenance = _find(management, "Maintenance")
+        self.assertEqual(maintenance["value"], "-12")
+        self.assertEqual(maintenance["word"], "Reduced Size")
+        self.assertEqual(maintenance["side"], "pos")
         self.assertEqual(_find(management, "TB Advantage")["word"], "Improver")
         self.assertEqual(_find(management, "Healthy Cow")["word"], "Improver")
         locomotion = _find(management, "Locomotion")
@@ -146,6 +155,51 @@ class ProofFigureTests(unittest.TestCase):
             self.assertIsNone(blank["value"])
             self.assertIsNone(blank["word"])
             self.assertFalse(blank["strong"])
+
+    def test_lower_is_good_traits_draw_a_negative_number_to_the_right(self):
+        proof = build_bull_proof(
+            AhdbBull(
+                list_type="proven",
+                hbn="13",
+                bull_name="DIRECTION",
+                gestation_length=2,
+                scc=-8,
+                mastitis=3,
+                maintenance=-30,
+                fertility_index=-1.5,
+                lifespan_days=40,
+            )
+        )
+        management = proof["management"]["rows"]
+        gest = _find(management, "Gest Len (d)")
+        self.assertEqual(gest["value"], "+2")
+        self.assertEqual(gest["word"], "Long")
+        self.assertEqual(gest["side"], "neg")
+        self.assertEqual(_find(management, "SCC")["side"], "pos")
+        self.assertEqual(_find(management, "SCC")["word"], "Improver")
+        self.assertEqual(_find(management, "Mastitis")["side"], "neg")
+        self.assertEqual(_find(management, "Mastitis")["word"], "Non Improver")
+        self.assertEqual(_find(management, "Maintenance")["side"], "pos")
+        self.assertEqual(_find(management, "Maintenance")["word"], "Reduced Size")
+        self.assertEqual(_find(management, "Dtr Fertility")["side"], "neg")
+        self.assertEqual(_find(management, "Lifespan (Days)")["side"], "pos")
+        type_row = _find(proof["conformation"]["rows"], "Type")
+        self.assertIsNone(type_row["side"])
+
+        female = build_female_proof(
+            GenomicResult(
+                hbn="14",
+                visual_id="14",
+                scc=-5,
+                mastitis=1,
+                traits=json.dumps({"gestation length": -2, "maintenance": 10}),
+            )
+        )
+        female_rows = female["management"]["rows"]
+        self.assertEqual(_find(female_rows, "SCC")["side"], "pos")
+        self.assertEqual(_find(female_rows, "Mastitis")["side"], "neg")
+        self.assertEqual(_find(female_rows, "Gest Len (d)")["side"], "pos")
+        self.assertEqual(_find(female_rows, "Maintenance")["side"], "neg")
 
     def test_zero_shows_the_number_without_a_word(self):
         proof = build_bull_proof(
@@ -354,6 +408,10 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn(">Production</h2>", html)
         self.assertIn(">Management Traits</h2>", html)
         self.assertIn(">Conformation</h2>", html)
+        self.assertLess(html.index(">Production</h2>"), html.index(">Management Traits</h2>"))
+        self.assertLess(html.index(">Management Traits</h2>"), html.index(">Conformation</h2>"))
+        self.assertIn('class="proof-board"', html)
+        self.assertIn("proof-conformation", html)
         self.assertIn(">-2</span><span>-1</span><span>0</span><span>1</span><span>2</span>", html)
         pli = _html_row(html, "PLI (£)")
         self.assertIn("512", pli)
@@ -369,6 +427,26 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn("is-strong", _html_row(html, "Type"))
         self.assertIn("is-linear", _html_row(html, "Stature"))
         self.assertIn("is-blank", _html_row(html, "Stature"))
+
+        with get_session() as session:
+            session.add(
+                AhdbBull(
+                    list_type="proven",
+                    hbn="556",
+                    bull_name="DIRECTION",
+                    gestation_length=-3,
+                    scc=12,
+                    mastitis=-1,
+                    maintenance=20,
+                    fertility_index=4,
+                )
+            )
+        directed = self.client.get("/genetics/proof/bull/556").get_data(as_text=True)
+        self.assertIn("bar-fill is-pos", _html_row(directed, "Gest Len (d)"))
+        self.assertIn("bar-fill is-neg", _html_row(directed, "SCC"))
+        self.assertIn("bar-fill is-pos", _html_row(directed, "Mastitis"))
+        self.assertIn("bar-fill is-neg", _html_row(directed, "Maintenance"))
+        self.assertIn("bar-fill is-pos", _html_row(directed, "Dtr Fertility"))
 
         female = self.client.get("/genetics/proof/female/123456789012?from=females")
         self.assertEqual(female.status_code, 200)

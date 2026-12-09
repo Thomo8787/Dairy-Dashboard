@@ -2,6 +2,10 @@
 
 A missing figure stays blank. Direction words describe a stored number.
 They are not stored separately, and a row with no number has no word.
+
+A bar grows right from the centre for a positive number. Gest Len, SCC,
+Mastitis, and Maintenance are the exception: a negative number is the
+good direction, so that bar grows right and a positive number grows left.
 """
 
 from __future__ import annotations
@@ -79,6 +83,7 @@ _MANAGEMENT: tuple[dict[str, Any], ...] = (
         "scale": 7,
         "negative": "Short",
         "positive": "Long",
+        "lower_is_good": True,
     },
     {
         "label": "Calf Survival",
@@ -95,6 +100,7 @@ _MANAGEMENT: tuple[dict[str, Any], ...] = (
         "scale": 40,
         "negative": "Improver",
         "positive": "Non Improver",
+        "lower_is_good": True,
     },
     {
         "label": "Mastitis",
@@ -103,6 +109,7 @@ _MANAGEMENT: tuple[dict[str, Any], ...] = (
         "scale": 5,
         "negative": "Improver",
         "positive": "Non Improver",
+        "lower_is_good": True,
     },
     {
         "label": "Lameness",
@@ -159,6 +166,7 @@ _MANAGEMENT: tuple[dict[str, Any], ...] = (
         "scale": 60,
         "negative": "Reduced Size",
         "positive": "Increased Size",
+        "lower_is_good": True,
     },
     {
         "label": "TB Advantage",
@@ -475,7 +483,9 @@ def _bar_row(
     if value is not None:
         shown = _format_number(value, digits, signed=True)
         if value != 0:
-            side = "neg" if value < 0 else "pos"
+            # pos draws to the right. lower_is_good puts a negative number there.
+            goes_right = value < 0 if spec.get("lower_is_good") else value > 0
+            side = "pos" if goes_right else "neg"
             width = round(min(50.0, abs(value) / scale * 50.0), 2)
             word = spec["negative"] if value < 0 else spec["positive"]
     return {
