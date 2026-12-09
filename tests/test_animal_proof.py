@@ -515,6 +515,16 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn("Custom Index", html)
         self.assertIn('class="proof-ci-value"></span>', html)
         self.assertIn(".proof-name,\n    .proof-ci-label,\n    .proof-ci-value {\n      font-size: 1.55rem;", html)
+        self.assertIn("flex-wrap: nowrap;", html)
+        self.assertIn(".proof-ci {\n      display: inline-flex;\n      flex-direction: row;", html)
+        self.assertNotIn("flex-direction: column;", html)
+        self.assertIn(
+            ".bar-word,\n      .scale-row > :last-child { display: none; }",
+            html,
+        )
+        self.assertIn("6.7rem minmax(3.4rem, 1fr) 2.7rem;", html)
+        self.assertNotIn("6.7rem minmax(3.4rem, 1fr) 2.7rem 4.5rem", html)
+        self.assertIn("9.6rem minmax(6.5rem, 1fr) 3.5rem 6.6rem", html)
         self.assertNotIn("font-size: 2.7rem", html)
         self.assertNotIn("font-size: 2.05rem", html)
         self.assertNotIn("proof-details", html)
@@ -522,6 +532,10 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn('class="btn proof-back"', html)
         self.assertIn("Back to Bull search", html)
         self.assertIn("/genetics/bull-search", html)
+        self.assertNotIn(">Dtrs<", html)
+        self.assertNotIn(">Herds<", html)
+        self.assertNotIn(">Conf Rel<", html)
+        self.assertNotIn("proof-stats", html)
         self.assertIn(">Production</h2>", html)
         self.assertIn(">Management Traits</h2>", html)
         self.assertIn(">Pedigree</h2>", html)
