@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from services.bull_upload import load_bull_upload
-from services.database import AhdbBull, GenomicResult, _clean_bull_name
-from services.genomic_import import load_female_columns
+from services.database import AhdbBull, GenomicResult, HerdBirth, _clean_bull_name
+from services.genomic_import import eartag_match_key, load_female_columns
 
 _FEMALE_FIELDS = (
     "pli",
@@ -346,7 +348,9 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
         genomic = session.scalar(select(GenomicResult).where(GenomicResult.hbn == key))
         if genomic is None:
             return None
-        return build_female_proof(genomic, load_female_columns(session))
+        proof = build_female_proof(genomic, load_female_columns(session))
+        _link_female_pedigree(session, genomic, proof)
+        return proof
     return None
 
 
@@ -681,7 +685,149 @@ def _format_rel(value: float | None) -> str | None:
 
 
 def _pedigree(names: dict[str, str]) -> list[dict[str, Any]]:
-    return [{"label": label, "name": _first_name(names, aliases)} for label, aliases in _PEDIGREE_LINES]
+    return [
+        {"label": label, "name": _first_name(names, aliases), "href": None}
+        for label, aliases in _PEDIGREE_LINES
+    ]
+
+
+def _link_female_pedigree(session: Session, genomic: GenomicResult, proof: dict[str, Any]) -> None:
+    """Fill dam ids from DairyComp and link relatives that are already on file.
+
+    The dam id is the birth row's DID. Her dam id is the maternal granddam.
+    A link is added only when that id is a stored female, or the sire, MGS, or
+    MGGS name is one bull in Bull search. Anything else stays plain text.
+    """
+    dam_id, mgd_id = _dcomp_dam_ids(session, genomic)
+    females = _females_by_id(session)
+    bulls_by_name, bulls_by_hbn = _bulls_by_name(session)
+    for row in proof.get("pedigree") or []:
+        label = row.get("label")
+        if label == "DAM":
+            _link_dam_row(row, dam_id, females)
+        elif label == "MGD":
+            _link_dam_row(row, mgd_id, females)
+        elif label in {"SIRE", "MGS", "MGGS"}:
+            hbn = _matching_bull(row.get("name"), bulls_by_name, bulls_by_hbn)
+            if hbn:
+                row["href"] = _proof_href("bull", hbn, "bull-search")
+
+
+def _link_dam_row(row: dict[str, Any], dam_id: str | None, females: dict[str, str]) -> None:
+    if dam_id and not row.get("name"):
+        row["name"] = dam_id
+    # A DairyComp id decides the link. The stored name is used only when no id was stored.
+    hbn = _matching_female(dam_id or row.get("name"), females)
+    if hbn:
+        row["href"] = _proof_href("female", hbn, "females")
+
+
+def _dcomp_dam_ids(session: Session, genomic: GenomicResult) -> tuple[str | None, str | None]:
+    """Dam id, then that dam's dam id, from stored DairyComp births."""
+    births = session.execute(
+        select(HerdBirth.cow_id, HerdBirth.etag, HerdBirth.dam_id)
+    ).all()
+    dam_ids = [
+        _cow_key(dam_id)
+        for cow_id, etag, dam_id in births
+        if _birth_is_animal(cow_id, etag, genomic) and _cow_key(dam_id)
+    ]
+    dam_id = _one_id(dam_ids)
+    if dam_id is None:
+        return None, None
+    mgd_ids = [
+        _cow_key(parent)
+        for cow_id, _etag, parent in births
+        if _cow_key(cow_id) == dam_id and _cow_key(parent)
+    ]
+    return dam_id, _one_id(mgd_ids)
+
+
+def _birth_is_animal(cow_id: Any, etag: Any, genomic: GenomicResult) -> bool:
+    visual = _cow_key(genomic.visual_id)
+    if visual and _cow_key(cow_id) == visual:
+        return True
+    tag = eartag_match_key(etag)
+    if not tag:
+        return False
+    hbn = str(genomic.hbn or "").strip()
+    own_tag = eartag_match_key(genomic.eartag)
+    return tag == hbn or (own_tag is not None and tag == own_tag)
+
+
+def _one_id(values: list[str]) -> str | None:
+    found = {value for value in values if value}
+    if len(found) != 1:
+        return None
+    return next(iter(found))
+
+
+def _females_by_id(session: Session) -> dict[str, str]:
+    """Map a stored female id or eartag to her proof id when that id is unique."""
+    rows = session.execute(
+        select(GenomicResult.hbn, GenomicResult.visual_id, GenomicResult.eartag)
+    ).all()
+    buckets: dict[str, set[str]] = defaultdict(set)
+    for hbn, visual, eartag in rows:
+        if not hbn:
+            continue
+        for key in (_cow_key(visual), eartag_match_key(eartag), str(hbn).strip()):
+            if key:
+                buckets[key].add(str(hbn))
+    return {key: next(iter(hbns)) for key, hbns in buckets.items() if len(hbns) == 1}
+
+
+def _matching_female(value: Any, females: dict[str, str]) -> str | None:
+    text = _cow_key(value)
+    if not text:
+        return None
+    if text in females:
+        return females[text]
+    tag = eartag_match_key(text)
+    if tag and tag in females:
+        return females[tag]
+    return None
+
+
+def _bulls_by_name(session: Session) -> tuple[dict[str, str], dict[str, str]]:
+    rows = session.execute(select(AhdbBull.hbn, AhdbBull.bull_name)).all()
+    by_name: dict[str, set[str]] = defaultdict(set)
+    by_hbn: dict[str, str] = {}
+    for hbn, name in rows:
+        if not hbn:
+            continue
+        key = str(hbn).strip()
+        by_hbn[key] = key
+        cleaned = (_clean_bull_name(name) or "").casefold()
+        if cleaned:
+            by_name[cleaned].add(key)
+    unique = {name: next(iter(hbns)) for name, hbns in by_name.items() if len(hbns) == 1}
+    return unique, by_hbn
+
+
+def _matching_bull(
+    value: Any,
+    by_name: dict[str, str],
+    by_hbn: dict[str, str],
+) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    cleaned = (_clean_bull_name(text) or text).casefold()
+    if cleaned in by_name:
+        return by_name[cleaned]
+    return by_hbn.get(text)
+
+
+def _proof_href(kind: str, animal_id: str, source: str) -> str:
+    return f"/genetics/proof/{kind}/{quote(animal_id, safe='')}?from={source}"
+
+
+def _cow_key(value: Any) -> str:
+    text = str(value or "").strip()
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
 
 
 def _first_name(names: dict[str, str], aliases: tuple[str, ...]) -> str | None:

@@ -137,6 +137,12 @@
     }
     .pedigree-list li { padding: 0.12rem 0; }
     .pedigree-list strong { font-weight: 750; margin-right: 0.35rem; }
+    a.pedigree-link {
+      color: var(--info);
+      font-weight: 750;
+      text-decoration: underline;
+      text-underline-offset: 0.12em;
+    }
     .proof-side {
       display: grid;
       gap: 0.85rem;
@@ -298,7 +304,7 @@
         </header>
         <ul class="pedigree-list">
           {% for row in proof.pedigree %}
-            <li data-label="{{ row.label }}"><strong>{{ row.label }}</strong>{% if row.name %} {{ row.name }}{% endif %}</li>
+            <li data-label="{{ row.label }}"><strong>{{ row.label }}</strong>{% if row.name %} {% if row.href %}<a class="pedigree-link" href="{{ row.href }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}{% endif %}</li>
           {% endfor %}
         </ul>
       </section>

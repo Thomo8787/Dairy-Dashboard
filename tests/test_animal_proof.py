@@ -7,6 +7,8 @@ import os
 import tempfile
 import unittest
 
+from sqlalchemy import select
+
 _fd, _DB_PATH = tempfile.mkstemp(prefix="animal-proof-", suffix=".sqlite")
 os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
@@ -17,7 +19,7 @@ import app as dashboard  # noqa: E402
 from services.animal_proof import build_bull_proof, build_female_proof, load_animal_proof  # noqa: E402
 from services.auth import create_user  # noqa: E402
 from services.bull_upload import BULL_UPLOAD_KEY, import_bull_workbook  # noqa: E402
-from services.database import AhdbBull, AppSetting, GenomicResult, get_session, init_db  # noqa: E402
+from services.database import AhdbBull, AppSetting, GenomicResult, HerdBirth, get_session, init_db  # noqa: E402
 
 
 def _find(rows: list[dict], label: str) -> dict:
@@ -476,6 +478,7 @@ class ProofPageTests(unittest.TestCase):
         with get_session() as session:
             session.query(AhdbBull).delete()
             session.query(GenomicResult).delete()
+            session.query(HerdBirth).delete()
             session.query(AppSetting).filter(AppSetting.key == BULL_UPLOAD_KEY).delete()
             session.add(
                 AhdbBull(
@@ -555,6 +558,7 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn('data-label="Condition Score"', html)
         self.assertIn('data-label="Rear Legs Side View"', html)
         self.assertIn("<strong>SIRE</strong> PARK", _html_row(html, "SIRE"))
+        self.assertNotIn("pedigree-link", _html_row(html, "SIRE"))
         self.assertIn("<strong>DAM</strong>", _html_row(html, "DAM"))
         self.assertNotIn("PARK", _html_row(html, "DAM"))
         self.assertIn("is-blank", _html_row(html, "Locomotion"))
@@ -747,6 +751,94 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn("bar-fill", _html_row(html, "Locomotion"))
         self.assertIn("+6.1", _html_row(html, "Dtr Fertility"))
         self.assertNotIn("+9.9", _html_row(html, "Dtr Fertility"))
+
+    def test_female_pedigree_links_dcomp_dams_and_bulls_already_on_file(self):
+        with get_session() as session:
+            session.add(HerdBirth(cow_id="4521", etag="UK123456789012", dam_id="1001", farm="BNK"))
+            session.add(HerdBirth(cow_id="1001", etag="UK000000001001", dam_id="2002", farm="BNK"))
+            session.add(GenomicResult(hbn="111111111001", visual_id="1001", eartag="UK000000001001"))
+            session.add(GenomicResult(hbn="111111112002", visual_id="2002", eartag="UK000000002002"))
+            session.add(AhdbBull(list_type="genomic", hbn="900", bull_name="COWBOY"))
+            session.add(AhdbBull(list_type="genomic", hbn="901", bull_name="GRAND"))
+            heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
+            heifer.sire_name = "COWBOY"
+            traits = json.loads(heifer.traits)
+            traits["mggs"] = "NO SUCH BULL"
+            heifer.traits = json.dumps(traits)
+            session.add(
+                GenomicResult(
+                    hbn="333333333333",
+                    visual_id="3333",
+                    traits=json.dumps({"dam": "1001", "mgd": "9999", "mgs": "901"}),
+                )
+            )
+
+        page = self.client.get("/genetics/proof/female/123456789012?from=females")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertLess(html.index(">Pedigree</h2>"), html.index(">Conformation</h2>"))
+        dam = _html_row(html, "DAM")
+        self.assertIn(">DAISY</a>", dam)
+        self.assertIn("/genetics/proof/female/111111111001?from=females", dam)
+        mgd = _html_row(html, "MGD")
+        self.assertIn(">2002</a>", mgd)
+        self.assertIn("/genetics/proof/female/111111112002?from=females", mgd)
+        sire = _html_row(html, "SIRE")
+        self.assertIn(">COWBOY</a>", sire)
+        self.assertIn("/genetics/proof/bull/900?from=bull-search", sire)
+        mgs = _html_row(html, "MGS")
+        self.assertIn(">GRAND</a>", mgs)
+        self.assertIn("/genetics/proof/bull/901?from=bull-search", mgs)
+        mggs = _html_row(html, "MGGS")
+        self.assertIn("NO SUCH BULL", mggs)
+        self.assertNotIn("pedigree-link", mggs)
+
+        named = self.client.get("/genetics/proof/female/333333333333").get_data(as_text=True)
+        stored_dam = _html_row(named, "DAM")
+        self.assertIn(">1001</a>", stored_dam)
+        self.assertIn("/genetics/proof/female/111111111001?from=females", stored_dam)
+        stored_mgd = _html_row(named, "MGD")
+        self.assertIn("9999", stored_mgd)
+        self.assertNotIn("pedigree-link", stored_mgd)
+        stored_mgs = _html_row(named, "MGS")
+        self.assertIn(">901</a>", stored_mgs)
+        self.assertIn("/genetics/proof/bull/901?from=bull-search", stored_mgs)
+
+        with get_session() as session:
+            proof = load_animal_proof(session, "bull", "900")
+        cowboy = _find(proof["pedigree"], "SIRE")
+        self.assertIsNone(cowboy["href"])
+
+    def test_a_dam_id_that_is_not_on_file_stays_plain_text(self):
+        with get_session() as session:
+            session.add(HerdBirth(cow_id="4521", etag="UK123456789012", dam_id="7777", farm="BNK"))
+            session.add(HerdBirth(cow_id="7777", etag="UK7777", dam_id="8888", farm="BNK"))
+            session.add(AhdbBull(list_type="genomic", hbn="910", bull_name="COWBOY"))
+            session.add(AhdbBull(list_type="genomic", hbn="911", bull_name="COWBOY"))
+            heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
+            heifer.sire_name = "COWBOY"
+            traits = json.loads(heifer.traits)
+            traits.pop("dam", None)
+            heifer.traits = json.dumps(traits)
+
+        html = self.client.get("/genetics/proof/female/123456789012").get_data(as_text=True)
+        dam = _html_row(html, "DAM")
+        self.assertIn("7777", dam)
+        self.assertNotIn("pedigree-link", dam)
+        mgd = _html_row(html, "MGD")
+        self.assertIn("8888", mgd)
+        self.assertNotIn("pedigree-link", mgd)
+        sire = _html_row(html, "SIRE")
+        self.assertIn("COWBOY", sire)
+        self.assertNotIn("pedigree-link", sire)
+
+        with get_session() as session:
+            session.add(HerdBirth(cow_id="4521", etag="UK999999999999", dam_id="1111", farm="SFR"))
+            heifer = session.scalar(select(GenomicResult).where(GenomicResult.hbn == "123456789012"))
+            heifer.traits = json.dumps({"customindex": 455})
+        html = self.client.get("/genetics/proof/female/123456789012").get_data(as_text=True)
+        self.assertTrue(_html_row(html, "DAM").endswith("<strong>DAM</strong>"))
+        self.assertTrue(_html_row(html, "MGD").endswith("<strong>MGD</strong>"))
 
 
 if __name__ == "__main__":
