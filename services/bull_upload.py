@@ -1,8 +1,10 @@
 """Upload a farm bull workbook with Custom Index (CI) values.
 
-Custom indexes and bulls that are only in the workbook are kept in AppSetting so
-an AHDB refresh can rebuild the marketed lists and then put those bulls back
-when they are still missing.
+Every bull in the workbook is kept in AppSetting (genetics.bull_upload),
+including bulls that already matched an AHDB herd book number. The keep-set
+stores the name and the other workbook fields used to rebuild a bull, plus the
+custom index. An AHDB refresh rebuilds the marketed lists, then puts that bull
+back when the new lists no longer include him.
 """
 
 from __future__ import annotations
@@ -244,24 +246,36 @@ def _bull_from_snapshot(snapshot: dict[str, Any], fetched_at: dt.datetime) -> Ah
 
 
 def apply_upload_to_bulls(db: Session) -> int:
-    """Add any uploaded-only bulls that are still missing after an AHDB rebuild."""
+    """Put uploaded bulls back when an AHDB rebuild left them out.
+
+    The keep-set is the whole last upload, not only bulls who were missing when
+    the file was imported. A bull who is on the new AHDB lists keeps that
+    marketed row. A bull who is not is inserted from the saved upload row.
+    Snapshots stay stored so a later refresh can still restore them.
+    """
     upload = load_bull_upload(db)
     extras = upload.get("extras") or {}
     if not extras:
         return 0
     known = {hbn for hbn in db.scalars(select(AhdbBull.hbn)) if hbn}
+    indexes = dict(upload.get("indexes") or {})
+    indexes_changed = False
     added = 0
     now = dt.datetime.now(dt.timezone.utc)
-    kept: dict[str, dict[str, Any]] = {}
     for hbn, snapshot in extras.items():
+        if not isinstance(snapshot, dict):
+            continue
+        ci = _float_or_none(snapshot.get("custom_index"))
+        if ci is not None and indexes.get(hbn) != ci:
+            indexes[hbn] = ci
+            indexes_changed = True
         if hbn in known:
             continue
-        kept[hbn] = snapshot
         db.add(_bull_from_snapshot(snapshot, now))
         known.add(hbn)
         added += 1
-    if kept != extras:
-        upload["extras"] = kept
+    if indexes_changed:
+        upload["indexes"] = indexes
         _store_bull_upload(db, upload)
     return added
 
@@ -276,7 +290,7 @@ def attach_custom_index(payload: dict[str, Any], indexes: dict[str, float]) -> d
 
 
 def import_bull_workbook(db: Session, file_bytes: bytes, filename: str) -> dict[str, Any]:
-    """Replace the stored Custom Index upload and add any bulls missing from AHDB."""
+    """Replace the stored upload, keep every bull row, and add bulls missing from AHDB."""
     frame = _read_workbook(file_bytes, filename)
     lookup = _column_lookup(list(frame.columns))
     hbn_col = _resolve_column(lookup, _HBN_ALIASES)
@@ -308,11 +322,13 @@ def import_bull_workbook(db: Session, file_bytes: bytes, filename: str) -> dict[
         ci = _float_or_none(_cell(row, ci_col))
         if ci is not None:
             indexes[hbn] = ci
+        snapshot = _snapshot_from_row(row, lookup, hbn)
+        if ci is not None:
+            snapshot["custom_index"] = ci
+        extras[hbn] = snapshot
         if hbn in known:
             matched += 1
             continue
-        snapshot = _snapshot_from_row(row, lookup, hbn)
-        extras[hbn] = snapshot
         db.add(_bull_from_snapshot(snapshot, now))
         known.add(hbn)
         added += 1
