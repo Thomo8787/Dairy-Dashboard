@@ -564,8 +564,9 @@
     ];
     const CATALOG = [
       { key: "supplier_gb", label: "Supplier", type: "text" },
-      { key: "rank", label: "Rank", type: "num", digits: 0 },
+      { key: "rank", label: "PLI Rank", type: "num", digits: 0 },
       { key: "pli", label: "£PLI", type: "num", digits: 0 },
+      { key: "ci_rank", label: "CI Rank", type: "num", digits: 0 },
       { key: "custom_index", label: "Custom Index", type: "num", digits: 0 },
       { key: "dp_index", label: "£DP Index", type: "num", digits: 0 },
       { key: "fw_index", label: "£FW Index", type: "num", digits: 0 },
@@ -598,7 +599,7 @@
       { key: "grandsire_name", label: "MGS", type: "text" },
     ];
     const DEFAULT_TRAIT_KEYS = [
-      "supplier_gb", "rank", "pli", "custom_index", "dp_index", "fw_index", "cm_index",
+      "supplier_gb", "rank", "pli", "ci_rank", "custom_index", "dp_index", "fw_index", "cm_index",
       "milk_kg", "fat_kg", "protein_kg", "fat_pct", "protein_pct",
       "fertility_index", "lifespan_days", "scc", "lameness",
       "sire_name", "grandsire_name",
