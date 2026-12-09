@@ -15,6 +15,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 from sqlalchemy import select  # noqa: E402
 
 from services.ahdb_bulls import AhdbReport, import_reports, list_bulls  # noqa: E402
+from services.animal_proof import load_animal_proof  # noqa: E402
 from services.bull_upload import (  # noqa: E402
     BULL_UPLOAD_KEY,
     import_bull_workbook,
@@ -270,3 +271,124 @@ class BullUploadKeepTests(unittest.TestCase):
             upload = load_bull_upload(session)
             self.assertEqual(upload["indexes"][RADIX_HBN], 765.0)
             self.assertEqual(upload["extras"], {})
+
+    def test_file_traits_are_kept_and_a_blank_cell_is_not_stored(self):
+        headers = [
+            "HBN",
+            "Name",
+            "CI",
+            "STA",
+            "CW",
+            "BD",
+            "ANG",
+            "RA",
+            "RW",
+            "RLS",
+            "FA",
+            "FUA",
+            "RUH",
+            "US",
+            "UD",
+            "FTP",
+            "TL",
+            "RTP",
+            "LOC",
+            "Temp",
+            "MSP",
+            "Condition Score",
+            "L&F",
+            "Mammary",
+            "TM",
+            "dCE",
+            "Comment",
+            "Extra",
+        ]
+        filled = [
+            "111",
+            "UPLOAD ONLY",
+            "500",
+            "1.25",
+            "-0.4",
+            "0.8",
+            "1.1",
+            "-0.3",
+            "",
+            "0.6",
+            "-0.5",
+            "-0.2",
+            "1.1",
+            "-0.7",
+            "0.4",
+            "0.9",
+            "1.3",
+            "-0.8",
+            "0.4",
+            "-0.6",
+            "1.2",
+            "0.3",
+            "-0.2",
+            "0.2",
+            "-0.4",
+            "1.4",
+            "note",
+            "99",
+        ]
+        zero = ["222", "ZERO", "1", "0"] + [""] * (len(headers) - 4)
+        workbook = ("\n".join((",".join(headers), ",".join(filled), ",".join(zero))) + "\n").encode()
+        with get_session() as session:
+            summary = import_bull_workbook(session, workbook, "thomasson-bulls.csv")
+            self.assertEqual(summary["added"], 2)
+            kept = load_bull_upload(session)["extras"]["111"]
+            self.assertEqual(kept["stature"], 1.25)
+            self.assertEqual(kept["chest_width"], -0.4)
+            self.assertEqual(kept["body_depth"], 0.8)
+            self.assertEqual(kept["angularity"], 1.1)
+            self.assertEqual(kept["rump_angle"], -0.3)
+            self.assertNotIn("rump_width", kept)
+            self.assertEqual(kept["rear_legs"], 0.6)
+            self.assertEqual(kept["foot_angle"], -0.5)
+            self.assertEqual(kept["fore_udder"], -0.2)
+            self.assertEqual(kept["rear_udder"], 1.1)
+            self.assertEqual(kept["udder_support"], -0.7)
+            self.assertEqual(kept["udder_depth"], 0.4)
+            self.assertEqual(kept["front_teat_pl"], 0.9)
+            self.assertEqual(kept["teat_length"], 1.3)
+            self.assertEqual(kept["rear_teat_pl"], -0.8)
+            self.assertEqual(kept["locomotion"], 0.4)
+            self.assertEqual(kept["temperament"], -0.6)
+            self.assertEqual(kept["milking_speed"], 1.2)
+            self.assertEqual(kept["bcs"], 0.3)
+            self.assertEqual(kept["legs"], -0.2)
+            self.assertEqual(kept["udder"], 0.2)
+            self.assertEqual(kept["type_merit"], -0.4)
+            self.assertEqual(kept["direct_ce"], 1.4)
+            self.assertNotIn("comment", kept)
+            self.assertNotIn("extra", kept)
+            self.assertEqual(load_bull_upload(session)["extras"]["222"]["stature"], 0.0)
+            proof = load_animal_proof(session, "bull", "111")
+
+        self.assertEqual(proof["title"], "UPLOAD ONLY")
+        rows = {row["label"]: row for row in proof["conformation"]["rows"]}
+        self.assertEqual(rows["Stature"]["value"], "+1.25")
+        self.assertIsNone(rows["Rump Width"]["value"])
+        self.assertIsNone(rows["Rump Width"]["word"])
+        management = {row["label"]: row for row in proof["management"]["rows"]}
+        self.assertEqual(management["Locomotion"]["value"], "+0.4")
+        self.assertEqual(management["Temperament"]["word"], "Below Ave")
+        self.assertEqual(management["Milk Spd"]["value"], "+1.2")
+        self.assertEqual(management["BCS"]["word"], "Above Ave")
+        self.assertEqual(management["Direct CE"]["value"], "+1.4")
+        shown = [row["value"] for row in proof["management"]["rows"] + proof["conformation"]["rows"]]
+        self.assertNotIn("+99", shown)
+
+        with get_session() as session:
+            _rebuild(session, [_ahdb_row("999", "KEEPER")])
+            restored = load_animal_proof(session, "bull", "111")
+            zero_proof = load_animal_proof(session, "bull", "222")
+        self.assertEqual(
+            next(row for row in restored["conformation"]["rows"] if row["label"] == "Stature")["value"],
+            "+1.25",
+        )
+        zero_stature = next(row for row in zero_proof["conformation"]["rows"] if row["label"] == "Stature")
+        self.assertEqual(zero_stature["value"], "0")
+        self.assertIsNone(zero_stature["word"])

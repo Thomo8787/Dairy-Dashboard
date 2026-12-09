@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from services.bull_upload import load_bull_upload
 from services.database import AhdbBull, GenomicResult, _clean_bull_name
 from services.genomic_import import load_female_columns
 
@@ -312,7 +313,10 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
     key = str(animal_id or "").strip()
     if kind == "bull":
         bull = session.scalar(select(AhdbBull).where(AhdbBull.hbn == key))
-        return build_bull_proof(bull) if bull is not None else None
+        if bull is None:
+            return None
+        extras = (load_bull_upload(session).get("extras") or {}).get(bull.hbn)
+        return build_bull_proof(bull, extras if isinstance(extras, dict) else None)
     if kind == "female":
         genomic = session.scalar(select(GenomicResult).where(GenomicResult.hbn == key))
         if genomic is None:
@@ -321,8 +325,14 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
     return None
 
 
-def build_bull_proof(bull: AhdbBull) -> dict[str, Any]:
+def build_bull_proof(bull: AhdbBull, extras: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Proof for one bull.
+
+    ``extras`` is the saved upload row. A number there fills a trait the
+    marketed row does not have. Text and blank cells add nothing.
+    """
     payload = bull.to_dict()
+    _fill_missing_figures(payload, extras)
     title = _clean_bull_name(payload.get("bull_name")) or bull.hbn
     details: list[str] = []
     if bull.hbn and bull.hbn != title:
@@ -360,6 +370,17 @@ def _proof(title: str, details: list[str], index: dict[str, float]) -> dict[str,
             "rows": [_conformation_row(spec, index) for spec in _CONFORMATION],
         },
     }
+
+
+def _fill_missing_figures(payload: dict[str, Any], extras: dict[str, Any] | None) -> None:
+    """Copy stored upload figures into traits the bull row left empty."""
+    for key, raw in (extras or {}).items():
+        if payload.get(key) is not None:
+            continue
+        number = _as_float(raw)
+        if number is None:
+            continue
+        payload[key] = number
 
 
 def _production_rows(index: dict[str, float]) -> list[dict[str, Any]]:
