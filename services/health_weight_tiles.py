@@ -20,13 +20,18 @@ weight falls in the 30 days up to and including that day. The recent count
 is how many of those days fall in the last 30 days. The earlier figure is
 how many fall in the 90 days before that, divided by 3.
 
-Youngstock are lactation 0 and over 3 months. Daily gain at 6 months uses
-the weight nearest 183 days, and at 11 months the weight nearest 335 days.
-The weight has to be within 30 days of that age. The gain is from the
-previous weight on that animal to that weight, and the weight date picks
-the window. The earlier gain is not divided by 3. Under 390 kg counts
-youngstock whose 11-month weight is under 390 kg. That earlier count is
-divided by 3. 390 kg is the weight to start inseminating.
+Youngstock are lactation 0 and over 3 months. The 5-8 month gain uses the
+latest MEASURE between 150 and 250 days of age, including both of those
+days. The start is the birth weight stored on the birth file when that
+weight is present. Otherwise it is the earliest MEASURE before that band
+weight. Days run from the birth date, or from the date of that earlier
+weighing. The band weight's date picks the window. An animal with no weight
+in the band, or no start weight, is left out. A window with no animal stays
+blank. That earlier gain is not divided by 3. Daily gain at 11 months still
+uses the weight nearest 335 days, within 30 days of that age, from the
+previous weight. Under 390 kg counts youngstock whose 11-month weight is
+under 390 kg. That earlier count is divided by 3. 390 kg is the weight to
+start inseminating.
 """
 
 from __future__ import annotations
@@ -55,7 +60,8 @@ from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY
 _WEIGHT_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _MEASURE_LOOKBACK_DAYS = 500
 _NEAR_AGE_DAYS = 30
-_SIX_MONTH_DAYS = 183
+_FIVE_EIGHT_MIN_DAYS = 150
+_FIVE_EIGHT_MAX_DAYS = 250
 _ELEVEN_MONTH_DAYS = 335
 _INSEMINATION_KG = 390.0
 _HUNDRED_DAYS = 100
@@ -78,12 +84,14 @@ _UNWEIGHED_RECENT_TITLE = (
 )
 _UNWEIGHED_PRIOR_TITLE = "Same count over the 90 days before that ÷ 3"
 _DLWG_6_RECENT_TITLE = (
-    "Average daily gain to the weight nearest 183 days (within 30 days of that age), "
-    "weighed in the last 30 days"
+    "Average daily gain (kg/day) from birth weight when it is stored, "
+    "otherwise the earliest weighing, to the latest weight between "
+    "150 and 250 days of age, weighed in the last 30 days"
 )
 _DLWG_6_PRIOR_TITLE = (
-    "Average daily gain to the weight nearest 183 days (within 30 days of that age), "
-    "weighed in the 90 days before that"
+    "Average daily gain from birth weight when it is stored, "
+    "otherwise the earliest weighing, to the latest weight between "
+    "150 and 250 days of age, weighed in the 90 days before that"
 )
 _DLWG_11_RECENT_TITLE = (
     "Average daily gain to the weight nearest 335 days (within 30 days of that age), "
@@ -159,8 +167,9 @@ def weight_health_tiles(
     calves["unweighed_avg_30d_120_title"] = _UNWEIGHED_PRIOR_TITLE
 
     young: dict[str, Any] = {}
+    band_births = _five_to_eight_births(db, farms, today)
     gain_6, gain_11, under_recent, under_prior = _youngstock_weights(
-        grouped, start_30, start_120, today
+        grouped, band_births, start_30, start_120, today
     )
     _apply_daily_gain(
         young,
@@ -453,14 +462,125 @@ def _previous(samples: list[_Sample], anchor: _Sample) -> _Sample | None:
     return max(earlier, key=lambda sample: sample.day)
 
 
+def _five_to_eight_births(
+    db: Session,
+    farms: list[str],
+    today: dt.date,
+) -> dict[tuple[str, str], tuple[dt.date, float | None]]:
+    """Birth date, and birth weight when one is stored.
+
+    The lookback covers every MEASURE already loaded. A later birth row
+    replaces an earlier one. A missing or non-positive weight stays None so
+    the gain can fall back to an earlier weighing.
+    """
+    earliest = today - dt.timedelta(days=_MEASURE_LOOKBACK_DAYS)
+    rows = db.execute(
+        select(
+            HerdBirth.farm,
+            HerdBirth.cow_id,
+            HerdBirth.etag,
+            HerdBirth.bdat,
+            HerdBirth.birth_weight_kg,
+        )
+        .where(HerdBirth.farm.in_(farms))
+        .where(HerdBirth.bdat.isnot(None))
+        .where(HerdBirth.bdat >= earliest)
+        .order_by(HerdBirth.id)
+    ).all()
+    found: dict[tuple[str, str], tuple[dt.date, float | None]] = {}
+    for farm, cow_id, etag, bdat, kg in rows:
+        key = _animal_key(farm, cow_id, etag)
+        born = _coerce_date(bdat)
+        if key is None or not isinstance(born, dt.date):
+            continue
+        found[key] = (born, _positive_kg(kg))
+    return found
+
+
+def _latest_weight_in_band(
+    samples: list[_Sample],
+    born: dt.date,
+    min_age: int,
+    max_age: int,
+) -> _Sample | None:
+    """Latest MEASURE aged min_age through max_age days, including both ends."""
+    chosen: _Sample | None = None
+    for sample in samples:
+        age = (sample.day - born).days
+        if age < min_age or age > max_age:
+            continue
+        if chosen is None or sample.day >= chosen.day:
+            chosen = sample
+    return chosen
+
+
+def _earliest_weighing(samples: list[_Sample], born: dt.date, end: _Sample) -> _Sample | None:
+    """Earliest MEASURE on or after birth and strictly before the band weight."""
+    chosen: _Sample | None = None
+    for sample in samples:
+        if sample.day < born or sample.day >= end.day:
+            continue
+        if chosen is None or sample.day < chosen.day:
+            chosen = sample
+    return chosen
+
+
+def _five_to_eight_gains(
+    grouped: dict[tuple[str, str], list[_Sample]],
+    births: dict[tuple[str, str], tuple[dt.date, float | None]],
+    start_30: dt.date,
+    start_120: dt.date,
+    today: dt.date,
+) -> tuple[float | None, float | None]:
+    """Mean daily gain to the latest weight between day 150 and day 250.
+
+    The start is the stored birth weight when the birth file has one.
+    Otherwise it is the earliest weighing before that band weight. Each
+    animal is counted once, in the window that contains the band weight.
+    A window with no such animal stays empty.
+    """
+    recent: list[float] = []
+    prior: list[float] = []
+    for key, samples in grouped.items():
+        samples = _with_group_born(samples)
+        birth = births.get(key)
+        if birth is not None:
+            born, birth_kg = birth
+        else:
+            born = next((sample.born for sample in samples if sample.born is not None), None)
+            birth_kg = None
+        if born is None:
+            continue
+        end = _latest_weight_in_band(samples, born, _FIVE_EIGHT_MIN_DAYS, _FIVE_EIGHT_MAX_DAYS)
+        if end is None or not _is_youngstock(end, born):
+            continue
+        if birth_kg is not None:
+            start_day, start_kg = born, birth_kg
+        else:
+            earlier = _earliest_weighing(samples, born, end)
+            if earlier is None:
+                continue
+            start_day, start_kg = earlier.day, earlier.kg
+        days = (end.day - start_day).days
+        if days <= 0:
+            continue
+        gain = (end.kg - start_kg) / days
+        slot = _window(end.day, start_30, start_120, today)
+        if slot == "recent":
+            recent.append(gain)
+        elif slot == "prior":
+            prior.append(gain)
+    return _mean(recent), _mean(prior)
+
+
 def _youngstock_weights(
     grouped: dict[tuple[str, str], list[_Sample]],
+    births: dict[tuple[str, str], tuple[dt.date, float | None]],
     start_30: dt.date,
     start_120: dt.date,
     today: dt.date,
 ) -> tuple[tuple[float | None, float | None], tuple[float | None, float | None], int, int]:
-    recent_6: list[float] = []
-    prior_6: list[float] = []
+    gain_6 = _five_to_eight_gains(grouped, births, start_30, start_120, today)
     recent_11: list[float] = []
     prior_11: list[float] = []
     under_recent = 0
@@ -470,7 +590,6 @@ def _youngstock_weights(
         born = next((sample.born for sample in samples if sample.born is not None), None)
         if born is None:
             continue
-        _collect_gain(samples, born, _SIX_MONTH_DAYS, start_30, start_120, today, recent_6, prior_6)
         anchor_11 = _collect_gain(
             samples, born, _ELEVEN_MONTH_DAYS, start_30, start_120, today, recent_11, prior_11
         )
@@ -481,7 +600,7 @@ def _youngstock_weights(
             under_recent += 1
         elif slot == "prior":
             under_prior += 1
-    return (_mean(recent_6), _mean(prior_6)), (_mean(recent_11), _mean(prior_11)), under_recent, under_prior
+    return gain_6, (_mean(recent_11), _mean(prior_11)), under_recent, under_prior
 
 
 def _collect_gain(

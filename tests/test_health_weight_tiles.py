@@ -296,10 +296,12 @@ class WeightTileTests(unittest.TestCase):
 
     def test_youngstock_dlwg_and_under_390(self):
         with get_session() as db:
-            # Male beef-breed youngstock still count. 180 kg to 210 kg in 30 days is 1.0.
+            # Male beef-breed youngstock still count. No birth weight, so the
+            # earlier weighing is the start. 180 kg to 210 kg in 30 days is 1.0.
             self._measure(db, cow_id="six", days_ago=5, kg="210", born_days_ago=188, gndr="M", cbrd=200)
             self._measure(db, cow_id="six", days_ago=35, kg="180", born_days_ago=188, gndr="M", cbrd=200)
-            # 30 days off 183 still counts. 31 days off does not.
+            # Age 213 and age 214 are both inside 150-250. The old nearest-183
+            # rule left age 214 out because it was 31 days away.
             self._measure(db, cow_id="near", days_ago=4, kg="200", born_days_ago=217)
             self._measure(db, cow_id="near", days_ago=117, kg="150", born_days_ago=217)
             self._measure(db, cow_id="far", days_ago=4, kg="200", born_days_ago=218)
@@ -311,13 +313,16 @@ class WeightTileTests(unittest.TestCase):
             self._measure(db, cow_id="older-light", days_ago=70, kg="300", born_days_ago=405)
             self._measure(db, cow_id="too-far", days_ago=3, kg="200", born_days_ago=378)
             self._measure(db, cow_id="cow", days_ago=3, kg="200", born_days_ago=338, lact=1)
-            # A calf's weights are not an 11-month or 6-month gain.
+            # A calf's weights are not an 11-month or 5-8 month gain.
             self._measure(db, cow_id="calf", days_ago=2, kg="50", born_days_ago=40)
             self._measure(db, cow_id="calf", days_ago=12, kg="40", born_days_ago=40)
 
         young = self._summary()["youngstock"]
-        # six 1.0 and near 50/113. far is 31 days off 183 and stays out.
-        self.assertEqual(young["dlwg_6"], round((1.0 + (50 / 113)) / 2, 2))
+        # six 1.0, near 50/113, far 50/114.
+        self.assertEqual(young["dlwg_6"], round((1.0 + (50 / 113) + (50 / 114)) / 3, 2))
+        self.assertIn("150", young["dlwg_6_title"])
+        self.assertIn("250", young["dlwg_6_title"])
+        self.assertNotIn("183", young["dlwg_6_title"])
         self.assertEqual(young["dlwg_11"], 1.0)
         self.assertIsNone(young["dlwg_11_avg_30d_120"])
         self.assertEqual(young["dlwg_11_status"], "unknown")
@@ -327,6 +332,101 @@ class WeightTileTests(unittest.TestCase):
         self.assertEqual(young["under_390_status"], "red")
         self.assertNotIn("pen", young["under_390_title"].lower())
         self.assertNotIn("pen", young["dlwg_11_title"].lower())
+
+    def test_five_to_eight_month_uses_birth_weight_or_the_earliest_weighing(self):
+        with get_session() as db:
+            # Birth-file date, not the date written on the measure. 40 to 220 kg
+            # over 180 days is 1.0. A measure dated as if it were birth day stays in.
+            self._birth(db, "dated", 190, birth_weight_kg=40)
+            self._measure(db, cow_id="dated", days_ago=10, kg="220", born_days_ago=10)
+            # Later birth row wins. Same-day 220 wins over 100. The age-170 weight is not the end.
+            self._birth(db, "birth-multi", 190, birth_weight_kg=99)
+            self._birth(db, "birth-multi", 190, birth_weight_kg=40)
+            self._measure(db, cow_id="birth-multi", days_ago=20, kg="50", born_days_ago=190)
+            self._measure(db, cow_id="birth-multi", days_ago=10, kg="100", born_days_ago=190)
+            self._measure(db, cow_id="birth-multi", days_ago=10, kg="220", born_days_ago=190)
+            # Day 150 counts. Day 149 on this animal is not the end, and birth weight is the start.
+            self._birth(db, "edge150", 180, birth_weight_kg=40)
+            self._measure(db, cow_id="edge150", days_ago=31, kg="50", born_days_ago=180)
+            self._measure(db, cow_id="edge150", days_ago=30, kg="115", born_days_ago=180)
+            # No birth weight. Earliest weighing (60 kg), not the later 200 kg, is the start.
+            self._measure(db, cow_id="earliest", days_ago=80, kg="60", born_days_ago=200)
+            self._measure(db, cow_id="earliest", days_ago=40, kg="200", born_days_ago=200)
+            self._measure(db, cow_id="earliest", days_ago=20, kg="150", born_days_ago=200)
+            # Beef youngstock still count. The kilograms are the number in the remark.
+            self._birth(db, "beef", 200, category="Beef", birth_weight_kg=40)
+            self._measure(
+                db, cow_id="beef", days_ago=15, kg="225 kg", born_days_ago=200, gndr="M", cbrd=200
+            )
+            # Day 250 counts. A later weight at day 255 does not replace it.
+            self._birth(db, "edge250", 260, birth_weight_kg=40)
+            self._measure(db, cow_id="edge250", days_ago=10, kg="540", born_days_ago=260)
+            self._measure(db, cow_id="edge250", days_ago=5, kg="900", born_days_ago=260)
+            # Prior window. 40 to 130 kg over 180 days is 0.5.
+            self._birth(db, "prior-birth", 220, birth_weight_kg=40)
+            self._measure(db, cow_id="prior-birth", days_ago=40, kg="130", born_days_ago=220)
+            # A recent weight past day 250 leaves the in-band weight in the prior window.
+            self._birth(db, "stayed-prior", 300, birth_weight_kg=40)
+            self._measure(db, cow_id="stayed-prior", days_ago=80, kg="150", born_days_ago=300)
+            self._measure(db, cow_id="stayed-prior", days_ago=10, kg="900", born_days_ago=300)
+            # Zero and negative birth weights are not stored, so the earlier weighing is the start.
+            self._birth(db, "zero", 250, birth_weight_kg=0)
+            self._measure(db, cow_id="zero", days_ago=120, kg="40", born_days_ago=250)
+            self._measure(db, cow_id="zero", days_ago=60, kg="160", born_days_ago=250)
+            self._birth(db, "negative", 240, birth_weight_kg=-4)
+            self._measure(db, cow_id="negative", days_ago=100, kg="50", born_days_ago=240)
+            self._measure(db, cow_id="negative", days_ago=70, kg="110", born_days_ago=240)
+            # Day 149, day 251, one weight with no start, a cow, and a weight older than 120 days stay out.
+            self._birth(db, "day149", 189, birth_weight_kg=40)
+            self._measure(db, cow_id="day149", days_ago=40, kg="10000", born_days_ago=189)
+            self._birth(db, "day251", 291, birth_weight_kg=40)
+            self._measure(db, cow_id="day251", days_ago=40, kg="10000", born_days_ago=291)
+            self._measure(db, cow_id="single", days_ago=40, kg="10000", born_days_ago=200)
+            self._birth(db, "cow", 200, birth_weight_kg=40)
+            self._measure(db, cow_id="cow", days_ago=10, kg="10000", born_days_ago=200, lact=1)
+            self._birth(db, "outside", 400, birth_weight_kg=40)
+            self._measure(db, cow_id="outside", days_ago=150, kg="10000", born_days_ago=400)
+            self._birth(db, "no-band", 30, birth_weight_kg=40)
+            self._birth(db, "blank", 180, birth_weight_kg=40)
+            self._measure(db, cow_id="blank", days_ago=10, kg="heavy", born_days_ago=180)
+
+        young = self._summary()["youngstock"]
+        # Recent: dated 1.0, birth-multi 1.0, edge150 0.5, earliest 1.5, beef 1.0, edge250 2.0.
+        self.assertEqual(young["dlwg_6"], round((1.0 + 1.0 + 0.5 + 1.5 + 1.0 + 2.0) / 6, 2))
+        # Prior: prior-birth 0.5, stayed-prior 0.5, zero 2.0, negative 2.0.
+        self.assertEqual(young["dlwg_6_avg_30d_120"], round((0.5 + 0.5 + 2.0 + 2.0) / 4, 2))
+        self.assertNotEqual(young["dlwg_6_avg_30d_120"], round(1.25 / 3, 2))
+        self.assertEqual(young["dlwg_6_status"], "yellow")
+        self.assertIn("birth", young["dlwg_6_title"].lower())
+        self.assertIn("earliest", young["dlwg_6_title"].lower())
+        self.assertIn("150", young["dlwg_6_title"])
+        self.assertIn("250", young["dlwg_6_title"])
+        self.assertIn("90 days before", young["dlwg_6_avg_30d_120_title"])
+        self.assertNotIn("183", young["dlwg_6_title"])
+        self.assertNotIn("÷ 3", young["dlwg_6_avg_30d_120_title"])
+        self.assertNotIn("pen", young["dlwg_6_title"].lower())
+        self.assertIsNone(young["dlwg_11"])
+        self.assertEqual(young["under_390"], 0)
+        self.assertIsNone(self._summary()["calves"]["growth"])
+
+    def test_five_to_eight_month_window_stays_blank_when_no_calf_qualifies(self):
+        with get_session() as db:
+            self._birth(db, "prior-only", 220, birth_weight_kg=40)
+            self._measure(db, cow_id="prior-only", days_ago=40, kg="220", born_days_ago=220)
+        young = self._summary()["youngstock"]
+        self.assertIsNone(young["dlwg_6"])
+        self.assertEqual(young["dlwg_6_avg_30d_120"], 1.0)
+        self.assertEqual(young["dlwg_6_status"], "unknown")
+
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdBirth).delete()
+            self._birth(db, "recent-only", 190, birth_weight_kg=40)
+            self._measure(db, cow_id="recent-only", days_ago=10, kg="220", born_days_ago=190)
+        young = self._summary()["youngstock"]
+        self.assertEqual(young["dlwg_6"], 1.0)
+        self.assertIsNone(young["dlwg_6_avg_30d_120"])
+        self.assertEqual(young["dlwg_6_status"], "unknown")
 
 
 if __name__ == "__main__":
