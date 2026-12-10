@@ -294,7 +294,7 @@
       <p class="home-row-label">Cows</p>
       <div class="home-widgets">
         {% for metric, label, href in [
-          ('mortality', 'Mortality', url_for('events_deaths') ~ '?farm=' ~ farm.code),
+          ('mortality', 'Mortality', url_for('events_deaths') ~ '?farm=' ~ farm.code ~ '&stock=dairy'),
           ('certs', 'Certs', url_for('events_sales') ~ '?farm=' ~ farm.code ~ '&reason=OFS'),
           ('mastitis', 'Mastitis', health_disease_href('MAST', farms=[farm.code], stock='cows')),
           ('lameness', 'Lameness', health_disease_href('LAME', farms=[farm.code], stock='cows')),
@@ -318,7 +318,7 @@
       <p class="home-row-label">0-3 months</p>
       <div class="home-widgets">
         {% for metric, label, href in [
-          ('mortality', 'Mortality', url_for('events_deaths')),
+          ('mortality', 'Mortality', url_for('events_deaths') ~ '?stock=calves'),
           ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
           ('scours', 'Scours', health_disease_href('SCOURS', stock='calves')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='calves')),
@@ -342,8 +342,8 @@
       </div>
     </div>
     <div class="home-farm-block">
-      <h3 class="home-farm-label">Beef calves</h3>
-      <p class="home-row-label">0-3 months</p>
+      <h3 class="home-farm-label">Beef</h3>
+      <p class="home-row-label">All ages</p>
       <div class="home-widgets home-widgets-beef">
         {% for row in (beef_calf_farms[:2], beef_calf_farms[2:]) %}
         <div class="home-beef-row">
@@ -358,7 +358,7 @@
               ('scours', 'Scours', 'scours'),
               ('pneumonia', 'Pneumonia', 'pneumonia'),
             ] %}
-            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef calves {{ code }} - {{ label }}">
+            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef {{ code }} - {{ label }}">
               <p class="widget-kicker">{{ code }} - {{ label }}</p>
               <p class="widget-title">—</p>
               <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
@@ -375,7 +375,7 @@
       <p class="home-row-label">3 months and over</p>
       <div class="home-widgets">
         {% for metric, label, href in [
-          ('mortality', 'Mortality', url_for('events_deaths')),
+          ('mortality', 'Mortality', url_for('events_deaths') ~ '?stock=youngstock'),
           ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
           ('scours', 'Scours', health_disease_href('SCOURS', stock='youngstock')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='youngstock')),
@@ -970,7 +970,7 @@
   const healthHrefs = {
     calf_scours: `/events/disease?disease=SCOURS&${healthDiseaseQuery.calves}`,
     calf_pneumonia: `/events/disease?disease=PNEU&${healthDiseaseQuery.calves}`,
-    ys_mortality: "/events/deaths",
+    ys_mortality: "/events/deaths?stock=youngstock",
     ys_certs: "/events/sales?reason=OFS",
     ys_scours: `/events/disease?disease=SCOURS&${healthDiseaseQuery.youngstock}`,
     ys_pneumonia: `/events/disease?disease=PNEU&${healthDiseaseQuery.youngstock}`,
@@ -1059,7 +1059,7 @@
         const disease = metric === "beef_calf_scours" ? "SCOURS" : "PNEU";
         const code = farm.replace(/ beef calves$/, "");
         const farms = code === "ALH" ? ["ALH", "BNK"] : [code];
-        href = `/events/disease?${farms.map((item) => `farm=${encodeURIComponent(item)}`).join("&")}&disease=${disease}&${healthDiseaseQuery.calves}`;
+        href = `/events/disease?${farms.map((item) => `farm=${encodeURIComponent(item)}`).join("&")}&disease=${disease}&${healthDiseaseQuery.beef}`;
       } else if (healthHrefs[metric]) href = healthHrefs[metric];
       else if (metric === "sire_conception") href = "/fertility/sire";
       else if (metric === "technician_conception") href = "/fertility/technician";

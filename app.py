@@ -3193,6 +3193,7 @@ def events_api_report(slug: str):
     farms = request.args.getlist("farm") or None
     lact = request.args.getlist("lact") or None
     parity = request.args.getlist("parity") or None
+    stock = request.args.getlist("stock") or None
     semen = request.args.getlist("semen") or None
     protocol = request.args.getlist("protocol") or None
     category = request.args.getlist("category") or None
@@ -3241,6 +3242,7 @@ def events_api_report(slug: str):
                 event_to=event_to,
                 lact_groups=lact,
                 parity_groups=parity,
+                stock_groups=stock,
                 fiscal_year=fiscal_year,
                 disease=disease,
                 semen_types=semen,

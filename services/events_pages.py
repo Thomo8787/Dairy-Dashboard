@@ -7,7 +7,7 @@ from typing import Any
 
 from flask import has_request_context, request
 
-from services.events_common import DISEASE_EVENT_LABELS, DISEASE_FILTER_OPTIONS, PARITY_GROUPS
+from services.events_common import DISEASE_EVENT_LABELS, DISEASE_FILTER_OPTIONS, HEALTH_STOCK_GROUPS
 from services.farms import FARM_CHART_COLORS, FARMS, HERD_FARM_OPTIONS
 
 EVENT_PAGES: dict[str, dict[str, Any]] = {
@@ -32,14 +32,14 @@ EVENT_PAGES: dict[str, dict[str, Any]] = {
         "chart_title": "Deaths by Month",
         "nav": "events_deaths",
         "template": "events/report.html",
-        "show_parity_filter": True,
+        "show_stock_group_filter": True,
     },
     "disease": {
         "heading": "Disease",
         "chart_title": "Disease Episodes by Month",
         "nav": "events_disease",
         "template": "events/report.html",
-        "show_parity_filter": True,
+        "show_stock_group_filter": True,
         "show_disease_filter": True,
         "show_disease_scatter": True,
     },
@@ -127,23 +127,25 @@ def _non_negative_int_arg(name: str) -> int | None:
     return value
 
 
-def disease_link_state() -> dict[str, Any]:
-    """Parity and age box a Health tile puts on the Disease page.
+def health_stock_link_state() -> dict[str, Any]:
+    """Stock group and age box a Health tile puts on Disease or Deaths.
 
-    No parity in the URL keeps the page default: Cows on, DIM filled in
-    after the data loads. A cow tile sends parity only, which selects Cows
-    and leaves the DIM box empty. Youngstock and calf tiles also send the
-    age-in-days From / To.
+    No stock in the URL keeps the page default: Dairy on, and on Disease
+    the DIM box fills in after the data loads. A cow tile sends stock=dairy
+    and leaves DIM empty. Calf, youngstock, and beef tiles send that stock
+    group and leave the age box empty, because the group is already the
+    same split as the tile.
     """
-    parity: list[str] = []
+    stock: list[str] = []
     y_min: int | None = None
     y_max: int | None = None
     if has_request_context():
-        parity = [group for group in request.args.getlist("parity") if group in PARITY_GROUPS]
+        stock = [group for group in request.args.getlist("stock") if group in HEALTH_STOCK_GROUPS]
         y_min = _non_negative_int_arg("y_min")
         y_max = _non_negative_int_arg("y_max")
     y_from_url = y_min is not None or y_max is not None
-    leave_y_unset = bool(parity) and not y_from_url
+    leave_y_unset = bool(stock) and not y_from_url
+    rearing_only = bool(stock) and "dairy" not in stock
     if y_from_url:
         y_input_min: int | str = 0 if y_min is None else y_min
         y_input_max: int | str = "" if y_max is None else y_max
@@ -160,12 +162,12 @@ def disease_link_state() -> dict[str, Any]:
         y_input_ceiling = 0
         y_open_ended = False
     return {
-        "initial_parity": parity,
+        "initial_stock": stock,
         "initial_y_min": y_min,
         "initial_y_max": y_max,
         "y_from_url": y_from_url,
         "leave_y_unset": leave_y_unset,
-        "age_axis": parity == ["primiparous"],
+        "age_axis": rearing_only,
         "y_input_min": y_input_min,
         "y_input_max": y_input_max,
         "y_input_ceiling": y_input_ceiling,
@@ -175,8 +177,8 @@ def disease_link_state() -> dict[str, Any]:
 
 def events_template_extras(slug: str, *, is_admin: bool) -> dict[str, Any]:
     page = EVENT_PAGES[slug]
-    link = disease_link_state() if slug == "disease" else {
-        "initial_parity": [],
+    link = health_stock_link_state() if slug in {"disease", "deaths"} else {
+        "initial_stock": [],
         "initial_y_min": None,
         "initial_y_max": None,
         "y_from_url": False,
@@ -196,6 +198,7 @@ def events_template_extras(slug: str, *, is_admin: bool) -> dict[str, Any]:
         "farm_titles": farm_titles(),
         "show_lact_filter": bool(page.get("show_lact_filter")),
         "show_parity_filter": bool(page.get("show_parity_filter")),
+        "show_stock_group_filter": bool(page.get("show_stock_group_filter")),
         "show_parity_beef": bool(page.get("show_parity_beef")),
         "parity_exclusive": False,
         "parity_default_both": False,
