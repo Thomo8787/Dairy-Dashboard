@@ -131,6 +131,7 @@ class WeightsReportTests(unittest.TestCase):
             self.assertEqual(row["count"], 0)
             self.assertTrue(row["low_count"])
             self.assertIsNone(row["herd_dlwg"])
+        self.assertEqual(report["points"], [])
 
     def test_birth_average_is_dairy_heifers_born_in_the_window(self):
         start, end = weight_window(self.today)
@@ -330,3 +331,153 @@ class WeightsReportTests(unittest.TestCase):
         self.assertEqual(row["count"], 1)
         self.assertEqual(row["herd_kg"], 340.0)
         self.assertTrue(row["low_count"])
+
+    def _points(self, farms: list[str] | None = None):
+        return [
+            (point["kind"], point["farm"], point["animal"], point["age_days"], point["kg"])
+            for point in self._report(farms)["points"]
+        ]
+
+    def test_scatter_includes_every_birth_and_measure(self):
+        born = self.today - dt.timedelta(days=200)
+        start, _end = weight_window(self.today)
+        with get_session() as db:
+            self._birth(db, "h", born, 41)
+            self._measure(db, "h", born + dt.timedelta(days=80), 90, born)
+            self._measure(db, "h", born + dt.timedelta(days=91), 130, born)
+            self._measure(db, "h", born + dt.timedelta(days=183), 185, born)
+            self._measure(db, "text", born + dt.timedelta(days=40), None, born, remark="182.5 kg")
+            self._birth(db, "bull", self.today - dt.timedelta(days=10), 90, gndr="M")
+            self._birth(db, "beef", self.today - dt.timedelta(days=10), 90, cbrd=121)
+            self._birth(db, "old", start - dt.timedelta(days=1), 90)
+            self._birth(db, "today", self.today, 42)
+            self._birth(db, "zero", self.today - dt.timedelta(days=10), 0)
+            self._measure(db, "cow", born + dt.timedelta(days=91), 500, born, lact=1)
+            self._measure(db, "male", born + dt.timedelta(days=91), 500, born, gndr="M")
+            self._measure(db, "beefm", born + dt.timedelta(days=91), 500, born, cbrd=105)
+            self._measure(db, "fresh", born + dt.timedelta(days=91), 500, born, event="FRESH")
+            self._measure(db, "blank", born + dt.timedelta(days=91), None, born, remark="no number")
+            self._measure(db, "none", born + dt.timedelta(days=91), None, born, remark="0")
+            self._measure(db, "neg", born + dt.timedelta(days=91), None, born, remark="-40")
+            self._measure(db, "edge-breed", born + dt.timedelta(days=50), 70, born, cbrd=104)
+        self.assertEqual(
+            self._points(),
+            [
+                ("birth", "ALH", "h", 0, 41.0),
+                ("birth", "ALH", "today", 0, 42.0),
+                ("measure", "ALH", "text", 40, 182.5),
+                ("measure", "ALH", "edge-breed", 50, 70.0),
+                ("measure", "ALH", "h", 80, 90.0),
+                ("measure", "ALH", "h", 91, 130.0),
+                ("measure", "ALH", "h", 183, 185.0),
+            ],
+        )
+        # The age chart still keeps one closest weight. The scatter keeps every weighing.
+        self.assertEqual(self._age("3")["count"], 1)
+        self.assertEqual(self._age("3")["herd_kg"], 130.0)
+        self.assertEqual(self._age("birth")["count"], 2)
+        self.assertEqual(self._age("birth")["herd_kg"], 41.5)
+
+    def test_scatter_age_uses_the_birth_file_and_skips_a_missing_date(self):
+        real_born = self.today - dt.timedelta(days=200)
+        fake_born = self.today - dt.timedelta(days=40)
+        with get_session() as db:
+            self._birth(db, "h", real_born, None)
+            self._measure(db, "h", real_born + dt.timedelta(days=91), 125, fake_born)
+            self._measure(db, "undated", self.today - dt.timedelta(days=5), 80, real_born)
+            db.flush()
+            undated = db.query(CowEvent).filter(CowEvent.cow_id == "undated").one()
+            undated.bdat = None
+        self.assertEqual(
+            self._points(),
+            [("measure", "ALH", "h", 91, 125.0)],
+        )
+
+    def test_scatter_includes_a_weighing_on_the_birth_day_and_skips_one_before_it(self):
+        born = self.today - dt.timedelta(days=30)
+        with get_session() as db:
+            self._birth(db, "h", born, 40)
+            self._measure(db, "h", born - dt.timedelta(days=1), 99, born)
+            self._measure(db, "h", born, 41, born)
+        self.assertEqual(
+            self._points(),
+            [
+                ("birth", "ALH", "h", 0, 40.0),
+                ("measure", "ALH", "h", 0, 41.0),
+            ],
+        )
+
+    def test_scatter_keeps_the_later_birth_weight_once(self):
+        born = self.today - dt.timedelta(days=5)
+        with get_session() as db:
+            self._birth(db, "h", born, 30)
+            self._birth(db, "h", born, 46)
+            self._measure(db, "h", born + dt.timedelta(days=2), 48, born)
+            self._measure(db, "h", born + dt.timedelta(days=2), 49, born)
+        self.assertEqual(
+            self._points(),
+            [
+                ("birth", "ALH", "h", 0, 46.0),
+                ("measure", "ALH", "h", 2, 48.0),
+                ("measure", "ALH", "h", 2, 49.0),
+            ],
+        )
+
+    def test_scatter_follows_the_farm_filter_and_the_window_edge(self):
+        start, end = weight_window(self.today)
+        born = start - dt.timedelta(days=100)
+        with get_session() as db:
+            self._birth(db, "h", born, 41, farm="ALH")
+            self._birth(db, "b", self.today - dt.timedelta(days=3), 60, farm="BNK")
+            self._measure(db, "h", start - dt.timedelta(days=1), 999, born, farm="ALH")
+            self._measure(db, "h", start, 80, born, farm="ALH")
+            self._measure(db, "h", end, 90, born, farm="ALH")
+        self.assertEqual(
+            self._points(),
+            [
+                ("birth", "BNK", "b", 0, 60.0),
+                ("measure", "ALH", "h", 100, 80.0),
+                ("measure", "ALH", "h", (end - born).days, 90.0),
+            ],
+        )
+        self.assertEqual(
+            self._points(["ALH"]),
+            [
+                ("measure", "ALH", "h", 100, 80.0),
+                ("measure", "ALH", "h", (end - born).days, 90.0),
+            ],
+        )
+        self.assertEqual(self._points(["BNK"]), [("birth", "BNK", "b", 0, 60.0)])
+
+    def test_weights_page_keeps_both_charts(self):
+        from services.auth import create_user
+        import app as dashboard
+
+        create_user(
+            email="weights-page@example.com",
+            password="test-pass-123",
+            permissions={"perm_events": True},
+        )
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": "weights-page@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        page = client.get("/events/weights")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn('id="weights-chart"', html)
+        self.assertIn("Dairy heifer liveweight and daily liveweight gain by age", html)
+        self.assertIn('id="weights-scatter"', html)
+        self.assertIn("Dairy heifer weight by age", html)
+        self.assertIn('data-unit="months"', html)
+        self.assertIn('data-unit="days"', html)
+        self.assertIn("Each dot is one weight", html)
+        self.assertNotIn("dlwg_11", html)
+        api = client.get("/events/api/weights")
+        self.assertEqual(api.status_code, 200)
+        body = api.get_json()
+        self.assertEqual(len(body["ages"]), 6)
+        self.assertEqual(body["points"], [])
