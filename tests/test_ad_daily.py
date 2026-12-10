@@ -246,6 +246,19 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("m101", fields)
         self.assertIn("m574", fields)
         self.assertLess(fields.index("m101"), fields.index("fit_meter"))
+        self.assertEqual(
+            fields[fields.index("pre_treatment_3") + 1 : fields.index("m101")],
+            [
+                "lt2",
+                "pt6",
+                "lt10",
+                "separated_digestate",
+                "pre_treatment_tank",
+                "digestate_level",
+                "digestate_gas_holder",
+                "lt8",
+            ],
+        )
 
         keys = [column["key"] for column in feed_sheet_columns()]
         self.assertEqual(
@@ -373,6 +386,34 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Save Wednesday 9 Dec 2026", html)
         earlier = (WED - timedelta(days=SHEET_DAYS)).isoformat()
         self.assertIn(f"date={earlier}", html)
+        self.assertIn("Digester Temperature No.1", html)
+        self.assertIn("Digester Temperature No.2", html)
+        self.assertIn("Digester Temperature No.3", html)
+        self.assertIn("Pre-Treatment No.1 Temperature", html)
+        self.assertIn("Pre-Treatment No.2 Temperature", html)
+        self.assertIn("Pre-Treatment No.3 Temperature", html)
+        self.assertIn('data-ad-field="pre_treatment_1"', html)
+        self.assertIn('name="pre_treatment_1"', html)
+        self.assertNotIn("Hydrolysis Tank", html)
+        self.assertLess(html.index('data-ad-field="tt3"'), html.index('data-ad-field="tt5"'))
+        self.assertLess(html.index('data-ad-field="tt6"'), html.index('data-ad-field="pre_treatment_1"'))
+        self.assertIn("Buffer Tank Level", html)
+        self.assertIn("Primary Digester Level", html)
+        self.assertIn("Digestate Storage Level", html)
+        self.assertIn("Separated Digestate Level", html)
+        self.assertIn("Pre-Treatment Tank Level", html)
+        self.assertIn("Digestate Gas Holder Level", html)
+        self.assertIn("Combined Gas Holder Level", html)
+        self.assertIn('name="separated_digestate"', html)
+        self.assertNotIn("Digestate Tank Level", html)
+        self.assertLess(html.index('data-ad-field="lt2"'), html.index('data-ad-field="pt6"'))
+        self.assertLess(html.index('data-ad-field="pt6"'), html.index('data-ad-field="lt10"'))
+        self.assertLess(html.index('data-ad-field="lt10"'), html.index('data-ad-field="separated_digestate"'))
+        self.assertLess(html.index('data-ad-field="separated_digestate"'), html.index('data-ad-field="pre_treatment_tank"'))
+        self.assertLess(html.index('data-ad-field="pre_treatment_tank"'), html.index('data-ad-field="digestate_level"'))
+        self.assertLess(html.index('data-ad-field="digestate_level"'), html.index('data-ad-field="digestate_gas_holder"'))
+        self.assertLess(html.index('data-ad-field="digestate_gas_holder"'), html.index('data-ad-field="lt8"'))
+        self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="m101"'))
         self.assertNotIn("Drying floor", html)
         self.assertNotIn("CHP Efficiency", html)
         self.assertNotIn("feed cost", html.lower())
