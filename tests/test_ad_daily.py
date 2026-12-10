@@ -454,7 +454,37 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("ALH FARM Use 2", html)
         self.assertIn("Dryer Use", html)
         self.assertIn("Digester 3 (446)", html)
-        self.assertIn("Pasteursation Heat Meter (452)", html)
+        self.assertIn("Pasteurisation Heat Meter (452)", html)
+        self.assertNotIn("Pasteursation", html)
+        named = {
+            row["field"].key: row["field"].label
+            for row in reading_sheet_rows()
+            if row["kind"] == "field"
+        }
+        self.assertEqual(
+            [named[key] for key in (
+                "chp_heat",
+                "drier_heat",
+                "digester_1_heat",
+                "digester_2_heat",
+                "digester_3_heat",
+                "pasteurisation_heat",
+                "biogas_boiler_1_gas",
+                "biogas_boiler_2_gas",
+                "chp_gas_flow",
+            )],
+            [
+                "CHP Heat Meter (772)",
+                "Dryer Heat Meter (475)",
+                "Digester 1 (218)",
+                "Digester 2 (451)",
+                "Digester 3 (446)",
+                "Pasteurisation Heat Meter (452)",
+                "Biogas Boiler 1 Gas Flow",
+                "Biogas Boiler 2 Gas Flow chp2",
+                "CHP Gas flow meter",
+            ],
+        )
         self.assertIn("CHP Gas flow meter", html)
         self.assertIn('name="chp_2_export"', html)
         self.assertNotIn("FiT Meter", html)
