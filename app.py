@@ -96,6 +96,7 @@ from services.conception_report import conception_tables
 from services.preg_rate_report import pregnancy_rate_tables
 from services.stp_report import build_stp_report
 from services.urine_ph_report import build_urine_ph_report
+from services.weights_report import build_weights_report
 from services.breeding_sires import (
     delete_sire_classification,
     list_all_sires,
@@ -3033,6 +3034,12 @@ def events_urine_ph():
     return _render_events_page("urine-ph")
 
 
+@app.route("/events/weights")
+@permission_required("perm_events")
+def events_weights():
+    return _render_events_page("weights")
+
+
 def _render_fertility(view: str, heading: str):
     user = current_user()
     return render_template(
@@ -3221,6 +3228,8 @@ def events_api_report(slug: str):
                 event_from=event_from,
                 event_to=event_to,
             )
+        elif slug == "weights":
+            payload = build_weights_report(session, farms=farms)
         else:
             payload = build_events_page_report(
                 session,

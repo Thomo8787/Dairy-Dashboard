@@ -1,0 +1,550 @@
+{% extends "base.html" %}
+
+{% block page_title %}{{ page_heading }}{% endblock %}
+
+{% block extra_head %}
+  <style>
+    main { max-width: none; }
+    .page-layout {
+      display: grid;
+      grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+      gap: 1.5rem;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .page-layout { grid-template-columns: 1fr; }
+    }
+    .sidebar-column {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      min-width: 0;
+    }
+    .filter-panel,
+    .chart-panel,
+    .table-panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .filter-panel h2,
+    .chart-panel h2,
+    .table-panel h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1rem;
+    }
+    .filter-section { margin-bottom: 1rem; }
+    .filter-section:last-of-type { margin-bottom: 0; }
+    .filter-section .section-label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+    .slicer-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+    }
+    .slicer-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.3rem;
+      min-height: 3.25rem;
+      padding: 0.5rem 0.4rem;
+      border: 2px solid var(--line);
+      border-radius: 8px;
+      background: #f3f4f6;
+      color: var(--muted);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .slicer-btn .slicer-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.5rem;
+      height: 1.5rem;
+      border-radius: 999px;
+      background: #e5e7eb;
+      color: #9ca3af;
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+    .farm-slicer .slicer-btn.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .farm-slicer .slicer-btn.selected .slicer-icon {
+      background: #fff;
+      color: var(--accent);
+    }
+    .filter-note,
+    .meta-line,
+    .chart-note {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.8125rem;
+      line-height: 1.45;
+    }
+    .chart-note + .chart-note { margin-top: 0.35rem; }
+    .filter-actions {
+      margin-top: 0.75rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--line);
+    }
+    .filter-actions button { width: 100%; margin: 0; }
+    .content-panel {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .chart-canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: min(72vw, 440px);
+      min-height: 280px;
+    }
+    .table-scroll {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .weights-table {
+      min-width: 34rem;
+      font-size: 0.875rem;
+    }
+    .weights-table th,
+    .weights-table td {
+      white-space: nowrap;
+      text-align: right;
+    }
+    .weights-table th:first-child,
+    .weights-table td:first-child { text-align: left; }
+    .weights-table .herd { color: #2f6b45; }
+    .weights-table .target { color: #1d4f91; }
+    .heifer-count {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .heifer-count.is-low {
+      color: #9a3412;
+      font-weight: 700;
+    }
+    .empty-state {
+      padding: 1.5rem 0.5rem;
+      text-align: center;
+      color: var(--muted);
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <div class="page-layout">
+    <div class="sidebar-column">
+      <aside class="filter-panel">
+        <h2>Filters</h2>
+        <div class="filter-section">
+          <span class="section-label">Farm</span>
+          <div class="slicer-group farm-slicer" role="group" aria-label="Farm">
+            {% for farm in farm_options %}
+            <button
+              type="button"
+              class="slicer-btn selected"
+              data-value="{{ farm }}"
+              aria-pressed="true"
+            >
+              <span class="slicer-icon" aria-hidden="true">{{ farm[0] }}</span>
+              {{ farm }}
+            </button>
+            {% endfor %}
+          </div>
+        </div>
+        <p class="filter-note">Dairy heifer weights from the last 12 months.</p>
+        <div class="filter-actions">
+          <button type="button" class="secondary small" id="clear-filters-btn">Clear filters</button>
+        </div>
+        {% include "events/_refresh.html" %}
+      </aside>
+    </div>
+
+    <section class="content-panel">
+      <div class="chart-panel">
+        <h2>{{ chart_title }}</h2>
+        <p class="meta-line" id="meta-line">Loading weights…</p>
+        <p class="chart-note">
+          The line is liveweight. The bars are stage daily liveweight gain, from the previous age to this one.
+          Birth weight comes from the birth file. Other ages use the closest weight within 30 days.
+          8 months is the closest weight from day 214 to 259.
+        </p>
+        <p class="chart-note">
+          Holstein target for a 685 kg mature weight, at birth, 3, 9, 12 and 14 months.
+          The count is the heifers in that average. An age under 20 heifers is still shown.
+        </p>
+        <p id="weights-error" class="empty-state" hidden></p>
+        <div class="chart-canvas-wrap">
+          <canvas id="weights-chart" role="img" aria-label="Dairy heifer liveweight and daily liveweight gain by age"></canvas>
+        </div>
+      </div>
+
+      <div class="table-panel">
+        <h2>Numbers</h2>
+        <div class="table-scroll">
+          <table class="weights-table">
+            <thead>
+              <tr>
+                <th scope="col">Age</th>
+                <th scope="col" class="herd">Herd kg</th>
+                <th scope="col" class="herd">Herd DLWG</th>
+                <th scope="col" class="target">Target kg</th>
+                <th scope="col" class="target">Target DLWG</th>
+              </tr>
+            </thead>
+            <tbody id="weights-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js" crossorigin="anonymous"></script>
+  <script>
+    const HERD_LINE = "#2f6b45";
+    const HERD_BAR = "#8fbf9a";
+    const TARGET_LINE = "#1d4f91";
+    const TARGET_BAR = "#9bb8d4";
+    let weightsChart = null;
+    let lastPayload = null;
+    let resizeTimer = null;
+
+    function selectedFarms() {
+      return [...document.querySelectorAll(".farm-slicer .slicer-btn.selected")]
+        .map(btn => btn.dataset.value);
+    }
+
+    function bindFarmSlicers() {
+      document.querySelectorAll(".farm-slicer .slicer-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const selected = btn.classList.contains("selected");
+          const count = document.querySelectorAll(".farm-slicer .slicer-btn.selected").length;
+          if (selected && count <= 1) return;
+          btn.classList.toggle("selected", !selected);
+          btn.setAttribute("aria-pressed", btn.classList.contains("selected") ? "true" : "false");
+          loadReport();
+        });
+      });
+    }
+
+    function resetFarmSlicers() {
+      document.querySelectorAll(".farm-slicer .slicer-btn").forEach(btn => {
+        btn.classList.add("selected");
+        btn.setAttribute("aria-pressed", "true");
+      });
+    }
+
+    function formatDay(iso) {
+      if (!iso) return "";
+      const [year, month, day] = iso.split("-").map(Number);
+      return new Date(year, month - 1, day).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
+    }
+
+    function formatHerdKg(value) {
+      if (value == null) return "—";
+      return Number(value).toFixed(1);
+    }
+
+    function formatTargetKg(value) {
+      if (value == null) return "—";
+      return String(value);
+    }
+
+    function formatDlwg(value) {
+      if (value == null) return "—";
+      return Number(value).toFixed(2);
+    }
+
+    function heiferLabel(count) {
+      return count === 1 ? "1 heifer" : count + " heifers";
+    }
+
+    function textCell(value, header) {
+      const cell = document.createElement(header ? "th" : "td");
+      if (header) cell.scope = "row";
+      cell.textContent = value;
+      return cell;
+    }
+
+    function valueCell(valueText, count, low) {
+      const cell = document.createElement("td");
+      const value = document.createElement("div");
+      value.textContent = valueText;
+      cell.append(value);
+      if (count != null) {
+        const note = document.createElement("div");
+        note.className = "heifer-count" + (low ? " is-low" : "");
+        note.textContent = heiferLabel(count);
+        cell.append(note);
+      }
+      return cell;
+    }
+
+    function renderTable(ages) {
+      const body = document.getElementById("weights-body");
+      body.replaceChildren();
+      ages.forEach(age => {
+        const row = document.createElement("tr");
+        const dlwgCount = age.id === "birth" ? null : age.dlwg_count;
+        row.append(
+          textCell(age.label, true),
+          valueCell(formatHerdKg(age.herd_kg), age.count, age.count < 20),
+          valueCell(formatDlwg(age.herd_dlwg), dlwgCount, dlwgCount != null && dlwgCount < 20),
+          textCell(formatTargetKg(age.target_kg)),
+          textCell(formatDlwg(age.target_dlwg))
+        );
+        body.append(row);
+      });
+    }
+
+    function labelPlugin(kind) {
+      return {
+        display(context) {
+          if (window.innerWidth < 720) return false;
+          return context.dataset.data[context.dataIndex] != null;
+        },
+        color: kind === "kg" ? HERD_LINE : "#1a2a1f",
+        anchor: "end",
+        align: kind === "kg" ? "top" : "end",
+        offset: kind === "kg" ? 8 : 2,
+        clamp: true,
+        clip: false,
+        font: { family: "Outfit, Segoe UI, sans-serif", size: 11, weight: 600 },
+        formatter(value) {
+          if (value == null) return "";
+          return kind === "kg" ? formatHerdKg(value) : formatDlwg(value);
+        },
+      };
+    }
+
+    function renderChart(payload) {
+      const canvas = document.getElementById("weights-chart");
+      if (!canvas || typeof Chart === "undefined") return;
+      if (weightsChart) {
+        weightsChart.destroy();
+        weightsChart = null;
+      }
+      const ages = payload.ages || [];
+      const narrow = window.innerWidth < 720;
+      const labelsOn = !narrow;
+      const kgValues = ages.flatMap(age => [age.herd_kg, age.target_kg]).filter(value => value != null);
+      const dlwgValues = ages.flatMap(age => [age.herd_dlwg, age.target_dlwg]).filter(value => value != null);
+      const kgMax = kgValues.length ? Math.max(...kgValues) * 1.18 : undefined;
+      const dlwgMax = dlwgValues.length ? Math.max(1.4, Math.max(...dlwgValues) * 1.45) : 1.4;
+      weightsChart = new Chart(canvas, {
+        type: "bar",
+        data: {
+          labels: ages.map(age => [age.label, "n=" + age.count]),
+          datasets: [
+            {
+              type: "bar",
+              label: "Herd DLWG",
+              data: ages.map(age => age.herd_dlwg),
+              yAxisID: "yDlwg",
+              backgroundColor: HERD_BAR,
+              borderColor: HERD_BAR,
+              order: 2,
+              datalabels: { display: false },
+            },
+            {
+              type: "bar",
+              label: "Target DLWG",
+              data: ages.map(age => age.target_dlwg),
+              yAxisID: "yDlwg",
+              backgroundColor: TARGET_BAR,
+              borderColor: TARGET_BAR,
+              order: 2,
+              datalabels: { display: false },
+            },
+            {
+              type: "line",
+              label: "Herd liveweight",
+              data: ages.map(age => age.herd_kg),
+              yAxisID: "yKg",
+              borderColor: HERD_LINE,
+              backgroundColor: HERD_LINE,
+              borderWidth: 2,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              pointBackgroundColor: "#fff",
+              pointBorderColor: HERD_LINE,
+              pointBorderWidth: 2,
+              spanGaps: false,
+              tension: 0,
+              order: 1,
+              datalabels: labelPlugin("kg"),
+            },
+            {
+              type: "line",
+              label: "Holstein target",
+              data: ages.map(age => age.target_kg),
+              yAxisID: "yKg",
+              borderColor: TARGET_LINE,
+              backgroundColor: TARGET_LINE,
+              borderWidth: 2,
+              borderDash: [6, 4],
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              pointBackgroundColor: "#fff",
+              pointBorderColor: TARGET_LINE,
+              pointBorderWidth: 2,
+              spanGaps: true,
+              tension: 0,
+              order: 0,
+              datalabels: { display: false },
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { top: labelsOn ? 18 : 4, right: 8, left: 0, bottom: 0 } },
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: {
+              position: "bottom",
+              labels: {
+                boxWidth: 12,
+                padding: 14,
+                color: "#1a2a1f",
+                font: { family: "Outfit, Segoe UI, sans-serif", size: 12 },
+              },
+            },
+            tooltip: {
+              callbacks: {
+                title(items) {
+                  const age = ages[items[0].dataIndex];
+                  return age ? age.label : "";
+                },
+                label(context) {
+                  const age = ages[context.dataIndex];
+                  if (!age) return "";
+                  if (context.dataset.label === "Herd liveweight") {
+                    if (age.herd_kg == null) return "Herd liveweight: no weights";
+                    return "Herd liveweight: " + formatHerdKg(age.herd_kg) + " kg (" + heiferLabel(age.count) + ")";
+                  }
+                  if (context.dataset.label === "Holstein target") {
+                    if (age.target_kg == null) return "Holstein target: no target at this age";
+                    return "Holstein target: " + formatTargetKg(age.target_kg) + " kg";
+                  }
+                  if (context.dataset.label === "Herd DLWG") {
+                    if (age.herd_dlwg == null) return "Herd DLWG: no paired weights";
+                    return "Herd DLWG: " + formatDlwg(age.herd_dlwg) + " kg/day (" + heiferLabel(age.dlwg_count) + ")";
+                  }
+                  if (age.target_dlwg == null) return "Target DLWG: no target at this age";
+                  return "Target DLWG: " + formatDlwg(age.target_dlwg) + " kg/day";
+                },
+              },
+            },
+            datalabels: { display: false },
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: {
+                color: "#5d6f63",
+                maxRotation: 0,
+                autoSkip: false,
+                font: { family: "Outfit, Segoe UI, sans-serif", size: narrow ? 10 : 11 },
+              },
+              title: {
+                display: true,
+                text: "Age",
+                color: "#5d6f63",
+                font: { family: "Outfit, Segoe UI, sans-serif", size: 12 },
+              },
+            },
+            yKg: {
+              type: "linear",
+              position: "left",
+              beginAtZero: true,
+              suggestedMax: kgMax,
+              title: {
+                display: !narrow,
+                text: "Liveweight (kg)",
+                color: HERD_LINE,
+                font: { family: "Outfit, Segoe UI, sans-serif", size: 12 },
+              },
+              ticks: { color: "#1a2a1f" },
+              grid: { color: "#e3ebe4" },
+            },
+            yDlwg: {
+              type: "linear",
+              position: "right",
+              beginAtZero: true,
+              suggestedMax: dlwgMax,
+              title: {
+                display: !narrow,
+                text: "DLWG (kg/day)",
+                color: "#1a2a1f",
+                font: { family: "Outfit, Segoe UI, sans-serif", size: 12 },
+              },
+              ticks: { color: "#1a2a1f" },
+              grid: { drawOnChartArea: false },
+            },
+          },
+        },
+      });
+    }
+
+    function render(payload) {
+      lastPayload = payload;
+      const meta = document.getElementById("meta-line");
+      meta.textContent = "Weights from " + formatDay(payload.weight_from) + " to " + formatDay(payload.weight_to) + ". Dairy heifers, lactation 0.";
+      renderTable(payload.ages || []);
+      renderChart(payload);
+    }
+
+    async function loadReport() {
+      const error = document.getElementById("weights-error");
+      error.hidden = true;
+      const params = new URLSearchParams();
+      selectedFarms().forEach(farm => params.append("farm", farm));
+      try {
+        const response = await fetch("/events/api/weights?" + params.toString());
+        if (!response.ok) throw new Error("Could not load weights.");
+        const payload = await response.json();
+        render(payload);
+      } catch (err) {
+        error.hidden = false;
+        error.textContent = "Weights could not be loaded.";
+      }
+    }
+
+    document.getElementById("clear-filters-btn").addEventListener("click", () => {
+      resetFarmSlicers();
+      loadReport();
+    });
+    bindFarmSlicers();
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (lastPayload) renderChart(lastPayload);
+      }, 150);
+    });
+    if (window.Chart && window.ChartDataLabels) Chart.register(window.ChartDataLabels);
+    loadReport();
+  </script>
+{% endblock %}

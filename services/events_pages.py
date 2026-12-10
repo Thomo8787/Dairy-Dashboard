@@ -78,6 +78,12 @@ EVENT_PAGES: dict[str, dict[str, Any]] = {
         "nav": "events_urine_ph",
         "template": "events/urine_ph.html",
     },
+    "weights": {
+        "heading": "Weights",
+        "chart_title": "Dairy heifer weights",
+        "nav": "events_weights",
+        "template": "events/weights.html",
+    },
 }
 
 

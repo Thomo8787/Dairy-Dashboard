@@ -159,6 +159,7 @@ NAV_ITEMS = [
             {"id": "events_breedings", "label": "Breedings", "endpoint": "events_breedings", "permission": "perm_events"},
             {"id": "events_total_protein", "label": "Total Protein", "endpoint": "events_total_protein", "permission": "perm_events"},
             {"id": "events_urine_ph", "label": "Urine PH", "endpoint": "events_urine_ph", "permission": "perm_events"},
+            {"id": "events_weights", "label": "Weights", "endpoint": "events_weights", "permission": "perm_events"},
         ],
     },
     {
