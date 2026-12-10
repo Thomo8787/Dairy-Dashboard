@@ -7,6 +7,36 @@
   var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-ad-tab]"));
   var panels = Array.prototype.slice.call(document.querySelectorAll("[data-ad-panel]"));
 
+  function pinSheets() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ad-sheet-end]"), function (box) {
+      if (box.getAttribute("data-ad-pinned") === "1" || box.offsetWidth === 0) return;
+      var table = box.querySelector("table");
+      var label = box.querySelector("thead .ad-sheet-label");
+      if (table) table.style.marginRight = "";
+      box.scrollLeft = box.scrollWidth;
+      if (table && label) {
+        var edge = label.getBoundingClientRect().right;
+        var pad = 0;
+        Array.prototype.forEach.call(box.querySelectorAll("thead th.ad-sheet-day"), function (cell) {
+          var rect = cell.getBoundingClientRect();
+          if (rect.left < edge - 0.5 && rect.right > edge + 0.5) {
+            pad = Math.ceil(rect.right - edge);
+          }
+        });
+        if (pad > 1) {
+          table.style.marginRight = pad + "px";
+          box.scrollLeft = box.scrollWidth;
+        }
+      }
+      box.setAttribute("data-ad-pinned", "1");
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ad-sheet-bottom]"), function (box) {
+      if (box.getAttribute("data-ad-pinned") === "1" || box.offsetWidth === 0) return;
+      box.scrollTop = box.scrollHeight;
+      box.setAttribute("data-ad-pinned", "1");
+    });
+  }
+
   function show(view) {
     tabs.forEach(function (tab) {
       var on = tab.getAttribute("data-ad-tab") === view;
@@ -18,12 +48,23 @@
     });
     page.classList.toggle("is-photos", view === "photos");
     if (viewInput) viewInput.value = view;
+    pinSheets();
   }
 
   tabs.forEach(function (tab) {
     tab.addEventListener("click", function () {
       show(tab.getAttribute("data-ad-tab"));
     });
+  });
+
+  pinSheets();
+  window.addEventListener("resize", function () {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ad-sheet-end], [data-ad-sheet-bottom]"), function (box) {
+      box.removeAttribute("data-ad-pinned");
+      var table = box.querySelector("table");
+      if (table) table.style.marginRight = "";
+    });
+    pinSheets();
   });
 
   form.addEventListener("input", function () {

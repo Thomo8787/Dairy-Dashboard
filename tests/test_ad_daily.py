@@ -7,18 +7,22 @@ import os
 import tempfile
 import unittest
 import zipfile
-from datetime import date
+from datetime import date, timedelta
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="ad-daily-", suffix=".sqlite")
 os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from services.ad_plant import (  # noqa: E402
+    SHEET_DAYS,
     AdDailyError,
     export_photos_zip,
+    feed_sheet_columns,
     load_day,
+    load_sheet,
     meters_due_for_photo,
     photo_schedule,
+    reading_sheet_rows,
     replace_photo_schedule,
     save_day,
     save_photo,
@@ -230,6 +234,160 @@ class AdDailyTests(unittest.TestCase):
         with get_session() as db:
             _payload, _filename, count = export_photos_zip(db, on_date=MON)
         self.assertEqual(count, 0)
+
+    def test_sheet_rows_follow_the_readings_and_feeds_sheets(self):
+        fields = [row["field"].key for row in reading_sheet_rows() if row["kind"] == "field"]
+        groups = [row["name"] for row in reading_sheet_rows() if row["kind"] == "group"]
+        self.assertEqual(fields[:6], ["weather", "time", "initials", "ch4", "h2s", "o2"])
+        self.assertEqual(
+            groups[:4],
+            ["Gas quality", "Temperatures", "Tank levels", "A2 meter hours"],
+        )
+        self.assertIn("m101", fields)
+        self.assertIn("m574", fields)
+        self.assertLess(fields.index("m101"), fields.index("fit_meter"))
+
+        keys = [column["key"] for column in feed_sheet_columns()]
+        self.assertEqual(
+            keys[:7],
+            [
+                "ferric_chloride",
+                "ferric_hydroxide",
+                "slurry_m3",
+                "cattle_slurry",
+                "residue_triolet_kg",
+                "total_dry",
+                "left_over_tmr",
+            ],
+        )
+        self.assertEqual(keys[-1], "crisps")
+        self.assertNotIn("total_feed_cost", keys)
+
+    def test_sheet_puts_each_day_in_a_column_and_works_out_the_feed_totals(self):
+        solids = {
+            "left_over_tmr": "10000",
+            "maize": "2000",
+            "grass_silage": "0",
+            "wholecrop_rye": "0",
+            "bread": "1800",
+            "crumb": "0",
+            "milled_maize": "0",
+            "barley_wheat": "0",
+            "bedding": "12000",
+            "box_manure": "8560",
+            "whey": "0",
+            "milk": "0",
+            "limestone": "0",
+            "trafford_gold": "0",
+        }
+        with get_session() as db:
+            save_day(
+                db,
+                TUE,
+                readings={"weather": "Dry 8°c", "time": "07:40", "initials": "MJ", "ch4": "54"},
+                feeds={"slurry_m3": "26823", "ferric_hydroxide": "200kgs"},
+            )
+            save_day(
+                db,
+                WED,
+                readings={"weather": "Wet 9.5°c", "ch4": "57.29", "m101": "5112"},
+                feeds={"slurry_m3": "27052", **solids},
+            )
+        with get_session() as db:
+            sheet = load_sheet(db, WED, days=3, today=THU)
+        self.assertEqual([column["iso"] for column in sheet["columns"]], ["2026-12-07", "2026-12-08", "2026-12-09"])
+        self.assertEqual(sheet["range_label"], "7–9 Dec 2026")
+        self.assertEqual(sheet["prev_end"], "2026-12-06")
+        self.assertEqual(sheet["next_end"], "2026-12-12")
+        self.assertTrue(sheet["can_later"])
+        monday, tuesday, wednesday = sheet["columns"]
+        self.assertEqual(monday["reading_cells"]["weather"], "")
+        self.assertFalse(monday["has_entry"])
+        self.assertEqual(tuesday["reading_cells"]["weather"], "Dry 8°c")
+        self.assertEqual(tuesday["reading_cells"]["time"], "07:40")
+        self.assertEqual(tuesday["reading_cells"]["initials"], "MJ")
+        self.assertEqual(wednesday["reading_cells"]["weather"], "Wet 9.5°c")
+        self.assertEqual(wednesday["reading_cells"]["ch4"], "57.29")
+        self.assertEqual(wednesday["reading_cells"]["m101"], "5112")
+        self.assertEqual(tuesday["feed_cells"]["ferric_hydroxide"], "200kgs")
+        self.assertEqual(wednesday["feed_cells"]["slurry_m3"], "27052")
+        self.assertEqual(wednesday["feed_cells"]["cattle_slurry"], "229")
+        self.assertEqual(wednesday["feed_cells"]["maize"], "2000")
+        self.assertEqual(wednesday["feed_cells"]["total_dry"], "34360")
+        self.assertTrue(wednesday["is_selected"])
+        self.assertFalse(tuesday["is_selected"])
+
+        with get_session() as db:
+            narrow = load_sheet(db, WED, days=1, today=WED)
+        self.assertEqual(narrow["columns"][0]["feed_cells"]["cattle_slurry"], "229")
+        self.assertFalse(narrow["can_later"])
+
+    def test_ad_page_shows_the_sheets_and_keeps_the_day_form(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-sheet@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        solids = {
+            "left_over_tmr": "10000",
+            "maize": "2000",
+            "bread": "1800",
+            "bedding": "12000",
+            "box_manure": "8560",
+        }
+        with get_session() as db:
+            save_day(db, TUE, feeds={"slurry_m3": "26823"})
+            save_day(
+                db,
+                WED,
+                readings={"weather": "Wet 9.5°c", "time": "07:45", "initials": "Craig", "ch4": "57.29", "m101": "5112"},
+                feeds={"slurry_m3": "27052", "ferric_hydroxide": "200kgs", **solids},
+            )
+
+        page = client.get("/ad?date=2026-12-09&view=readings")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertLess(html.index('id="ad-readings-sheet"'), html.index('id="ad-entry-readings"'))
+        self.assertLess(html.index('data-ad-field="weather"'), html.index('data-ad-field="time"'))
+        self.assertLess(html.index('data-ad-field="time"'), html.index('data-ad-field="initials"'))
+        self.assertLess(html.index('data-ad-field="initials"'), html.index(">Gas quality<"))
+        self.assertLess(html.index(">Gas quality<"), html.index('data-ad-field="ch4"'))
+        self.assertLess(html.index(">Gas quality<"), html.index(">Temperatures<"))
+        self.assertLess(html.index(">Temperatures<"), html.index(">Tank levels<"))
+        self.assertLess(html.index(">Tank levels<"), html.index(">A2 meter hours<"))
+        self.assertIn("Wet 9.5°c", html)
+        self.assertIn("57.29", html)
+        self.assertIn("5112", html)
+        self.assertIn("ad-sheet-scroll", html)
+        self.assertIn("data-ad-sheet-end", html)
+        self.assertIn('name="ch4"', html)
+        self.assertIn("Save Wednesday 9 Dec 2026", html)
+        earlier = (WED - timedelta(days=SHEET_DAYS)).isoformat()
+        self.assertIn(f"date={earlier}", html)
+        self.assertNotIn("Drying floor", html)
+        self.assertNotIn("CHP Efficiency", html)
+        self.assertNotIn("feed cost", html.lower())
+
+        feeds = client.get("/ad?date=2026-12-09&view=feeds")
+        feed_html = feeds.get_data(as_text=True)
+        self.assertLess(feed_html.index('id="ad-feeds-sheet"'), feed_html.index('id="ad-entry-feeds"'))
+        self.assertIn('data-ad-feed="slurry_m3"', feed_html)
+        self.assertIn('data-ad-feed="cattle_slurry"', feed_html)
+        self.assertIn('data-ad-feed="maize"', feed_html)
+        self.assertRegex(feed_html, r'data-ad-day="2026-12-09"[^>]*>\s*27052\s*<')
+        self.assertRegex(feed_html, r'data-ad-feed="cattle_slurry" data-ad-day="2026-12-09">\s*229\s*<')
+        self.assertRegex(feed_html, r'data-ad-feed="total_dry" data-ad-day="2026-12-09">\s*34360\s*<')
+        self.assertRegex(feed_html, r'data-ad-feed="maize" data-ad-day="2026-12-09">\s*2000\s*<')
+        self.assertIn("200kgs", feed_html)
 
 
 def _zip_contents(payload: bytes):

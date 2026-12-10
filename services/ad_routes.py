@@ -18,10 +18,12 @@ from services.ad_plant import (
     group_fields,
     list_photos,
     load_day,
+    load_sheet,
     meters_due_for_photo,
     normalize_view,
     photo_schedule,
     raw_inputs,
+    reading_sheet_rows,
     replace_photo_schedule,
     save_day,
     save_photo,
@@ -44,6 +46,7 @@ def register_ad_routes(app, page_context_fn):
         view = normalize_view(view)
         with get_session() as db:
             loaded = load_day(db, entry_date)
+            ad_sheet = load_sheet(db, entry_date)
             schedule = photo_schedule(db)
             due_keys = meters_due_for_photo(schedule, entry_date)
             photo_rows = [(photo.id, photo.meter_key) for photo in list_photos(db, on_date=entry_date)]
@@ -81,6 +84,8 @@ def register_ad_routes(app, page_context_fn):
                 cattle_slurry_display=loaded["cattle_slurry_display"],
                 total_dry_display=loaded["total_dry_display"],
                 has_previous_slurry=loaded["has_previous_slurry"],
+                ad_sheet=ad_sheet,
+                reading_rows=reading_sheet_rows(),
                 updated_by=loaded["updated_by"],
                 has_entry=loaded["has_entry"],
                 weekday_name=entry_date.strftime("%A"),

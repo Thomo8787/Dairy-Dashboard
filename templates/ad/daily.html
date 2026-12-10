@@ -93,6 +93,65 @@
       {% else %}
         <p class="ad-quiet">No meter photos are needed this {{ weekday_name }}.</p>
       {% endif %}
+
+      <section class="ad-sheet-block" aria-labelledby="ad-readings-heading">
+        <h2 id="ad-readings-heading" class="ad-sheet-title">Daily Readings</h2>
+        <div class="ad-sheet-bar">
+          <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=ad_sheet.prev_end, view='readings') }}">Earlier</a>
+          <p class="ad-sheet-range">{{ ad_sheet.range_label }}</p>
+          {% if ad_sheet.can_later %}
+            <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=ad_sheet.next_end, view='readings') }}">Later</a>
+          {% else %}
+            <span class="btn ghost ad-sheet-later" aria-hidden="true">Later</span>
+          {% endif %}
+        </div>
+        <p class="ad-quiet">One column per day. Scroll sideways to move along a row. Weather, time and initials come first, then gas, temperatures, tank levels and meter hours.</p>
+        <div class="ad-sheet-scroll" id="ad-readings-sheet" data-ad-sheet-end tabindex="0">
+          <table class="ad-sheet">
+            <caption class="sr-only">Daily Readings, {{ ad_sheet.range_label }}. Each column is a day.</caption>
+            <thead>
+              <tr>
+                <th class="ad-sheet-label" scope="col">Reading</th>
+                {% for day in ad_sheet.columns %}
+                  <th class="ad-sheet-day {% if day.is_selected %}is-selected{% endif %}" scope="col">
+                    <a class="ad-date-link" href="{{ url_for('ad_daily', date=day.iso, view='readings') }}" {% if day.is_selected %}aria-current="date"{% endif %}>
+                      <span class="ad-sheet-dow">{{ day.weekday }}</span>
+                      <span class="ad-sheet-dom">{{ day.day_label }}</span>
+                    </a>
+                  </th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in reading_rows %}
+                {% if row.kind == 'group' %}
+                  <tr class="ad-sheet-group">
+                    <th class="ad-sheet-label" scope="row">{{ row.name }}</th>
+                    {% for day in ad_sheet.columns %}
+                      <td class="{% if day.is_selected %}is-selected{% endif %}"></td>
+                    {% endfor %}
+                  </tr>
+                {% else %}
+                  {% set field = row.field %}
+                  <tr>
+                    <th class="ad-sheet-label" scope="row" data-ad-field="{{ field.key }}">
+                      {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                      <span class="ad-sheet-name">{{ field.label }}</span>
+                      {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                    </th>
+                    {% for day in ad_sheet.columns %}
+                      <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %}" data-ad-day="{{ day.iso }}">{{ day.reading_cells[field.key] }}</td>
+                    {% endfor %}
+                  </tr>
+                {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="ad-entry" id="ad-entry-readings">
+      <h2 class="ad-entry-title">Enter {{ entry_label }}</h2>
       {% for group in reading_groups %}
         <section class="ad-group">
           <h2>{{ group.name }}</h2>
@@ -121,9 +180,60 @@
           </div>
         </section>
       {% endfor %}
+      <div class="ad-savebar">
+        <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
+      </div>
+      </div>
     </div>
 
     <div class="ad-panel {% if view == 'feeds' %}is-active{% endif %}" data-ad-panel="feeds" role="tabpanel">
+      <section class="ad-sheet-block" aria-labelledby="ad-feeds-heading">
+        <h2 id="ad-feeds-heading" class="ad-sheet-title">Daily Feeds</h2>
+        <div class="ad-sheet-bar">
+          <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=ad_sheet.prev_end, view='feeds') }}">Earlier</a>
+          <p class="ad-sheet-range">{{ ad_sheet.range_label }}</p>
+          {% if ad_sheet.can_later %}
+            <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=ad_sheet.next_end, view='feeds') }}">Later</a>
+          {% else %}
+            <span class="btn ghost ad-sheet-later" aria-hidden="true">Later</span>
+          {% endif %}
+        </div>
+        <p class="ad-quiet">One row per day. Scroll sideways for the rest of the feeds. Cattle slurry is that day's meter minus the day before. Total dry feed adds up the solids.</p>
+        <div class="ad-sheet-scroll" id="ad-feeds-sheet" data-ad-sheet-bottom tabindex="0">
+          <table class="ad-sheet ad-feeds-sheet">
+            <caption class="sr-only">Daily Feeds, {{ ad_sheet.range_label }}. Each row is a day.</caption>
+            <thead>
+              <tr>
+                <th class="ad-sheet-label" scope="col">Date</th>
+                {% for column in ad_sheet.feed_columns %}
+                  <th scope="col" {% if column.hint %}title="{{ column.hint }}"{% endif %}>
+                    <span class="ad-sheet-head">{{ column.label }}</span>
+                    {% if column.unit %}<span class="ad-sheet-unit">{{ column.unit }}</span>{% endif %}
+                  </th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for day in ad_sheet.columns %}
+                <tr class="{% if day.is_selected %}is-selected{% endif %}">
+                  <th class="ad-sheet-label" scope="row">
+                    <a class="ad-date-link" href="{{ url_for('ad_daily', date=day.iso, view='feeds') }}" {% if day.is_selected %}aria-current="date"{% endif %}>
+                      <span class="ad-sheet-dow">{{ day.weekday }}</span>
+                      <span class="ad-sheet-dom">{{ day.day_label }}</span>
+                    </a>
+                  </th>
+                  {% for column in ad_sheet.feed_columns %}
+                    <td class="{% if column.kind != 'number' %}is-text{% endif %}" data-ad-feed="{{ column.key }}" data-ad-day="{{ day.iso }}">{{ day.feed_cells[column.key] }}</td>
+                  {% endfor %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="ad-entry" id="ad-entry-feeds">
+      <h2 class="ad-entry-title">Enter {{ entry_label }}</h2>
       <p class="ad-quiet">Type the slurry meter and the solid feeds. Cattle slurry today and total dry feed are worked out from those numbers, the same way as the sheet.</p>
       {% if due_fields %}
         <p class="ad-photo-jump">Photos needed this {{ weekday_name }}: {% for field in due_fields %}{{ field.label }}{% if not loop.last %}, {% endif %}{% endfor %}. Take them on Readings.</p>
@@ -164,10 +274,10 @@
           </div>
         </section>
       {% endfor %}
-    </div>
-
-    <div class="ad-savebar">
-      <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
+      <div class="ad-savebar">
+        <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
+      </div>
+      </div>
     </div>
   </form>
 

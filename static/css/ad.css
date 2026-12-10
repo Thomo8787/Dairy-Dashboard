@@ -1,7 +1,16 @@
 /* AD daily entry. Large targets for phones and tablets, readable in daylight. */
 
 .ad-page {
-  max-width: 1100px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ad-form,
+.ad-panel,
+.ad-sheet-block,
+.ad-sheet-scroll {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ad-page [hidden] {
@@ -339,8 +348,12 @@ html:has(.ad-page) {
   font-size: 1.1rem;
 }
 
+.ad-entry {
+  position: relative;
+}
+
 .ad-panel.is-active {
-  padding-bottom: 4.5rem;
+  padding-bottom: 0.5rem;
 }
 
 .ad-page.is-photos .ad-panel.is-active {
@@ -472,5 +485,244 @@ html:has(.ad-page) {
 
   .ad-tab {
     font-size: 0.98rem;
+  }
+}
+
+/* Spreadsheet view. Days run across Daily Readings; feeds run down the page.
+   The label column stays put while the days scroll. */
+
+.ad-sheet-block {
+  margin: 0 0 1.25rem;
+}
+
+.ad-sheet-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.ad-sheet-bar .btn {
+  min-height: 3.25rem;
+  justify-content: center;
+}
+
+.ad-sheet-later {
+  visibility: hidden;
+}
+
+.ad-sheet-title {
+  margin: 0 0 0.45rem;
+  font-size: 1.2rem;
+}
+
+.ad-sheet-range {
+  margin: 0;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.ad-entry-title {
+  margin: 0.4rem 0 0.8rem;
+  font-size: 1.15rem;
+}
+
+.ad-sheet-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.ad-sheet-scroll:focus-visible {
+  outline: 3px solid rgba(47, 107, 69, 0.45);
+  outline-offset: 2px;
+}
+
+#ad-readings-sheet,
+#ad-feeds-sheet {
+  max-height: min(70vh, 42rem);
+}
+
+.ad-sheet {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-sheet th,
+.ad-sheet td {
+  padding: 0.32rem 0.5rem;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+  background: #fff;
+  vertical-align: middle;
+}
+
+.ad-sheet thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #1f3a2c;
+  color: #fff;
+  font-weight: 700;
+  text-align: center;
+  vertical-align: bottom;
+}
+
+.ad-sheet .ad-sheet-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  text-align: left;
+  font-weight: 650;
+  white-space: normal;
+  min-width: 9.25rem;
+  max-width: 13rem;
+  line-height: 1.25;
+  box-shadow: 1px 0 0 var(--line), 8px 0 8px -6px rgba(26, 42, 31, 0.35);
+}
+
+.ad-sheet thead .ad-sheet-label {
+  z-index: 4;
+  background: #1f3a2c;
+  color: #fff;
+  text-align: left;
+}
+
+.ad-sheet thead a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  min-width: 3.6rem;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.ad-sheet tbody .ad-sheet-label a {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 2.75rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ad-sheet thead a:hover,
+.ad-sheet tbody .ad-sheet-label a:hover {
+  text-decoration: underline;
+}
+
+.ad-sheet-dow {
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.ad-sheet-dom,
+.ad-sheet-head {
+  display: block;
+}
+
+.ad-feeds-sheet thead th {
+  min-width: 4.6rem;
+  max-width: 7.2rem;
+  white-space: normal;
+  line-height: 1.15;
+}
+
+.ad-feeds-sheet .ad-sheet-head {
+  font-weight: 700;
+}
+
+.ad-sheet-unit {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  opacity: 0.85;
+}
+
+.ad-sheet td.is-text {
+  text-align: left;
+  font-variant-numeric: normal;
+}
+
+.ad-sheet tbody tr:nth-child(even) > td,
+.ad-sheet tbody tr:nth-child(even) > th {
+  background: #f4f7f5;
+}
+
+.ad-sheet tbody tr.ad-sheet-group > th,
+.ad-sheet tbody tr.ad-sheet-group > td {
+  background: #e5f2ea;
+  color: #1f3a2c;
+  font-weight: 700;
+  text-align: left;
+}
+
+.ad-sheet thead th.is-selected {
+  background: #c47b2b;
+}
+
+.ad-sheet tbody tr:nth-child(n) > td.is-selected,
+.ad-sheet tbody tr.is-selected > td,
+.ad-sheet tbody tr.is-selected > th {
+  background: #fff6e8;
+}
+
+.ad-sheet tbody tr.ad-sheet-group:nth-child(n) > td.is-selected {
+  background: #d7eadc;
+}
+
+.ad-sheet .ad-code {
+  margin-bottom: 0.1rem;
+}
+
+@media (min-width: 900px) {
+  .ad-sheet .ad-sheet-label {
+    min-width: 15rem;
+    max-width: 22rem;
+  }
+
+  .ad-feeds-sheet thead .ad-sheet-label,
+  .ad-feeds-sheet tbody .ad-sheet-label {
+    min-width: 6.2rem;
+    max-width: 7rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .ad-sheet {
+    font-size: 0.86rem;
+  }
+
+  .ad-sheet-range {
+    font-size: 0.95rem;
+  }
+
+  .ad-sheet-bar .btn {
+    padding-left: 0.7rem;
+    padding-right: 0.7rem;
+  }
+
+  .ad-feeds-sheet .ad-sheet-label {
+    min-width: 4.8rem;
+    max-width: 5.6rem;
   }
 }

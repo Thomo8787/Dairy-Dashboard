@@ -1,8 +1,9 @@
 """Daily AD plant readings, feeds, meter-photo schedule, and photo export.
 
 Field list follows the Daily Readings Blank sheet (one column of values per
-day) and the slurry and solid feeds still typed on Daily Feeds. Drying floors,
-the CHP calculator, and feedstock cost assumptions are not part of this page.
+day) and the slurry and solid feeds still typed on Daily Feeds. The sheet
+view lays those same rows out across days. Drying floors, the CHP calculator,
+and feedstock cost assumptions are not part of this page.
 """
 
 from __future__ import annotations
@@ -38,6 +39,20 @@ WEEKDAYS = (
 )
 
 VIEWS = ("readings", "feeds", "photos")
+
+# Two weeks ending on the day being viewed. Older days stay one step back.
+SHEET_DAYS = 14
+
+# Daily Feeds is read left to right: additions, the slurry meter, then solids.
+# Cattle slurry and total dry feed are the sheet's worked-out columns.
+_FEED_SHEET_KEYS = (
+    ("ferric_chloride", False),
+    ("ferric_hydroxide", False),
+    ("slurry_m3", False),
+    ("cattle_slurry", True),
+    ("residue_triolet_kg", False),
+    ("total_dry", True),
+)
 
 
 class AdDailyError(ValueError):
@@ -385,6 +400,165 @@ def load_day(session, entry_date) -> dict:
         "has_previous_slurry": previous_feeds.get("slurry_m3") is not None,
         "updated_by": row.updated_by if row else "",
         "has_entry": row is not None,
+    }
+
+
+def _cell(field: DailyField, stored: dict) -> str:
+    raw = (stored or {}).get(field.key)
+    if raw is None or raw == "":
+        return ""
+    if field.kind == "number":
+        return format_quantity(raw)
+    return str(raw)
+
+
+def _sheet_range_label(start: date, end: date) -> str:
+    if start == end:
+        return f"{start.day} {start.strftime('%b %Y')}"
+    if start.year == end.year and start.month == end.month:
+        return f"{start.day}–{end.day} {end.strftime('%b %Y')}"
+    if start.year == end.year:
+        return f"{start.day} {start.strftime('%b')} – {end.day} {end.strftime('%b %Y')}"
+    return f"{start.day} {start.strftime('%b %Y')} – {end.day} {end.strftime('%b %Y')}"
+
+
+def reading_sheet_rows() -> list[dict]:
+    """Daily Readings rows: weather, time, initials, then the blank-sheet groups.
+
+    The historical sheet puts weather, time and initials under the date, then
+    gas, temperatures, tank levels and meter hours. FiT and heat meters follow
+    the meter hours, as they do on the blank.
+    """
+    head = ("weather", "time", "initials")
+    rows = [{"kind": "field", "field": READING_BY_KEY[key]} for key in head]
+    current = None
+    for field in READING_FIELDS:
+        if field.key in head:
+            continue
+        if field.group != current:
+            current = field.group
+            rows.append({"kind": "group", "name": field.group})
+        rows.append({"kind": "field", "field": field})
+    return rows
+
+
+def feed_sheet_columns() -> list[dict]:
+    """Daily Feeds columns Mark scans: slurry, the additions beside it, solids."""
+    by_key = {field.key: field for field in FEED_FIELDS}
+    columns = []
+    for key, computed in _FEED_SHEET_KEYS:
+        if key == "cattle_slurry":
+            columns.append(
+                {
+                    "key": key,
+                    "label": "Cattle slurry",
+                    "unit": "m³",
+                    "kind": "number",
+                    "computed": True,
+                    "hint": "This day's slurry meter minus the day before",
+                }
+            )
+            continue
+        if key == "total_dry":
+            columns.append(
+                {
+                    "key": key,
+                    "label": "Total dry feed",
+                    "unit": "kg",
+                    "kind": "number",
+                    "computed": True,
+                    "hint": "Solid feeds added together",
+                }
+            )
+            continue
+        field = by_key[key]
+        columns.append(
+            {
+                "key": field.key,
+                "label": field.label,
+                "unit": field.unit,
+                "kind": field.kind,
+                "computed": computed,
+                "hint": "",
+            }
+        )
+    for field in FEED_FIELDS:
+        if field.group != "Solid feeds":
+            continue
+        columns.append(
+            {
+                "key": field.key,
+                "label": field.label,
+                "unit": field.unit,
+                "kind": field.kind,
+                "computed": False,
+                "hint": "",
+            }
+        )
+    return columns
+
+
+def load_sheet(session, end_date, days: int = SHEET_DAYS, today: date | None = None) -> dict:
+    """Days as columns for readings, and the same days as feed rows.
+
+    The day before the window is loaded too, so the first day's cattle slurry
+    still subtracts the previous meter.
+    """
+    end = _as_date(end_date)
+    span = days if isinstance(days, int) and days > 0 else SHEET_DAYS
+    start = end - timedelta(days=span - 1)
+    today = _as_date(today) if today is not None else date.today()
+    rows = (
+        session.query(AdDailyEntry)
+        .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))
+        .filter(AdDailyEntry.entry_date <= end)
+        .all()
+    )
+    by_date = {row.entry_date: row for row in rows}
+    feed_columns = feed_sheet_columns()
+    feed_by_key = {field.key: field for field in FEED_FIELDS}
+    columns = []
+    for offset in range(span):
+        day = start + timedelta(days=offset)
+        row = by_date.get(day)
+        readings = _loads(row.readings_json) if row else {}
+        feeds = _loads(row.feeds_json) if row else {}
+        previous = by_date.get(day - timedelta(days=1))
+        previous_feeds = _loads(previous.feeds_json) if previous else {}
+        cattle = cattle_slurry_today(feeds, previous_feeds)
+        total = total_dry_feed(feeds)
+        feed_cells = {}
+        for column in feed_columns:
+            key = column["key"]
+            if key == "cattle_slurry":
+                feed_cells[key] = format_quantity(cattle)
+            elif key == "total_dry":
+                feed_cells[key] = format_quantity(total)
+            else:
+                feed_cells[key] = _cell(feed_by_key[key], feeds)
+        columns.append(
+            {
+                "date": day,
+                "iso": day.isoformat(),
+                "weekday": day.strftime("%a"),
+                "day_label": f"{day.day} {day.strftime('%b')}",
+                "reading_cells": {field.key: _cell(field, readings) for field in READING_FIELDS},
+                "feed_cells": feed_cells,
+                "has_entry": row is not None,
+                "is_selected": day == end,
+            }
+        )
+    return {
+        "start": start,
+        "end": end,
+        "days": span,
+        "columns": columns,
+        "feed_columns": feed_columns,
+        "prev_end": (start - timedelta(days=1)).isoformat(),
+        "next_end": (end + timedelta(days=span)).isoformat(),
+        "range_label": _sheet_range_label(start, end),
+        "has_entry": any(column["has_entry"] for column in columns),
+        "can_later": end < today,
     }
 
 
