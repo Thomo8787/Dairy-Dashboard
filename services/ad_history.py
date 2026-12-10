@@ -136,7 +136,28 @@ METER_OUTPUT_KEYS = (
     "chp_gas_flow",
 )
 A2_HOUR_KEYS = ("m103", "m149")
-IMPORTED_READING_KEYS = TEMPERATURE_KEYS + LEVEL_KEYS + METER_OUTPUT_KEYS + A2_HOUR_KEYS
+# Meters added after the first import. M202 is the sheet's discharge macerator.
+NEW_HOUR_KEYS = (
+    "m201",
+    "m202",
+    "m211",
+    "m231",
+    "m232",
+    "m261",
+    "m262",
+    "m317",
+    "m318",
+    "m319",
+    "m320",
+    "m321",
+    "m322",
+    "m337",
+    "m251",
+    "m451",
+)
+IMPORTED_READING_KEYS = (
+    TEMPERATURE_KEYS + LEVEL_KEYS + METER_OUTPUT_KEYS + A2_HOUR_KEYS + NEW_HOUR_KEYS
+)
 
 
 def _norm(value) -> str:

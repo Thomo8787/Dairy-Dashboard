@@ -247,7 +247,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("m574", fields)
         self.assertLess(fields.index("m101"), fields.index("fit_meter"))
         self.assertEqual(
-            fields[fields.index("m101") : fields.index("m311")],
+            fields[fields.index("m101") : fields.index("m201")],
             [
                 "m101",
                 "m102",
@@ -263,6 +263,63 @@ class AdDailyTests(unittest.TestCase):
         )
         self.assertNotIn("m104", fields)
         self.assertNotIn("m106", fields)
+        self.assertEqual(
+            fields[fields.index("m201") : fields.index("fit_meter")],
+            [
+                "m201",
+                "m202",
+                "m211",
+                "m231",
+                "m232",
+                "m261",
+                "m262",
+                "m311",
+                "m312",
+                "m313",
+                "m314",
+                "m315",
+                "m316",
+                "m317",
+                "m318",
+                "m319",
+                "m320",
+                "m321",
+                "m322",
+                "m301",
+                "m337",
+                "m341",
+                "m351",
+                "m352",
+                "m251",
+                "m401",
+                "m402",
+                "m451",
+                "m562",
+                "m563",
+                "m565",
+                "m566",
+                "m567",
+                "m571",
+                "m573",
+                "m574",
+            ],
+        )
+        labels = {
+            row["field"].key: row["field"].label
+            for row in reading_sheet_rows()
+            if row["kind"] == "field"
+        }
+        self.assertEqual(labels["m202"], "Discharge Macerator")
+        self.assertEqual(labels["m251"], "Spare")
+        self.assertEqual(labels["m322"], "Rotary Valve 12")
+        self.assertEqual(labels["m401"], "Digester Discharge Pump")
+        self.assertEqual(labels["m402"], "Separator 1")
+        self.assertEqual(labels["m567"], "Digester Heating Pump 3")
+        self.assertIn("A3 meter hours", groups)
+        self.assertIn("A4 meter hours", groups)
+        self.assertIn("A5 meter hours", groups)
+        self.assertIn("A6 meter hours", groups)
+        self.assertIn("A7 meter hours", groups)
         self.assertIn("Meter output readings", groups)
         self.assertNotIn("FiTs", groups)
         self.assertNotIn("RHI", groups)
@@ -431,6 +488,21 @@ class AdDailyTests(unittest.TestCase):
         self.assertLess(html.index('data-ad-field="m103"'), html.index('data-ad-field="m105"'))
         self.assertLess(html.index('data-ad-field="m148"'), html.index('data-ad-field="m149"'))
         self.assertLess(html.index('data-ad-field="m149"'), html.index('data-ad-field="m151"'))
+        self.assertIn("Pre Treatment Discharge Pump", html)
+        self.assertIn("Discharge Macerator", html)
+        self.assertIn("Rotary Valve 12", html)
+        self.assertIn("Pasteuriser Heating Recirculation Pump", html)
+        self.assertIn(">Spare<", html)
+        self.assertIn("Separator 1", html)
+        self.assertIn("CHP 1 Hot Water Pump", html)
+        self.assertIn("Digester Heating Pump 3", html)
+        self.assertNotIn("M203", html)
+        self.assertNotIn("Rotary Valve No.1", html)
+        self.assertNotIn("Condensate Sump Pump", html)
+        self.assertNotIn("CHP Uni Hot Water Pump", html)
+        self.assertLess(html.index(">A3 meter hours<"), html.index(">A4 meter hours<"))
+        self.assertLess(html.index(">A6 meter hours<"), html.index(">A7 meter hours<"))
+        self.assertLess(html.index(">A7 meter hours<"), html.index(">Meter output readings<"))
         self.assertIn("Wet 9.5°c", html)
         self.assertIn("57.29", html)
         self.assertIn("5112", html)
