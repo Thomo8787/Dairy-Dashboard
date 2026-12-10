@@ -1,14 +1,17 @@
 """Health tiles that read MEASURE weights.
 
-Kilograms are the number in the remark. Birth weight (BRTHW) is not used.
-Nothing here is split by pen.
+Kilograms on a MEASURE are the number in the remark. Dairy calf growth also
+reads birth weight from herd_births, stored from BRTHW. Nothing here is
+split by pen.
 
-Dairy calves are lactation 0, under 3 months, and dairy, the same group as
-the other dairy-calf tiles. Their growth rate is the daily gain between the
-earliest and latest weights in a window. An animal with only one weight in
-that window is left out. The recent window is the last 30 days. The earlier
-window is the 90 days before that. The earlier figure is already a daily
-rate, so it is not divided by 3.
+Dairy calves are lactation 0 and dairy, the same group as the other
+dairy-calf tiles. Their growth rate is the daily gain from birth weight to
+the latest MEASURE weight at 110 days of age or under. The days are the days
+from birth to that weighing. A calf with no birth weight, or no weight in
+that age, is left out. One later weight is enough. The recent window is the
+last 30 days. The earlier window is the 90 days before that. A calf counts
+in the window that contains that later weight. The earlier figure is already
+a daily rate, so it is not divided by 3.
 
 A dairy calf is also counted on the day they turn 100. That day is after
 the under-3-month band, so the count uses the same dairy identity (lactation
@@ -56,15 +59,18 @@ _SIX_MONTH_DAYS = 183
 _ELEVEN_MONTH_DAYS = 335
 _INSEMINATION_KG = 390.0
 _HUNDRED_DAYS = 100
+_CALF_GROWTH_MAX_AGE_DAYS = 110
 
 CALF_WEIGHT_METRICS = ("growth", "unweighed")
 YOUNGSTOCK_WEIGHT_METRICS = ("dlwg_6", "dlwg_11", "under_390")
 
 _GROWTH_RECENT_TITLE = (
-    "Average daily gain (kg/day) for dairy calves with two weights in the last 30 days"
+    "Average daily gain (kg/day) from birth weight to the latest weight "
+    "by 110 days of age, weighed in the last 30 days"
 )
 _GROWTH_PRIOR_TITLE = (
-    "Average daily gain for dairy calves with two weights in the 90 days before that"
+    "Average daily gain from birth weight to the latest weight "
+    "by 110 days of age, weighed in the 90 days before that"
 )
 _UNWEIGHED_RECENT_TITLE = (
     "Dairy calves who reached 100 days in the last 30 days "
@@ -138,11 +144,12 @@ def weight_health_tiles(
     start_120 = today - dt.timedelta(days=120)
     facts, _, _ = _calf_context(db, farms, today)
     grouped = _measure_groups(db, farms, today)
+    births = _growth_birth_weights(db, farms, today)
     calves: dict[str, Any] = {}
     _apply_daily_gain(
         calves,
         "growth",
-        *_calf_growth(grouped, facts, start_30, start_120, today),
+        *_calf_growth(grouped, facts, births, start_30, start_120, today),
         _GROWTH_RECENT_TITLE,
         _GROWTH_PRIOR_TITLE,
     )
@@ -184,10 +191,17 @@ def _weight_kg(remark: str | None) -> float | None:
     match = _WEIGHT_NUMBER.search(str(remark))
     if match is None:
         return None
-    value = float(match.group(0))
-    if value <= 0:
+    return _positive_kg(match.group(0))
+
+
+def _positive_kg(value: Any) -> float | None:
+    try:
+        kg = float(value)
+    except (TypeError, ValueError):
         return None
-    return value
+    if kg != kg or kg <= 0:
+        return None
+    return kg
 
 
 def _animal_key(farm: str | None, cow_id: str | None, etag: str | None) -> tuple[str, str] | None:
@@ -306,40 +320,92 @@ def _with_group_born(samples: list[_Sample]) -> list[_Sample]:
     return [sample if sample.born is not None else sample._replace(born=born) for sample in samples]
 
 
+def _growth_birth_weights(
+    db: Session,
+    farms: list[str],
+    today: dt.date,
+) -> dict[tuple[str, str], tuple[dt.date, float]]:
+    """Birth date and kilograms for calves who can still fall in a growth window."""
+    earliest = today - dt.timedelta(days=120 + _CALF_GROWTH_MAX_AGE_DAYS)
+    rows = db.execute(
+        select(
+            HerdBirth.farm,
+            HerdBirth.cow_id,
+            HerdBirth.etag,
+            HerdBirth.bdat,
+            HerdBirth.birth_weight_kg,
+        )
+        .where(HerdBirth.farm.in_(farms))
+        .where(HerdBirth.bdat.isnot(None))
+        .where(HerdBirth.bdat >= earliest)
+        .where(HerdBirth.birth_weight_kg.isnot(None))
+        .order_by(HerdBirth.id)
+    ).all()
+    found: dict[tuple[str, str], tuple[dt.date, float]] = {}
+    for farm, cow_id, etag, bdat, kg in rows:
+        key = _animal_key(farm, cow_id, etag)
+        born = _coerce_date(bdat)
+        weight = _positive_kg(kg)
+        if key is None or not isinstance(born, dt.date) or weight is None:
+            continue
+        found[key] = (born, weight)
+    return found
+
+
+def _latest_weight_by_age(
+    samples: list[_Sample],
+    born: dt.date,
+    max_age: int,
+) -> _Sample | None:
+    """Latest MEASURE after birth and at max_age days old or under."""
+    chosen: _Sample | None = None
+    for sample in samples:
+        age = (sample.day - born).days
+        if age <= 0 or age > max_age:
+            continue
+        if chosen is None or sample.day >= chosen.day:
+            chosen = sample
+    return chosen
+
+
 def _calf_growth(
     grouped: dict[tuple[str, str], list[_Sample]],
     facts: dict[tuple[str, str], Any],
+    births: dict[tuple[str, str], tuple[dt.date, float]],
     start_30: dt.date,
     start_120: dt.date,
     today: dt.date,
 ) -> tuple[float | None, float | None]:
+    """Mean daily gain from birth weight to the latest weight by 110 days.
+
+    Each calf is counted once, in the window that contains that later weight.
+    A window with no such calf stays empty.
+    """
     recent: list[float] = []
     prior: list[float] = []
-    for samples in grouped.values():
-        samples = _with_group_born(samples)
-        for start, end, bucket in (
-            (start_30, today, recent),
-            (start_120, start_30 - dt.timedelta(days=1), prior),
-        ):
-            chosen: dict[dt.date, _Sample] = {}
-            for sample in samples:
-                if start <= sample.day <= end:
-                    chosen[sample.day] = sample
-            if len(chosen) < 2:
-                continue
-            first = chosen[min(chosen)]
-            last = chosen[max(chosen)]
-            days = (last.day - first.day).days
-            if days <= 0 or not _is_dairy_calf(last, facts):
-                continue
-            bucket.append((last.kg - first.kg) / days)
+    for key, samples in grouped.items():
+        birth = births.get(key)
+        if birth is None:
+            continue
+        born, birth_kg = birth
+        later = _latest_weight_by_age(samples, born, _CALF_GROWTH_MAX_AGE_DAYS)
+        if later is None or not _is_growth_calf(later, facts):
+            continue
+        days = (later.day - born).days
+        if days <= 0:
+            continue
+        gain = (later.kg - birth_kg) / days
+        slot = _window(later.day, start_30, start_120, today)
+        if slot == "recent":
+            recent.append(gain)
+        elif slot == "prior":
+            prior.append(gain)
     return _mean(recent), _mean(prior)
 
 
-def _is_dairy_calf(sample: _Sample, facts: dict[tuple[str, str], Any]) -> bool:
-    if sample.lact != 0 or sample.born is None:
-        return False
-    if _rearing_age_band(sample.born, sample.day) != "calf":
+def _is_growth_calf(sample: _Sample, facts: dict[tuple[str, str], Any]) -> bool:
+    """Lactation 0 dairy calf. Age is limited by the 110-day weight, not the 3-month band."""
+    if sample.lact != 0:
         return False
     kind = _recorded_calf_kind(
         sample.farm,
