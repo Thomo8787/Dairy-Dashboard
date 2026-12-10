@@ -1,0 +1,634 @@
+"""Daily AD plant readings, feeds, meter-photo schedule, and photo export.
+
+Field list follows the Daily Readings Blank sheet (one column of values per
+day) and the slurry and solid feeds still typed on Daily Feeds. Drying floors,
+the CHP calculator, and feedstock cost assumptions are not part of this page.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import zipfile
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+
+from services.database import AdDailyEntry, AdMeterPhoto, AdPhotoSchedule
+
+MAX_PHOTO_BYTES = 12 * 1024 * 1024
+
+IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+}
+
+WEEKDAYS = (
+    (0, "Mon"),
+    (1, "Tue"),
+    (2, "Wed"),
+    (3, "Thu"),
+    (4, "Fri"),
+    (5, "Sat"),
+    (6, "Sun"),
+)
+
+VIEWS = ("readings", "feeds", "photos")
+
+
+class AdDailyError(ValueError):
+    """A daily entry, photo, or export request that should be shown to the user."""
+
+
+@dataclass(frozen=True)
+class DailyField:
+    key: str
+    label: str
+    group: str
+    kind: str = "number"
+    unit: str = ""
+    code: str = ""
+    photo: bool = False
+    placeholder: str = ""
+    max_length: int = 40
+
+
+def _num(key: str, code: str, label: str, unit: str, group: str) -> DailyField:
+    return DailyField(
+        key=key,
+        label=label,
+        group=group,
+        kind="number",
+        unit=unit,
+        code=code,
+        photo=True,
+    )
+
+
+def _hours(key: str, code: str, label: str, group: str) -> DailyField:
+    return _num(key, code, label, "hrs", group)
+
+
+READING_FIELDS: tuple[DailyField, ...] = (
+    DailyField("time", "Time", "This reading", kind="time", max_length=8),
+    DailyField(
+        "initials",
+        "Initials",
+        "This reading",
+        kind="text",
+        max_length=24,
+        placeholder="Initials",
+    ),
+    DailyField(
+        "weather",
+        "Weather",
+        "This reading",
+        kind="text",
+        max_length=80,
+        placeholder="Dry 11°c",
+    ),
+    _num("ch4", "", "CH4", "%", "Gas quality"),
+    _num("h2s", "", "H2S", "ppm", "Gas quality"),
+    _num("o2", "", "O2", "%", "Gas quality"),
+    _num("tt1", "TT1", "Hydrolysis Tank No.1 Temperature", "°C", "Temperatures"),
+    _num("tt2", "TT2", "Hydrolysis Tank No.2 Temperature", "°C", "Temperatures"),
+    _num("tt3", "TT3", "Digester Temperature No.1", "°C", "Temperatures"),
+    _num("tt5", "TT5", "Header Flow Temperature", "°C", "Temperatures"),
+    _num("tt6", "TT6", "Header Return Temperature", "°C", "Temperatures"),
+    _num("lt2", "LT2", "Buffer Tank Level", "%", "Tank levels"),
+    _num("pt6", "PT6", "Digester Level", "%", "Tank levels"),
+    _num("lt8", "LT8", "Gas Holder Level", "%", "Tank levels"),
+    _num("lt10", "LT10", "Digestate Tank Level", "%", "Tank levels"),
+    _hours("m101", "M101", "Sump Pump", "A2 meter hours"),
+    _hours("m102", "M102", "Liquids Feed Mixer", "A2 meter hours"),
+    _hours("m104", "M104", "Hydraulic Pack", "A2 meter hours"),
+    _hours("m105", "M105", "Digestate Recirculation Pump", "A2 meter hours"),
+    _hours("m106", "M106", "Solids Feeder", "A2 meter hours"),
+    _hours("m107", "M107", "Substrate Macerator", "A2 meter hours"),
+    _hours("m146", "M146", "Liquids Tank Mixer", "A2 meter hours"),
+    _hours("m147", "M147", "Stationary Mixer 1", "A2 meter hours"),
+    _hours("m148", "M148", "Stationary Mixer 2", "A2 meter hours"),
+    _hours("m151", "M151", "Feed Hopper Fan", "A2 meter hours"),
+    _hours("m311", "M311", "Rotary Valve No.1", "A3 meter hours"),
+    _hours("m312", "M312", "Rotary Valve No.2", "A3 meter hours"),
+    _hours("m313", "M313", "Rotary Valve No.3", "A3 meter hours"),
+    _hours("m314", "M314", "Rotary Valve No.4", "A3 meter hours"),
+    _hours("m315", "M315", "Rotary Valve No.5", "A3 meter hours"),
+    _hours("m316", "M316", "Rotary Valve No.6", "A3 meter hours"),
+    _hours("m301", "M301", "Digester Discharge Pump", "A4 meter hours"),
+    _hours("m331", "M331", "Digester Compressor No.1", "A4 meter hours"),
+    _hours("m332", "M332", "Digester Compressor No.2", "A4 meter hours"),
+    _hours("m333", "M333", "Digester Compressor No.3", "A4 meter hours"),
+    _hours("m334", "M334", "Digester Compressor No.4", "A4 meter hours"),
+    _hours("m341", "M341", "Digester Hydraulic Mixing Pump", "A4 meter hours"),
+    _hours("m351", "M351", "Gas Holder Air Fan", "A4 meter hours"),
+    _hours("m352", "M352", "Micro Aeration Pump", "A4 meter hours"),
+    _hours("m401", "M401", "Separator", "A5 meter hours"),
+    _hours("m402", "M402", "Dryer", "A5 meter hours"),
+    _hours("m403", "M403", "Liquid Digestate Discharge Pump", "A5 meter hours"),
+    _hours("m404", "M404", "Seperator Sump Pump", "A5 meter hours"),
+    _hours("m405_condensate", "M405", "Condensate Sump Pump", "A5 meter hours"),
+    _hours("m441", "M441", "Digestate Hydraulic Mixing Pump", "A5 meter hours"),
+    _hours("m446", "M446", "Liquid Digestate Storage Tank Mixer", "A5 meter hours"),
+    _hours("m801", "M801", "Biogas Boiler Booster", "A5 meter hours"),
+    _hours("m405_yards", "M405", "Silage Clamps Sump Pump in Yards", "A5 meter hours"),
+    _hours("m800", "M800", "Biogas Compressor", "A5 meter hours"),
+    _hours("m561", "M561", "Boiler Hot Water Pump", "A6 meter hours"),
+    _hours("m562", "M562", "CHP Uni Hot Water Pump", "A6 meter hours"),
+    _hours("m563", "M563", "Water Circuit Pressurisation Pump", "A6 meter hours"),
+    _hours("m564", "M564", "Digester Heating Pump No.1", "A6 meter hours"),
+    _hours("m565", "M565", "Digester Heating Pump No.2", "A6 meter hours"),
+    _hours("m566", "M566", "Digester Heating Pump No.3", "A6 meter hours"),
+    _hours("m567", "M567", "Dryer Hot Water Pump", "A6 meter hours"),
+    _hours("m571", "M571", "Surplus Gas Burner", "A6 meter hours"),
+    _hours("m572", "M572", "Biogas Boiler", "A6 meter hours"),
+    _hours("m573", "M573", "CHP Unit Biogas Booster", "A6 meter hours"),
+    _hours("m574", "M574", "CHP Unit", "A6 meter hours"),
+    _num("fit_meter", "FiTs", "FiT Meter", "kWh", "FiTs"),
+    _num("chp_parasitic", "", "CHP Parasitic Meter", "kWh", "FiTs"),
+    _num("export_mpan", "", "Export MPAN", "kWh", "FiTs"),
+    _num("import_mpan", "", "Import MPAN", "kWh", "FiTs"),
+    _num("chp_heat", "RHI", "CHP Heat Meter", "MWh", "RHI"),
+    _num("drier_heat", "", "Drier Heat Meter", "MWh", "RHI"),
+    _num("boiler_heat", "", "Boiler Heat Meter", "MWh", "RHI"),
+    _num("hydrolysis_heat", "", "Hydrolysis", "MWh", "RHI"),
+    _num("digester_1_heat", "", "Digester 1", "MWh", "RHI"),
+    _num("digester_2_heat", "", "Digester 2", "MWh", "RHI"),
+)
+
+FEED_FIELDS: tuple[DailyField, ...] = (
+    DailyField("slurry_m3", "Slurry meter", "Slurry", unit="m³", placeholder="Meter reading"),
+    DailyField("residue_triolet_kg", "Residue in triolet", "Slurry", unit="kg"),
+    DailyField(
+        "ferric_chloride",
+        "Ferric chloride",
+        "Additions",
+        kind="text",
+        max_length=40,
+        placeholder="Amount",
+    ),
+    DailyField(
+        "ferric_hydroxide",
+        "Ferric hydroxide bags",
+        "Additions",
+        kind="text",
+        max_length=40,
+        placeholder="200kgs or 6 bags",
+    ),
+    DailyField("left_over_tmr", "Left over TMR", "Solid feeds", unit="kg"),
+    DailyField("maize", "Maize", "Solid feeds", unit="kg"),
+    DailyField("grass_silage", "Grass silage", "Solid feeds", unit="kg"),
+    DailyField("wholecrop_rye", "WC Rye", "Solid feeds", unit="kg"),
+    DailyField("bread", "Bread", "Solid feeds", unit="kg"),
+    DailyField("crumb", "Crumb", "Solid feeds", unit="kg"),
+    DailyField("milled_maize", "Milled maize", "Solid feeds", unit="kg"),
+    DailyField("barley_wheat", "Barley/wheat milled", "Solid feeds", unit="kg"),
+    DailyField("bedding", "Bedding", "Solid feeds", unit="kg"),
+    DailyField("box_manure", "Box manure", "Solid feeds", unit="kg"),
+    DailyField("whey", "Whey", "Solid feeds", unit="kg"),
+    DailyField("milk", "Milk", "Solid feeds", unit="kg"),
+    DailyField("limestone", "Limestone", "Solid feeds", unit="kg"),
+    DailyField("trafford_gold", "Trafford Gold", "Solid feeds", unit="kg"),
+    DailyField("crisps", "Crisps", "Solid feeds", unit="kg"),
+)
+
+SOLID_FEED_KEYS = tuple(field.key for field in FEED_FIELDS if field.group == "Solid feeds")
+PHOTO_METERS = tuple(field for field in READING_FIELDS if field.photo)
+PHOTO_METER_KEYS = frozenset(field.key for field in PHOTO_METERS)
+READING_BY_KEY = {field.key: field for field in READING_FIELDS}
+
+
+def group_fields(fields) -> list[dict]:
+    groups: list[dict] = []
+    current: dict | None = None
+    for field in fields:
+        if current is None or current["name"] != field.group:
+            current = {"name": field.group, "fields": []}
+            groups.append(current)
+        current["fields"].append(field)
+    return groups
+
+
+def normalize_view(raw: str | None) -> str:
+    if raw in VIEWS:
+        return raw
+    return "readings"
+
+
+def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError as exc:
+        raise AdDailyError("Enter a date as YYYY-MM-DD.") from exc
+
+
+def _field_name(field: DailyField) -> str:
+    if field.code:
+        return f"{field.code} {field.label}"
+    return field.label
+
+
+def parse_number(raw: str) -> int | float:
+    text = raw.strip().replace(" ", "")
+    if not text:
+        raise AdDailyError("Enter a number.")
+    if "," in text and "." in text:
+        text = text.replace(",", "")
+    elif text.count(",") == 1:
+        text = text.replace(",", ".")
+    elif "," in text:
+        text = text.replace(",", "")
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise AdDailyError("Enter a number.") from exc
+    if not math.isfinite(value):
+        raise AdDailyError("Enter a number.")
+    if value.is_integer() and abs(value) < 10**12:
+        return int(value)
+    return value
+
+
+def parse_time(raw: str) -> str:
+    text = raw.strip().lower()
+    for suffix in ("hours", "hour", "hrs", "hr"):
+        if text.endswith(suffix):
+            text = text[: -len(suffix)].strip()
+    if " " in text:
+        text = text.split()[0]
+    parts = text.split(":")
+    if len(parts) < 2 or len(parts) > 3:
+        raise AdDailyError("Enter a time like 07:40.")
+    try:
+        hour = int(parts[0])
+        minute = int(parts[1])
+    except ValueError as exc:
+        raise AdDailyError("Enter a time like 07:40.") from exc
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise AdDailyError("Enter a time like 07:40.")
+    return f"{hour:02d}:{minute:02d}"
+
+
+def coerce_field(field: DailyField, raw: str):
+    if field.kind == "number":
+        try:
+            return parse_number(raw)
+        except AdDailyError as exc:
+            raise AdDailyError(f"{_field_name(field)} needs a number.") from exc
+    if field.kind == "time":
+        try:
+            return parse_time(raw)
+        except AdDailyError as exc:
+            raise AdDailyError(f"{_field_name(field)} needs a time like 07:40.") from exc
+    if len(raw) > field.max_length:
+        raise AdDailyError(f"{_field_name(field)} is too long.")
+    return raw
+
+
+def collect_values(fields, source) -> tuple[dict, list[str]]:
+    """Return stored values and user-facing errors. Blank inputs are left out."""
+    stored: dict = {}
+    errors: list[str] = []
+    for field in fields:
+        raw = source.get(field.key, "")
+        if raw is None:
+            raw = ""
+        raw = str(raw).strip()
+        if raw == "":
+            continue
+        try:
+            stored[field.key] = coerce_field(field, raw)
+        except AdDailyError as exc:
+            errors.append(str(exc))
+    return stored, errors
+
+
+def format_quantity(value) -> str:
+    if value is None or value == "":
+        return ""
+    number = float(value)
+    if number.is_integer() and abs(number) < 10**12:
+        return str(int(number))
+    return f"{number:.4f}".rstrip("0").rstrip(".")
+
+
+def input_values(fields, stored: dict) -> dict[str, str]:
+    values = {}
+    for field in fields:
+        raw = stored.get(field.key)
+        if raw is None or raw == "":
+            values[field.key] = ""
+        elif field.kind == "number":
+            values[field.key] = format_quantity(raw)
+        else:
+            values[field.key] = str(raw)
+    return values
+
+
+def _loads(raw) -> dict:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def cattle_slurry_today(feeds: dict, previous: dict | None) -> float | None:
+    """Daily cattle slurry is today's slurry meter minus yesterday's."""
+    today = (feeds or {}).get("slurry_m3")
+    prev = (previous or {}).get("slurry_m3")
+    if today is None or prev is None:
+        return None
+    return float(today) - float(prev)
+
+
+def total_dry_feed(feeds: dict) -> float | None:
+    present = [feeds.get(key) for key in SOLID_FEED_KEYS if feeds.get(key) is not None]
+    if not present:
+        return None
+    return float(sum(float(value) for value in present))
+
+
+def load_day(session, entry_date) -> dict:
+    entry_date = _as_date(entry_date)
+    row = session.query(AdDailyEntry).filter_by(entry_date=entry_date).one_or_none()
+    readings = _loads(row.readings_json) if row else {}
+    feeds = _loads(row.feeds_json) if row else {}
+    previous = (
+        session.query(AdDailyEntry)
+        .filter_by(entry_date=entry_date - timedelta(days=1))
+        .one_or_none()
+    )
+    previous_feeds = _loads(previous.feeds_json) if previous else {}
+    cattle = cattle_slurry_today(feeds, previous_feeds)
+    total = total_dry_feed(feeds)
+    return {
+        "date": entry_date,
+        "readings": readings,
+        "feeds": feeds,
+        "reading_inputs": input_values(READING_FIELDS, readings),
+        "feed_inputs": input_values(FEED_FIELDS, feeds),
+        "cattle_slurry_m3": cattle,
+        "total_dry_feed_kg": total,
+        "cattle_slurry_display": format_quantity(cattle),
+        "total_dry_display": format_quantity(total),
+        "has_previous_slurry": previous_feeds.get("slurry_m3") is not None,
+        "updated_by": row.updated_by if row else "",
+        "has_entry": row is not None,
+    }
+
+
+def save_day(session, entry_date, *, readings=None, feeds=None, updated_by: str = "") -> dict:
+    """Store one day's readings, feeds, or both. A section left as None is kept."""
+    entry_date = _as_date(entry_date)
+    cleaned_readings = None
+    cleaned_feeds = None
+    errors: list[str] = []
+    if readings is not None:
+        cleaned_readings, reading_errors = collect_values(READING_FIELDS, readings)
+        errors.extend(reading_errors)
+    if feeds is not None:
+        cleaned_feeds, feed_errors = collect_values(FEED_FIELDS, feeds)
+        errors.extend(feed_errors)
+    if errors:
+        raise AdDailyError(" ".join(errors))
+
+    row = session.query(AdDailyEntry).filter_by(entry_date=entry_date).one_or_none()
+    if row is None:
+        row = AdDailyEntry(entry_date=entry_date, readings_json="{}", feeds_json="{}")
+        session.add(row)
+    if cleaned_readings is not None:
+        row.readings_json = json.dumps(cleaned_readings)
+    if cleaned_feeds is not None:
+        row.feeds_json = json.dumps(cleaned_feeds)
+    row.updated_at = datetime.now(timezone.utc)
+    row.updated_by = (updated_by or "")[:255]
+    session.flush()
+    return load_day(session, entry_date)
+
+
+def photo_schedule(session) -> dict[str, list[int]]:
+    rows = session.query(AdPhotoSchedule).all()
+    schedule: dict[str, list[int]] = {}
+    for row in rows:
+        if row.meter_key not in PHOTO_METER_KEYS:
+            continue
+        days = []
+        for part in (row.weekdays or "").split(","):
+            part = part.strip()
+            if part.isdigit() and int(part) in range(7):
+                days.append(int(part))
+        if days:
+            schedule[row.meter_key] = sorted(set(days))
+    return schedule
+
+
+def replace_photo_schedule(session, selected: dict) -> dict[str, list[int]]:
+    """Replace the weekday photo list. Unknown meters and weekdays are ignored."""
+    session.query(AdPhotoSchedule).delete(synchronize_session=False)
+    now = datetime.now(timezone.utc)
+    for key, days in (selected or {}).items():
+        if key not in PHOTO_METER_KEYS:
+            continue
+        clean = []
+        for day in days or []:
+            try:
+                number = int(day)
+            except (TypeError, ValueError):
+                continue
+            if number in range(7) and number not in clean:
+                clean.append(number)
+        if not clean:
+            continue
+        session.add(
+            AdPhotoSchedule(
+                meter_key=key,
+                weekdays=",".join(str(day) for day in sorted(clean)),
+                updated_at=now,
+            )
+        )
+    session.flush()
+    return photo_schedule(session)
+
+
+def meters_due_for_photo(schedule: dict, on_date) -> list[str]:
+    """Meters the reading form should ask to photograph on this date.
+
+    A meter is due when its schedule includes the date's weekday (Monday is 0).
+    Order follows the blank template, not the order the schedule was saved in.
+    """
+    weekday = _as_date(on_date).weekday()
+    due = []
+    for field in PHOTO_METERS:
+        days = schedule.get(field.key) or ()
+        if weekday in days:
+            due.append(field.key)
+    return due
+
+
+def sniff_image(data: bytes) -> str | None:
+    if len(data) >= 3 and data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand in {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"heim", b"heis"}:
+            return "image/heic"
+    return None
+
+
+def _filename_type(filename: str) -> str | None:
+    lower = (filename or "").lower()
+    pairs = (
+        (".jpeg", "image/jpeg"),
+        (".jpg", "image/jpeg"),
+        (".png", "image/png"),
+        (".webp", "image/webp"),
+        (".gif", "image/gif"),
+        (".heic", "image/heic"),
+        (".heif", "image/heif"),
+    )
+    for ext, ctype in pairs:
+        if lower.endswith(ext):
+            return ctype
+    return None
+
+
+def normalize_image(content_type: str, filename: str, data: bytes) -> str:
+    if not data:
+        raise AdDailyError("That photo is empty.")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise AdDailyError("That photo is too large. Use one under 12 MB.")
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    if ctype == "image/jpg":
+        ctype = "image/jpeg"
+    if ctype not in IMAGE_TYPES:
+        ctype = sniff_image(data) or _filename_type(filename) or ""
+    if ctype not in IMAGE_TYPES:
+        raise AdDailyError("Use a photo (JPEG, PNG, WEBP or HEIC).")
+    return ctype
+
+
+def _safe_filename(filename: str) -> str:
+    name = (filename or "photo").replace("\\", "/").split("/")[-1]
+    cleaned = "".join(ch for ch in name if ch.isalnum() or ch in "._- ")[:120].strip()
+    return cleaned or "photo"
+
+
+def save_photo(
+    session,
+    entry_date,
+    meter_key: str,
+    data: bytes,
+    *,
+    content_type: str = "",
+    filename: str = "",
+    created_by: str = "",
+) -> AdMeterPhoto:
+    entry_date = _as_date(entry_date)
+    if meter_key not in PHOTO_METER_KEYS:
+        raise AdDailyError("That meter is not on the photo list.")
+    payload = bytes(data or b"")
+    ctype = normalize_image(content_type, filename, payload)
+    photo = AdMeterPhoto(
+        entry_date=entry_date,
+        meter_key=meter_key,
+        content_type=ctype,
+        filename=_safe_filename(filename),
+        image=payload,
+        created_by=(created_by or "")[:255],
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(photo)
+    session.flush()
+    return photo
+
+
+def delete_photo(session, photo_id: int) -> date | None:
+    photo = session.get(AdMeterPhoto, int(photo_id))
+    if photo is None:
+        return None
+    entry_date = photo.entry_date
+    session.delete(photo)
+    return entry_date
+
+
+def list_photos(session, *, on_date=None, meter_key=None, start=None, end=None):
+    if meter_key and meter_key not in PHOTO_METER_KEYS:
+        raise AdDailyError("Choose a meter from the list.")
+    query = session.query(AdMeterPhoto)
+    if on_date is not None:
+        query = query.filter(AdMeterPhoto.entry_date == _as_date(on_date))
+    if meter_key:
+        query = query.filter(AdMeterPhoto.meter_key == meter_key)
+    if start is not None:
+        query = query.filter(AdMeterPhoto.entry_date >= _as_date(start))
+    if end is not None:
+        query = query.filter(AdMeterPhoto.entry_date <= _as_date(end))
+    return query.order_by(AdMeterPhoto.entry_date.asc(), AdMeterPhoto.id.asc()).all()
+
+
+def _extension(content_type: str, filename: str) -> str:
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    if ctype in IMAGE_TYPES:
+        return IMAGE_TYPES[ctype]
+    guessed = _filename_type(filename)
+    if guessed in IMAGE_TYPES:
+        return IMAGE_TYPES[guessed]
+    return ".jpg"
+
+
+def export_photos_zip(session, *, on_date=None, meter_key=None, start=None, end=None):
+    """Zip photos for one day, or for one meter across days.
+
+    Returns (zip bytes, download filename, photo count). Names inside the zip
+    are ``YYYY-MM-DD/meter-key-n.ext`` so a day download and a meter download
+    both say which day and which meter the picture belongs to.
+    """
+    photos = list_photos(
+        session,
+        on_date=on_date,
+        meter_key=meter_key,
+        start=start,
+        end=end,
+    )
+    buffer = io.BytesIO()
+    counts: dict[tuple[str, str], int] = {}
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for photo in photos:
+            day = photo.entry_date.isoformat()
+            key = (day, photo.meter_key)
+            counts[key] = counts.get(key, 0) + 1
+            ext = _extension(photo.content_type, photo.filename)
+            arcname = f"{day}/{photo.meter_key}-{counts[key]}{ext}"
+            archive.writestr(arcname, bytes(photo.image))
+    if on_date is not None and not meter_key:
+        filename = f"ad-photos-{_as_date(on_date).isoformat()}.zip"
+    elif meter_key:
+        filename = f"ad-photos-{meter_key}.zip"
+    else:
+        filename = "ad-photos.zip"
+    return buffer.getvalue(), filename, len(photos)
+
+
+def raw_inputs(fields, source) -> dict[str, str]:
+    values = {}
+    for field in fields:
+        raw = source.get(field.key, "")
+        values[field.key] = "" if raw is None else str(raw).strip()
+    return values

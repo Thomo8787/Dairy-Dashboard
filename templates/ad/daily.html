@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+
+{% block title %}AD daily entry · {{ app_name }}{% endblock %}
+{% block page_title %}AD daily entry{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ad.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ad-page {% if view == 'photos' %}is-photos{% endif %}">
+  <div class="ad-daybar">
+    <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=prev_date, view=view) }}">Previous</a>
+    <label class="ad-date-label" for="adDate">
+      <span class="sr-only">Date</span>
+      <input
+        class="field-input ad-date-input"
+        id="adDate"
+        type="date"
+        value="{{ entry_date.isoformat() }}"
+        data-current="{{ entry_date.isoformat() }}"
+      >
+    </label>
+    <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=next_date, view=view) }}">Next</a>
+    {% if not is_today %}
+      <a class="btn secondary ad-date-link ad-today" href="{{ url_for('ad_daily', date=today, view=view) }}">Today</a>
+    {% endif %}
+  </div>
+  <p class="ad-day-label">{{ entry_label }}{% if has_entry and updated_by %} · last saved by {{ updated_by }}{% elif has_entry %} · saved{% endif %}</p>
+
+  <div class="ad-tabs" role="tablist" aria-label="Daily entry">
+    <button class="ad-tab {% if view == 'readings' %}is-active{% endif %}" type="button" role="tab" data-ad-tab="readings" aria-selected="{{ 'true' if view == 'readings' else 'false' }}">Readings</button>
+    <button class="ad-tab {% if view == 'feeds' %}is-active{% endif %}" type="button" role="tab" data-ad-tab="feeds" aria-selected="{{ 'true' if view == 'feeds' else 'false' }}">Feeds</button>
+    <button class="ad-tab {% if view == 'photos' %}is-active{% endif %}" type="button" role="tab" data-ad-tab="photos" aria-selected="{{ 'true' if view == 'photos' else 'false' }}">Photo days</button>
+  </div>
+
+  <form
+    id="adDayForm"
+    class="ad-form"
+    method="post"
+    action="{{ url_for('ad_daily', date=entry_date.isoformat()) }}"
+    enctype="multipart/form-data"
+    autocomplete="off"
+  >
+    <input type="hidden" name="action" value="save-day">
+    <input type="hidden" name="entry_date" value="{{ entry_date.isoformat() }}">
+    <input type="hidden" name="view" id="adView" value="{{ view }}">
+
+    <div class="ad-panel {% if view == 'readings' %}is-active{% endif %}" data-ad-panel="readings" role="tabpanel">
+      {% if due_fields %}
+        <section class="ad-photo-banner" aria-label="Photos needed today">
+          <h2>Photos needed this {{ weekday_name }}</h2>
+          <p>These meters are on the photo list for {{ weekday_name }}. Take the photo, then save the day.</p>
+          {% for field in due_fields %}
+            {% set shots = photos.get(field.key, []) %}
+            <article class="ad-photo-card {% if shots %}is-done{% else %}is-missing{% endif %}" id="photo-{{ field.key }}">
+              <header>
+                <h3>
+                  {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                  {{ field.label }}
+                </h3>
+                <a href="#field-{{ field.key }}">Go to the reading</a>
+              </header>
+              {% if shots %}
+                <div class="ad-thumbs">
+                  {% for shot in shots %}
+                    <figure>
+                      <a href="{{ shot.url }}" target="_blank" rel="noopener">
+                        <img src="{{ shot.url }}" alt="Photo of {{ field.label }} on {{ entry_label }}">
+                      </a>
+                      <button class="btn ghost ad-remove" type="submit" form="photo-delete-{{ shot.id }}">Remove</button>
+                    </figure>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <p class="ad-photo-missing">Photo still needed.</p>
+              {% endif %}
+              <label class="ad-camera">
+                <span>{% if shots %}Take another photo{% else %}Take photo{% endif %}</span>
+                <span class="ad-photo-chosen"></span>
+                <input
+                  class="ad-photo-input"
+                  id="photo-input-{{ field.key }}"
+                  name="photo_{{ field.key }}"
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                >
+              </label>
+            </article>
+          {% endfor %}
+        </section>
+      {% else %}
+        <p class="ad-quiet">No meter photos are needed this {{ weekday_name }}.</p>
+      {% endif %}
+      {% for group in reading_groups %}
+        <section class="ad-group">
+          <h2>{{ group.name }}</h2>
+          <div class="ad-fields">
+            {% for field in group.fields %}
+              <div class="ad-field" id="field-{{ field.key }}">
+                <label for="input-{{ field.key }}">
+                  <span class="ad-label">
+                    {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                    {{ field.label }}
+                    {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                  </span>
+                </label>
+                {% if field.key in due_keys %}
+                  <a class="ad-photo-flag" href="#photo-{{ field.key }}">Photo needed</a>
+                {% endif %}
+                {% if field.kind == 'time' %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="time" value="{{ reading_inputs[field.key] }}">
+                {% elif field.kind == 'text' %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" value="{{ reading_inputs[field.key] }}" autocapitalize="words">
+                {% else %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" value="{{ reading_inputs[field.key] }}">
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
+    </div>
+
+    <div class="ad-panel {% if view == 'feeds' %}is-active{% endif %}" data-ad-panel="feeds" role="tabpanel">
+      <p class="ad-quiet">Type the slurry meter and the solid feeds. Cattle slurry today and total dry feed are worked out from those numbers, the same way as the sheet.</p>
+      {% if due_fields %}
+        <p class="ad-photo-jump">Photos needed this {{ weekday_name }}: {% for field in due_fields %}{{ field.label }}{% if not loop.last %}, {% endif %}{% endfor %}. Take them on Readings.</p>
+      {% endif %}
+      <div class="ad-calcs">
+        <div class="ad-calc">
+          <p class="ad-calc-label">Cattle slurry today</p>
+          <p class="ad-calc-value">{% if cattle_slurry_display %}{{ cattle_slurry_display }} m³{% else %}—{% endif %}</p>
+          <p class="ad-calc-note">
+            {% if cattle_slurry_display %}Today's slurry meter minus yesterday's.{% elif has_previous_slurry %}Enter today's slurry meter.{% else %}Enter today's slurry meter and yesterday's.{% endif %}
+          </p>
+        </div>
+        <div class="ad-calc">
+          <p class="ad-calc-label">Total dry feed</p>
+          <p class="ad-calc-value">{% if total_dry_display %}{{ total_dry_display }} kg{% else %}—{% endif %}</p>
+          <p class="ad-calc-note">Sum of the solid feeds below.</p>
+        </div>
+      </div>
+      {% for group in feed_groups %}
+        <section class="ad-group">
+          <h2>{{ group.name }}</h2>
+          <div class="ad-fields">
+            {% for field in group.fields %}
+              <div class="ad-field" id="field-{{ field.key }}">
+                <label for="input-{{ field.key }}">
+                  <span class="ad-label">
+                    {{ field.label }}
+                    {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                  </span>
+                </label>
+                {% if field.kind == 'text' %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" value="{{ feed_inputs[field.key] }}">
+                {% else %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" value="{{ feed_inputs[field.key] }}">
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
+    </div>
+
+    <div class="ad-savebar">
+      <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
+    </div>
+  </form>
+
+  {% for meter_key, shots in photos.items() %}
+    {% for shot in shots %}
+      <form id="photo-delete-{{ shot.id }}" method="post" action="{{ url_for('ad_photo_delete', photo_id=shot.id) }}" hidden>
+        <input type="hidden" name="view" value="{{ view }}">
+      </form>
+    {% endfor %}
+  {% endfor %}
+
+  <div class="ad-panel {% if view == 'photos' %}is-active{% endif %}" data-ad-panel="photos" role="tabpanel">
+    <section class="panel ad-schedule">
+      <h2>Which meters need a photo</h2>
+      <p class="lead">Tick the weekdays for each meter. On that weekday, the reading form asks for a photo of it.</p>
+      <label class="ad-filter" for="adMeterFilter">
+        <span class="sr-only">Find a meter</span>
+        <input class="field-input" id="adMeterFilter" type="search" placeholder="Find a meter" autocomplete="off">
+      </label>
+      <form method="post" action="{{ url_for('ad_daily', date=entry_date.isoformat()) }}">
+        <input type="hidden" name="action" value="schedule">
+        <input type="hidden" name="entry_date" value="{{ entry_date.isoformat() }}">
+        <input type="hidden" name="view" value="photos">
+        {% for group in photo_groups %}
+          <section class="ad-group">
+            <h2>{{ group.name }}</h2>
+            {% for field in group.fields %}
+              <div class="ad-meter" data-ad-meter="{{ (field.code ~ ' ' ~ field.label)|lower }}">
+                <p class="ad-meter-name">
+                  {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                  {{ field.label }}
+                </p>
+                <div class="ad-days" role="group" aria-label="Photo days for {{ field.label }}">
+                  {% for day_index, day_label in weekdays %}
+                    <label class="ad-day">
+                      <input
+                        type="checkbox"
+                        name="days_{{ field.key }}"
+                        value="{{ day_index }}"
+                        {% if day_index in schedule.get(field.key, []) %}checked{% endif %}
+                      >
+                      <span>{{ day_label }}</span>
+                    </label>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endfor %}
+          </section>
+        {% endfor %}
+        <div class="ad-savebar ad-savebar-inline">
+          <button class="btn ad-save" type="submit">Save photo days</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Download photos</h2>
+      <p class="lead">Download every photo taken on this day, or every photo of one meter.</p>
+      <div class="ad-exports">
+        <a class="btn" href="{{ url_for('ad_photo_export', date=entry_date.isoformat(), return_date=entry_date.isoformat()) }}">Download photos for {{ entry_label }}</a>
+        <form class="ad-export-meter" method="get" action="{{ url_for('ad_photo_export') }}">
+          <input type="hidden" name="return_date" value="{{ entry_date.isoformat() }}">
+          <label class="ad-label" for="exportMeter">Meter</label>
+          <select class="field-input" id="exportMeter" name="meter" required>
+            <option value="">Choose a meter</option>
+            {% for group in photo_groups %}
+              <optgroup label="{{ group.name }}">
+                {% for field in group.fields %}
+                  <option value="{{ field.key }}">{% if field.code %}{{ field.code }} {% endif %}{{ field.label }}</option>
+                {% endfor %}
+              </optgroup>
+            {% endfor %}
+          </select>
+          <div class="ad-export-dates">
+            <label for="exportStart">From</label>
+            <input class="field-input" id="exportStart" name="start" type="date">
+            <label for="exportEnd">To</label>
+            <input class="field-input" id="exportEnd" name="end" type="date">
+          </div>
+          <button class="btn secondary" type="submit">Download this meter</button>
+        </form>
+      </div>
+      {% if photos %}
+        <h3 class="ad-subhead">Photos already on this day</h3>
+        <div class="ad-thumbs">
+          {% for meter_key, shots in photos.items() %}
+            {% set field = reading_by_key.get(meter_key) %}
+            {% for shot in shots %}
+              <figure>
+                <a href="{{ shot.url }}" target="_blank" rel="noopener">
+                  <img src="{{ shot.url }}" alt="Photo of {{ field.label if field else meter_key }}">
+                </a>
+                <figcaption>{% if field %}{{ field.label }}{% else %}{{ meter_key }}{% endif %}</figcaption>
+                <button class="btn ghost ad-remove" type="submit" form="photo-delete-{{ shot.id }}">Remove</button>
+              </figure>
+            {% endfor %}
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+<noscript>
+  <style>
+    .ad-panel { display: block !important; }
+    .ad-savebar { display: flex !important; }
+  </style>
+</noscript>
+<script src="{{ url_for('static', filename='js/ad-daily.js') }}"></script>
+{% endblock %}

@@ -15,6 +15,13 @@ NAV_ITEMS = [
         "children": [],
     },
     {
+        "id": "ad",
+        "label": "AD Plant",
+        "endpoint": "ad_daily",
+        "permission": "perm_ad",
+        "children": [],
+    },
+    {
         "id": "office",
         "label": "Office",
         "endpoint": "office",

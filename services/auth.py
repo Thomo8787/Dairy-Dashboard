@@ -25,6 +25,7 @@ PERMISSION_KEYS = (
     "perm_milk_quality",
     "perm_sensehub",
     "perm_bcms",
+    "perm_ad",
     "perm_sync_outlook",
     "perm_sync_onedrive",
     "perm_sync_dataflow",
@@ -44,6 +45,7 @@ PERMISSION_LABELS = {
     "perm_milk_quality": "Milk Quality",
     "perm_sensehub": "SenseHub",
     "perm_bcms": "BCMS",
+    "perm_ad": "AD Plant",
     "perm_sync_outlook": "Sync Outlook",
     "perm_sync_onedrive": "Sync OneDrive",
     "perm_sync_dataflow": "Sync DataFlow",
@@ -370,6 +372,7 @@ def first_allowed_endpoint(user: User) -> str:
         ("perm_milk_quality", "milk_quality"),
         ("perm_sensehub", "sensehub"),
         ("perm_bcms", "bcms_cts_reconcile"),
+        ("perm_ad", "ad_daily"),
     )
     for perm, endpoint in mapping:
         if user_has_permission(user, perm):
