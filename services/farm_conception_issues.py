@@ -36,7 +36,7 @@ from services.events_common import (
     _walk_lactation,
     _with_fdat_fresh,
 )
-from services.farms import HERD_FARM_OPTIONS
+from services.farms import HERD_FARM_OPTIONS, NANTWICH
 
 # High-yielding Holsteins start to feel heat stress around this temperature-
 # humidity index. Built from the day's maximum temperature and its mean humidity.
@@ -47,7 +47,6 @@ _SEVERE_THI = 78
 _MIN_NAMED_SERVICES = 15
 _CLEAR_GAP = 10
 # The herds sit around Nantwich. A few miles apart, so one reading covers a heat spell.
-_NANTWICH = (53.1039, -2.5379)
 _WEATHER_URL = "https://archive-api.open-meteo.com/v1/archive"
 
 _weather_cache: dict[tuple[str, str], str] = {}
@@ -124,7 +123,7 @@ def _fetch_weather(start: dt.date, end: dt.date) -> str:
     cached = _weather_cache.get(key)
     if cached is not None:
         return cached
-    lat, lon = _NANTWICH
+    lat, lon = NANTWICH
     try:
         response = requests.get(
             _WEATHER_URL,
