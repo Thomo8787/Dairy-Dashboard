@@ -773,8 +773,14 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn("disease=DA", calves)
         self.assertNotIn("disease=MF", calves)
         self.assertIn('aria-label="Dairy calves Pneumonia"', calves)
-        self.assertIn('aria-label="Dairy calves Growth"', calves)
+        self.assertIn('aria-label="Dairy calves DLWG"', calves)
+        self.assertIn(">DLWG<", calves)
+        self.assertNotIn(">Growth<", calves)
         self.assertIn('aria-label="Dairy calves Not weighed"', calves)
+        self.assertIn(
+            'href="/events/weights" class="home-widget status-loading" data-scope="calves" data-metric="growth" data-decimals="2" aria-label="Dairy calves DLWG"',
+            calves,
+        )
         self.assertIn('data-metric="growth" data-decimals="2"', calves)
         self.assertNotIn("6 month DLWG", calves)
         self.assertNotIn("5-8 month", calves)
@@ -789,12 +795,22 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn("Milk fever", young)
         self.assertNotIn("disease=MF", young)
         self.assertEqual(young.count('aria-label="Youngstock Displaced abomasum"'), 1)
-        self.assertIn('aria-label="Youngstock 5-8 month"', young)
-        self.assertIn(">5-8 month<", young)
+        self.assertIn('aria-label="Youngstock 5-8 month DLWG"', young)
+        self.assertIn(">5-8 month DLWG<", young)
+        self.assertNotIn(">5-8 month<", young)
         self.assertNotIn("6 month DLWG", young)
         self.assertNotIn('aria-label="Youngstock 6 month DLWG"', health)
         self.assertIn('aria-label="Youngstock 11 month DLWG"', young)
+        self.assertIn(">11 month DLWG<", young)
         self.assertIn('aria-label="Youngstock Under 390 kg"', young)
+        self.assertIn(
+            'href="/events/weights" class="home-widget status-loading" data-scope="youngstock" data-metric="dlwg_6" data-decimals="2" aria-label="Youngstock 5-8 month DLWG"',
+            young,
+        )
+        self.assertIn(
+            'href="/events/weights" class="home-widget status-loading" data-scope="youngstock" data-metric="dlwg_11" data-decimals="2" aria-label="Youngstock 11 month DLWG"',
+            young,
+        )
         self.assertIn('data-metric="dlwg_6" data-decimals="2"', young)
         self.assertIn('data-metric="dlwg_11" data-decimals="2"', young)
         self.assertNotIn('aria-label="Dairy calves 6 month DLWG"', health)
