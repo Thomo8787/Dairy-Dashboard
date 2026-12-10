@@ -17,6 +17,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -93,6 +94,7 @@ class User(Base):
     perm_milk_quality = Column(Boolean, nullable=False, default=False)
     perm_sensehub = Column(Boolean, nullable=False, default=False)
     perm_bcms = Column(Boolean, nullable=False, default=False)
+    perm_ad = Column(Boolean, nullable=False, default=False)
     perm_sync_outlook = Column(Boolean, nullable=False, default=False)
     perm_sync_onedrive = Column(Boolean, nullable=False, default=False)
     perm_sync_dataflow = Column(Boolean, nullable=False, default=False)
@@ -223,6 +225,45 @@ class AppSetting(Base):
     key = Column(String(128), unique=True, nullable=False, index=True)
     value = Column(Text)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AdDailyEntry(Base):
+    """One day's AD plant readings and feeds, typed in from the yard."""
+
+    __tablename__ = "ad_daily_entries"
+
+    id = Column(Integer, primary_key=True)
+    entry_date = Column(Date, nullable=False, unique=True, index=True)
+    readings_json = Column(Text, nullable=False, default="{}")
+    feeds_json = Column(Text, nullable=False, default="{}")
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_by = Column(String(255), nullable=False, default="")
+
+
+class AdPhotoSchedule(Base):
+    """Weekdays on which a meter must be photographed during the daily reading."""
+
+    __tablename__ = "ad_photo_schedules"
+
+    id = Column(Integer, primary_key=True)
+    meter_key = Column(String(64), nullable=False, unique=True, index=True)
+    weekdays = Column(String(32), nullable=False, default="")
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AdMeterPhoto(Base):
+    """A photo taken of one meter on one reading day."""
+
+    __tablename__ = "ad_meter_photos"
+
+    id = Column(Integer, primary_key=True)
+    entry_date = Column(Date, nullable=False, index=True)
+    meter_key = Column(String(64), nullable=False, index=True)
+    content_type = Column(String(64), nullable=False)
+    filename = Column(String(255), nullable=False, default="")
+    image = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_by = Column(String(255), nullable=False, default="")
 
 
 class CowEvent(Base):
@@ -1194,6 +1235,7 @@ def _ensure_user_permission_columns(engine) -> None:
         "perm_milk_quality": "ALTER TABLE users ADD COLUMN perm_milk_quality BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sensehub": "ALTER TABLE users ADD COLUMN perm_sensehub BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_bcms": "ALTER TABLE users ADD COLUMN perm_bcms BOOLEAN NOT NULL DEFAULT FALSE",
+        "perm_ad": "ALTER TABLE users ADD COLUMN perm_ad BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sync_sensehub": "ALTER TABLE users ADD COLUMN perm_sync_sensehub BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sync_sensehub_cull": "ALTER TABLE users ADD COLUMN perm_sync_sensehub_cull BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sync_cts": "ALTER TABLE users ADD COLUMN perm_sync_cts BOOLEAN NOT NULL DEFAULT FALSE",

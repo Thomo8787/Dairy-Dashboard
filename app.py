@@ -251,6 +251,7 @@ from services.nml_manual import (
     update_collection_load,
 )
 from services.navigation import filter_nav_items, parent_nav_id
+from services.ad_routes import register_ad_routes
 from services.bcms_routes import register_bcms_routes
 from services.sensehub_routes import register_sensehub_routes
 from services.parlour_scheduler import start_parlour_hourly_sync
@@ -3329,6 +3330,7 @@ def sync_herd_exports():
 
 register_sensehub_routes(app, _page_context)
 register_bcms_routes(app, _page_context)
+register_ad_routes(app, _page_context)
 
 
 @app.route("/sw.js")
