@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+
+{% block title %}{{ sheet_title }} · {{ app_name }}{% endblock %}
+{% block page_title %}{{ sheet_title }}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ad.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ad-page">
+  <form id="month-range" class="ad-month-range" method="get" action="{{ url_for(sheet_endpoint) }}">
+    <input type="hidden" name="from" id="from-value" value="{{ slider['from'] }}">
+    <input type="hidden" name="to" id="to-value" value="{{ slider['to'] }}">
+    <label>
+      From
+      <input type="range" id="from-slider" min="0" max="0" value="0" aria-label="From month">
+      <span class="ad-month-label" id="from-label"></span>
+    </label>
+    <label>
+      To
+      <input type="range" id="to-slider" min="0" max="0" value="0" aria-label="To month">
+      <span class="ad-month-label" id="to-label"></span>
+    </label>
+  </form>
+  <p class="ad-sheet-range">{{ ad_sheet.range_label }}</p>
+
+  {% if sheet_kind == 'readings' %}
+    <section class="ad-sheet-block" aria-labelledby="ad-readings-heading">
+      <h2 id="ad-readings-heading" class="ad-sheet-title">Daily Readings</h2>
+      <p class="ad-quiet">One column per day. The latest day sits beside the names. Scroll right for older days.</p>
+      <div class="ad-sheet-scroll" id="ad-readings-sheet" tabindex="0">
+        <table class="ad-sheet">
+          <caption class="sr-only">Daily Readings, {{ ad_sheet.range_label }}. The newest day is the first column.</caption>
+          <thead>
+            <tr>
+              <th class="ad-sheet-label" scope="col">Reading</th>
+              {% for day in ad_sheet.columns|reverse %}
+                <th class="ad-sheet-day {% if day.is_selected %}is-selected{% endif %}" scope="col" data-ad-day="{{ day.iso }}">
+                  <span class="ad-sheet-dow">{{ day.weekday }}</span>
+                  <span class="ad-sheet-dom">{{ day.day_label }}</span>
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in reading_rows %}
+              {% if row.kind == 'group' %}
+                <tr class="ad-sheet-group">
+                  <th class="ad-sheet-label" scope="row">{{ row.name }}</th>
+                  {% for day in ad_sheet.columns|reverse %}
+                    <td class="{% if day.is_selected %}is-selected{% endif %}"></td>
+                  {% endfor %}
+                </tr>
+              {% else %}
+                {% set field = row.field %}
+                <tr>
+                  <th class="ad-sheet-label" scope="row" data-ad-field="{{ field.key }}">
+                    {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                    <span class="ad-sheet-name">{{ field.label }}</span>
+                    {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                  </th>
+                  {% for day in ad_sheet.columns|reverse %}
+                    <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %}" data-ad-day="{{ day.iso }}">{{ day.reading_cells[field.key] }}</td>
+                  {% endfor %}
+                </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% else %}
+    <section class="ad-sheet-block" aria-labelledby="ad-feeds-heading">
+      <h2 id="ad-feeds-heading" class="ad-sheet-title">Daily Feeds</h2>
+      <p class="ad-quiet">One column per day. The latest day sits beside the feed names. Scroll right for older days. Cattle slurry is that day's meter minus the day before. Total dry feed adds up the solids.</p>
+      <div class="ad-sheet-scroll" id="ad-feeds-sheet" tabindex="0">
+        <table class="ad-sheet">
+          <caption class="sr-only">Daily Feeds, {{ ad_sheet.range_label }}. The newest day is the first column.</caption>
+          <thead>
+            <tr>
+              <th class="ad-sheet-label" scope="col">Feed</th>
+              {% for day in ad_sheet.columns|reverse %}
+                <th class="ad-sheet-day {% if day.is_selected %}is-selected{% endif %}" scope="col" data-ad-day="{{ day.iso }}">
+                  <span class="ad-sheet-dow">{{ day.weekday }}</span>
+                  <span class="ad-sheet-dom">{{ day.day_label }}</span>
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for column in ad_sheet.feed_columns %}
+              <tr>
+                <th class="ad-sheet-label" scope="row" data-ad-feed="{{ column.key }}" {% if column.hint %}title="{{ column.hint }}"{% endif %}>
+                  <span class="ad-sheet-name">{{ column.label }}</span>
+                  {% if column.unit %}<span class="ad-unit">{{ column.unit }}</span>{% endif %}
+                </th>
+                {% for day in ad_sheet.columns|reverse %}
+                  <td class="{% if column.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %}" data-ad-feed="{{ column.key }}" data-ad-day="{{ day.iso }}">{{ day.feed_cells[column.key] }}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const months = {{ slider.months | tojson }};
+  const selectedFrom = {{ slider["from"] | tojson }};
+  const selectedTo = {{ slider["to"] | tojson }};
+  const fromSlider = document.getElementById("from-slider");
+  const toSlider = document.getElementById("to-slider");
+  const fromLabel = document.getElementById("from-label");
+  const toLabel = document.getElementById("to-label");
+  const fromValue = document.getElementById("from-value");
+  const toValue = document.getElementById("to-value");
+  const form = document.getElementById("month-range");
+
+  function indexOf(iso) {
+    const found = months.findIndex((month) => month.iso === iso);
+    return found < 0 ? 0 : found;
+  }
+
+  function show() {
+    let from = Number(fromSlider.value);
+    let to = Number(toSlider.value);
+    if (from > to) {
+      if (document.activeElement === fromSlider) to = from;
+      else from = to;
+      fromSlider.value = String(from);
+      toSlider.value = String(to);
+    }
+    fromLabel.textContent = months[from] ? months[from].label : "";
+    toLabel.textContent = months[to] ? months[to].label : "";
+    fromValue.value = months[from] ? months[from].iso : "";
+    toValue.value = months[to] ? months[to].iso : "";
+  }
+
+  const last = Math.max(months.length - 1, 0);
+  fromSlider.max = String(last);
+  toSlider.max = String(last);
+  fromSlider.value = String(indexOf(selectedFrom));
+  toSlider.value = String(indexOf(selectedTo));
+  show();
+  fromSlider.addEventListener("input", show);
+  toSlider.addEventListener("input", show);
+  fromSlider.addEventListener("change", () => form.submit());
+  toSlider.addEventListener("change", () => form.submit());
+</script>
+{% endblock %}

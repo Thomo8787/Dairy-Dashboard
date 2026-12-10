@@ -429,6 +429,85 @@ def _cell(field: DailyField, stored: dict) -> str:
     return str(raw)
 
 
+def _add_months(month_start: date, count: int) -> date:
+    index = month_start.year * 12 + (month_start.month - 1) + count
+    year, month_index = divmod(index, 12)
+    return date(year, month_index + 1, 1)
+
+
+def _month_key(day: date) -> str:
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def _parse_month_key(raw: str | None) -> date | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if len(text) < 7 or text[4] != "-":
+        return None
+    year_text, month_text = text[:4], text[5:7]
+    if not (year_text.isdigit() and month_text.isdigit()):
+        return None
+    year, month = int(year_text), int(month_text)
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        return None
+    return date(year, month, 1)
+
+
+def _month_last_day(month_start: date, today: date) -> date:
+    last = _add_months(month_start, 1) - timedelta(days=1)
+    if (month_start.year, month_start.month) == (today.year, today.month):
+        return min(last, today)
+    return last
+
+
+def resolve_sheet_window(session, raw_from, raw_to, today: date | None = None) -> dict:
+    """Month slider bounds. The default is last month plus the current month.
+
+    The current month stops on today, so the newest column is the latest day.
+    """
+    today = _as_date(today) if today is not None else date.today()
+    current = today.replace(day=1)
+    default_from = _add_months(current, -1)
+    first = (
+        session.query(AdDailyEntry.entry_date)
+        .order_by(AdDailyEntry.entry_date.asc())
+        .limit(1)
+        .scalar()
+    )
+    if isinstance(first, datetime):
+        first = first.date()
+    earliest = default_from
+    if isinstance(first, date):
+        earliest = min(first.replace(day=1), default_from)
+    if earliest > current:
+        earliest = current
+
+    months = []
+    cursor = earliest
+    while cursor <= current:
+        months.append({"iso": _month_key(cursor), "label": cursor.strftime("%b %Y")})
+        cursor = _add_months(cursor, 1)
+
+    start_month = _parse_month_key(raw_from) or default_from
+    end_month = _parse_month_key(raw_to) or current
+    start_month = min(max(start_month, earliest), current)
+    end_month = min(max(end_month, earliest), current)
+    if start_month > end_month:
+        start_month, end_month = end_month, start_month
+    start = start_month
+    end = _month_last_day(end_month, today)
+    if end < start:
+        end = start
+    return {
+        "months": months,
+        "from": _month_key(start_month),
+        "to": _month_key(end_month),
+        "start": start,
+        "end": end,
+    }
+
+
 def _sheet_range_label(start: date, end: date) -> str:
     if start == end:
         return f"{start.day} {start.strftime('%b %Y')}"
@@ -515,16 +594,29 @@ def feed_sheet_columns() -> list[dict]:
     return columns
 
 
-def load_sheet(session, end_date, days: int = SHEET_DAYS, today: date | None = None) -> dict:
+def load_sheet(
+    session,
+    end_date,
+    days: int = SHEET_DAYS,
+    today: date | None = None,
+    start_date=None,
+) -> dict:
     """Days as columns for readings, and the same days as feed rows.
 
     The day before the window is loaded too, so the first day's cattle slurry
-    still subtracts the previous meter.
+    still subtracts the previous meter. Columns stay oldest-first; the history
+    pages show them newest-first so the latest day sits beside the names.
     """
     end = _as_date(end_date)
-    span = days if isinstance(days, int) and days > 0 else SHEET_DAYS
-    start = end - timedelta(days=span - 1)
     today = _as_date(today) if today is not None else date.today()
+    if start_date is not None:
+        start = _as_date(start_date)
+        if start > end:
+            start = end
+        span = (end - start).days + 1
+    else:
+        span = days if isinstance(days, int) and days > 0 else SHEET_DAYS
+        start = end - timedelta(days=span - 1)
     rows = (
         session.query(AdDailyEntry)
         .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))

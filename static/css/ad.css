@@ -488,8 +488,34 @@ html:has(.ad-page) {
   }
 }
 
-/* Spreadsheet view. Days run across Daily Readings; feeds run down the page.
-   The label column stays put while the days scroll. */
+/* Spreadsheet view. Names stay on the left. The newest day is the first
+   column, and older days scroll off to the right. */
+
+.ad-month-range {
+  display: grid;
+  gap: 0.85rem;
+  margin: 0 0 1rem;
+}
+
+.ad-month-range label {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+  font-weight: 700;
+}
+
+.ad-month-range input[type="range"] {
+  width: 100%;
+  min-height: 2.75rem;
+  accent-color: var(--accent);
+}
+
+.ad-month-label {
+  min-width: 5.75rem;
+  font-weight: 700;
+  text-align: right;
+}
 
 .ad-sheet-block {
   margin: 0 0 1.25rem;
@@ -518,11 +544,21 @@ html:has(.ad-page) {
 }
 
 .ad-sheet-range {
-  margin: 0;
+  margin: 0 0 0.85rem;
   text-align: center;
   font-size: 1.05rem;
   font-weight: 700;
   line-height: 1.25;
+}
+
+.ad-sheet-day {
+  min-width: 3.6rem;
+}
+
+.ad-sheet-day .ad-sheet-dow,
+.ad-sheet-day .ad-sheet-dom {
+  display: block;
+  text-align: center;
 }
 
 .ad-entry-title {
@@ -708,6 +744,16 @@ html:has(.ad-page) {
 }
 
 @media (max-width: 700px) {
+  .ad-month-range label {
+    grid-template-columns: 3.2rem minmax(0, 1fr);
+  }
+
+  .ad-month-label {
+    grid-column: 2;
+    min-width: 0;
+    text-align: left;
+  }
+
   .ad-sheet {
     font-size: 0.86rem;
   }

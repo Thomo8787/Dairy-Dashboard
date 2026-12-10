@@ -7,14 +7,15 @@ import os
 import tempfile
 import unittest
 import zipfile
-from datetime import date, timedelta
+from datetime import date
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="ad-daily-", suffix=".sqlite")
 os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from services.ad_plant import (  # noqa: E402
-    SHEET_DAYS,
+    FEED_FIELDS,
+    READING_FIELDS,
     AdDailyError,
     export_photos_zip,
     feed_sheet_columns,
@@ -24,6 +25,7 @@ from services.ad_plant import (  # noqa: E402
     photo_schedule,
     reading_sheet_rows,
     replace_photo_schedule,
+    resolve_sheet_window,
     save_day,
     save_photo,
 )
@@ -436,6 +438,44 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(narrow["columns"][0]["feed_cells"]["cattle_slurry"], "229")
         self.assertFalse(narrow["can_later"])
 
+    def test_month_slider_defaults_to_last_month_and_this_month(self):
+        with get_session() as db:
+            window = resolve_sheet_window(db, None, None, today=date(2026, 12, 10))
+        self.assertEqual(window["from"], "2026-11")
+        self.assertEqual(window["to"], "2026-12")
+        self.assertEqual(window["start"], date(2026, 11, 1))
+        self.assertEqual(window["end"], date(2026, 12, 10))
+
+        with get_session() as db:
+            january = resolve_sheet_window(db, None, None, today=date(2026, 1, 4))
+        self.assertEqual(january["from"], "2025-12")
+        self.assertEqual(january["to"], "2026-01")
+        self.assertEqual(january["start"], date(2025, 12, 1))
+        self.assertEqual(january["end"], date(2026, 1, 4))
+
+        with get_session() as db:
+            save_day(db, date(2026, 3, 2), readings={"weather": "Dry"})
+            march = resolve_sheet_window(db, "2026-05", "2026-03", today=date(2026, 12, 10))
+        self.assertEqual(march["from"], "2026-03")
+        self.assertEqual(march["to"], "2026-05")
+        self.assertEqual(march["start"], date(2026, 3, 1))
+        self.assertEqual(march["end"], date(2026, 5, 31))
+        self.assertEqual(march["months"][0]["iso"], "2026-03")
+        self.assertEqual(march["months"][-1]["iso"], "2026-12")
+
+    def test_ad_menu_has_the_three_submenus(self):
+        from services.navigation import NAV_ITEMS
+
+        ad = next(item for item in NAV_ITEMS if item["id"] == "ad")
+        self.assertEqual(
+            [(child["label"], child["endpoint"]) for child in ad["children"]],
+            [
+                ("Enter Meter Readings", "ad_daily"),
+                ("Daily Readings", "ad_readings"),
+                ("Daily Feeds", "ad_feeds"),
+            ],
+        )
+
     def test_ad_page_shows_the_sheets_and_keeps_the_day_form(self):
         import app as dashboard
         from services.auth import create_user, get_user_by_email
@@ -467,10 +507,33 @@ class AdDailyTests(unittest.TestCase):
                 feeds={"slurry_m3": "27052", "ferric_hydroxide": "200kgs", **solids},
             )
 
-        page = client.get("/ad?date=2026-12-09&view=readings")
-        self.assertEqual(page.status_code, 200)
-        html = page.get_data(as_text=True)
-        self.assertLess(html.index('id="ad-readings-sheet"'), html.index('id="ad-entry-readings"'))
+        entry = client.get("/ad?date=2026-12-09&view=readings")
+        self.assertEqual(entry.status_code, 200)
+        entry_html = entry.get_data(as_text=True)
+        self.assertIn('id="ad-entry-readings"', entry_html)
+        self.assertNotIn('id="ad-readings-sheet"', entry_html)
+        self.assertNotIn('id="ad-feeds-sheet"', entry_html)
+        self.assertIn("Enter Meter Readings", entry_html)
+        self.assertIn("Daily Readings", entry_html)
+        self.assertIn("Daily Feeds", entry_html)
+        self.assertRegex(
+            entry_html,
+            r'class="nav-sub-link is-active"\s+href="/ad"\s*>\s*Enter Meter Readings',
+        )
+        self.assertIn('class="nav-sub is-open"', entry_html)
+        self.assertIn('href="/ad/readings"', entry_html)
+        self.assertIn('href="/ad/feeds"', entry_html)
+
+        readings = client.get("/ad/readings?from=2026-11&to=2026-12")
+        self.assertEqual(readings.status_code, 200)
+        html = readings.get_data(as_text=True)
+        self.assertIn('id="ad-readings-sheet"', html)
+        self.assertNotIn('id="ad-entry-readings"', html)
+        self.assertNotIn('name="weather"', html)
+        self.assertRegex(
+            html,
+            r'class="nav-sub-link is-active"\s+href="/ad/readings"\s*>\s*Daily Readings',
+        )
         self.assertLess(html.index('data-ad-field="weather"'), html.index('data-ad-field="time"'))
         self.assertLess(html.index('data-ad-field="time"'), html.index('data-ad-field="initials"'))
         self.assertLess(html.index('data-ad-field="initials"'), html.index(">Gas quality<"))
@@ -480,8 +543,8 @@ class AdDailyTests(unittest.TestCase):
         self.assertLess(html.index(">Tank levels<"), html.index(">A2 meter hours<"))
         self.assertIn("Liquid Macerator", html)
         self.assertIn("Stationary Mixer 3", html)
-        self.assertIn('name="m103"', html)
-        self.assertIn('name="m149"', html)
+        self.assertIn('name="m103"', entry_html)
+        self.assertIn('name="m149"', entry_html)
         self.assertNotIn("Hydraulic Pack", html)
         self.assertNotIn("Solids Feeder", html)
         self.assertLess(html.index('data-ad-field="m102"'), html.index('data-ad-field="m103"'))
@@ -507,11 +570,20 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("57.29", html)
         self.assertIn("5112", html)
         self.assertIn("ad-sheet-scroll", html)
-        self.assertIn("data-ad-sheet-end", html)
-        self.assertIn('name="ch4"', html)
-        self.assertIn("Save Wednesday 9 Dec 2026", html)
-        earlier = (WED - timedelta(days=SHEET_DAYS)).isoformat()
-        self.assertIn(f"date={earlier}", html)
+        self.assertIn('id="from-slider"', html)
+        self.assertIn('id="to-slider"', html)
+        self.assertIn('aria-label="From month"', html)
+        self.assertIn('aria-label="To month"', html)
+        self.assertIn('name="from" id="from-value" value="2026-11"', html)
+        self.assertIn('name="to" id="to-value" value="2026-12"', html)
+        self.assertIn('name="ch4"', entry_html)
+        self.assertIn("Save Wednesday 9 Dec 2026", entry_html)
+        with get_session() as db:
+            window = resolve_sheet_window(db, "2026-11", "2026-12", today=date.today())
+        newest = window["end"].isoformat()
+        self.assertLess(html.index(f'data-ad-day="{newest}"'), html.index('data-ad-day="2026-12-09"'))
+        self.assertLess(html.index('data-ad-day="2026-12-09"'), html.index('data-ad-day="2026-12-08"'))
+        self.assertLess(html.index('data-ad-day="2026-12-08"'), html.index('data-ad-day="2026-11-01"'))
         self.assertIn("Digester Temperature No.1", html)
         self.assertIn("Digester Temperature No.2", html)
         self.assertIn("Digester Temperature No.3", html)
@@ -519,7 +591,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Pre-Treatment No.2 Temperature", html)
         self.assertIn("Pre-Treatment No.3 Temperature", html)
         self.assertIn('data-ad-field="pre_treatment_1"', html)
-        self.assertIn('name="pre_treatment_1"', html)
+        self.assertIn('name="pre_treatment_1"', entry_html)
         self.assertNotIn("Hydrolysis Tank", html)
         self.assertLess(html.index('data-ad-field="tt3"'), html.index('data-ad-field="tt5"'))
         self.assertLess(html.index('data-ad-field="tt6"'), html.index('data-ad-field="pre_treatment_1"'))
@@ -530,7 +602,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Pre-Treatment Tank Level", html)
         self.assertIn("Digestate Gas Holder Level", html)
         self.assertIn("Combined Gas Holder Level", html)
-        self.assertIn('name="separated_digestate"', html)
+        self.assertIn('name="separated_digestate"', entry_html)
         self.assertNotIn("Digestate Tank Level", html)
         self.assertLess(html.index('data-ad-field="lt2"'), html.index('data-ad-field="pt6"'))
         self.assertLess(html.index('data-ad-field="pt6"'), html.index('data-ad-field="lt10"'))
@@ -585,7 +657,7 @@ class AdDailyTests(unittest.TestCase):
             ],
         )
         self.assertIn("CHP Gas flow meter", html)
-        self.assertIn('name="chp_2_export"', html)
+        self.assertIn('name="chp_2_export"', entry_html)
         self.assertNotIn("FiT Meter", html)
         self.assertNotIn("CHP Parasitic", html)
         self.assertNotIn(">Hydrolysis<", html)
@@ -595,10 +667,21 @@ class AdDailyTests(unittest.TestCase):
         self.assertNotIn("Drying floor", html)
         self.assertNotIn("CHP Efficiency", html)
         self.assertNotIn("feed cost", html.lower())
+        for field in READING_FIELDS:
+            self.assertIn(f'name="{field.key}"', entry_html)
+            self.assertIn(field.label, entry_html)
+            self.assertIn(f'data-ad-field="{field.key}"', html)
 
-        feeds = client.get("/ad?date=2026-12-09&view=feeds")
+        feeds = client.get("/ad/feeds?from=2026-11&to=2026-12")
+        self.assertEqual(feeds.status_code, 200)
         feed_html = feeds.get_data(as_text=True)
-        self.assertLess(feed_html.index('id="ad-feeds-sheet"'), feed_html.index('id="ad-entry-feeds"'))
+        self.assertIn('id="ad-feeds-sheet"', feed_html)
+        self.assertNotIn('id="ad-entry-feeds"', feed_html)
+        self.assertNotIn('name="slurry_m3"', feed_html)
+        self.assertRegex(
+            feed_html,
+            r'class="nav-sub-link is-active"\s+href="/ad/feeds"\s*>\s*Daily Feeds',
+        )
         self.assertIn('data-ad-feed="slurry_m3"', feed_html)
         self.assertIn('data-ad-feed="cattle_slurry"', feed_html)
         self.assertIn('data-ad-feed="maize"', feed_html)
@@ -607,6 +690,35 @@ class AdDailyTests(unittest.TestCase):
         self.assertRegex(feed_html, r'data-ad-feed="total_dry" data-ad-day="2026-12-09">\s*34360\s*<')
         self.assertRegex(feed_html, r'data-ad-feed="maize" data-ad-day="2026-12-09">\s*2000\s*<')
         self.assertIn("200kgs", feed_html)
+        self.assertIn('id="from-slider"', feed_html)
+        self.assertIn('id="to-slider"', feed_html)
+        self.assertLess(
+            feed_html.index(f'data-ad-day="{newest}"'),
+            feed_html.index('data-ad-feed="slurry_m3" data-ad-day="2026-12-09"'),
+        )
+        self.assertLess(
+            feed_html.index('data-ad-feed="slurry_m3" data-ad-day="2026-12-09"'),
+            feed_html.index('data-ad-feed="slurry_m3" data-ad-day="2026-11-01"'),
+        )
+
+        feed_entry = client.get("/ad?date=2026-12-09&view=feeds")
+        self.assertEqual(feed_entry.status_code, 200)
+        feed_entry_html = feed_entry.get_data(as_text=True)
+        self.assertIn('id="ad-entry-feeds"', feed_entry_html)
+        self.assertNotIn('id="ad-feeds-sheet"', feed_entry_html)
+        self.assertIn("Cattle slurry today", feed_entry_html)
+        self.assertIn("Total dry feed", feed_entry_html)
+        for field in FEED_FIELDS:
+            self.assertIn(f'name="{field.key}"', feed_entry_html)
+            self.assertIn(field.label, feed_entry_html)
+            self.assertIn(f'data-ad-feed="{field.key}"', feed_html)
+
+        photos = client.get("/ad?date=2026-12-09&view=photos")
+        self.assertEqual(photos.status_code, 200)
+        photos_html = photos.get_data(as_text=True)
+        self.assertIn("Which meters need a photo", photos_html)
+        self.assertIn('name="days_m101"', photos_html)
+        self.assertIn("Download photos", photos_html)
 
 
 def _zip_contents(payload: bytes):
