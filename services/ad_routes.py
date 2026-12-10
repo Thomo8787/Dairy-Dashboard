@@ -25,6 +25,7 @@ from services.ad_plant import (
     raw_inputs,
     reading_sheet_rows,
     replace_photo_schedule,
+    resolve_sheet_window,
     save_day,
     save_photo,
 )
@@ -177,12 +178,16 @@ def register_ad_routes(app, page_context_fn):
             flash(f"Saved {entry_date.strftime('%-d %b %Y')}.", "success")
         return _back(entry_date, view)
 
-    def _render_sheet(entry_date, kind):
+    def _render_sheet(kind):
         endpoint = "ad_readings" if kind == "readings" else "ad_feeds"
         title = "Daily Readings" if kind == "readings" else "Daily Feeds"
         with get_session() as db:
-            loaded = load_day(db, entry_date)
-            ad_sheet = load_sheet(db, entry_date)
+            window = resolve_sheet_window(
+                db,
+                request.args.get("from"),
+                request.args.get("to"),
+            )
+            ad_sheet = load_sheet(db, window["end"], start_date=window["start"])
         return render_template(
             "ad/sheet.html",
             **page_context_fn(
@@ -190,26 +195,14 @@ def register_ad_routes(app, page_context_fn):
                 sheet_kind=kind,
                 sheet_title=title,
                 sheet_endpoint=endpoint,
-                entry_date=entry_date,
-                entry_label=entry_date.strftime("%A %-d %b %Y"),
-                prev_date=(entry_date - timedelta(days=1)).isoformat(),
-                next_date=(entry_date + timedelta(days=1)).isoformat(),
-                today=date.today().isoformat(),
-                is_today=entry_date == date.today(),
                 ad_sheet=ad_sheet,
                 reading_rows=reading_sheet_rows(),
-                updated_by=loaded["updated_by"],
-                has_entry=loaded["has_entry"],
+                slider=window,
             ),
         )
 
     def _sheet_page(kind):
-        try:
-            entry_date = _entry_date_from(request.args.get("date"), date.today())
-        except AdDailyError as exc:
-            flash(str(exc), "error")
-            entry_date = date.today()
-        return _render_sheet(entry_date, kind)
+        return _render_sheet(kind)
 
     @app.route("/ad/readings")
     @permission_required("perm_ad")
