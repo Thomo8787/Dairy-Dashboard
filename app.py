@@ -318,6 +318,19 @@ def _ensure_database():
                 )
         except Exception:
             logger.exception("Collections seed import failed")
+        try:
+            from services.ad_history import load_ad_history_seed, should_load_ad_history
+
+            if should_load_ad_history() and not getattr(app, "_ad_history_loaded", False):
+                result = load_ad_history_seed()
+                app._ad_history_loaded = True
+                logger.info(
+                    "AD history loaded: %s inserted, %s already saved",
+                    result.get("inserted", 0),
+                    result.get("skipped", 0),
+                )
+        except Exception:
+            logger.exception("AD history import failed")
     except Exception:
         logger.exception("Database init failed; will retry on next request")
 
