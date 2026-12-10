@@ -86,6 +86,10 @@ FARM_CHART_COLORS: dict[str, str] = {
 
 FARMS_BY_CODE = {farm.code: farm for farm in FARMS}
 
+# The herds and the AD plant sit around Nantwich. One point is enough for the
+# local forecast and the heat-stress check.
+NANTWICH = (53.1039, -2.5379)
+
 
 def active_farms() -> list[Farm]:
     return [farm for farm in FARMS if farm.active_for_imports]

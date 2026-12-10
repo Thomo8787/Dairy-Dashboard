@@ -26,6 +26,7 @@ from services.ad_plant import (
     save_day,
     save_photo,
 )
+from services.ad_weather import opening_reading_inputs
 from services.auth import current_user, permission_required
 from services.database import AdMeterPhoto, get_session
 
@@ -65,7 +66,11 @@ def register_ad_routes(app, page_context_fn):
                 reading_groups=group_fields(READING_FIELDS),
                 feed_groups=group_fields(FEED_FIELDS),
                 photo_groups=group_fields(PHOTO_METERS),
-                reading_inputs=reading_inputs if reading_inputs is not None else loaded["reading_inputs"],
+                reading_inputs=opening_reading_inputs(
+                    loaded["reading_inputs"],
+                    entry_date,
+                    reading_inputs,
+                ),
                 feed_inputs=feed_inputs if feed_inputs is not None else loaded["feed_inputs"],
                 due_keys=due_keys,
                 due_fields=[READING_BY_KEY[key] for key in due_keys],
