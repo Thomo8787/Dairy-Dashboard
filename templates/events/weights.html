@@ -162,6 +162,9 @@
       .filter-panel,
       .chart-panel,
       .table-panel { padding: 0.75rem; }
+      .pen-table { font-size: 0.8125rem; }
+      .pen-table th,
+      .pen-table td { padding: 0.5rem 0.3rem; }
       .age-unit { width: 100%; }
       .scatter-canvas-wrap {
         height: 68vh;
@@ -172,6 +175,45 @@
     .table-scroll {
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
+    }
+    .pen-scroll {
+      max-height: 70vh;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .pen-table {
+      min-width: 18rem;
+      font-size: 0.875rem;
+    }
+    .pen-table th,
+    .pen-table td {
+      text-align: right;
+    }
+    .pen-table th {
+      white-space: normal;
+      line-height: 1.2;
+    }
+    .pen-table td { white-space: nowrap; }
+    .pen-table th:first-child,
+    .pen-table td:first-child,
+    .pen-table tbody th {
+      text-align: left;
+    }
+    .pen-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--panel);
+    }
+    .pen-table tbody th {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background: var(--panel);
+    }
+    .pen-table thead th:first-child {
+      left: 0;
+      z-index: 3;
     }
     .weights-table {
       min-width: 34rem;
@@ -283,6 +325,33 @@
               </tr>
             </thead>
             <tbody id="weights-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-panel" id="pen-panel">
+        <h2>Calf pens</h2>
+        <p class="chart-note">
+          Pens 100 to 136. Daily gain runs from the birth weight to the latest weight at 120 days of age or under.
+          The calf counts on the pen they were in for that weight. A move puts them in the new pen that day.
+          A pen with no qualifying calf leaves the gain blank.
+        </p>
+        <p class="chart-note">
+          Scours and pneumonia are cases recorded while the calf was in that pen, up to 120 days old.
+          Lowest gain is first. The farm filter applies.
+        </p>
+        <div class="table-scroll pen-scroll">
+          <table class="pen-table" aria-label="Calf pens 100 to 136">
+            <thead>
+              <tr>
+                <th scope="col">Pen</th>
+                <th scope="col">Calves</th>
+                <th scope="col">Daily gain</th>
+                <th scope="col">Scours</th>
+                <th scope="col">Pneumonia</th>
+              </tr>
+            </thead>
+            <tbody id="pen-body"></tbody>
           </table>
         </div>
       </div>
@@ -771,6 +840,29 @@
       renderTable(payload.ages || []);
       renderChart(payload);
       renderScatter(payload);
+      renderPens(payload.pens || []);
+    }
+
+    function formatPenGain(value) {
+      if (value == null) return "";
+      return Number(value).toFixed(2);
+    }
+
+    function renderPens(pens) {
+      const body = document.getElementById("pen-body");
+      if (!body) return;
+      body.replaceChildren();
+      pens.forEach(row => {
+        const tr = document.createElement("tr");
+        tr.append(
+          textCell(String(row.pen), true),
+          textCell(String(row.calves)),
+          textCell(formatPenGain(row.daily_gain)),
+          textCell(String(row.scours)),
+          textCell(String(row.pneumonia))
+        );
+        body.append(tr);
+      });
     }
 
     async function loadReport() {

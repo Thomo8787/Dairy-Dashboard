@@ -95,6 +95,7 @@ from services.conception_matches import remove_match, save_match
 from services.conception_report import conception_tables
 from services.preg_rate_report import pregnancy_rate_tables
 from services.stp_report import build_stp_report
+from services.pen_gain_table import build_pen_gain_table
 from services.urine_ph_report import build_urine_ph_report
 from services.weights_report import build_weights_report
 from services.breeding_sires import (
@@ -3230,6 +3231,7 @@ def events_api_report(slug: str):
             )
         elif slug == "weights":
             payload = build_weights_report(session, farms=farms)
+            payload["pens"] = build_pen_gain_table(session, farms=farms)
         else:
             payload = build_events_page_report(
                 session,
