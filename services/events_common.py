@@ -3498,9 +3498,10 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     is not a calf or youngstock tile. Dairy calves also show daily gain from
     birth weight to a weight by 110 days of age, and how many reach 100 days
     with no weight in the 30 days up to that day. Youngstock also show daily
-    gain to the weight nearest 6 months and 11 months, and how many are under
-    390 kg at 11 months. Gain tiles are not divided by 3. The weight tiles do
-    not name pens.
+    gain from a stored birth weight, or else the earliest weighing, to the
+    latest weight between 150 and 250 days of age, plus daily gain to the
+    weight nearest 11 months, and how many are under 390 kg at 11 months.
+    Gain tiles are not divided by 3. The weight tiles do not name pens.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
