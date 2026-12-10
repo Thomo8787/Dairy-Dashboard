@@ -8,6 +8,7 @@ const APP_SHELL = [
   "/static/offline.html",
   "/static/manifest.webmanifest",
   "/static/css/app.css",
+  "/static/js/nav-back.js",
   "/static/js/filter-persist.js",
   "/static/js/filter-collapse.js",
   "/static/img/favicon-32.png",

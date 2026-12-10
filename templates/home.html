@@ -877,8 +877,24 @@
     health: document.getElementById("home-health"),
   };
 
-  function show(name) {
-    if (name !== "issues") stopSpeaking();
+  const SCREEN_PARAM = "screen";
+
+  // Home screens share one address. Keep the chosen screen on that address
+  // so Back from a tile (Health → Disease, for example) reopens this screen
+  // instead of the default tab.
+  function writeScreen(name) {
+    const url = new URL(window.location.href);
+    const fallback = buttons[0] && buttons[0].dataset.homeScreen;
+    if (!name || name === fallback) url.searchParams.delete(SCREEN_PARAM);
+    else url.searchParams.set(SCREEN_PARAM, name);
+    const next = url.pathname + url.search + url.hash;
+    const now = window.location.pathname + window.location.search + window.location.hash;
+    if (next === now) return;
+    window.history.replaceState(window.history.state, "", next);
+  }
+
+  function applyScreen(name) {
+    if (!buttons.some((btn) => btn.dataset.homeScreen === name)) return;
     buttons.forEach((btn) => {
       const on = btn.dataset.homeScreen === name;
       btn.classList.toggle("is-selected", on);
@@ -888,11 +904,20 @@
     Object.entries(panels).forEach(([key, panel]) => {
       if (panel) panel.hidden = key !== name;
     });
+    writeScreen(name);
+  }
+
+  function show(name) {
+    if (name !== "issues") stopSpeaking();
+    applyScreen(name);
   }
 
   buttons.forEach((btn) => {
     btn.addEventListener("click", () => show(btn.dataset.homeScreen));
   });
+
+  const opening = new URLSearchParams(window.location.search).get(SCREEN_PARAM);
+  if (opening) applyScreen(opening);
 
   const issuesRoot = document.getElementById("home-issues");
   if (!issuesRoot) return;
