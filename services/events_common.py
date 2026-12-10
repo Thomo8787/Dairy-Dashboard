@@ -99,8 +99,9 @@ LACTATION_GROUPS: tuple[str, ...] = ("1", "2", "3+")
 PARITY_GROUPS: tuple[str, ...] = ("primiparous", "multiparous", "beef")
 PAGES_WITH_PARITY_FILTER: frozenset[str] = frozenset({"sales", "breedings"})
 # Disease and Deaths. The same four groups as the Home health tiles.
-# Calves are dairy calves under 3 months. Dairy is the cow tiles
-# (lactation 1 and above). Beef is the beef calf tiles. A dairy bull is beef.
+# Calves are dairy heifers under 3 months. Youngstock is dairy heifers
+# from the 3-month birthday. Dairy is the cow tiles (lactation 1 and
+# above). Beef is a dairy bull or a beef animal at any lactation-0 age.
 HEALTH_STOCK_GROUPS: tuple[str, ...] = ("calves", "youngstock", "dairy", "beef")
 PAGES_WITH_STOCK_GROUP_FILTER: frozenset[str] = frozenset({"deaths", "disease"})
 SALES_REASON_ORDER: tuple[str, ...] = ("OFS", "TB", "Beef", "Dairy", "CULL")
@@ -1138,12 +1139,15 @@ def _facts_for_health_stock(
     farms: list[str],
     stock_groups: list[str] | None,
 ) -> dict[tuple[str, str], _AnimalFact]:
-    """Herd-file calf type when the selection can include calves or beef.
+    """Herd-file calf type when the selection can include a rearing group.
 
-    Youngstock and dairy do not use it. The type is the one the calf tiles
-    use, loaded for today the same way those tiles load it.
+    Calves, youngstock, and beef all use it: a dairy bull stays beef after
+    the 3-month birthday, and the herd file wins over the event breed.
+    Dairy cows do not use it. The type is loaded for today the same way
+    the Home tiles load it.
     """
-    if not stock_groups or ("calves" not in stock_groups and "beef" not in stock_groups):
+    rearing = {"calves", "youngstock", "beef"}
+    if not stock_groups or not rearing.intersection(stock_groups):
         return {}
     facts, _pen_counts, _bull_counts = _calf_context(db, farms, dt.date.today())
     return facts
@@ -1163,14 +1167,13 @@ def health_stock_group_for_event(
 ) -> str | None:
     """Home health tile group for one event.
 
-    Dairy is lactation 1 and above, the cow tiles. Calves are lactation 0
-    under 3 completed months and dairy. Beef is lactation 0 under 3
-    completed months and beef: a dairy bull counts as beef, and the herd
-    file wins over the event breed, the same way the beef calf tiles do.
-    Youngstock is lactation 0 from the 3-month birthday, including a beef
-    animal or a dairy bull of that age, the same way those tiles do.
-    An animal with no age, or a calf the herd file and the event cannot
-    classify, is in none of the four groups.
+    Dairy is lactation 1 and above, the cow tiles. A lactation-0 dairy
+    heifer is calves under 3 completed months and youngstock from the
+    3-month birthday. Beef is a dairy bull or any other beef animal at
+    every lactation-0 age, including after that birthday. The herd file
+    wins over the event breed, the same way the tiles do. An animal with
+    no age, or one the herd file and the event cannot classify, is in
+    none of the four groups.
     """
     if _is_cow_lact(lact):
         return "dairy"
@@ -1179,14 +1182,14 @@ def health_stock_group_for_event(
     band = _rearing_age_band(_coerce_date(born), _coerce_date(on))
     if band is None:
         return None
-    if band != "calf":
-        return "youngstock"
     kind = _recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts)
-    if kind == "dairy":
-        return "calves"
     if kind == "beef":
         return "beef"
-    return None
+    if kind != "dairy":
+        return None
+    if band == "calf":
+        return "calves"
+    return "youngstock"
 
 
 def _event_matches_health_stock(stock_groups: list[str] | None, **event: Any) -> bool:
@@ -2341,9 +2344,10 @@ _HOME_FARM_HEALTH_METRICS = (
     "milk_fever",
     "certs",
 )
-# Calves are lactation 0 and under 3 completed months. Counts stay on their
-# own keys so they do not collide with the cow mortality and cert tiles.
-# Dairy calves stay one herd total. Beef calves are one set per farm.
+# Dairy calves are lactation-0 dairy heifers under 3 completed months.
+# Counts stay on their own keys so they do not collide with the cow
+# mortality and cert tiles. Dairy calves stay one herd total. Beef is a
+# dairy bull or a beef animal at any lactation-0 age, one set per farm.
 _CALF_HEALTH_METRICS = (
     "calf_mortality",
     "calf_certs",
@@ -3457,24 +3461,33 @@ def _count_home_health(
         if not isinstance(event_day, dt.date):
             continue
         in_30 = event_day >= start_30
+        group = health_stock_group_for_event(
+            lact=lact,
+            born=bdat,
+            on=event_day,
+            cbrd=cbrd,
+            gndr=gndr,
+            farm=farm,
+            cow_id=cow_id,
+            etag=etag,
+            facts=facts,
+        )
         if _is_cert_or_ofs_death(remark, dest):
             if _is_cow_lact(lact):
                 _count_health_window(health_30, health_prior, farm, "certs", in_30=in_30)
-            elif lact == 0:
+            elif group in ("calves", "beef"):
+                _place_calf_count(
+                    health_30,
+                    health_prior,
+                    farm=farm,
+                    metric="calf_certs",
+                    kind="beef" if group == "beef" else "dairy",
+                    in_30=in_30,
+                )
+            elif group == "youngstock":
                 band = _rearing_age_band(_coerce_date(bdat), event_day)
                 cert_metric = _rearing_death_metric(band, cert=True)
-                if cert_metric is None:
-                    continue
-                if band == "calf":
-                    _place_calf_count(
-                        health_30,
-                        health_prior,
-                        farm=farm,
-                        metric=cert_metric,
-                        kind=_recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts),
-                        in_30=in_30,
-                    )
-                else:
+                if cert_metric is not None:
                     _count_health_window(health_30, health_prior, farm, cert_metric, in_30=in_30)
             continue
         if _is_tb_death(remark):
@@ -3484,21 +3497,23 @@ def _count_home_health(
             continue
         if lact != 0 or _exclude_youngstock_death(remark, event_date, bdat):
             continue
-        band = _rearing_age_band(_coerce_date(bdat), event_day)
-        metric = _rearing_death_metric(band, cert=False)
-        if metric is None:
-            continue
-        if band == "calf":
+        if group in ("calves", "beef"):
             _place_calf_count(
                 health_30,
                 health_prior,
                 farm=farm,
-                metric=metric,
-                kind=_recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts),
+                metric="calf_mortality",
+                kind="beef" if group == "beef" else "dairy",
                 in_30=in_30,
             )
-        else:
-            _count_health_window(health_30, health_prior, farm, metric, in_30=in_30)
+            continue
+        if group != "youngstock":
+            continue
+        band = _rearing_age_band(_coerce_date(bdat), event_day)
+        metric = _rearing_death_metric(band, cert=False)
+        if metric is None:
+            continue
+        _count_health_window(health_30, health_prior, farm, metric, in_30=in_30)
 
     lookback = start_120 - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
     disease_rows = db.execute(
@@ -3567,39 +3582,51 @@ def _count_home_health(
                 elif event == "PNEU":
                     cow_pneu_episodes[farm].append(episode)
             continue
-        # Lactation 0 pneumonia still uses the calf and youngstock tiles.
-        # A cow code on a heifer (mastitis, milk fever) is not a rearing tile.
+        # Lactation 0 scours, pneumonia, and displaced abomasum use the
+        # rearing tiles. A cow code on a heifer (mastitis, milk fever) is
+        # not one of those tiles. A dairy bull is beef at every age.
         if event not in _REARING_DISEASE_CODES or record.get("lact") != 0:
             continue
+        group = health_stock_group_for_event(
+            lact=record.get("lact"),
+            born=record.get("bdat"),
+            on=event_day,
+            cbrd=record.get("cbrd"),
+            gndr=record.get("gndr"),
+            farm=farm,
+            cow_id=record.get("cow_id"),
+            etag=record.get("etag"),
+            facts=facts,
+        )
+        if group is None:
+            continue
         band = _rearing_age_band(_coerce_date(record.get("bdat")), event_day)
-        disease_metric = _REARING_DISEASE_METRIC.get((band, event))
-        if disease_metric is None:
-            continue
         in_30 = event_day >= start_30
-        if band == "calf":
-            placed = _place_calf_count(
-                health_30,
-                health_prior,
-                farm=farm,
-                metric=disease_metric,
-                kind=_recorded_calf_kind(
-                    farm,
-                    record.get("cow_id"),
-                    record.get("etag"),
-                    record.get("cbrd"),
-                    record.get("gndr"),
-                    facts,
-                ),
-                in_30=in_30,
-            )
-            if in_30 and event == "PNEU" and placed == "dairy":
-                calf_pneu.append(_health_episode(record))
-            elif in_30 and event == "PNEU" and placed in beef_calf_pneu:
-                beef_calf_pneu[placed].append(_health_episode(record))
+        if group == "youngstock":
+            disease_metric = _REARING_DISEASE_METRIC.get((band, event))
+            if disease_metric is None:
+                continue
+            _count_health_window(health_30, health_prior, farm, disease_metric, in_30=in_30)
+            if in_30 and event == "PNEU":
+                ys_pneu.append(_health_episode(record))
             continue
-        _count_health_window(health_30, health_prior, farm, disease_metric, in_30=in_30)
-        if in_30 and event == "PNEU":
-            ys_pneu.append(_health_episode(record))
+        # Calves and beef share the scours and pneumonia tiles. Displaced
+        # abomasum has no calf or beef tile, so a bull's DA stays off them.
+        if event not in ("SCOURS", "PNEU"):
+            continue
+        metric = "calf_scours" if event == "SCOURS" else "calf_pneumonia"
+        placed = _place_calf_count(
+            health_30,
+            health_prior,
+            farm=farm,
+            metric=metric,
+            kind="beef" if group == "beef" else "dairy",
+            in_30=in_30,
+        )
+        if in_30 and event == "PNEU" and placed == "dairy":
+            calf_pneu.append(_health_episode(record))
+        elif in_30 and event == "PNEU" and placed in beef_calf_pneu:
+            beef_calf_pneu[placed].append(_health_episode(record))
 
     return health_30, health_prior, {
         "mastitis": mastitis_episodes,
@@ -3617,11 +3644,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     Health tiles show the last 30 days against the 90 days before that,
     divided by 3. The last 30 days are left out of that average.
     Farm fertility and health are cows (lactation 1 and above). Cow health
-    includes pneumonia, displaced abomasum, and milk fever. Lactation 0
-    under 3 months is calves. Dairy calves are one herd total. Beef calves
-    are the same four tiles for ALH (including animals recorded as BNK),
-    COF, SFR, and PRK. The beef or dairy split is the one the calf pneumonia
-    note uses. Youngstock is lactation 0 over 3 months, one tile each for
+    includes pneumonia, displaced abomasum, and milk fever. A lactation-0
+    dairy heifer under 3 months is a dairy calf, one herd total. Beef is a
+    dairy bull or a beef animal at any lactation-0 age, the same four tiles
+    for ALH (including animals recorded as BNK), COF, SFR, and PRK. The
+    beef or dairy split is the one the calf pneumonia note uses. Youngstock
+    is a dairy heifer from the 3-month birthday, one tile each for
     mortality, certs, scours, pneumonia, and displaced abomasum. Milk fever
     is not a calf or youngstock tile. Dairy calves also show daily gain from
     birth weight to a weight by 110 days of age, and how many reach 100 days

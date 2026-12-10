@@ -342,8 +342,8 @@
       </div>
     </div>
     <div class="home-farm-block">
-      <h3 class="home-farm-label">Beef calves</h3>
-      <p class="home-row-label">0-3 months</p>
+      <h3 class="home-farm-label">Beef</h3>
+      <p class="home-row-label">All ages</p>
       <div class="home-widgets home-widgets-beef">
         {% for row in (beef_calf_farms[:2], beef_calf_farms[2:]) %}
         <div class="home-beef-row">
@@ -358,7 +358,7 @@
               ('scours', 'Scours', 'scours'),
               ('pneumonia', 'Pneumonia', 'pneumonia'),
             ] %}
-            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef calves {{ code }} - {{ label }}">
+            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef {{ code }} - {{ label }}">
               <p class="widget-kicker">{{ code }} - {{ label }}</p>
               <p class="widget-title">—</p>
               <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>

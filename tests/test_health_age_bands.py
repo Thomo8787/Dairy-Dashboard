@@ -218,6 +218,8 @@ class YoungstockIssueCommentTests(unittest.TestCase):
                 bdat=_birthday(event_day, months),
                 lact=0,
                 farm="ALH",
+                cbrd=1,
+                gndr="F",
             )
         )
 
@@ -715,14 +717,15 @@ class HealthPageTests(unittest.TestCase):
         for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
             self.assertEqual(health.count(f'aria-label="Youngstock {label}"'), 1)
             self.assertEqual(health.count(f'aria-label="Dairy calves {label}"'), 1)
-        self.assertIn(">Beef calves<", health)
-        self.assertEqual(health.count(">0-3 months<"), 2)
+        self.assertIn(">Beef<", health)
+        self.assertIn(">All ages<", health)
+        self.assertEqual(health.count(">0-3 months<"), 1)
         beef_labels = []
         for code in ("ALH", "COF", "SFR", "PRK"):
             self.assertNotIn(f">{code} beef calves<", health)
             for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
                 beef_labels.append(f"{code} - {label}")
-                self.assertEqual(health.count(f'aria-label="Beef calves {code} - {label}"'), 1)
+                self.assertEqual(health.count(f'aria-label="Beef {code} - {label}"'), 1)
                 self.assertEqual(health.count(f">{code} - {label}<"), 1)
         self.assertNotIn(">BNK beef calves<", health)
         self.assertNotIn(">BNK -", health)
@@ -745,8 +748,8 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">Lameness<", health)
         self.assertIn(">Metritis<", health)
         self.assertIn(">Foot trim<", health)
-        calves = health.split(">Dairy calves<", 1)[1].split(">Beef calves<", 1)[0]
-        beef = health.split(">Beef calves<", 1)[1].split(">Youngstock<", 1)[0]
+        calves = health.split(">Dairy calves<", 1)[1].split(">Beef<", 1)[0]
+        beef = health.split(">Beef<", 1)[1].split(">Youngstock<", 1)[0]
         beef_kickers = [
             part.split("<", 1)[0]
             for part in beef.split('class="widget-kicker">')[1:]
@@ -1474,7 +1477,8 @@ class BeefCalfSplitTests(unittest.TestCase):
             # Two treatments inside 7 days are one beef episode.
             self._event(db, event="PNEU", cow_id="gap", months=1, days_ago=1, farm="PRK", cbrd=121, gndr="F")
             self._event(db, event="PNEU", cow_id="gap", months=1, days_ago=6, farm="PRK", cbrd=121, gndr="F")
-            # The 3-month birthday is youngstock, for a beef breed as well.
+            # A beef-breed heifer stays beef on the 3-month birthday.
+            # A dairy heifer of that age is youngstock.
             self._event(db, event="PNEU", cow_id="turned", months=3, days_ago=1, farm="SFR", cbrd=121, gndr="F")
             self._event(db, event="PNEU", cow_id="heifer", months=4, days_ago=1, farm="ALH", cbrd=1, gndr="F")
 
@@ -1494,9 +1498,9 @@ class BeefCalfSplitTests(unittest.TestCase):
         self.assertEqual(beef["COF"]["scours"], 1)
         self.assertEqual(beef["COF"]["pneumonia"], 0)
         self.assertEqual(beef["SFR"]["mortality"], 1)
-        self.assertEqual(beef["SFR"]["pneumonia"], 0)
+        self.assertEqual(beef["SFR"]["pneumonia"], 1)
         self.assertEqual(beef["PRK"]["pneumonia"], 1)
-        self.assertEqual(summary["youngstock"]["pneumonia"], 2)
+        self.assertEqual(summary["youngstock"]["pneumonia"], 1)
         self.assertNotIn("da", dairy)
         self.assertNotIn("da", beef["ALH"])
 
@@ -1565,6 +1569,7 @@ class BeefCalfSplitTests(unittest.TestCase):
             died(db, "cert", 2, remark="CERT")
             died(db, "ofs", 2, dest="CNEILD")
             died(db, "tb", 5, remark="TB")
+            # Beef breed, so this 3-month death stays on the beef tile.
             died(db, "turned", 0, months=3)
             died(db, "cow", 2, lact=2, cbrd=1, gndr="F", farm="ALH")
 
@@ -1582,12 +1587,11 @@ class BeefCalfSplitTests(unittest.TestCase):
         alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
         self.assertEqual(dairy["mortality"], 1)
         self.assertEqual(dairy["certs"], 0)
-        self.assertEqual(beef["PRK"]["mortality"], 1)
+        self.assertEqual(beef["PRK"]["mortality"], 2)
         self.assertEqual(beef["PRK"]["certs"], 2)
-        self.assertEqual(summary["youngstock"]["mortality"], 1)
+        self.assertEqual(summary["youngstock"]["mortality"], 0)
         self.assertEqual(alh["mortality"], 1)
-        young_mortality = next(issue for issue in issues if issue["metric"] == "ys_mortality")
-        self.assertEqual(young_mortality["value"], 1)
+        self.assertFalse(any(issue["metric"] == "ys_mortality" for issue in issues))
         self.assertFalse(any(issue["metric"].endswith("calf_mortality") for issue in issues))
         # Same helper as the tiles: day 1 and day 3, the 3-month death, and the cow.
         # The birth-date death, OTHER / SMALL / BVD, CERT, OFS, and TB stay out.
@@ -1806,9 +1810,26 @@ class StockGroupFilterTests(unittest.TestCase):
                     bdat=_birthday(self.today, 1),
                 )
             )
-            # From the 3-month birthday a dairy bull is youngstock, as on that tile.
+            # A dairy bull stays beef after the 3-month birthday, including
+            # when the event says heifer and the herd file says male.
             self._event(db, "older-bull", "PNEU", months=8, gndr="M")
             self._event(db, "older-bull-died", "DIED", months=8, gndr="M")
+            self._event(db, "file-older-bull", "PNEU", months=8, gndr="F", farm="PRK")
+            db.add(
+                HerdInventory(
+                    cow_id="file-older-bull",
+                    farm="PRK",
+                    lact=0,
+                    category="Dairy",
+                    sbrd="HF",
+                    gender="Male",
+                    bdat=_birthday(self.today, 8),
+                )
+            )
+            # A beef-breed heifer over 3 months is beef. An unclassified
+            # animal is on none of the tiles.
+            self._event(db, "beef-heifer", "PNEU", months=4, cbrd=121, farm="COF")
+            self._event(db, "unknown-older", "PNEU", months=8, cbrd=None, gndr=None)
             self._event(db, "heifer", "PNEU", months=6)
             self._event(db, "cow", "PNEU", months=40, lact=2)
             self._event(db, "cow-died", "DIED", months=40, lact=2)
@@ -1821,18 +1842,20 @@ class StockGroupFilterTests(unittest.TestCase):
             alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
             self.assertEqual(summary["calves"]["pneumonia"], 1)
             self.assertEqual(summary["calves"]["mortality"], 1)
-            self.assertEqual(beef["ALH"]["pneumonia"], 1)
-            self.assertEqual(beef["ALH"]["mortality"], 1)
+            self.assertEqual(beef["ALH"]["pneumonia"], 2)
+            self.assertEqual(beef["ALH"]["mortality"], 2)
             self.assertEqual(beef["SFR"]["pneumonia"], 1)
-            self.assertEqual(summary["youngstock"]["pneumonia"], 2)
-            self.assertEqual(summary["youngstock"]["mortality"], 1)
+            self.assertEqual(beef["PRK"]["pneumonia"], 1)
+            self.assertEqual(beef["COF"]["pneumonia"], 1)
+            self.assertEqual(summary["youngstock"]["pneumonia"], 1)
+            self.assertEqual(summary["youngstock"]["mortality"], 0)
             self.assertEqual(alh["pneumonia"], 1)
             self.assertEqual(alh["mortality"], 1)
 
             self.assertEqual(self._count(db, "disease", "calves", "PNEU"), summary["calves"]["pneumonia"])
             self.assertEqual(
                 self._count(db, "disease", "beef", "PNEU"),
-                beef["ALH"]["pneumonia"] + beef["SFR"]["pneumonia"],
+                sum(row["pneumonia"] for row in beef.values()),
             )
             self.assertEqual(
                 self._count(db, "disease", "youngstock", "PNEU"),
@@ -1840,7 +1863,10 @@ class StockGroupFilterTests(unittest.TestCase):
             )
             self.assertEqual(self._count(db, "disease", "dairy", "PNEU"), alh["pneumonia"])
             self.assertEqual(self._count(db, "deaths", "calves"), summary["calves"]["mortality"])
-            self.assertEqual(self._count(db, "deaths", "beef"), beef["ALH"]["mortality"])
+            self.assertEqual(
+                self._count(db, "deaths", "beef"),
+                sum(row["mortality"] for row in beef.values()),
+            )
             self.assertEqual(self._count(db, "deaths", "youngstock"), summary["youngstock"]["mortality"])
             self.assertEqual(self._count(db, "deaths", "dairy"), alh["mortality"])
 
