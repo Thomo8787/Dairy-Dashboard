@@ -132,6 +132,36 @@
     .parity-slicer.with-beef {
       grid-template-columns: 1fr 1fr 1fr;
     }
+    .stock-slicer {
+      grid-template-columns: 1fr 1fr;
+    }
+    .stock-slicer .slicer-btn[data-value="calves"].selected {
+      background: #fff4d6;
+      border-color: #e0a106;
+      color: #7a4e00;
+    }
+    .stock-slicer .slicer-btn[data-value="calves"].selected .slicer-icon {
+      background: #e0a106;
+      color: #fff;
+    }
+    .stock-slicer .slicer-btn[data-value="youngstock"].selected {
+      background: #e8f5e9;
+      border-color: #81c784;
+      color: #2e7d32;
+    }
+    .stock-slicer .slicer-btn[data-value="youngstock"].selected .slicer-icon {
+      background: #a5d6a7;
+      color: #1b5e20;
+    }
+    .stock-slicer .slicer-btn[data-value="dairy"].selected {
+      background: #dceaf7;
+      border-color: #7eb0d8;
+      color: #1e3a5f;
+    }
+    .stock-slicer .slicer-btn[data-value="dairy"].selected .slicer-icon {
+      background: #9ec5e8;
+      color: #1e3a5f;
+    }
     .slicer-btn[data-value="CM"].selected {
       background: #dceaf7;
       border-color: #5a9fd4;
@@ -655,6 +685,54 @@
           </div>
         </div>
         {% endif %}
+        {% if show_stock_group_filter %}
+        {% set stock_from_url = initial_stock|default([])|length > 0 %}
+        {% set calves_on = ('calves' in initial_stock) if stock_from_url else false %}
+        {% set young_stock_on = ('youngstock' in initial_stock) if stock_from_url else false %}
+        {% set dairy_on = ('dairy' in initial_stock) if stock_from_url else true %}
+        {% set beef_on = ('beef' in initial_stock) if stock_from_url else false %}
+        <div class="filter-section">
+          <span class="section-label">Stock group</span>
+          <div class="slicer-group stock-slicer" role="group" aria-label="Stock group">
+            <button
+              type="button"
+              class="slicer-btn{% if calves_on %} selected{% endif %}"
+              data-value="calves"
+              aria-pressed="{{ 'true' if calves_on else 'false' }}"
+            >
+              <span class="slicer-icon" aria-hidden="true">C</span>
+              Calves
+            </button>
+            <button
+              type="button"
+              class="slicer-btn{% if young_stock_on %} selected{% endif %}"
+              data-value="youngstock"
+              aria-pressed="{{ 'true' if young_stock_on else 'false' }}"
+            >
+              <span class="slicer-icon" aria-hidden="true">Y</span>
+              Youngstock
+            </button>
+            <button
+              type="button"
+              class="slicer-btn{% if dairy_on %} selected{% endif %}"
+              data-value="dairy"
+              aria-pressed="{{ 'true' if dairy_on else 'false' }}"
+            >
+              <span class="slicer-icon" aria-hidden="true">D</span>
+              Dairy
+            </button>
+            <button
+              type="button"
+              class="slicer-btn{% if beef_on %} selected{% endif %}"
+              data-value="beef"
+              aria-pressed="{{ 'true' if beef_on else 'false' }}"
+            >
+              <span class="slicer-icon" aria-hidden="true">B</span>
+              Beef
+            </button>
+          </div>
+        </div>
+        {% endif %}
         {% if show_disease_filter %}
         <div class="filter-section">
           <span class="section-label">Disease</span>
@@ -868,6 +946,7 @@
     const CHART_TITLE = {{ chart_title | tojson }};
     const SHOW_LACT_FILTER = {{ show_lact_filter | default(false) | tojson }};
     const SHOW_PARITY_FILTER = {{ show_parity_filter | default(false) | tojson }};
+    const SHOW_STOCK_GROUP_FILTER = {{ show_stock_group_filter | default(false) | tojson }};
     const PARITY_EXCLUSIVE = {{ parity_exclusive | default(false) | tojson }};
     const SHOW_PARITY_BEEF = {{ show_parity_beef | default(false) | tojson }};
     const PARITY_DEFAULT_BOTH = {{ parity_default_both | default(false) | tojson }};
@@ -937,6 +1016,9 @@
       }
       if (SHOW_PARITY_FILTER) {
         resetParitySlicers();
+      }
+      if (SHOW_STOCK_GROUP_FILTER) {
+        resetStockSlicers();
       }
       if (SHOW_DISEASE_FILTER) {
         document.getElementById("disease-select").value = "";
@@ -1448,6 +1530,39 @@
     function appendParityParams(params) {
       if (!SHOW_PARITY_FILTER) return params;
       selectedParityGroups().forEach(group => params.append("parity", group));
+      return params;
+    }
+
+    function selectedStockGroups() {
+      if (!SHOW_STOCK_GROUP_FILTER) return [];
+      return [...document.querySelectorAll(".stock-slicer .slicer-btn.selected")]
+        .map(btn => btn.dataset.value);
+    }
+
+    function resetStockSlicers() {
+      document.querySelectorAll(".stock-slicer .slicer-btn").forEach(btn => {
+        const selected = btn.dataset.value === "dairy";
+        btn.classList.toggle("selected", selected);
+        btn.setAttribute("aria-pressed", selected ? "true" : "false");
+      });
+    }
+
+    function bindStockSlicers() {
+      document.querySelectorAll(".stock-slicer .slicer-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          btn.classList.toggle("selected");
+          btn.setAttribute(
+            "aria-pressed",
+            btn.classList.contains("selected") ? "true" : "false"
+          );
+          loadReport();
+        });
+      });
+    }
+
+    function appendStockParams(params) {
+      if (!SHOW_STOCK_GROUP_FILTER) return params;
+      selectedStockGroups().forEach(group => params.append("stock", group));
       return params;
     }
 
@@ -2650,6 +2765,7 @@
       const farms = selectedFarms();
       const lactGroups = selectedLactGroups();
       const parityGroups = selectedParityGroups();
+      const stockGroups = selectedStockGroups();
       const empty = document.getElementById("empty-state");
       const graphView = document.getElementById("graph-view");
       const tableView = document.getElementById("table-view");
@@ -2748,6 +2864,24 @@
         return;
       }
 
+      if (SHOW_STOCK_GROUP_FILTER && !stockGroups.length) {
+        empty.style.display = "";
+        empty.textContent = "Please select Calves, Youngstock, Dairy and/or Beef.";
+        graphView.style.display = "none";
+        tableView.style.display = "none";
+        meta.textContent = "";
+        document.getElementById("summary-panel").style.display = "none";
+        if (eventsChart) { eventsChart.destroy(); eventsChart = null; }
+        destroyBreedingsSemenChart();
+        destroyLameEventsChart();
+        destroyLameProtocolsChart();
+        destroyLameDimChart();
+        destroyDiseaseScatterChart();
+        destroyDiseaseIncidenceChart();
+        lastReportData = null;
+        return;
+      }
+
       const fiscalYear = selectedFiscalYear();
       if (fiscalYear !== lastFiscalYear) {
         if (fiscalYear) {
@@ -2762,7 +2896,7 @@
         appendProtocolParams(
           appendDiseaseParams(
             appendSemenParams(
-              appendParityParams(appendLactParams(appendDateParams(appendFarmParams(new URLSearchParams()))))
+              appendStockParams(appendParityParams(appendLactParams(appendDateParams(appendFarmParams(new URLSearchParams())))))
             )
           )
         )
@@ -3017,6 +3151,9 @@
     }
     if (SHOW_PARITY_FILTER) {
       bindParitySlicers();
+    }
+    if (SHOW_STOCK_GROUP_FILTER) {
+      bindStockSlicers();
     }
     if (SHOW_BREEDINGS_SEMEN_CHART) {
       bindSemenSlicers();

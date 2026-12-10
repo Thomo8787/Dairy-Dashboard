@@ -54,9 +54,12 @@ class MastitisTileLinkTests(unittest.TestCase):
         self.assertIn('<option value="LAME">Lameness</option>', html)
         self.assertIn('<option value="MAST_ABX">Mastitis - Abx</option>', html)
         self.assertNotIn('<option value="MAST_ABX" selected>', html)
-        # Parity stays on the disease page default: Cows on, Youngstock off.
-        self.assertIn('data-value="multiparous"\n              aria-pressed="true"', html)
-        self.assertIn('data-value="primiparous"\n              aria-pressed="false"', html)
+        # Stock group stays on the disease page default: Dairy on, the others off.
+        self.assertIn(">Stock group<", html)
+        self.assertIn('data-value="dairy"\n              aria-pressed="true"', html)
+        self.assertIn('data-value="calves"\n              aria-pressed="false"', html)
+        self.assertIn('data-value="youngstock"\n              aria-pressed="false"', html)
+        self.assertIn('data-value="beef"\n              aria-pressed="false"', html)
         self.assertIn('<option value="">Any</option>', html)
 
     def test_lowercase_disease_code_still_selects_mastitis_all(self):
@@ -65,7 +68,7 @@ class MastitisTileLinkTests(unittest.TestCase):
         self.assertIn('<option value="MAST" selected>Mastitis (all)</option>', html)
 
     def test_mastitis_all_chart_labels_uddermint_and_abx(self):
-        page = self.client.get("/events/disease?farm=COF&disease=MAST&parity=multiparous")
+        page = self.client.get("/events/disease?farm=COF&disease=MAST&stock=dairy")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
         self.assertIn("const splitMastitis = Boolean(data.mastitis_split);", html)

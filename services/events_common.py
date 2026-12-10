@@ -97,7 +97,12 @@ DISEASE_EPISODE_GAP_DAYS: dict[str, int] = {
 
 LACTATION_GROUPS: tuple[str, ...] = ("1", "2", "3+")
 PARITY_GROUPS: tuple[str, ...] = ("primiparous", "multiparous", "beef")
-PAGES_WITH_PARITY_FILTER: frozenset[str] = frozenset({"sales", "deaths", "disease", "breedings"})
+PAGES_WITH_PARITY_FILTER: frozenset[str] = frozenset({"sales", "breedings"})
+# Disease and Deaths. The same four groups as the Home health tiles.
+# Calves are dairy calves under 3 months. Dairy is the cow tiles
+# (lactation 1 and above). Beef is the beef calf tiles. A dairy bull is beef.
+HEALTH_STOCK_GROUPS: tuple[str, ...] = ("calves", "youngstock", "dairy", "beef")
+PAGES_WITH_STOCK_GROUP_FILTER: frozenset[str] = frozenset({"deaths", "disease"})
 SALES_REASON_ORDER: tuple[str, ...] = ("OFS", "TB", "Beef", "Dairy", "CULL")
 SALES_TABLE_REASON_ORDER: tuple[str, ...] = ("CULL", "TB", "OFS", "Beef", "Dairy")
 SALES_DAIRY_REMARKS: tuple[str, ...] = ("CAR18", "CAR19", "DAIRY")
@@ -301,6 +306,30 @@ def normalize_parity_groups(parity_groups: list[str] | None) -> list[str] | None
         return None
     selected = [group for group in parity_groups if group in PARITY_GROUPS]
     return selected or None
+
+
+def normalize_health_stock_groups(stock_groups: list[str] | None) -> list[str] | None:
+    """Keep calves, youngstock, dairy, and beef, in that order."""
+    if not stock_groups:
+        return None
+    wanted = {group.strip().lower() for group in stock_groups if group}
+    selected = [group for group in HEALTH_STOCK_GROUPS if group in wanted]
+    return selected or None
+
+
+def report_uses_age_axis(
+    parity_groups: list[str] | None,
+    stock_groups: list[str] | None,
+) -> bool:
+    """Age in days when the selection is rearing stock, otherwise DIM.
+
+    Sales and breedings still use the youngstock parity for an age axis.
+    Disease uses the stock groups: calves, youngstock, and beef are age;
+    dairy, or dairy mixed with those, is DIM.
+    """
+    if stock_groups is not None:
+        return "dairy" not in stock_groups
+    return parity_groups == ["primiparous"]
 
 
 def normalize_disease_type(disease: str | None) -> str | None:
@@ -757,6 +786,8 @@ def _fetch_disease_event_records(
             CowEvent.farm,
             CowEvent.month_label,
             CowEvent.remark,
+            CowEvent.cbrd,
+            CowEvent.gndr,
         )
         .where(event_clause)
         .where(CowEvent.event_date.isnot(None))
@@ -797,6 +828,8 @@ def _fetch_disease_event_records(
                 "farm": row[7],
                 "month_label": row[8],
                 "remark": remark,
+                "cbrd": row[10],
+                "gndr": row[11],
             }
         )
     return records
@@ -841,15 +874,11 @@ def _episode_pivot_from_records(
     return pivot
 
 
-def _record_y_value(
-    record: dict[str, Any],
-    selected_parity_groups: list[str] | None,
-) -> int | None:
-    youngstock = selected_parity_groups == ["primiparous"]
+def _record_y_value(record: dict[str, Any], *, use_age: bool) -> int | None:
     event_day = _disease_event_date(record)
     if event_day is None:
         return None
-    base_date = record.get("bdat") if youngstock else record.get("fdat")
+    base_date = record.get("bdat") if use_age else record.get("fdat")
     if base_date is None:
         return None
     if hasattr(base_date, "date"):
@@ -860,20 +889,18 @@ def _record_y_value(
     return y_value
 
 
-def _disease_y_bounds(
-    records: list[dict[str, Any]],
-    selected_parity_groups: list[str] | None,
-) -> dict[str, int]:
-    y_values = [_record_y_value(record, selected_parity_groups) for record in records]
+def _disease_y_bounds(records: list[dict[str, Any]], *, use_age: bool) -> dict[str, int]:
+    y_values = [_record_y_value(record, use_age=use_age) for record in records]
     valid = [y for y in y_values if y is not None]
     return {"min": 0, "max": max(valid, default=0)}
 
 
 def _apply_y_range_filter(
     records: list[dict[str, Any]],
-    selected_parity_groups: list[str] | None,
     y_min: int | None,
     y_max: int | None,
+    *,
+    use_age: bool,
 ) -> list[dict[str, Any]]:
     if y_min is None and y_max is None:
         return records
@@ -881,7 +908,7 @@ def _apply_y_range_filter(
     hi = y_max if y_max is not None else 10**9
     filtered: list[dict[str, Any]] = []
     for record in records:
-        y_value = _record_y_value(record, selected_parity_groups)
+        y_value = _record_y_value(record, use_age=use_age)
         if y_value is None:
             continue
         if lo <= y_value <= hi:
@@ -891,17 +918,16 @@ def _apply_y_range_filter(
 
 def _build_disease_scatter(
     records: list[dict[str, Any]],
-    selected_parity_groups: list[str] | None,
     *,
+    use_age: bool,
     y_bounds: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    youngstock = selected_parity_groups == ["primiparous"]
-    y_axis_label = "Age (days)" if youngstock else "DIM"
+    y_axis_label = "Age (days)" if use_age else "DIM"
     points: list[dict[str, Any]] = []
     for record in records:
         event_day = _disease_event_date(record)
         farm = record.get("farm")
-        y_value = _record_y_value(record, selected_parity_groups)
+        y_value = _record_y_value(record, use_age=use_age)
         if event_day is None or not farm or y_value is None:
             continue
         points.append(
@@ -912,7 +938,7 @@ def _build_disease_scatter(
                 "event": record.get("event"),
             }
         )
-    bounds = y_bounds or _disease_y_bounds(records, selected_parity_groups)
+    bounds = y_bounds or _disease_y_bounds(records, use_age=use_age)
     return {
         "points": points,
         "y_axis_label": y_axis_label,
@@ -920,12 +946,8 @@ def _build_disease_scatter(
     }
 
 
-def _cohort_date_for_record(
-    record: dict[str, Any],
-    selected_parity_groups: list[str] | None,
-) -> dt.date | None:
-    youngstock = selected_parity_groups == ["primiparous"]
-    cohort_date = record.get("bdat") if youngstock else record.get("fdat")
+def _cohort_date_for_record(record: dict[str, Any], *, use_age: bool) -> dt.date | None:
+    cohort_date = record.get("bdat") if use_age else record.get("fdat")
     if cohort_date is None:
         return None
     if hasattr(cohort_date, "date"):
@@ -1001,14 +1023,13 @@ def _build_disease_incidence(
     *,
     filtered_records: list[dict[str, Any]],
     selected_farms: list[str],
-    selected_parity_groups: list[str] | None,
     effective_from: dt.date,
     effective_to: dt.date,
+    use_age: bool,
 ) -> dict[str, Any]:
-    youngstock = selected_parity_groups == ["primiparous"]
-    x_axis_label = "Birth month" if youngstock else "Calving month"
-    cohort_label = "Births" if youngstock else "Calvings"
-    if youngstock:
+    x_axis_label = "Birth month" if use_age else "Calving month"
+    cohort_label = "Births" if use_age else "Calvings"
+    if use_age:
         cohort_rows = _fetch_youngstock_cohort_rows(db, selected_farms)
     else:
         cohort_rows = _fetch_cow_cohort_rows(db, selected_farms)
@@ -1017,7 +1038,7 @@ def _build_disease_incidence(
     affected: dict[str, dict[str, set[str]]] = {}
     for record in filtered_records:
         farm = record.get("farm")
-        cohort_date = _cohort_date_for_record(record, selected_parity_groups)
+        cohort_date = _cohort_date_for_record(record, use_age=use_age)
         animal = _animal_identifier(record.get("cow_id"), record.get("etag"))
         if not farm or cohort_date is None or animal is None:
             continue
@@ -1112,6 +1133,68 @@ def _exclude_youngstock_death(
     return False
 
 
+def _facts_for_health_stock(
+    db: Session,
+    farms: list[str],
+    stock_groups: list[str] | None,
+) -> dict[tuple[str, str], _AnimalFact]:
+    """Herd-file calf type when the selection can include calves or beef.
+
+    Youngstock and dairy do not use it. The type is the one the calf tiles
+    use, loaded for today the same way those tiles load it.
+    """
+    if not stock_groups or ("calves" not in stock_groups and "beef" not in stock_groups):
+        return {}
+    facts, _pen_counts, _bull_counts = _calf_context(db, farms, dt.date.today())
+    return facts
+
+
+def health_stock_group_for_event(
+    *,
+    lact: Any,
+    born: Any,
+    on: Any,
+    cbrd: Any,
+    gndr: Any,
+    farm: str | None,
+    cow_id: str | None,
+    etag: str | None,
+    facts: dict[tuple[str, str], _AnimalFact],
+) -> str | None:
+    """Home health tile group for one event.
+
+    Dairy is lactation 1 and above, the cow tiles. Calves are lactation 0
+    under 3 completed months and dairy. Beef is lactation 0 under 3
+    completed months and beef: a dairy bull counts as beef, and the herd
+    file wins over the event breed, the same way the beef calf tiles do.
+    Youngstock is lactation 0 from the 3-month birthday, including a beef
+    animal or a dairy bull of that age, the same way those tiles do.
+    An animal with no age, or a calf the herd file and the event cannot
+    classify, is in none of the four groups.
+    """
+    if _is_cow_lact(lact):
+        return "dairy"
+    if lact != 0:
+        return None
+    band = _rearing_age_band(_coerce_date(born), _coerce_date(on))
+    if band is None:
+        return None
+    if band != "calf":
+        return "youngstock"
+    kind = _recorded_calf_kind(farm, cow_id, etag, cbrd, gndr, facts)
+    if kind == "dairy":
+        return "calves"
+    if kind == "beef":
+        return "beef"
+    return None
+
+
+def _event_matches_health_stock(stock_groups: list[str] | None, **event: Any) -> bool:
+    if not stock_groups:
+        return True
+    return health_stock_group_for_event(**event) in stock_groups
+
+
 def _build_deaths_pivot(
     db: Session,
     *,
@@ -1119,13 +1202,15 @@ def _build_deaths_pivot(
     effective_from: dt.date,
     effective_to: dt.date,
     selected_parity_groups: list[str] | None,
+    selected_stock_groups: list[str] | None,
     fiscal_year: int | None,
 ) -> dict[str, dict[str, int]]:
     """Month/farm pivot of DIED events with the lactation-0 exclusions applied.
 
     For lact == 0 animals, drops deaths before day 1 and deaths with remarks
-    OTHER / SMALL / BVD. Counts are built in Python to keep age math portable
-    across SQLite and PostgreSQL.
+    OTHER / SMALL / BVD. A stock group, when set, keeps the same animals as
+    the Home health tiles. Counts are built in Python to keep age math
+    portable across SQLite and PostgreSQL.
     """
     query = (
         select(
@@ -1135,6 +1220,10 @@ def _build_deaths_pivot(
             CowEvent.remark,
             CowEvent.event_date,
             CowEvent.bdat,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.cbrd,
+            CowEvent.gndr,
         )
         .where(death_report_event_clause())
         .where(CowEvent.event_date.isnot(None))
@@ -1145,12 +1234,26 @@ def _build_deaths_pivot(
     query = _apply_parity_groups(query, selected_parity_groups)
     query = _apply_fiscal_year(query, fiscal_year)
     rows = db.execute(query).all()
+    facts = _facts_for_health_stock(db, selected_farms, selected_stock_groups)
 
     pivot: dict[str, dict[str, int]] = {}
-    for month_label, farm, lact, remark, event_date, bdat in rows:
+    for month_label, farm, lact, remark, event_date, bdat, cow_id, etag, cbrd, gndr in rows:
         if not month_label or farm not in selected_farms:
             continue
         if lact == 0 and _exclude_youngstock_death(remark, event_date, bdat):
+            continue
+        if not _event_matches_health_stock(
+            selected_stock_groups,
+            lact=lact,
+            born=bdat,
+            on=event_date,
+            cbrd=cbrd,
+            gndr=gndr,
+            farm=farm,
+            cow_id=cow_id,
+            etag=etag,
+            facts=facts,
+        ):
             continue
         key = str(month_label)
         pivot.setdefault(key, _farm_zero_counts())
@@ -1217,6 +1320,7 @@ def _build_disease_episode_bundle(
     effective_from: dt.date,
     effective_to: dt.date,
     selected_parity_groups: list[str] | None,
+    selected_stock_groups: list[str] | None,
     fiscal_year: int | None,
     y_min: int | None = None,
     y_max: int | None = None,
@@ -1230,24 +1334,45 @@ def _build_disease_episode_bundle(
         selected_parity_groups=selected_parity_groups,
         fiscal_year=fiscal_year,
     )
+    # Same order as the tiles: collapse the 7-day episode, then place it
+    # in a stock group. The age or DIM box narrows that group afterwards.
     kept_records = filter_disease_episode_records(raw_records)
-    y_bounds = _disease_y_bounds(kept_records, selected_parity_groups)
+    if selected_stock_groups:
+        facts = _facts_for_health_stock(db, selected_farms, selected_stock_groups)
+        kept_records = [
+            record
+            for record in kept_records
+            if _event_matches_health_stock(
+                selected_stock_groups,
+                lact=record.get("lact"),
+                born=record.get("bdat"),
+                on=record.get("event_date"),
+                cbrd=record.get("cbrd"),
+                gndr=record.get("gndr"),
+                farm=record.get("farm"),
+                cow_id=record.get("cow_id"),
+                etag=record.get("etag"),
+                facts=facts,
+            )
+        ]
+    use_age = report_uses_age_axis(selected_parity_groups, selected_stock_groups)
+    y_bounds = _disease_y_bounds(kept_records, use_age=use_age)
     filtered_records = _apply_y_range_filter(
-        kept_records, selected_parity_groups, y_min, y_max
+        kept_records, y_min, y_max, use_age=use_age
     )
     pivot = _episode_pivot_from_records(filtered_records, selected_farms)
     scatter = _build_disease_scatter(
         filtered_records,
-        selected_parity_groups,
+        use_age=use_age,
         y_bounds=y_bounds,
     )
     incidence = _build_disease_incidence(
         db,
         filtered_records=filtered_records,
         selected_farms=selected_farms,
-        selected_parity_groups=selected_parity_groups,
         effective_from=effective_from,
         effective_to=effective_to,
+        use_age=use_age,
     )
     mastitis_split = (
         _mastitis_kind_pivot(filtered_records, selected_farms)
@@ -1803,6 +1928,7 @@ def build_events_report(
     event_to: dt.date | None = None,
     lact_groups: list[str] | None = None,
     parity_groups: list[str] | None = None,
+    stock_groups: list[str] | None = None,
     fiscal_year: int | None = None,
     include_sales_reason_breakdown: bool = False,
     include_breedings_semen_breakdown: bool = False,
@@ -1818,6 +1944,7 @@ def build_events_report(
     selected_farms = normalize_farms(farms)
     selected_lact_groups = normalize_lact_groups(lact_groups)
     selected_parity_groups = normalize_parity_groups(parity_groups)
+    selected_stock_groups = normalize_health_stock_groups(stock_groups)
     selected_semen_types = normalize_semen_types(semen_types) if include_breedings_semen_breakdown else None
     requested_lame_protocols = (
         normalize_lame_protocols(lame_protocols) if include_hooftrimming_breakdown else None
@@ -1915,6 +2042,7 @@ def build_events_report(
             effective_from=effective_from,
             effective_to=effective_to,
             selected_parity_groups=selected_parity_groups,
+            selected_stock_groups=selected_stock_groups,
             fiscal_year=fiscal_year,
             y_min=y_min,
             y_max=y_max,
@@ -1953,6 +2081,7 @@ def build_events_report(
             effective_from=effective_from,
             effective_to=effective_to,
             selected_parity_groups=selected_parity_groups,
+            selected_stock_groups=selected_stock_groups,
             fiscal_year=fiscal_year,
         )
     else:
@@ -2066,6 +2195,7 @@ def build_events_page_report(
     event_to: dt.date | None = None,
     lact_groups: list[str] | None = None,
     parity_groups: list[str] | None = None,
+    stock_groups: list[str] | None = None,
     fiscal_year: int | None = None,
     disease: str | None = None,
     semen_types: list[str] | None = None,
@@ -2086,6 +2216,7 @@ def build_events_page_report(
         event_to=event_to,
         lact_groups=lact_groups if page_slug == "calvings" else None,
         parity_groups=parity_groups if page_slug in PAGES_WITH_PARITY_FILTER else None,
+        stock_groups=stock_groups if page_slug in PAGES_WITH_STOCK_GROUP_FILTER else None,
         fiscal_year=fiscal_year,
         include_sales_reason_breakdown=page_slug == "sales",
         include_breedings_semen_breakdown=page_slug == "breedings",
@@ -2266,18 +2397,14 @@ _AGE_PROBLEM_PHRASES = (
     "6 to 12 months",
     "12 months and over",
 )
-# Disease page age box, in days. Calves are 0–3 months. Youngstock are
-# lactation 0 from the day after that (3 months and over). Cows leave the
-# DIM box unset.
-CALF_AGE_MIN_DAYS = 0
-CALF_AGE_MAX_DAYS = 90
-YOUNGSTOCK_AGE_MIN_DAYS = 91
+# Tile links select the stock group and leave the age or DIM box empty.
+# The group is already the tile's split, so a second age box would not
+# match the completed-month boundary the tiles use.
 HEALTH_DISEASE_QUERY = {
-    "cows": "parity=multiparous",
-    "youngstock": f"parity=primiparous&y_min={YOUNGSTOCK_AGE_MIN_DAYS}",
-    "calves": (
-        f"parity=primiparous&y_min={CALF_AGE_MIN_DAYS}&y_max={CALF_AGE_MAX_DAYS}"
-    ),
+    "cows": "stock=dairy",
+    "youngstock": "stock=youngstock",
+    "calves": "stock=calves",
+    "beef": "stock=beef",
 }
 
 
@@ -2289,9 +2416,10 @@ def health_disease_href(
 ) -> str:
     """Disease page link for a Health tile or issue.
 
-    ``stock`` is ``cows``, ``youngstock``, or ``calves``. Cows select the
-    Cows parity and do not set an age. Youngstock select Youngstock with age
-    from 91 days upward. Calves select Youngstock with age from 0 to 90 days.
+    ``stock`` is ``cows``, ``youngstock``, ``calves``, or ``beef``. Cows
+    select Dairy. Youngstock, calves, and beef select those stock groups.
+    The age or DIM box is left empty so the page shows the same animals
+    as the tile.
     """
     parts = [f"farm={farm}" for farm in (farms or ())]
     parts.append(f"disease={disease}")
@@ -2301,7 +2429,7 @@ def health_disease_href(
 
 # public name, band keys, issue label, href, issue metric
 _YOUNGSTOCK_MEASURES = (
-    ("mortality", _YS_MORTALITY_BANDS, "Mortality", "/events/deaths", "ys_mortality"),
+    ("mortality", _YS_MORTALITY_BANDS, "Mortality", "/events/deaths?stock=youngstock", "ys_mortality"),
     ("certs", _YS_CERT_BANDS, "Certs", "/events/sales?reason=OFS", "ys_certs"),
     (
         "scours",
@@ -2384,11 +2512,11 @@ def beef_calf_href(farm: str, page: str) -> str:
     codes = ("ALH", "BNK") if farm == "ALH" else (farm,)
     farm_query = "&".join(f"farm={code}" for code in codes)
     if page == "deaths":
-        return f"/events/deaths?{farm_query}"
+        return f"/events/deaths?{farm_query}&stock=beef"
     if page == "certs":
         return f"/events/sales?{farm_query}&reason=OFS"
     disease = "SCOURS" if page == "scours" else "PNEU"
-    return health_disease_href(disease, farms=codes, stock="calves")
+    return health_disease_href(disease, farms=codes, stock="beef")
 
 
 _SPLIT_YOUNGSTOCK_KEYS = (
