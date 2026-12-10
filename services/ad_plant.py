@@ -1,8 +1,9 @@
 """Daily AD plant readings, feeds, meter-photo schedule, and photo export.
 
 Field list follows the Daily Readings Blank sheet (one column of values per
-day) and the slurry and solid feeds still typed on Daily Feeds. Drying floors,
-the CHP calculator, and feedstock cost assumptions are not part of this page.
+day) and the slurry and solid feeds still typed on Daily Feeds. The sheet
+view lays those same rows out across days. Drying floors, the CHP calculator,
+and feedstock cost assumptions are not part of this page.
 """
 
 from __future__ import annotations
@@ -38,6 +39,20 @@ WEEKDAYS = (
 )
 
 VIEWS = ("readings", "feeds", "photos")
+
+# Two weeks ending on the day being viewed. Older days stay one step back.
+SHEET_DAYS = 14
+
+# Daily Feeds is read left to right: additions, the slurry meter, then solids.
+# Cattle slurry and total dry feed are the sheet's worked-out columns.
+_FEED_SHEET_KEYS = (
+    ("ferric_chloride", False),
+    ("ferric_hydroxide", False),
+    ("slurry_m3", False),
+    ("cattle_slurry", True),
+    ("residue_triolet_kg", False),
+    ("total_dry", True),
+)
 
 
 class AdDailyError(ValueError):
@@ -94,70 +109,87 @@ READING_FIELDS: tuple[DailyField, ...] = (
     _num("ch4", "", "CH4", "%", "Gas quality"),
     _num("h2s", "", "H2S", "ppm", "Gas quality"),
     _num("o2", "", "O2", "%", "Gas quality"),
-    _num("tt1", "TT1", "Hydrolysis Tank No.1 Temperature", "°C", "Temperatures"),
-    _num("tt2", "TT2", "Hydrolysis Tank No.2 Temperature", "°C", "Temperatures"),
-    _num("tt3", "TT3", "Digester Temperature No.1", "°C", "Temperatures"),
+    _num("tt1", "TT1", "Digester Temperature No.1", "°C", "Temperatures"),
+    _num("tt2", "TT2", "Digester Temperature No.2", "°C", "Temperatures"),
+    _num("tt3", "TT3", "Digester Temperature No.3", "°C", "Temperatures"),
     _num("tt5", "TT5", "Header Flow Temperature", "°C", "Temperatures"),
     _num("tt6", "TT6", "Header Return Temperature", "°C", "Temperatures"),
-    _num("lt2", "LT2", "Buffer Tank Level", "%", "Tank levels"),
-    _num("pt6", "PT6", "Digester Level", "%", "Tank levels"),
-    _num("lt8", "LT8", "Gas Holder Level", "%", "Tank levels"),
-    _num("lt10", "LT10", "Digestate Tank Level", "%", "Tank levels"),
+    _num("pre_treatment_1", "", "Pre-Treatment No.1 Temperature", "°C", "Temperatures"),
+    _num("pre_treatment_2", "", "Pre-Treatment No.2 Temperature", "°C", "Temperatures"),
+    _num("pre_treatment_3", "", "Pre-Treatment No.3 Temperature", "°C", "Temperatures"),
+    _num("lt2", "", "Buffer Tank Level", "%", "Tank levels"),
+    _num("pt6", "", "Primary Digester Level", "%", "Tank levels"),
+    _num("lt10", "", "Digestate Storage Level", "%", "Tank levels"),
+    _num("separated_digestate", "", "Separated Digestate Level", "%", "Tank levels"),
+    _num("pre_treatment_tank", "", "Pre-Treatment Tank Level", "%", "Tank levels"),
+    _num("digestate_level", "", "Digestate Level", "%", "Tank levels"),
+    _num("digestate_gas_holder", "", "Digestate Gas Holder Level", "%", "Tank levels"),
+    _num("lt8", "", "Combined Gas Holder Level", "%", "Tank levels"),
     _hours("m101", "M101", "Sump Pump", "A2 meter hours"),
     _hours("m102", "M102", "Liquids Feed Mixer", "A2 meter hours"),
-    _hours("m104", "M104", "Hydraulic Pack", "A2 meter hours"),
+    _hours("m103", "M103", "Liquid Macerator", "A2 meter hours"),
     _hours("m105", "M105", "Digestate Recirculation Pump", "A2 meter hours"),
-    _hours("m106", "M106", "Solids Feeder", "A2 meter hours"),
     _hours("m107", "M107", "Substrate Macerator", "A2 meter hours"),
     _hours("m146", "M146", "Liquids Tank Mixer", "A2 meter hours"),
     _hours("m147", "M147", "Stationary Mixer 1", "A2 meter hours"),
     _hours("m148", "M148", "Stationary Mixer 2", "A2 meter hours"),
+    _hours("m149", "M149", "Stationary Mixer 3", "A2 meter hours"),
     _hours("m151", "M151", "Feed Hopper Fan", "A2 meter hours"),
-    _hours("m311", "M311", "Rotary Valve No.1", "A3 meter hours"),
-    _hours("m312", "M312", "Rotary Valve No.2", "A3 meter hours"),
-    _hours("m313", "M313", "Rotary Valve No.3", "A3 meter hours"),
-    _hours("m314", "M314", "Rotary Valve No.4", "A3 meter hours"),
-    _hours("m315", "M315", "Rotary Valve No.5", "A3 meter hours"),
-    _hours("m316", "M316", "Rotary Valve No.6", "A3 meter hours"),
-    _hours("m301", "M301", "Digester Discharge Pump", "A4 meter hours"),
-    _hours("m331", "M331", "Digester Compressor No.1", "A4 meter hours"),
-    _hours("m332", "M332", "Digester Compressor No.2", "A4 meter hours"),
-    _hours("m333", "M333", "Digester Compressor No.3", "A4 meter hours"),
-    _hours("m334", "M334", "Digester Compressor No.4", "A4 meter hours"),
-    _hours("m341", "M341", "Digester Hydraulic Mixing Pump", "A4 meter hours"),
-    _hours("m351", "M351", "Gas Holder Air Fan", "A4 meter hours"),
-    _hours("m352", "M352", "Micro Aeration Pump", "A4 meter hours"),
-    _hours("m401", "M401", "Separator", "A5 meter hours"),
-    _hours("m402", "M402", "Dryer", "A5 meter hours"),
-    _hours("m403", "M403", "Liquid Digestate Discharge Pump", "A5 meter hours"),
-    _hours("m404", "M404", "Seperator Sump Pump", "A5 meter hours"),
-    _hours("m405_condensate", "M405", "Condensate Sump Pump", "A5 meter hours"),
-    _hours("m441", "M441", "Digestate Hydraulic Mixing Pump", "A5 meter hours"),
-    _hours("m446", "M446", "Liquid Digestate Storage Tank Mixer", "A5 meter hours"),
-    _hours("m801", "M801", "Biogas Boiler Booster", "A5 meter hours"),
-    _hours("m405_yards", "M405", "Silage Clamps Sump Pump in Yards", "A5 meter hours"),
-    _hours("m800", "M800", "Biogas Compressor", "A5 meter hours"),
-    _hours("m561", "M561", "Boiler Hot Water Pump", "A6 meter hours"),
-    _hours("m562", "M562", "CHP Uni Hot Water Pump", "A6 meter hours"),
-    _hours("m563", "M563", "Water Circuit Pressurisation Pump", "A6 meter hours"),
-    _hours("m564", "M564", "Digester Heating Pump No.1", "A6 meter hours"),
-    _hours("m565", "M565", "Digester Heating Pump No.2", "A6 meter hours"),
-    _hours("m566", "M566", "Digester Heating Pump No.3", "A6 meter hours"),
-    _hours("m567", "M567", "Dryer Hot Water Pump", "A6 meter hours"),
-    _hours("m571", "M571", "Surplus Gas Burner", "A6 meter hours"),
-    _hours("m572", "M572", "Biogas Boiler", "A6 meter hours"),
-    _hours("m573", "M573", "CHP Unit Biogas Booster", "A6 meter hours"),
-    _hours("m574", "M574", "CHP Unit", "A6 meter hours"),
-    _num("fit_meter", "FiTs", "FiT Meter", "kWh", "FiTs"),
-    _num("chp_parasitic", "", "CHP Parasitic Meter", "kWh", "FiTs"),
-    _num("export_mpan", "", "Export MPAN", "kWh", "FiTs"),
-    _num("import_mpan", "", "Import MPAN", "kWh", "FiTs"),
-    _num("chp_heat", "RHI", "CHP Heat Meter", "MWh", "RHI"),
-    _num("drier_heat", "", "Drier Heat Meter", "MWh", "RHI"),
-    _num("boiler_heat", "", "Boiler Heat Meter", "MWh", "RHI"),
-    _num("hydrolysis_heat", "", "Hydrolysis", "MWh", "RHI"),
-    _num("digester_1_heat", "", "Digester 1", "MWh", "RHI"),
-    _num("digester_2_heat", "", "Digester 2", "MWh", "RHI"),
+    _hours("m201", "M201", "Pre Treatment Discharge Pump", "A3 meter hours"),
+    _hours("m202", "M202", "Discharge Macerator", "A3 meter hours"),
+    _hours("m211", "M211", "Rotary Valve", "A3 meter hours"),
+    _hours("m231", "M231", "Compressor 1", "A3 meter hours"),
+    _hours("m232", "M232", "Compressor 2", "A3 meter hours"),
+    _hours("m261", "M261", "Pre-Treatment WP1", "A3 meter hours"),
+    _hours("m262", "M262", "Pre-Treatment WP2", "A3 meter hours"),
+    _hours("m311", "M311", "Rotary Valve 1", "A4 meter hours"),
+    _hours("m312", "M312", "Rotary Valve 2", "A4 meter hours"),
+    _hours("m313", "M313", "Rotary Valve 3", "A4 meter hours"),
+    _hours("m314", "M314", "Rotary Valve 4", "A4 meter hours"),
+    _hours("m315", "M315", "Rotary Valve 5", "A4 meter hours"),
+    _hours("m316", "M316", "Rotary Valve 6", "A4 meter hours"),
+    _hours("m317", "M317", "Rotary Valve 7", "A4 meter hours"),
+    _hours("m318", "M318", "Rotary Valve 8", "A4 meter hours"),
+    _hours("m319", "M319", "Rotary Valve 9", "A4 meter hours"),
+    _hours("m320", "M320", "Rotary Valve 10", "A4 meter hours"),
+    _hours("m321", "M321", "Rotary Valve 11", "A4 meter hours"),
+    _hours("m322", "M322", "Rotary Valve 12", "A4 meter hours"),
+    _hours("m301", "M301", "Discharge Pump", "A5 meter hours"),
+    _hours("m337", "M337", "Pasteuriser Heating Recirculation Pump", "A5 meter hours"),
+    _hours("m341", "M341", "Hydraulic Mixing Pump", "A5 meter hours"),
+    _hours("m351", "M351", "Gas Holder Air Fan", "A5 meter hours"),
+    _hours("m352", "M352", "Micro Aeration Pump", "A5 meter hours"),
+    _hours("m251", "M251", "Spare", "A5 meter hours"),
+    _hours("m401", "M401", "Digester Discharge Pump", "A6 meter hours"),
+    _hours("m402", "M402", "Separator 1", "A6 meter hours"),
+    _hours("m451", "M451", "Gas Holder Air Fan", "A6 meter hours"),
+    _hours("m562", "M562", "CHP 1 Hot Water Pump", "A7 meter hours"),
+    _hours("m563", "M563", "Water Circuit Pressure Pump", "A7 meter hours"),
+    _hours("m565", "M565", "Digester Heating Pump 1", "A7 meter hours"),
+    _hours("m566", "M566", "Digester Heating Pump 2", "A7 meter hours"),
+    _hours("m567", "M567", "Digester Heating Pump 3", "A7 meter hours"),
+    _hours("m571", "M571", "Surplus Gas Burner", "A7 meter hours"),
+    _hours("m573", "M573", "CHP Biogas Booster", "A7 meter hours"),
+    _hours("m574", "M574", "CHP Unit", "A7 meter hours"),
+    _num("fit_meter", "", "CHP 1 Export (733) Meter", "kWh", "Meter output readings"),
+    _num("chp_2_export", "", "CHP 2 Export KW", "", "Meter output readings"),
+    _num("chp_parasitic", "", "CHP1 Import (306) Meter", "kWh", "Meter output readings"),
+    _num("export_mpan", "", "Export MPAN", "kWh", "Meter output readings"),
+    _num("import_mpan", "", "Import MPAN", "kWh", "Meter output readings"),
+    _num("ad_site", "", "AD Site", "kWh", "Meter output readings"),
+    _num("alh_farm_use_1", "", "ALH FARM Use 1", "kWh", "Meter output readings"),
+    _num("alh_farm_use_2", "", "ALH FARM Use 2", "kWh", "Meter output readings"),
+    _num("dryer_use", "", "Dryer Use", "kWh", "Meter output readings"),
+    _num("chp_heat", "", "CHP Heat Meter (772)", "", "Meter output readings"),
+    _num("boiler_heat", "", "Boiler Heat Meter (456)", "MWh", "Meter output readings"),
+    _num("drier_heat", "", "Dryer Heat Meter (475)", "", "Meter output readings"),
+    _num("digester_1_heat", "", "Digester 1 (218)", "", "Meter output readings"),
+    _num("digester_2_heat", "", "Digester 2 (451)", "", "Meter output readings"),
+    _num("digester_3_heat", "", "Digester 3 (446)", "", "Meter output readings"),
+    _num("pasteurisation_heat", "", "Pasteurisation Heat Meter (452)", "", "Meter output readings"),
+    _num("biogas_boiler_1_gas", "", "Biogas Boiler 1 Gas Flow", "", "Meter output readings"),
+    _num("biogas_boiler_2_gas", "", "Biogas Boiler 2 Gas Flow chp2", "", "Meter output readings"),
+    _num("chp_gas_flow", "", "CHP Gas flow meter", "", "Meter output readings"),
 )
 
 FEED_FIELDS: tuple[DailyField, ...] = (
@@ -385,6 +417,165 @@ def load_day(session, entry_date) -> dict:
         "has_previous_slurry": previous_feeds.get("slurry_m3") is not None,
         "updated_by": row.updated_by if row else "",
         "has_entry": row is not None,
+    }
+
+
+def _cell(field: DailyField, stored: dict) -> str:
+    raw = (stored or {}).get(field.key)
+    if raw is None or raw == "":
+        return ""
+    if field.kind == "number":
+        return format_quantity(raw)
+    return str(raw)
+
+
+def _sheet_range_label(start: date, end: date) -> str:
+    if start == end:
+        return f"{start.day} {start.strftime('%b %Y')}"
+    if start.year == end.year and start.month == end.month:
+        return f"{start.day}–{end.day} {end.strftime('%b %Y')}"
+    if start.year == end.year:
+        return f"{start.day} {start.strftime('%b')} – {end.day} {end.strftime('%b %Y')}"
+    return f"{start.day} {start.strftime('%b %Y')} – {end.day} {end.strftime('%b %Y')}"
+
+
+def reading_sheet_rows() -> list[dict]:
+    """Daily Readings rows: weather, time, initials, then the blank-sheet groups.
+
+    The historical sheet puts weather, time and initials under the date, then
+    gas, temperatures, tank levels and meter hours. Meter output readings follow
+    the meter hours, as they do on the sheet.
+    """
+    head = ("weather", "time", "initials")
+    rows = [{"kind": "field", "field": READING_BY_KEY[key]} for key in head]
+    current = None
+    for field in READING_FIELDS:
+        if field.key in head:
+            continue
+        if field.group != current:
+            current = field.group
+            rows.append({"kind": "group", "name": field.group})
+        rows.append({"kind": "field", "field": field})
+    return rows
+
+
+def feed_sheet_columns() -> list[dict]:
+    """Daily Feeds columns Mark scans: slurry, the additions beside it, solids."""
+    by_key = {field.key: field for field in FEED_FIELDS}
+    columns = []
+    for key, computed in _FEED_SHEET_KEYS:
+        if key == "cattle_slurry":
+            columns.append(
+                {
+                    "key": key,
+                    "label": "Cattle slurry",
+                    "unit": "m³",
+                    "kind": "number",
+                    "computed": True,
+                    "hint": "This day's slurry meter minus the day before",
+                }
+            )
+            continue
+        if key == "total_dry":
+            columns.append(
+                {
+                    "key": key,
+                    "label": "Total dry feed",
+                    "unit": "kg",
+                    "kind": "number",
+                    "computed": True,
+                    "hint": "Solid feeds added together",
+                }
+            )
+            continue
+        field = by_key[key]
+        columns.append(
+            {
+                "key": field.key,
+                "label": field.label,
+                "unit": field.unit,
+                "kind": field.kind,
+                "computed": computed,
+                "hint": "",
+            }
+        )
+    for field in FEED_FIELDS:
+        if field.group != "Solid feeds":
+            continue
+        columns.append(
+            {
+                "key": field.key,
+                "label": field.label,
+                "unit": field.unit,
+                "kind": field.kind,
+                "computed": False,
+                "hint": "",
+            }
+        )
+    return columns
+
+
+def load_sheet(session, end_date, days: int = SHEET_DAYS, today: date | None = None) -> dict:
+    """Days as columns for readings, and the same days as feed rows.
+
+    The day before the window is loaded too, so the first day's cattle slurry
+    still subtracts the previous meter.
+    """
+    end = _as_date(end_date)
+    span = days if isinstance(days, int) and days > 0 else SHEET_DAYS
+    start = end - timedelta(days=span - 1)
+    today = _as_date(today) if today is not None else date.today()
+    rows = (
+        session.query(AdDailyEntry)
+        .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))
+        .filter(AdDailyEntry.entry_date <= end)
+        .all()
+    )
+    by_date = {row.entry_date: row for row in rows}
+    feed_columns = feed_sheet_columns()
+    feed_by_key = {field.key: field for field in FEED_FIELDS}
+    columns = []
+    for offset in range(span):
+        day = start + timedelta(days=offset)
+        row = by_date.get(day)
+        readings = _loads(row.readings_json) if row else {}
+        feeds = _loads(row.feeds_json) if row else {}
+        previous = by_date.get(day - timedelta(days=1))
+        previous_feeds = _loads(previous.feeds_json) if previous else {}
+        cattle = cattle_slurry_today(feeds, previous_feeds)
+        total = total_dry_feed(feeds)
+        feed_cells = {}
+        for column in feed_columns:
+            key = column["key"]
+            if key == "cattle_slurry":
+                feed_cells[key] = format_quantity(cattle)
+            elif key == "total_dry":
+                feed_cells[key] = format_quantity(total)
+            else:
+                feed_cells[key] = _cell(feed_by_key[key], feeds)
+        columns.append(
+            {
+                "date": day,
+                "iso": day.isoformat(),
+                "weekday": day.strftime("%a"),
+                "day_label": f"{day.day} {day.strftime('%b')}",
+                "reading_cells": {field.key: _cell(field, readings) for field in READING_FIELDS},
+                "feed_cells": feed_cells,
+                "has_entry": row is not None,
+                "is_selected": day == end,
+            }
+        )
+    return {
+        "start": start,
+        "end": end,
+        "days": span,
+        "columns": columns,
+        "feed_columns": feed_columns,
+        "prev_end": (start - timedelta(days=1)).isoformat(),
+        "next_end": (end + timedelta(days=span)).isoformat(),
+        "range_label": _sheet_range_label(start, end),
+        "has_entry": any(column["has_entry"] for column in columns),
+        "can_later": end < today,
     }
 
 

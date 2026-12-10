@@ -7,18 +7,22 @@ import os
 import tempfile
 import unittest
 import zipfile
-from datetime import date
+from datetime import date, timedelta
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="ad-daily-", suffix=".sqlite")
 os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from services.ad_plant import (  # noqa: E402
+    SHEET_DAYS,
     AdDailyError,
     export_photos_zip,
+    feed_sheet_columns,
     load_day,
+    load_sheet,
     meters_due_for_photo,
     photo_schedule,
+    reading_sheet_rows,
     replace_photo_schedule,
     save_day,
     save_photo,
@@ -230,6 +234,379 @@ class AdDailyTests(unittest.TestCase):
         with get_session() as db:
             _payload, _filename, count = export_photos_zip(db, on_date=MON)
         self.assertEqual(count, 0)
+
+    def test_sheet_rows_follow_the_readings_and_feeds_sheets(self):
+        fields = [row["field"].key for row in reading_sheet_rows() if row["kind"] == "field"]
+        groups = [row["name"] for row in reading_sheet_rows() if row["kind"] == "group"]
+        self.assertEqual(fields[:6], ["weather", "time", "initials", "ch4", "h2s", "o2"])
+        self.assertEqual(
+            groups[:4],
+            ["Gas quality", "Temperatures", "Tank levels", "A2 meter hours"],
+        )
+        self.assertIn("m101", fields)
+        self.assertIn("m574", fields)
+        self.assertLess(fields.index("m101"), fields.index("fit_meter"))
+        self.assertEqual(
+            fields[fields.index("m101") : fields.index("m201")],
+            [
+                "m101",
+                "m102",
+                "m103",
+                "m105",
+                "m107",
+                "m146",
+                "m147",
+                "m148",
+                "m149",
+                "m151",
+            ],
+        )
+        self.assertNotIn("m104", fields)
+        self.assertNotIn("m106", fields)
+        self.assertEqual(
+            fields[fields.index("m201") : fields.index("fit_meter")],
+            [
+                "m201",
+                "m202",
+                "m211",
+                "m231",
+                "m232",
+                "m261",
+                "m262",
+                "m311",
+                "m312",
+                "m313",
+                "m314",
+                "m315",
+                "m316",
+                "m317",
+                "m318",
+                "m319",
+                "m320",
+                "m321",
+                "m322",
+                "m301",
+                "m337",
+                "m341",
+                "m351",
+                "m352",
+                "m251",
+                "m401",
+                "m402",
+                "m451",
+                "m562",
+                "m563",
+                "m565",
+                "m566",
+                "m567",
+                "m571",
+                "m573",
+                "m574",
+            ],
+        )
+        labels = {
+            row["field"].key: row["field"].label
+            for row in reading_sheet_rows()
+            if row["kind"] == "field"
+        }
+        self.assertEqual(labels["m202"], "Discharge Macerator")
+        self.assertEqual(labels["m251"], "Spare")
+        self.assertEqual(labels["m322"], "Rotary Valve 12")
+        self.assertEqual(labels["m401"], "Digester Discharge Pump")
+        self.assertEqual(labels["m402"], "Separator 1")
+        self.assertEqual(labels["m567"], "Digester Heating Pump 3")
+        self.assertIn("A3 meter hours", groups)
+        self.assertIn("A4 meter hours", groups)
+        self.assertIn("A5 meter hours", groups)
+        self.assertIn("A6 meter hours", groups)
+        self.assertIn("A7 meter hours", groups)
+        self.assertIn("Meter output readings", groups)
+        self.assertNotIn("FiTs", groups)
+        self.assertNotIn("RHI", groups)
+        self.assertEqual(
+            fields[fields.index("m574") + 1 :],
+            [
+                "fit_meter",
+                "chp_2_export",
+                "chp_parasitic",
+                "export_mpan",
+                "import_mpan",
+                "ad_site",
+                "alh_farm_use_1",
+                "alh_farm_use_2",
+                "dryer_use",
+                "chp_heat",
+                "boiler_heat",
+                "drier_heat",
+                "digester_1_heat",
+                "digester_2_heat",
+                "digester_3_heat",
+                "pasteurisation_heat",
+                "biogas_boiler_1_gas",
+                "biogas_boiler_2_gas",
+                "chp_gas_flow",
+            ],
+        )
+        self.assertEqual(
+            fields[fields.index("pre_treatment_3") + 1 : fields.index("m101")],
+            [
+                "lt2",
+                "pt6",
+                "lt10",
+                "separated_digestate",
+                "pre_treatment_tank",
+                "digestate_level",
+                "digestate_gas_holder",
+                "lt8",
+            ],
+        )
+
+        keys = [column["key"] for column in feed_sheet_columns()]
+        self.assertEqual(
+            keys[:7],
+            [
+                "ferric_chloride",
+                "ferric_hydroxide",
+                "slurry_m3",
+                "cattle_slurry",
+                "residue_triolet_kg",
+                "total_dry",
+                "left_over_tmr",
+            ],
+        )
+        self.assertEqual(keys[-1], "crisps")
+        self.assertNotIn("total_feed_cost", keys)
+
+    def test_sheet_puts_each_day_in_a_column_and_works_out_the_feed_totals(self):
+        solids = {
+            "left_over_tmr": "10000",
+            "maize": "2000",
+            "grass_silage": "0",
+            "wholecrop_rye": "0",
+            "bread": "1800",
+            "crumb": "0",
+            "milled_maize": "0",
+            "barley_wheat": "0",
+            "bedding": "12000",
+            "box_manure": "8560",
+            "whey": "0",
+            "milk": "0",
+            "limestone": "0",
+            "trafford_gold": "0",
+        }
+        with get_session() as db:
+            save_day(
+                db,
+                TUE,
+                readings={"weather": "Dry 8°c", "time": "07:40", "initials": "MJ", "ch4": "54"},
+                feeds={"slurry_m3": "26823", "ferric_hydroxide": "200kgs"},
+            )
+            save_day(
+                db,
+                WED,
+                readings={"weather": "Wet 9.5°c", "ch4": "57.29", "m101": "5112"},
+                feeds={"slurry_m3": "27052", **solids},
+            )
+        with get_session() as db:
+            sheet = load_sheet(db, WED, days=3, today=THU)
+        self.assertEqual([column["iso"] for column in sheet["columns"]], ["2026-12-07", "2026-12-08", "2026-12-09"])
+        self.assertEqual(sheet["range_label"], "7–9 Dec 2026")
+        self.assertEqual(sheet["prev_end"], "2026-12-06")
+        self.assertEqual(sheet["next_end"], "2026-12-12")
+        self.assertTrue(sheet["can_later"])
+        monday, tuesday, wednesday = sheet["columns"]
+        self.assertEqual(monday["reading_cells"]["weather"], "")
+        self.assertFalse(monday["has_entry"])
+        self.assertEqual(tuesday["reading_cells"]["weather"], "Dry 8°c")
+        self.assertEqual(tuesday["reading_cells"]["time"], "07:40")
+        self.assertEqual(tuesday["reading_cells"]["initials"], "MJ")
+        self.assertEqual(wednesday["reading_cells"]["weather"], "Wet 9.5°c")
+        self.assertEqual(wednesday["reading_cells"]["ch4"], "57.29")
+        self.assertEqual(wednesday["reading_cells"]["m101"], "5112")
+        self.assertEqual(tuesday["feed_cells"]["ferric_hydroxide"], "200kgs")
+        self.assertEqual(wednesday["feed_cells"]["slurry_m3"], "27052")
+        self.assertEqual(wednesday["feed_cells"]["cattle_slurry"], "229")
+        self.assertEqual(wednesday["feed_cells"]["maize"], "2000")
+        self.assertEqual(wednesday["feed_cells"]["total_dry"], "34360")
+        self.assertTrue(wednesday["is_selected"])
+        self.assertFalse(tuesday["is_selected"])
+
+        with get_session() as db:
+            narrow = load_sheet(db, WED, days=1, today=WED)
+        self.assertEqual(narrow["columns"][0]["feed_cells"]["cattle_slurry"], "229")
+        self.assertFalse(narrow["can_later"])
+
+    def test_ad_page_shows_the_sheets_and_keeps_the_day_form(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-sheet@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        solids = {
+            "left_over_tmr": "10000",
+            "maize": "2000",
+            "bread": "1800",
+            "bedding": "12000",
+            "box_manure": "8560",
+        }
+        with get_session() as db:
+            save_day(db, TUE, feeds={"slurry_m3": "26823"})
+            save_day(
+                db,
+                WED,
+                readings={"weather": "Wet 9.5°c", "time": "07:45", "initials": "Craig", "ch4": "57.29", "m101": "5112"},
+                feeds={"slurry_m3": "27052", "ferric_hydroxide": "200kgs", **solids},
+            )
+
+        page = client.get("/ad?date=2026-12-09&view=readings")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertLess(html.index('id="ad-readings-sheet"'), html.index('id="ad-entry-readings"'))
+        self.assertLess(html.index('data-ad-field="weather"'), html.index('data-ad-field="time"'))
+        self.assertLess(html.index('data-ad-field="time"'), html.index('data-ad-field="initials"'))
+        self.assertLess(html.index('data-ad-field="initials"'), html.index(">Gas quality<"))
+        self.assertLess(html.index(">Gas quality<"), html.index('data-ad-field="ch4"'))
+        self.assertLess(html.index(">Gas quality<"), html.index(">Temperatures<"))
+        self.assertLess(html.index(">Temperatures<"), html.index(">Tank levels<"))
+        self.assertLess(html.index(">Tank levels<"), html.index(">A2 meter hours<"))
+        self.assertIn("Liquid Macerator", html)
+        self.assertIn("Stationary Mixer 3", html)
+        self.assertIn('name="m103"', html)
+        self.assertIn('name="m149"', html)
+        self.assertNotIn("Hydraulic Pack", html)
+        self.assertNotIn("Solids Feeder", html)
+        self.assertLess(html.index('data-ad-field="m102"'), html.index('data-ad-field="m103"'))
+        self.assertLess(html.index('data-ad-field="m103"'), html.index('data-ad-field="m105"'))
+        self.assertLess(html.index('data-ad-field="m148"'), html.index('data-ad-field="m149"'))
+        self.assertLess(html.index('data-ad-field="m149"'), html.index('data-ad-field="m151"'))
+        self.assertIn("Pre Treatment Discharge Pump", html)
+        self.assertIn("Discharge Macerator", html)
+        self.assertIn("Rotary Valve 12", html)
+        self.assertIn("Pasteuriser Heating Recirculation Pump", html)
+        self.assertIn(">Spare<", html)
+        self.assertIn("Separator 1", html)
+        self.assertIn("CHP 1 Hot Water Pump", html)
+        self.assertIn("Digester Heating Pump 3", html)
+        self.assertNotIn("M203", html)
+        self.assertNotIn("Rotary Valve No.1", html)
+        self.assertNotIn("Condensate Sump Pump", html)
+        self.assertNotIn("CHP Uni Hot Water Pump", html)
+        self.assertLess(html.index(">A3 meter hours<"), html.index(">A4 meter hours<"))
+        self.assertLess(html.index(">A6 meter hours<"), html.index(">A7 meter hours<"))
+        self.assertLess(html.index(">A7 meter hours<"), html.index(">Meter output readings<"))
+        self.assertIn("Wet 9.5°c", html)
+        self.assertIn("57.29", html)
+        self.assertIn("5112", html)
+        self.assertIn("ad-sheet-scroll", html)
+        self.assertIn("data-ad-sheet-end", html)
+        self.assertIn('name="ch4"', html)
+        self.assertIn("Save Wednesday 9 Dec 2026", html)
+        earlier = (WED - timedelta(days=SHEET_DAYS)).isoformat()
+        self.assertIn(f"date={earlier}", html)
+        self.assertIn("Digester Temperature No.1", html)
+        self.assertIn("Digester Temperature No.2", html)
+        self.assertIn("Digester Temperature No.3", html)
+        self.assertIn("Pre-Treatment No.1 Temperature", html)
+        self.assertIn("Pre-Treatment No.2 Temperature", html)
+        self.assertIn("Pre-Treatment No.3 Temperature", html)
+        self.assertIn('data-ad-field="pre_treatment_1"', html)
+        self.assertIn('name="pre_treatment_1"', html)
+        self.assertNotIn("Hydrolysis Tank", html)
+        self.assertLess(html.index('data-ad-field="tt3"'), html.index('data-ad-field="tt5"'))
+        self.assertLess(html.index('data-ad-field="tt6"'), html.index('data-ad-field="pre_treatment_1"'))
+        self.assertIn("Buffer Tank Level", html)
+        self.assertIn("Primary Digester Level", html)
+        self.assertIn("Digestate Storage Level", html)
+        self.assertIn("Separated Digestate Level", html)
+        self.assertIn("Pre-Treatment Tank Level", html)
+        self.assertIn("Digestate Gas Holder Level", html)
+        self.assertIn("Combined Gas Holder Level", html)
+        self.assertIn('name="separated_digestate"', html)
+        self.assertNotIn("Digestate Tank Level", html)
+        self.assertLess(html.index('data-ad-field="lt2"'), html.index('data-ad-field="pt6"'))
+        self.assertLess(html.index('data-ad-field="pt6"'), html.index('data-ad-field="lt10"'))
+        self.assertLess(html.index('data-ad-field="lt10"'), html.index('data-ad-field="separated_digestate"'))
+        self.assertLess(html.index('data-ad-field="separated_digestate"'), html.index('data-ad-field="pre_treatment_tank"'))
+        self.assertLess(html.index('data-ad-field="pre_treatment_tank"'), html.index('data-ad-field="digestate_level"'))
+        self.assertLess(html.index('data-ad-field="digestate_level"'), html.index('data-ad-field="digestate_gas_holder"'))
+        self.assertLess(html.index('data-ad-field="digestate_gas_holder"'), html.index('data-ad-field="lt8"'))
+        self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="m101"'))
+        self.assertIn("Meter output readings", html)
+        self.assertIn("CHP 1 Export (733) Meter", html)
+        self.assertIn("CHP 2 Export KW", html)
+        self.assertIn("CHP1 Import (306) Meter", html)
+        self.assertIn("Export MPAN", html)
+        self.assertIn("Import MPAN", html)
+        self.assertIn("AD Site", html)
+        self.assertNotIn("CT1200", html)
+        self.assertNotIn("CT1250", html)
+        self.assertIn("ALH FARM Use 1", html)
+        self.assertIn("ALH FARM Use 2", html)
+        self.assertIn("Dryer Use", html)
+        self.assertIn("Digester 3 (446)", html)
+        self.assertIn("Pasteurisation Heat Meter (452)", html)
+        self.assertNotIn("Pasteursation", html)
+        named = {
+            row["field"].key: row["field"].label
+            for row in reading_sheet_rows()
+            if row["kind"] == "field"
+        }
+        self.assertEqual(
+            [named[key] for key in (
+                "chp_heat",
+                "drier_heat",
+                "digester_1_heat",
+                "digester_2_heat",
+                "digester_3_heat",
+                "pasteurisation_heat",
+                "biogas_boiler_1_gas",
+                "biogas_boiler_2_gas",
+                "chp_gas_flow",
+            )],
+            [
+                "CHP Heat Meter (772)",
+                "Dryer Heat Meter (475)",
+                "Digester 1 (218)",
+                "Digester 2 (451)",
+                "Digester 3 (446)",
+                "Pasteurisation Heat Meter (452)",
+                "Biogas Boiler 1 Gas Flow",
+                "Biogas Boiler 2 Gas Flow chp2",
+                "CHP Gas flow meter",
+            ],
+        )
+        self.assertIn("CHP Gas flow meter", html)
+        self.assertIn('name="chp_2_export"', html)
+        self.assertNotIn("FiT Meter", html)
+        self.assertNotIn("CHP Parasitic", html)
+        self.assertNotIn(">Hydrolysis<", html)
+        self.assertLess(html.index('data-ad-field="m574"'), html.index(">Meter output readings<"))
+        self.assertLess(html.index(">Meter output readings<"), html.index('data-ad-field="fit_meter"'))
+        self.assertLess(html.index('data-ad-field="fit_meter"'), html.index('data-ad-field="chp_gas_flow"'))
+        self.assertNotIn("Drying floor", html)
+        self.assertNotIn("CHP Efficiency", html)
+        self.assertNotIn("feed cost", html.lower())
+
+        feeds = client.get("/ad?date=2026-12-09&view=feeds")
+        feed_html = feeds.get_data(as_text=True)
+        self.assertLess(feed_html.index('id="ad-feeds-sheet"'), feed_html.index('id="ad-entry-feeds"'))
+        self.assertIn('data-ad-feed="slurry_m3"', feed_html)
+        self.assertIn('data-ad-feed="cattle_slurry"', feed_html)
+        self.assertIn('data-ad-feed="maize"', feed_html)
+        self.assertRegex(feed_html, r'data-ad-day="2026-12-09"[^>]*>\s*27052\s*<')
+        self.assertRegex(feed_html, r'data-ad-feed="cattle_slurry" data-ad-day="2026-12-09">\s*229\s*<')
+        self.assertRegex(feed_html, r'data-ad-feed="total_dry" data-ad-day="2026-12-09">\s*34360\s*<')
+        self.assertRegex(feed_html, r'data-ad-feed="maize" data-ad-day="2026-12-09">\s*2000\s*<')
+        self.assertIn("200kgs", feed_html)
 
 
 def _zip_contents(payload: bytes):

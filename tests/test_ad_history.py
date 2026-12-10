@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -14,7 +15,12 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from openpyxl import Workbook  # noqa: E402
 
-from services.ad_history import import_ad_days, load_ad_history_records, parse_ad_workbook  # noqa: E402
+from services.ad_history import (  # noqa: E402
+    correct_imported_temperatures,
+    import_ad_days,
+    load_ad_history_records,
+    parse_ad_workbook,
+)
 from services.ad_plant import load_day, save_day  # noqa: E402
 from services.database import AdDailyEntry, get_session, init_db  # noqa: E402
 
@@ -40,9 +46,49 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(sample["readings"]["initials"], "Craig")
         self.assertEqual(sample["readings"]["ch4"], 57.29)
         self.assertEqual(sample["readings"]["h2s"], 1570)
-        self.assertEqual(sample["readings"]["tt1"], 37.4)
-        self.assertEqual(sample["readings"]["tt3"], 39.34)
+        self.assertEqual(sample["readings"]["tt1"], 39.34)
+        self.assertEqual(sample["readings"]["tt2"], 39.19)
+        self.assertEqual(sample["readings"]["tt3"], 39.17)
+        self.assertEqual(sample["readings"]["pre_treatment_1"], 37.4)
+        self.assertEqual(sample["readings"]["pre_treatment_2"], 41.5)
+        self.assertEqual(sample["readings"]["pre_treatment_3"], 37.89)
+        self.assertEqual(sample["readings"]["lt2"], 88.81)
+        self.assertEqual(sample["readings"]["pt6"], 97)
+        self.assertEqual(sample["readings"]["lt10"], 92.02)
+        self.assertEqual(sample["readings"]["separated_digestate"], 0)
+        self.assertEqual(sample["readings"]["pre_treatment_tank"], 60.27)
+        self.assertEqual(sample["readings"]["digestate_level"], 111.28)
+        self.assertEqual(sample["readings"]["digestate_gas_holder"], 97.5)
+        self.assertEqual(sample["readings"]["lt8"], 111.2)
         self.assertEqual(sample["readings"]["m101"], 5112)
+        self.assertEqual(sample["readings"]["m103"], 22982)
+        self.assertEqual(sample["readings"]["m149"], 13719)
+        self.assertEqual(sample["readings"]["m201"], 22230)
+        self.assertEqual(sample["readings"]["m202"], 22820)
+        self.assertEqual(sample["readings"]["m322"], 41968)
+        self.assertEqual(sample["readings"]["m337"], 53713)
+        self.assertEqual(sample["readings"]["m451"], 87133)
+        self.assertNotIn("m251", sample["readings"])
+        self.assertNotIn("m104", sample["readings"])
+        self.assertNotIn("m106", sample["readings"])
+        self.assertEqual(sample["readings"]["fit_meter"], 44453217)
+        self.assertEqual(sample["readings"]["chp_2_export"], 9069979)
+        self.assertEqual(sample["readings"]["chp_parasitic"], 1603146)
+        self.assertEqual(sample["readings"]["export_mpan"], 9545820)
+        self.assertEqual(sample["readings"]["import_mpan"], 2840160)
+        self.assertEqual(sample["readings"]["ad_site"], 7767128.4)
+        self.assertEqual(sample["readings"]["alh_farm_use_1"], 3802736)
+        self.assertEqual(sample["readings"]["alh_farm_use_2"], 3647777.1)
+        self.assertEqual(sample["readings"]["dryer_use"], 768356.2)
+        self.assertEqual(sample["readings"]["chp_heat"], 3378.4)
+        self.assertEqual(sample["readings"]["drier_heat"], 2882.5)
+        self.assertEqual(sample["readings"]["digester_1_heat"], 0)
+        self.assertEqual(sample["readings"]["digester_2_heat"], 229.6)
+        self.assertEqual(sample["readings"]["digester_3_heat"], 234.26)
+        self.assertEqual(sample["readings"]["pasteurisation_heat"], 3424.261)
+        self.assertEqual(sample["readings"]["chp_gas_flow"], 11666517.1)
+        self.assertNotIn("boiler_heat", sample["readings"])
+        self.assertNotIn("biogas_boiler_1_gas", sample["readings"])
         self.assertEqual(sample["feeds"]["slurry_m3"], 27052)
         self.assertEqual(sample["feeds"]["ferric_hydroxide"], "200kgs")
         self.assertEqual(sample["feeds"]["residue_triolet_kg"], 4740)
@@ -104,13 +150,36 @@ class AdHistoryTests(unittest.TestCase):
         readings["B14"] = "TT1"
         readings["C14"] = "Digester Temperature No.1"
         readings["E14"] = 39.3
+        readings["B16"] = "TT2"
+        readings["C16"] = "Digester Temperature No.2"
+        readings["E16"] = 39.1
+        readings["B18"] = "TT3"
+        readings["C18"] = "Digester Temperature No.3"
+        readings["E18"] = 39.0
         readings["C15"] = "HIGH PARMETER ="
         readings["E15"] = 39.3
         readings["C25"] = "Pre-Treatment No.1 Temperature"
         readings["E25"] = 37.4
+        readings["C27"] = "Pre-Treatment No.2 Temperature"
+        readings["E27"] = 38.2
+        readings["C29"] = "Pre-Treatment No.3 Temperature"
+        readings["E29"] = 38.8
         readings["B59"] = "M101"
         readings["C59"] = "Sump Pump"
         readings["E59"] = 1200
+        readings["B197"] = "CT1200"
+        readings["C197"] = "CHP 1 Export (733) Meter"
+        readings["E197"] = 44453217
+        readings["C200"] = "CHP 2 Export KW"
+        readings["E200"] = 9069979
+        readings["C203"] = "Total kw produced"
+        readings["E203"] = 999
+        readings["C233"] = "Digester 3 (446)"
+        readings["E233"] = 234.26
+        readings["C241"] = "CHP Gas flow meter"
+        readings["E241"] = 11666517.1
+        readings["C258"] = "% USED"
+        readings["E258"] = 50
 
         feeds = book.create_sheet("Daily Feeds")
         feeds["C3"] = "FERRIC CHLORIDE"
@@ -147,9 +216,19 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(eighth["readings"]["time"], "07:40")
         self.assertEqual(eighth["readings"]["ch4"], 54.1)
         self.assertNotEqual(eighth["readings"].get("ch4"), 99)
-        self.assertEqual(eighth["readings"]["tt3"], 39.3)
-        self.assertEqual(eighth["readings"]["tt1"], 37.4)
+        self.assertEqual(eighth["readings"]["tt1"], 39.3)
+        self.assertEqual(eighth["readings"]["tt2"], 39.1)
+        self.assertEqual(eighth["readings"]["tt3"], 39.0)
+        self.assertEqual(eighth["readings"]["pre_treatment_1"], 37.4)
+        self.assertEqual(eighth["readings"]["pre_treatment_2"], 38.2)
+        self.assertEqual(eighth["readings"]["pre_treatment_3"], 38.8)
         self.assertEqual(eighth["readings"]["m101"], 1200)
+        self.assertEqual(eighth["readings"]["fit_meter"], 44453217)
+        self.assertEqual(eighth["readings"]["chp_2_export"], 9069979)
+        self.assertEqual(eighth["readings"]["digester_3_heat"], 234.26)
+        self.assertEqual(eighth["readings"]["chp_gas_flow"], 11666517.1)
+        self.assertNotIn(999, eighth["readings"].values())
+        self.assertNotIn(50, eighth["readings"].values())
         self.assertEqual(eighth["feeds"]["slurry_m3"], 26823)
         self.assertEqual(eighth["feeds"]["maize"], 2000)
         self.assertEqual(eighth["feeds"]["grass_silage"], 0)
@@ -158,6 +237,55 @@ class AdHistoryTests(unittest.TestCase):
         ninth = days[date(2026, 12, 9)]
         self.assertEqual(ninth["readings"]["weather"], "Wet 9°c")
         self.assertNotIn(date(2026, 12, 10), days)
+
+    def test_old_import_temperatures_are_renamed_and_a_saved_day_is_kept(self):
+        with get_session() as db:
+            db.add(
+                AdDailyEntry(
+                    entry_date=SAMPLE,
+                    readings_json=json.dumps({"tt1": 37.4, "tt2": 41.5, "tt3": 39.34, "ch4": 57.29}),
+                    feeds_json="{}",
+                    updated_by="spreadsheet",
+                )
+            )
+            db.add(
+                AdDailyEntry(
+                    entry_date=PREVIOUS,
+                    readings_json=json.dumps({"tt1": 1, "ch4": 2}),
+                    feeds_json="{}",
+                    updated_by="mj@example.com",
+                )
+            )
+        corrected_day = {
+            "date": SAMPLE,
+            "readings": {
+                "tt1": 39.34,
+                "tt2": 39.1,
+                "tt3": 39.0,
+                "pre_treatment_1": 37.4,
+                "pre_treatment_2": 41.5,
+                "separated_digestate": 12.5,
+                "ch4": 57.29,
+            },
+        }
+        with get_session() as db:
+            corrected = correct_imported_temperatures(db, [corrected_day])
+        self.assertEqual(corrected, 1)
+        with get_session() as db:
+            loaded = load_day(db, SAMPLE)
+            kept = load_day(db, PREVIOUS)
+        self.assertEqual(loaded["readings"]["tt1"], 39.34)
+        self.assertEqual(loaded["readings"]["tt2"], 39.1)
+        self.assertEqual(loaded["readings"]["tt3"], 39.0)
+        self.assertEqual(loaded["readings"]["pre_treatment_1"], 37.4)
+        self.assertEqual(loaded["readings"]["pre_treatment_2"], 41.5)
+        self.assertEqual(loaded["readings"]["separated_digestate"], 12.5)
+        self.assertNotIn("pre_treatment_3", loaded["readings"])
+        self.assertEqual(loaded["readings"]["ch4"], 57.29)
+        self.assertEqual(kept["readings"], {"tt1": 1, "ch4": 2})
+        with get_session() as db:
+            again = correct_imported_temperatures(db, [corrected_day])
+        self.assertEqual(again, 0)
 
 
 if __name__ == "__main__":

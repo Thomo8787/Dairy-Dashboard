@@ -34,17 +34,36 @@ _DESCRIPTION_FIELDS = {
     "ch4 pre sulphur plant": "ch4",
     "h2s pre sulphur": "h2s",
     "o2 pre sulphur plant": "o2",
-    "pre-treatment no.1 temperature": "tt1",
-    "pre-treatment no.2 temperature": "tt2",
-    "digester temperature no.1": "tt3",
+    "digester temperature no.1": "tt1",
+    "digester temperature no.2": "tt2",
+    "digester temperature no.3": "tt3",
     "header flow temperature": "tt5",
     "header return temperature": "tt6",
+    "pre-treatment no.1 temperature": "pre_treatment_1",
+    "pre-treatment no.2 temperature": "pre_treatment_2",
+    "pre-treatment no.3 temperature": "pre_treatment_3",
     "buffer tank level": "lt2",
     "primary digester level": "pt6",
-    "combined gas holder level": "lt8",
     "digestate storage level": "lt10",
+    "separated digestate level": "separated_digestate",
+    "pre-treatment tank level": "pre_treatment_tank",
+    "digestate level": "digestate_level",
+    "digestate gas holder level": "digestate_gas_holder",
+    "combined gas holder level": "lt8",
+    "chp 1 export (733) meter": "fit_meter",
+    "chp 2 export kw": "chp_2_export",
+    "chp1 import (306) meter": "chp_parasitic",
     "export mpan": "export_mpan",
     "import mpan": "import_mpan",
+    "ad site": "ad_site",
+    "alh farm use 1": "alh_farm_use_1",
+    "alh farm use 2": "alh_farm_use_2",
+    "dryer use": "dryer_use",
+    "biogas boiler 1 gas flow": "biogas_boiler_1_gas",
+    "biogas boiler 2 gas flow chp2": "biogas_boiler_2_gas",
+    "chp gas flow meter": "chp_gas_flow",
+    "pasteursation heat meter (452)": "pasteurisation_heat",
+    "pasteurisation heat meter (452)": "pasteurisation_heat",
 }
 
 _FEED_HEADERS = {
@@ -70,6 +89,75 @@ _FEED_HEADERS = {
 }
 
 _TEXT_FEED_KEYS = frozenset({"ferric_chloride", "ferric_hydroxide"})
+
+# The first import stored pre-treatment 1 and 2 in tt1 and tt2, and digester
+# temperature no.1 in tt3. It also kept only four of the eight tank levels,
+# and only some of the meter output readings. These are the keys a later load
+# puts right.
+TEMPERATURE_KEYS = (
+    "tt1",
+    "tt2",
+    "tt3",
+    "tt5",
+    "tt6",
+    "pre_treatment_1",
+    "pre_treatment_2",
+    "pre_treatment_3",
+)
+LEVEL_KEYS = (
+    "lt2",
+    "pt6",
+    "lt10",
+    "separated_digestate",
+    "pre_treatment_tank",
+    "digestate_level",
+    "digestate_gas_holder",
+    "lt8",
+)
+METER_OUTPUT_KEYS = (
+    "fit_meter",
+    "chp_2_export",
+    "chp_parasitic",
+    "export_mpan",
+    "import_mpan",
+    "ad_site",
+    "alh_farm_use_1",
+    "alh_farm_use_2",
+    "dryer_use",
+    "chp_heat",
+    "boiler_heat",
+    "drier_heat",
+    "digester_1_heat",
+    "digester_2_heat",
+    "digester_3_heat",
+    "pasteurisation_heat",
+    "biogas_boiler_1_gas",
+    "biogas_boiler_2_gas",
+    "chp_gas_flow",
+)
+A2_HOUR_KEYS = ("m103", "m149")
+# Meters added after the first import. M202 is the sheet's discharge macerator.
+NEW_HOUR_KEYS = (
+    "m201",
+    "m202",
+    "m211",
+    "m231",
+    "m232",
+    "m261",
+    "m262",
+    "m317",
+    "m318",
+    "m319",
+    "m320",
+    "m321",
+    "m322",
+    "m337",
+    "m251",
+    "m451",
+)
+IMPORTED_READING_KEYS = (
+    TEMPERATURE_KEYS + LEVEL_KEYS + METER_OUTPUT_KEYS + A2_HOUR_KEYS + NEW_HOUR_KEYS
+)
 
 
 def _norm(value) -> str:
@@ -121,6 +209,10 @@ def _description_key(label) -> str | None:
         return "digester_1_heat"
     if text.startswith("digester 2"):
         return "digester_2_heat"
+    if text.startswith("digester 3"):
+        return "digester_3_heat"
+    if text.startswith("pasteursation heat meter") or text.startswith("pasteurisation heat meter"):
+        return "pasteurisation_heat"
     return None
 
 
@@ -471,16 +563,63 @@ def load_ad_history_records(path: Path | None = None) -> list[dict]:
     return days
 
 
+def correct_imported_temperatures(session, days) -> int:
+    """Rewrite temperatures, tank levels and meter output on spreadsheet days.
+
+    tt1 and tt2 used to hold pre-treatment 1 and 2, and tt3 held digester
+    temperature no.1. Only four tank levels were stored, and several meter
+    output readings were never imported. A day a person has saved is left as
+    they saved it.
+    """
+    by_date = {}
+    for day in days:
+        entry_date = day["date"]
+        if isinstance(entry_date, datetime):
+            entry_date = entry_date.date()
+        by_date[entry_date] = day.get("readings") or {}
+    rows = session.query(AdDailyEntry).filter(AdDailyEntry.updated_by == IMPORTED_BY).all()
+    changed = 0
+    for row in rows:
+        sheet = by_date.get(row.entry_date)
+        if sheet is None:
+            continue
+        try:
+            readings = json.loads(row.readings_json or "{}")
+        except json.JSONDecodeError:
+            readings = {}
+        if not isinstance(readings, dict):
+            readings = {}
+        updated = False
+        for key in IMPORTED_READING_KEYS:
+            new = sheet.get(key)
+            if new is None:
+                if key in readings:
+                    readings.pop(key, None)
+                    updated = True
+            elif readings.get(key) != new:
+                readings[key] = new
+                updated = True
+        if not updated:
+            continue
+        row.readings_json = json.dumps(readings, separators=(",", ":"), ensure_ascii=False)
+        changed += 1
+    if changed:
+        session.flush()
+    return changed
+
+
 def load_ad_history_seed(path: Path | None = None) -> dict[str, int]:
     days = load_ad_history_records(path)
     if not days:
-        return {"inserted": 0, "skipped": 0}
+        return {"inserted": 0, "skipped": 0, "corrected": 0}
     with get_session() as session:
         result = import_ad_days(session, days)
+        result["corrected"] = correct_imported_temperatures(session, days)
     logger.info(
-        "AD history: %s inserted, %s already saved",
+        "AD history: %s inserted, %s already saved, %s rows corrected",
         result["inserted"],
         result["skipped"],
+        result["corrected"],
     )
     return result
 
