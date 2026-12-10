@@ -12,7 +12,10 @@
       align-items: start;
     }
     @media (max-width: 900px) {
-      .page-layout { grid-template-columns: 1fr; }
+      .page-layout {
+        grid-template-columns: 1fr;
+        min-width: 0;
+      }
     }
     .sidebar-column {
       display: flex;
@@ -112,6 +115,60 @@
       height: min(72vw, 440px);
       min-height: 280px;
     }
+    .scatter-canvas-wrap {
+      height: 440px;
+    }
+    #weights-scatter { touch-action: pan-y; }
+    .chart-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin: 0 0 0.75rem;
+    }
+    .chart-heading h2 { margin: 0; }
+    .age-unit {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.4rem;
+      width: min(100%, 16rem);
+    }
+    .unit-btn {
+      min-height: 2.75rem;
+      padding: 0.45rem 0.6rem;
+      border: 2px solid var(--line);
+      border-radius: 8px;
+      background: #f3f4f6;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .unit-btn.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .page-layout,
+    .chart-panel,
+    .table-panel {
+      max-width: 100%;
+    }
+    @media (max-width: 720px) {
+      .content { padding: 0.75rem 0.75rem 2rem; }
+      .page-title { font-size: 1.45rem; }
+      .filter-panel,
+      .chart-panel,
+      .table-panel { padding: 0.75rem; }
+      .age-unit { width: 100%; }
+      .scatter-canvas-wrap {
+        height: 68vh;
+        min-height: 280px;
+        max-height: 420px;
+      }
+    }
     .table-scroll {
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
@@ -194,6 +251,24 @@
         </div>
       </div>
 
+      <div class="chart-panel">
+        <div class="chart-heading">
+          <h2>Every weight</h2>
+          <div class="age-unit" role="group" aria-label="Age unit">
+            <button type="button" class="unit-btn selected" data-unit="months" aria-pressed="true">Months</button>
+            <button type="button" class="unit-btn" data-unit="days" aria-pressed="false">Days</button>
+          </div>
+        </div>
+        <p class="chart-note">
+          Each dot is one weight for the same dairy heifers: lactation 0, female, breed code under 105.
+          Birth weights sit at age 0. Other dots are weighings.
+        </p>
+        <p class="meta-line" id="scatter-meta">Loading weights…</p>
+        <div class="chart-canvas-wrap scatter-canvas-wrap">
+          <canvas id="weights-scatter" role="img" aria-label="Dairy heifer weight by age"></canvas>
+        </div>
+      </div>
+
       <div class="table-panel">
         <h2>Numbers</h2>
         <div class="table-scroll">
@@ -223,9 +298,14 @@
     const HERD_BAR = "#8fbf9a";
     const TARGET_LINE = "#1d4f91";
     const TARGET_BAR = "#9bb8d4";
+    const DAYS_PER_MONTH = 365 / 12;
+    const BIRTH_DOT = "rgba(29, 79, 145, 0.88)";
+    const MEASURE_DOT = "rgba(47, 107, 69, 0.7)";
     let weightsChart = null;
+    let scatterChart = null;
     let lastPayload = null;
     let resizeTimer = null;
+    let ageUnit = "months";
 
     function selectedFarms() {
       return [...document.querySelectorAll(".farm-slicer .slicer-btn.selected")]
@@ -509,12 +589,188 @@
       });
     }
 
+    function ageMonths(days) {
+      return days / DAYS_PER_MONTH;
+    }
+
+    function formatMonths(days) {
+      return ageMonths(days).toFixed(1);
+    }
+
+    function selectedAgeUnit() {
+      const selected = document.querySelector(".age-unit .unit-btn.selected");
+      return selected && selected.dataset.unit === "days" ? "days" : "months";
+    }
+
+    function scatterDots(points, kind) {
+      return points
+        .filter(point => point.kind === kind)
+        .map(point => ({
+          x: ageUnit === "days" ? point.age_days : ageMonths(point.age_days),
+          y: point.kg,
+          ageDays: point.age_days,
+          farm: point.farm,
+          animal: point.animal,
+        }));
+    }
+
+    function bindAgeUnit() {
+      document.querySelectorAll(".age-unit .unit-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          if (btn.classList.contains("selected")) return;
+          document.querySelectorAll(".age-unit .unit-btn").forEach(other => {
+            const on = other === btn;
+            other.classList.toggle("selected", on);
+            other.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+          ageUnit = btn.dataset.unit === "days" ? "days" : "months";
+          if (lastPayload) renderScatter(lastPayload);
+        });
+      });
+    }
+
+    function renderScatter(payload) {
+      const canvas = document.getElementById("weights-scatter");
+      const meta = document.getElementById("scatter-meta");
+      if (!canvas || !meta) return;
+      const points = payload.points || [];
+      const births = points.filter(point => point.kind === "birth").length;
+      const weighings = points.length - births;
+      const summary = points.length
+        ? countPhrase(points.length, "weight", "weights")
+          + " · "
+          + countPhrase(births, "birth", "births")
+          + ", "
+          + countPhrase(weighings, "weighing", "weighings")
+        : "No birth weights or weighings in this range.";
+      meta.textContent = summary;
+      canvas.setAttribute(
+        "aria-label",
+        summary + ". Weight in kilograms by age in " + (ageUnit === "days" ? "days" : "months") + "."
+      );
+      if (typeof Chart === "undefined") return;
+      if (scatterChart) {
+        scatterChart.destroy();
+        scatterChart = null;
+      }
+      const narrow = window.innerWidth < 720;
+      const empty = points.length === 0;
+      const radius = narrow ? 4 : 3;
+      const dot = (color) => ({
+        pointRadius: radius,
+        pointHoverRadius: narrow ? 7 : 6,
+        pointHitRadius: narrow ? 16 : 8,
+        pointBackgroundColor: color,
+        pointBorderColor: color,
+        pointBorderWidth: 1,
+        datalabels: { display: false },
+      });
+      scatterChart = new Chart(canvas, {
+        type: "scatter",
+        data: {
+          datasets: [
+            { label: "Birth", data: scatterDots(points, "birth"), backgroundColor: BIRTH_DOT, ...dot(BIRTH_DOT) },
+            { label: "Weighing", data: scatterDots(points, "measure"), backgroundColor: MEASURE_DOT, ...dot(MEASURE_DOT) },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          layout: { padding: { top: 8, right: narrow ? 4 : 12, left: 0, bottom: 0 } },
+          events: ["mousemove", "mouseout", "click", "touchstart"],
+          interaction: { mode: "nearest", intersect: false },
+          plugins: {
+            legend: {
+              position: "bottom",
+              labels: {
+                boxWidth: 12,
+                padding: narrow ? 10 : 14,
+                color: "#1a2a1f",
+                font: { family: "Outfit, Segoe UI, sans-serif", size: narrow ? 12 : 12 },
+              },
+            },
+            tooltip: {
+              padding: 10,
+              titleFont: { family: "Outfit, Segoe UI, sans-serif", size: 13 },
+              bodyFont: { family: "Outfit, Segoe UI, sans-serif", size: 13 },
+              callbacks: {
+                label(context) {
+                  const point = context.raw || {};
+                  const who = point.animal
+                    ? [(point.farm ? point.farm + " " : "") + point.animal]
+                    : [];
+                  const days = point.ageDays;
+                  return who.concat([
+                    formatHerdKg(point.y) + " kg",
+                    formatMonths(days) + " months",
+                    days + (days === 1 ? " day" : " days"),
+                  ]);
+                },
+              },
+            },
+            datalabels: { display: false },
+          },
+          scales: {
+            x: {
+              type: "linear",
+              beginAtZero: true,
+              suggestedMax: empty ? (ageUnit === "days" ? 730 : 24) : undefined,
+              grace: empty ? 0 : "4%",
+              grid: { color: "#e3ebe4" },
+              ticks: {
+                color: "#5d6f63",
+                maxRotation: 0,
+                maxTicksLimit: narrow ? 5 : 8,
+                font: { family: "Outfit, Segoe UI, sans-serif", size: narrow ? 11 : 12 },
+                callback(value) {
+                  const number = Number(value);
+                  if (ageUnit === "days") return String(Math.round(number));
+                  const rounded = Math.round(number * 10) / 10;
+                  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+                },
+              },
+              title: {
+                display: true,
+                text: ageUnit === "days" ? "Age (days)" : "Age (months)",
+                color: "#5d6f63",
+                font: { family: "Outfit, Segoe UI, sans-serif", size: narrow ? 12 : 13 },
+              },
+            },
+            y: {
+              beginAtZero: true,
+              suggestedMax: empty ? 400 : undefined,
+              grace: empty ? 0 : "6%",
+              grid: { color: "#e3ebe4" },
+              ticks: {
+                color: "#1a2a1f",
+                maxTicksLimit: narrow ? 6 : 8,
+                font: { family: "Outfit, Segoe UI, sans-serif", size: narrow ? 11 : 12 },
+              },
+              title: {
+                display: true,
+                text: narrow ? "kg" : "Weight (kg)",
+                color: "#1a2a1f",
+                font: { family: "Outfit, Segoe UI, sans-serif", size: narrow ? 12 : 13 },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    function countPhrase(count, singular, plural) {
+      return count + " " + (count === 1 ? singular : plural);
+    }
+
     function render(payload) {
       lastPayload = payload;
+      ageUnit = selectedAgeUnit();
       const meta = document.getElementById("meta-line");
       meta.textContent = "Weights from " + formatDay(payload.weight_from) + " to " + formatDay(payload.weight_to) + ". Dairy heifers, lactation 0.";
       renderTable(payload.ages || []);
       renderChart(payload);
+      renderScatter(payload);
     }
 
     async function loadReport() {
@@ -538,10 +794,14 @@
       loadReport();
     });
     bindFarmSlicers();
+    bindAgeUnit();
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        if (lastPayload) renderChart(lastPayload);
+        if (lastPayload) {
+          renderChart(lastPayload);
+          renderScatter(lastPayload);
+        }
       }, 150);
     });
     if (window.Chart && window.ChartDataLabels) Chart.register(window.ChartDataLabels);

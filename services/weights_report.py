@@ -22,6 +22,12 @@ heifers is still returned, with the count.
 The Holstein comparison is the 685 kg mature-weight target at the ages that
 match. There is no Holstein point at about 8 months. The target DLWG figures
 are the published stage gains, not recomputed across the ages this chart skips.
+
+The same heifers are also returned as one point per weight, for a scatter of
+age against kilograms. That includes every birth weight in the window and
+every MEASURE, not only the closest weight at the ages above. Age is days
+from the birth date. A MEASURE with no birth date, or dated before that
+birth, is left out.
 """
 
 from __future__ import annotations
@@ -197,14 +203,15 @@ def build_weights_report(
     farms: list[str] | None = None,
     today: dt.date | None = None,
 ) -> dict[str, Any]:
-    """Herd liveweight and stage DLWG, plus the matching Holstein targets."""
+    """Herd liveweight, stage DLWG, and one point for every heifer weight."""
     selected = normalize_farms(farms)
     on = today or dt.date.today()
     start, end = weight_window(on)
     births = _births(db, selected, start, end) if selected else {}
     measures = _measures(db, selected, start, end) if selected else {}
     picked = _picked_weights(births, measures, start)
-    return _payload(on, start, end, picked)
+    points = _scatter_points(births, measures, start)
+    return _payload(on, start, end, picked, points)
 
 
 def _births(
@@ -360,6 +367,56 @@ def _closer(sample: _Sample, dist: float, best: _Sample, best_dist: float) -> bo
     return sample.event_id > best.event_id
 
 
+def _scatter_point(
+    kind: str,
+    age_days: int,
+    kg: float,
+    farm: str,
+    animal: str,
+) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "age_days": age_days,
+        "kg": kg,
+        "farm": farm,
+        "animal": animal,
+    }
+
+
+def _scatter_points(
+    births: dict[tuple[str, str], _Birth],
+    measures: dict[tuple[str, str], list[_Sample]],
+    window_start: dt.date,
+) -> list[dict[str, Any]]:
+    """Every birth weight and every MEASURE, with age in days."""
+    rows: list[tuple[int, int, float, str, str, int, dict[str, Any]]] = []
+    for (farm, animal), birth in births.items():
+        if not birth.dairy or birth.kg is None or birth.born < window_start:
+            continue
+        rows.append((0, 0, birth.kg, farm, animal, 0, _scatter_point("birth", 0, birth.kg, farm, animal)))
+    for (farm, animal), samples in measures.items():
+        birth = births.get((farm, animal))
+        birth_day = birth.born if birth is not None else None
+        for sample in samples:
+            born = birth_day if birth_day is not None else sample.born
+            if born is None or sample.day < born:
+                continue
+            age_days = (sample.day - born).days
+            rows.append(
+                (
+                    1,
+                    age_days,
+                    sample.kg,
+                    farm,
+                    animal,
+                    sample.event_id,
+                    _scatter_point("measure", age_days, sample.kg, farm, animal),
+                )
+            )
+    rows.sort()
+    return [row[-1] for row in rows]
+
+
 def _stage_dlwg(
     current: dict[tuple[str, str], _Pick],
     previous: dict[tuple[str, str], _Pick],
@@ -381,6 +438,7 @@ def _payload(
     start: dt.date,
     end: dt.date,
     picked: dict[str, dict[tuple[str, str], _Pick]],
+    points: list[dict[str, Any]],
 ) -> dict[str, Any]:
     ages: list[dict[str, Any]] = []
     previous: dict[tuple[str, str], _Pick] | None = None
@@ -413,4 +471,5 @@ def _payload(
         "mature_weight_kg": HOLSTEIN_MATURE_KG,
         "low_count_below": LOW_COUNT_BELOW,
         "ages": ages,
+        "points": points,
     }
