@@ -1,8 +1,8 @@
 (function () {
   var page = document.querySelector(".ad-page");
-  var form = document.getElementById("adDayForm");
-  if (!page || !form) return;
+  if (!page) return;
 
+  var form = document.getElementById("adDayForm");
   var viewInput = document.getElementById("adView");
   var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-ad-tab]"));
   var panels = Array.prototype.slice.call(document.querySelectorAll("[data-ad-panel]"));
@@ -67,18 +67,24 @@
     pinSheets();
   });
 
-  form.addEventListener("input", function () {
-    form.dataset.dirty = "1";
-  });
-  form.addEventListener("change", function () {
-    form.dataset.dirty = "1";
-  });
-  form.addEventListener("submit", function () {
-    form.dataset.dirty = "";
-  });
+  function formIsDirty() {
+    return Boolean(form) && form.dataset.dirty === "1";
+  }
+
+  if (form) {
+    form.addEventListener("input", function () {
+      form.dataset.dirty = "1";
+    });
+    form.addEventListener("change", function () {
+      form.dataset.dirty = "1";
+    });
+    form.addEventListener("submit", function () {
+      form.dataset.dirty = "";
+    });
+  }
 
   function confirmLeave(event) {
-    if (form.dataset.dirty === "1" && !window.confirm("This day has unsaved changes. Leave without saving?")) {
+    if (formIsDirty() && !window.confirm("This day has unsaved changes. Leave without saving?")) {
       event.preventDefault();
     }
   }
@@ -91,13 +97,13 @@
   if (dateInput) {
     dateInput.addEventListener("change", function () {
       if (!dateInput.value) return;
-      if (form.dataset.dirty === "1" && !window.confirm("This day has unsaved changes. Leave without saving?")) {
+      if (formIsDirty() && !window.confirm("This day has unsaved changes. Leave without saving?")) {
         dateInput.value = dateInput.getAttribute("data-current") || dateInput.value;
         return;
       }
       var url = new URL(window.location.href);
       url.searchParams.set("date", dateInput.value);
-      url.searchParams.set("view", (viewInput && viewInput.value) || "readings");
+      if (viewInput) url.searchParams.set("view", viewInput.value || "readings");
       window.location = url.toString();
     });
   }

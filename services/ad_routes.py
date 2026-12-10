@@ -46,7 +46,6 @@ def register_ad_routes(app, page_context_fn):
         view = normalize_view(view)
         with get_session() as db:
             loaded = load_day(db, entry_date)
-            ad_sheet = load_sheet(db, entry_date)
             schedule = photo_schedule(db)
             due_keys = meters_due_for_photo(schedule, entry_date)
             photo_rows = [(photo.id, photo.meter_key) for photo in list_photos(db, on_date=entry_date)]
@@ -58,7 +57,7 @@ def register_ad_routes(app, page_context_fn):
         return render_template(
             "ad/daily.html",
             **page_context_fn(
-                "ad",
+                "ad_enter",
                 entry_date=entry_date,
                 entry_label=entry_date.strftime("%A %-d %b %Y"),
                 prev_date=(entry_date - timedelta(days=1)).isoformat(),
@@ -84,8 +83,6 @@ def register_ad_routes(app, page_context_fn):
                 cattle_slurry_display=loaded["cattle_slurry_display"],
                 total_dry_display=loaded["total_dry_display"],
                 has_previous_slurry=loaded["has_previous_slurry"],
-                ad_sheet=ad_sheet,
-                reading_rows=reading_sheet_rows(),
                 updated_by=loaded["updated_by"],
                 has_entry=loaded["has_entry"],
                 weekday_name=entry_date.strftime("%A"),
@@ -179,6 +176,50 @@ def register_ad_routes(app, page_context_fn):
         else:
             flash(f"Saved {entry_date.strftime('%-d %b %Y')}.", "success")
         return _back(entry_date, view)
+
+    def _render_sheet(entry_date, kind):
+        endpoint = "ad_readings" if kind == "readings" else "ad_feeds"
+        title = "Daily Readings" if kind == "readings" else "Daily Feeds"
+        with get_session() as db:
+            loaded = load_day(db, entry_date)
+            ad_sheet = load_sheet(db, entry_date)
+        return render_template(
+            "ad/sheet.html",
+            **page_context_fn(
+                endpoint,
+                sheet_kind=kind,
+                sheet_title=title,
+                sheet_endpoint=endpoint,
+                entry_date=entry_date,
+                entry_label=entry_date.strftime("%A %-d %b %Y"),
+                prev_date=(entry_date - timedelta(days=1)).isoformat(),
+                next_date=(entry_date + timedelta(days=1)).isoformat(),
+                today=date.today().isoformat(),
+                is_today=entry_date == date.today(),
+                ad_sheet=ad_sheet,
+                reading_rows=reading_sheet_rows(),
+                updated_by=loaded["updated_by"],
+                has_entry=loaded["has_entry"],
+            ),
+        )
+
+    def _sheet_page(kind):
+        try:
+            entry_date = _entry_date_from(request.args.get("date"), date.today())
+        except AdDailyError as exc:
+            flash(str(exc), "error")
+            entry_date = date.today()
+        return _render_sheet(entry_date, kind)
+
+    @app.route("/ad/readings")
+    @permission_required("perm_ad")
+    def ad_readings():
+        return _sheet_page("readings")
+
+    @app.route("/ad/feeds")
+    @permission_required("perm_ad")
+    def ad_feeds():
+        return _sheet_page("feeds")
 
     @app.route("/ad/photos/<int:photo_id>")
     @permission_required("perm_ad")

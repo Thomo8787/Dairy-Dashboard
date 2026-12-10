@@ -19,7 +19,26 @@ NAV_ITEMS = [
         "label": "AD Plant",
         "endpoint": "ad_daily",
         "permission": "perm_ad",
-        "children": [],
+        "children": [
+            {
+                "id": "ad_enter",
+                "label": "Enter Meter Readings",
+                "endpoint": "ad_daily",
+                "permission": "perm_ad",
+            },
+            {
+                "id": "ad_readings",
+                "label": "Daily Readings",
+                "endpoint": "ad_readings",
+                "permission": "perm_ad",
+            },
+            {
+                "id": "ad_feeds",
+                "label": "Daily Feeds",
+                "endpoint": "ad_feeds",
+                "permission": "perm_ad",
+            },
+        ],
     },
     {
         "id": "office",
