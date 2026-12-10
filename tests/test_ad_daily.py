@@ -246,6 +246,23 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("m101", fields)
         self.assertIn("m574", fields)
         self.assertLess(fields.index("m101"), fields.index("fit_meter"))
+        self.assertEqual(
+            fields[fields.index("m101") : fields.index("m311")],
+            [
+                "m101",
+                "m102",
+                "m103",
+                "m105",
+                "m107",
+                "m146",
+                "m147",
+                "m148",
+                "m149",
+                "m151",
+            ],
+        )
+        self.assertNotIn("m104", fields)
+        self.assertNotIn("m106", fields)
         self.assertIn("Meter output readings", groups)
         self.assertNotIn("FiTs", groups)
         self.assertNotIn("RHI", groups)
@@ -404,6 +421,16 @@ class AdDailyTests(unittest.TestCase):
         self.assertLess(html.index(">Gas quality<"), html.index(">Temperatures<"))
         self.assertLess(html.index(">Temperatures<"), html.index(">Tank levels<"))
         self.assertLess(html.index(">Tank levels<"), html.index(">A2 meter hours<"))
+        self.assertIn("Liquid Macerator", html)
+        self.assertIn("Stationary Mixer 3", html)
+        self.assertIn('name="m103"', html)
+        self.assertIn('name="m149"', html)
+        self.assertNotIn("Hydraulic Pack", html)
+        self.assertNotIn("Solids Feeder", html)
+        self.assertLess(html.index('data-ad-field="m102"'), html.index('data-ad-field="m103"'))
+        self.assertLess(html.index('data-ad-field="m103"'), html.index('data-ad-field="m105"'))
+        self.assertLess(html.index('data-ad-field="m148"'), html.index('data-ad-field="m149"'))
+        self.assertLess(html.index('data-ad-field="m149"'), html.index('data-ad-field="m151"'))
         self.assertIn("Wet 9.5°c", html)
         self.assertIn("57.29", html)
         self.assertIn("5112", html)
