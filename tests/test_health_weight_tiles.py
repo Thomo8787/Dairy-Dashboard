@@ -54,7 +54,15 @@ class WeightTileTests(unittest.TestCase):
             )
         )
 
-    def _birth(self, db, cow_id: str, born_days_ago: int, *, category: str = "Dairy") -> None:
+    def _birth(
+        self,
+        db,
+        cow_id: str,
+        born_days_ago: int,
+        *,
+        category: str = "Dairy",
+        birth_weight_kg: float | None = None,
+    ) -> None:
         db.add(
             HerdBirth(
                 cow_id=cow_id,
@@ -63,6 +71,7 @@ class WeightTileTests(unittest.TestCase):
                 cbrd=1 if category == "Dairy" else 200,
                 gndr="F" if category == "Dairy" else "M",
                 category=category,
+                birth_weight_kg=birth_weight_kg,
             )
         )
 
@@ -87,39 +96,71 @@ class WeightTileTests(unittest.TestCase):
         self.assertFalse(any("pen" in key for key in calves))
         self.assertFalse(any("pen" in key for key in young))
 
-    def test_calf_growth_uses_weights_inside_each_window(self):
+    def test_calf_growth_uses_birth_weight_and_the_latest_weight_by_110_days(self):
         with get_session() as db:
-            # 40 kg to 60 kg across 15 days is 1.33, not the mean of the segments.
-            self._measure(db, cow_id="span", days_ago=5, kg="60", born_days_ago=45)
-            self._measure(db, cow_id="span", days_ago=15, kg="50", born_days_ago=45)
-            self._measure(db, cow_id="span", days_ago=20, kg="40", born_days_ago=45)
-            # Two animals average to 0.75 in the recent window.
-            self._measure(db, cow_id="fast", days_ago=4, kg="50", born_days_ago=50)
-            self._measure(db, cow_id="fast", days_ago=14, kg="40", born_days_ago=50)
-            self._measure(db, cow_id="slow", days_ago=6, kg="45", born_days_ago=50)
-            self._measure(db, cow_id="slow", days_ago=16, kg="40", born_days_ago=50)
-            # Earlier window stays a daily rate. 0.9 is not divided by 3.
-            self._measure(db, cow_id="prior", days_ago=40, kg="49", born_days_ago=80)
-            self._measure(db, cow_id="prior", days_ago=50, kg="40", born_days_ago=80)
-            # One weight in each window is left out, and so is a single weight.
-            self._measure(db, cow_id="cross", days_ago=10, kg="80", born_days_ago=60)
-            self._measure(db, cow_id="cross", days_ago=45, kg="40", born_days_ago=60)
-            self._measure(db, cow_id="once", days_ago=3, kg="70", born_days_ago=40)
-            self._measure(db, cow_id="blank", days_ago=3, kg="heavy", born_days_ago=40)
-            self._measure(db, cow_id="blank", days_ago=12, kg="40", born_days_ago=40)
-            # The kilograms are the number in the remark. BRTHW is not a weight.
-            self._measure(db, cow_id="remark", days_ago=2, kg="95.5 kg", born_days_ago=48)
-            self._measure(db, cow_id="remark", days_ago=12, kg="85.5", born_days_ago=48)
-            self._measure(
-                db, cow_id="remark", days_ago=30, kg="10", born_days_ago=48, event="BRTHW"
-            )
-            # Beef, cows, and a herd-file beef calf stay off the dairy tile.
-            self._measure(db, cow_id="beef", days_ago=2, kg="90", born_days_ago=40, cbrd=200, gndr="M")
-            self._measure(db, cow_id="beef", days_ago=12, kg="40", born_days_ago=40, cbrd=200, gndr="M")
-            self._measure(db, cow_id="cow", days_ago=2, kg="90", born_days_ago=40, lact=2)
-            self._measure(db, cow_id="cow", days_ago=12, kg="40", born_days_ago=40, lact=2)
-            self._measure(db, cow_id="file-beef", days_ago=2, kg="90", born_days_ago=40)
-            self._measure(db, cow_id="file-beef", days_ago=12, kg="40", born_days_ago=40)
+            # 40 kg at birth to 70 kg at 40 days is 0.75. Earlier measures, and a
+            # same-day 90 kg row, are not the end weight.
+            self._birth(db, "multi", 45, birth_weight_kg=40)
+            self._measure(db, cow_id="multi", days_ago=5, kg="90", born_days_ago=45)
+            self._measure(db, cow_id="multi", days_ago=5, kg="70", born_days_ago=45)
+            self._measure(db, cow_id="multi", days_ago=15, kg="55", born_days_ago=45)
+            self._measure(db, cow_id="multi", days_ago=20, kg="48", born_days_ago=45)
+            # One MEASURE is enough. A later birth row replaces an earlier weight.
+            self._birth(db, "single", 50, birth_weight_kg=99)
+            self._birth(db, "single", 50, birth_weight_kg=40)
+            self._measure(db, cow_id="single", days_ago=10, kg="80", born_days_ago=50)
+            # Day 110 counts. Day 111 does not, even when it is more recent.
+            # The day-100 weight is earlier, so this calf is not also in the prior window.
+            self._birth(db, "age110", 140, birth_weight_kg=40)
+            self._measure(db, cow_id="age110", days_ago=30, kg="95", born_days_ago=140)
+            self._measure(db, cow_id="age110", days_ago=29, kg="200", born_days_ago=140)
+            self._measure(db, cow_id="age110", days_ago=40, kg="80", born_days_ago=140)
+            # The kilograms are the number in the remark. A BRTHW event is not the birth weight.
+            self._birth(db, "remark", 42, birth_weight_kg=40)
+            self._measure(db, cow_id="remark", days_ago=2, kg="80 kg", born_days_ago=42)
+            self._measure(db, cow_id="remark", days_ago=12, kg="70", born_days_ago=42)
+            self._measure(db, cow_id="remark", days_ago=42, kg="12", born_days_ago=42, event="BRTHW")
+            # Days run from the birth-file date, not a different date on the measure.
+            self._birth(db, "dated", 30, birth_weight_kg=40)
+            self._measure(db, cow_id="dated", days_ago=10, kg="50", born_days_ago=10)
+            # Latest weight by 110 days is in the recent window. The earlier weight stays out.
+            self._birth(db, "latest", 50, birth_weight_kg=40)
+            self._measure(db, cow_id="latest", days_ago=10, kg="70", born_days_ago=50)
+            self._measure(db, cow_id="latest", days_ago=40, kg="100", born_days_ago=50)
+            # Prior window. Day 31 is the newest day of that window. 0.5 uses the later of two.
+            self._birth(db, "prior-edge", 61, birth_weight_kg=40)
+            self._measure(db, cow_id="prior-edge", days_ago=31, kg="70", born_days_ago=61)
+            self._birth(db, "prior-two", 100, birth_weight_kg=40)
+            self._measure(db, cow_id="prior-two", days_ago=50, kg="65", born_days_ago=100)
+            self._measure(db, cow_id="prior-two", days_ago=80, kg="48", born_days_ago=100)
+            # A recent weight past 110 days leaves the earlier eligible weight in the prior window.
+            self._birth(db, "too-old", 150, birth_weight_kg=40)
+            self._measure(db, cow_id="too-old", days_ago=15, kg="200", born_days_ago=150)
+            self._measure(db, cow_id="too-old", days_ago=100, kg="115", born_days_ago=150)
+            self._measure(db, cow_id="too-old", days_ago=120, kg="55", born_days_ago=150)
+            # Two measures without a birth weight do not count, and neither does a missing later weight.
+            self._measure(db, cow_id="no-birth", days_ago=5, kg="90", born_days_ago=40)
+            self._measure(db, cow_id="no-birth", days_ago=15, kg="40", born_days_ago=40)
+            self._birth(db, "no-later", 30, birth_weight_kg=40)
+            self._birth(db, "past-only", 130, birth_weight_kg=40)
+            self._measure(db, cow_id="past-only", days_ago=19, kg="90", born_days_ago=130)
+            self._birth(db, "outside", 200, birth_weight_kg=40)
+            self._measure(db, cow_id="outside", days_ago=150, kg="90", born_days_ago=200)
+            self._birth(db, "zero", 30, birth_weight_kg=0)
+            self._measure(db, cow_id="zero", days_ago=5, kg="80", born_days_ago=30)
+            self._birth(db, "negative", 30, birth_weight_kg=-4)
+            self._measure(db, cow_id="negative", days_ago=5, kg="80", born_days_ago=30)
+            self._birth(db, "blank", 30, birth_weight_kg=40)
+            self._measure(db, cow_id="blank", days_ago=3, kg="heavy", born_days_ago=30)
+            self._birth(db, "birth-day", 15, birth_weight_kg=40)
+            self._measure(db, cow_id="birth-day", days_ago=15, kg="45", born_days_ago=15)
+            # Beef, cows, a herd-file beef calf, and a heifer past 110 days stay off.
+            self._birth(db, "beef", 40, category="Beef", birth_weight_kg=40)
+            self._measure(db, cow_id="beef", days_ago=10, kg="90", born_days_ago=40, cbrd=200, gndr="M")
+            self._birth(db, "cow", 40, birth_weight_kg=40)
+            self._measure(db, cow_id="cow", days_ago=10, kg="90", born_days_ago=40, lact=2)
+            self._birth(db, "file-beef", 40, birth_weight_kg=40)
+            self._measure(db, cow_id="file-beef", days_ago=10, kg="90", born_days_ago=40)
             db.add(
                 HerdInventory(
                     farm="ALH",
@@ -130,24 +171,49 @@ class WeightTileTests(unittest.TestCase):
                     bdat=self.today - dt.timedelta(days=40),
                 )
             )
-            # A 6-month gain does not join the calf average.
+            self._birth(db, "dairy-ys", 200, birth_weight_kg=40)
+            self._measure(db, cow_id="dairy-ys", days_ago=20, kg="250", born_days_ago=200)
+            self._birth(db, "ys", 188, category="Beef", birth_weight_kg=40)
             self._measure(db, cow_id="ys", days_ago=5, kg="300", born_days_ago=188, gndr="M", cbrd=200)
             self._measure(db, cow_id="ys", days_ago=35, kg="180", born_days_ago=188, gndr="M", cbrd=200)
 
         calves = self._summary()["calves"]
-        # span 1.33, fast 1.0, slow 0.5, remark 1.0. Mean 0.958 → 0.96.
-        self.assertEqual(calves["growth"], 0.96)
-        self.assertEqual(calves["growth_avg_30d_120"], 0.9)
-        self.assertNotEqual(calves["growth_avg_30d_120"], round(0.9 / 3, 2))
+        # Recent: 0.75, 1.0, 0.5, 1.0, 0.5, 0.75. Prior: 1.0, 0.5, 1.5.
+        self.assertEqual(calves["growth"], 0.75)
+        self.assertEqual(calves["growth_avg_30d_120"], 1.0)
+        self.assertNotEqual(calves["growth_avg_30d_120"], round(1.0 / 3, 2))
+        self.assertIn("birth", calves["growth_title"].lower())
+        self.assertIn("110", calves["growth_title"])
         self.assertIn("90 days before", calves["growth_avg_30d_120_title"])
+        self.assertIn("110", calves["growth_avg_30d_120_title"])
         self.assertNotIn("÷ 3", calves["growth_avg_30d_120_title"])
+        self.assertNotIn("two weights", calves["growth_title"].lower())
+
+    def test_growth_window_stays_blank_without_a_later_weight(self):
+        with get_session() as db:
+            self._birth(db, "prior-only", 80, birth_weight_kg=40)
+            self._measure(db, cow_id="prior-only", days_ago=40, kg="60", born_days_ago=80)
+        calves = self._summary()["calves"]
+        self.assertIsNone(calves["growth"])
+        self.assertEqual(calves["growth_avg_30d_120"], 0.5)
+        self.assertEqual(calves["growth_status"], "unknown")
+
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdBirth).delete()
+            self._birth(db, "recent-only", 30, birth_weight_kg=40)
+            self._measure(db, cow_id="recent-only", days_ago=10, kg="50", born_days_ago=30)
+        calves = self._summary()["calves"]
+        self.assertEqual(calves["growth"], 0.5)
+        self.assertIsNone(calves["growth_avg_30d_120"])
+        self.assertEqual(calves["growth_status"], "unknown")
 
     def test_growth_colour_follows_a_lower_rate_being_worse(self):
-        def pair(cow_id: str, recent_kg: str, prior_kg: str) -> None:
-            self._measure(db, cow_id=cow_id, days_ago=5, kg=recent_kg, born_days_ago=50)
-            self._measure(db, cow_id=cow_id, days_ago=15, kg="40", born_days_ago=50)
-            self._measure(db, cow_id=cow_id, days_ago=40, kg=prior_kg, born_days_ago=80)
-            self._measure(db, cow_id=cow_id, days_ago=50, kg="40", born_days_ago=80)
+        def pair(stem: str, recent_kg: str, prior_kg: str) -> None:
+            self._birth(db, stem + "r", 50, birth_weight_kg=40)
+            self._measure(db, cow_id=stem + "r", days_ago=10, kg=recent_kg, born_days_ago=50)
+            self._birth(db, stem + "p", 80, birth_weight_kg=40)
+            self._measure(db, cow_id=stem + "p", days_ago=40, kg=prior_kg, born_days_ago=80)
 
         with get_session() as db:
             pair("flat", "40", "40")
@@ -155,7 +221,8 @@ class WeightTileTests(unittest.TestCase):
 
         with get_session() as db:
             db.query(CowEvent).delete()
-            pair("up", "45", "40")
+            db.query(HerdBirth).delete()
+            pair("up", "60", "40")
         calves = self._summary()["calves"]
         self.assertEqual(calves["growth"], 0.5)
         self.assertEqual(calves["growth_avg_30d_120"], 0.0)
@@ -163,12 +230,14 @@ class WeightTileTests(unittest.TestCase):
 
         with get_session() as db:
             db.query(CowEvent).delete()
-            pair("close", "49", "50")
+            db.query(HerdBirth).delete()
+            pair("close", "76", "80")
         self.assertEqual(self._summary()["calves"]["growth_status"], "yellow")
 
         with get_session() as db:
             db.query(CowEvent).delete()
-            pair("down", "48", "50")
+            db.query(HerdBirth).delete()
+            pair("down", "72", "80")
             summary_db = db
             issues = health_issues(summary_db)
         calves = self._summary()["calves"]
