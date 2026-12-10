@@ -246,6 +246,33 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("m101", fields)
         self.assertIn("m574", fields)
         self.assertLess(fields.index("m101"), fields.index("fit_meter"))
+        self.assertIn("Meter output readings", groups)
+        self.assertNotIn("FiTs", groups)
+        self.assertNotIn("RHI", groups)
+        self.assertEqual(
+            fields[fields.index("m574") + 1 :],
+            [
+                "fit_meter",
+                "chp_2_export",
+                "chp_parasitic",
+                "export_mpan",
+                "import_mpan",
+                "ad_site",
+                "alh_farm_use_1",
+                "alh_farm_use_2",
+                "dryer_use",
+                "chp_heat",
+                "boiler_heat",
+                "drier_heat",
+                "digester_1_heat",
+                "digester_2_heat",
+                "digester_3_heat",
+                "pasteurisation_heat",
+                "biogas_boiler_1_gas",
+                "biogas_boiler_2_gas",
+                "chp_gas_flow",
+            ],
+        )
         self.assertEqual(
             fields[fields.index("pre_treatment_3") + 1 : fields.index("m101")],
             [
@@ -414,6 +441,23 @@ class AdDailyTests(unittest.TestCase):
         self.assertLess(html.index('data-ad-field="digestate_level"'), html.index('data-ad-field="digestate_gas_holder"'))
         self.assertLess(html.index('data-ad-field="digestate_gas_holder"'), html.index('data-ad-field="lt8"'))
         self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="m101"'))
+        self.assertIn("Meter output readings", html)
+        self.assertIn("CHP 1 Export (733) Meter", html)
+        self.assertIn("CHP 2 Export KW", html)
+        self.assertIn("CHP1 Import (306) Meter", html)
+        self.assertIn("ALH FARM Use 1", html)
+        self.assertIn("ALH FARM Use 2", html)
+        self.assertIn("Dryer Use", html)
+        self.assertIn("Digester 3 (446)", html)
+        self.assertIn("Pasteursation Heat Meter (452)", html)
+        self.assertIn("CHP Gas flow meter", html)
+        self.assertIn('name="chp_2_export"', html)
+        self.assertNotIn("FiT Meter", html)
+        self.assertNotIn("CHP Parasitic", html)
+        self.assertNotIn(">Hydrolysis<", html)
+        self.assertLess(html.index('data-ad-field="m574"'), html.index(">Meter output readings<"))
+        self.assertLess(html.index(">Meter output readings<"), html.index('data-ad-field="fit_meter"'))
+        self.assertLess(html.index('data-ad-field="fit_meter"'), html.index('data-ad-field="chp_gas_flow"'))
         self.assertNotIn("Drying floor", html)
         self.assertNotIn("CHP Efficiency", html)
         self.assertNotIn("feed cost", html.lower())

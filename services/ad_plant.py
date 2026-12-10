@@ -170,16 +170,25 @@ READING_FIELDS: tuple[DailyField, ...] = (
     _hours("m572", "M572", "Biogas Boiler", "A6 meter hours"),
     _hours("m573", "M573", "CHP Unit Biogas Booster", "A6 meter hours"),
     _hours("m574", "M574", "CHP Unit", "A6 meter hours"),
-    _num("fit_meter", "FiTs", "FiT Meter", "kWh", "FiTs"),
-    _num("chp_parasitic", "", "CHP Parasitic Meter", "kWh", "FiTs"),
-    _num("export_mpan", "", "Export MPAN", "kWh", "FiTs"),
-    _num("import_mpan", "", "Import MPAN", "kWh", "FiTs"),
-    _num("chp_heat", "RHI", "CHP Heat Meter", "MWh", "RHI"),
-    _num("drier_heat", "", "Drier Heat Meter", "MWh", "RHI"),
-    _num("boiler_heat", "", "Boiler Heat Meter", "MWh", "RHI"),
-    _num("hydrolysis_heat", "", "Hydrolysis", "MWh", "RHI"),
-    _num("digester_1_heat", "", "Digester 1", "MWh", "RHI"),
-    _num("digester_2_heat", "", "Digester 2", "MWh", "RHI"),
+    _num("fit_meter", "CT1200", "CHP 1 Export (733) Meter", "kWh", "Meter output readings"),
+    _num("chp_2_export", "", "CHP 2 Export KW", "", "Meter output readings"),
+    _num("chp_parasitic", "CT1250", "CHP1 Import (306) Meter", "kWh", "Meter output readings"),
+    _num("export_mpan", "", "Export MPAN", "kWh", "Meter output readings"),
+    _num("import_mpan", "", "Import MPAN", "kWh", "Meter output readings"),
+    _num("ad_site", "", "AD Site", "kWh", "Meter output readings"),
+    _num("alh_farm_use_1", "", "ALH FARM Use 1", "kWh", "Meter output readings"),
+    _num("alh_farm_use_2", "", "ALH FARM Use 2", "kWh", "Meter output readings"),
+    _num("dryer_use", "", "Dryer Use", "kWh", "Meter output readings"),
+    _num("chp_heat", "", "CHP Heat Meter (772)", "MWh", "Meter output readings"),
+    _num("boiler_heat", "", "Boiler Heat Meter (456)", "MWh", "Meter output readings"),
+    _num("drier_heat", "", "Dryer Heat Meter (475)", "MWh", "Meter output readings"),
+    _num("digester_1_heat", "", "Digester 1 (218)", "MWh", "Meter output readings"),
+    _num("digester_2_heat", "", "Digester 2 (451)", "MWh", "Meter output readings"),
+    _num("digester_3_heat", "", "Digester 3 (446)", "MWh", "Meter output readings"),
+    _num("pasteurisation_heat", "", "Pasteursation Heat Meter (452)", "MWh", "Meter output readings"),
+    _num("biogas_boiler_1_gas", "", "Biogas Boiler 1 Gas Flow", "m³", "Meter output readings"),
+    _num("biogas_boiler_2_gas", "", "Biogas Boiler 2 Gas Flow chp2", "m³", "Meter output readings"),
+    _num("chp_gas_flow", "", "CHP Gas flow meter", "m³", "Meter output readings"),
 )
 
 FEED_FIELDS: tuple[DailyField, ...] = (
@@ -433,8 +442,8 @@ def reading_sheet_rows() -> list[dict]:
     """Daily Readings rows: weather, time, initials, then the blank-sheet groups.
 
     The historical sheet puts weather, time and initials under the date, then
-    gas, temperatures, tank levels and meter hours. FiT and heat meters follow
-    the meter hours, as they do on the blank.
+    gas, temperatures, tank levels and meter hours. Meter output readings follow
+    the meter hours, as they do on the sheet.
     """
     head = ("weather", "time", "initials")
     rows = [{"kind": "field", "field": READING_BY_KEY[key]} for key in head]

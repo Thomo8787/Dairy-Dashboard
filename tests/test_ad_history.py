@@ -61,6 +61,24 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(sample["readings"]["digestate_gas_holder"], 97.5)
         self.assertEqual(sample["readings"]["lt8"], 111.2)
         self.assertEqual(sample["readings"]["m101"], 5112)
+        self.assertEqual(sample["readings"]["fit_meter"], 44453217)
+        self.assertEqual(sample["readings"]["chp_2_export"], 9069979)
+        self.assertEqual(sample["readings"]["chp_parasitic"], 1603146)
+        self.assertEqual(sample["readings"]["export_mpan"], 9545820)
+        self.assertEqual(sample["readings"]["import_mpan"], 2840160)
+        self.assertEqual(sample["readings"]["ad_site"], 7767128.4)
+        self.assertEqual(sample["readings"]["alh_farm_use_1"], 3802736)
+        self.assertEqual(sample["readings"]["alh_farm_use_2"], 3647777.1)
+        self.assertEqual(sample["readings"]["dryer_use"], 768356.2)
+        self.assertEqual(sample["readings"]["chp_heat"], 3378.4)
+        self.assertEqual(sample["readings"]["drier_heat"], 2882.5)
+        self.assertEqual(sample["readings"]["digester_1_heat"], 0)
+        self.assertEqual(sample["readings"]["digester_2_heat"], 229.6)
+        self.assertEqual(sample["readings"]["digester_3_heat"], 234.26)
+        self.assertEqual(sample["readings"]["pasteurisation_heat"], 3424.261)
+        self.assertEqual(sample["readings"]["chp_gas_flow"], 11666517.1)
+        self.assertNotIn("boiler_heat", sample["readings"])
+        self.assertNotIn("biogas_boiler_1_gas", sample["readings"])
         self.assertEqual(sample["feeds"]["slurry_m3"], 27052)
         self.assertEqual(sample["feeds"]["ferric_hydroxide"], "200kgs")
         self.assertEqual(sample["feeds"]["residue_triolet_kg"], 4740)
@@ -139,6 +157,19 @@ class AdHistoryTests(unittest.TestCase):
         readings["B59"] = "M101"
         readings["C59"] = "Sump Pump"
         readings["E59"] = 1200
+        readings["B197"] = "CT1200"
+        readings["C197"] = "CHP 1 Export (733) Meter"
+        readings["E197"] = 44453217
+        readings["C200"] = "CHP 2 Export KW"
+        readings["E200"] = 9069979
+        readings["C203"] = "Total kw produced"
+        readings["E203"] = 999
+        readings["C233"] = "Digester 3 (446)"
+        readings["E233"] = 234.26
+        readings["C241"] = "CHP Gas flow meter"
+        readings["E241"] = 11666517.1
+        readings["C258"] = "% USED"
+        readings["E258"] = 50
 
         feeds = book.create_sheet("Daily Feeds")
         feeds["C3"] = "FERRIC CHLORIDE"
@@ -182,6 +213,12 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(eighth["readings"]["pre_treatment_2"], 38.2)
         self.assertEqual(eighth["readings"]["pre_treatment_3"], 38.8)
         self.assertEqual(eighth["readings"]["m101"], 1200)
+        self.assertEqual(eighth["readings"]["fit_meter"], 44453217)
+        self.assertEqual(eighth["readings"]["chp_2_export"], 9069979)
+        self.assertEqual(eighth["readings"]["digester_3_heat"], 234.26)
+        self.assertEqual(eighth["readings"]["chp_gas_flow"], 11666517.1)
+        self.assertNotIn(999, eighth["readings"].values())
+        self.assertNotIn(50, eighth["readings"].values())
         self.assertEqual(eighth["feeds"]["slurry_m3"], 26823)
         self.assertEqual(eighth["feeds"]["maize"], 2000)
         self.assertEqual(eighth["feeds"]["grass_silage"], 0)

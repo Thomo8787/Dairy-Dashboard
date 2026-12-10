@@ -50,8 +50,20 @@ _DESCRIPTION_FIELDS = {
     "digestate level": "digestate_level",
     "digestate gas holder level": "digestate_gas_holder",
     "combined gas holder level": "lt8",
+    "chp 1 export (733) meter": "fit_meter",
+    "chp 2 export kw": "chp_2_export",
+    "chp1 import (306) meter": "chp_parasitic",
     "export mpan": "export_mpan",
     "import mpan": "import_mpan",
+    "ad site": "ad_site",
+    "alh farm use 1": "alh_farm_use_1",
+    "alh farm use 2": "alh_farm_use_2",
+    "dryer use": "dryer_use",
+    "biogas boiler 1 gas flow": "biogas_boiler_1_gas",
+    "biogas boiler 2 gas flow chp2": "biogas_boiler_2_gas",
+    "chp gas flow meter": "chp_gas_flow",
+    "pasteursation heat meter (452)": "pasteurisation_heat",
+    "pasteurisation heat meter (452)": "pasteurisation_heat",
 }
 
 _FEED_HEADERS = {
@@ -79,8 +91,9 @@ _FEED_HEADERS = {
 _TEXT_FEED_KEYS = frozenset({"ferric_chloride", "ferric_hydroxide"})
 
 # The first import stored pre-treatment 1 and 2 in tt1 and tt2, and digester
-# temperature no.1 in tt3. It also kept only four of the eight tank levels.
-# These are the keys a later load puts right.
+# temperature no.1 in tt3. It also kept only four of the eight tank levels,
+# and only some of the meter output readings. These are the keys a later load
+# puts right.
 TEMPERATURE_KEYS = (
     "tt1",
     "tt2",
@@ -101,7 +114,28 @@ LEVEL_KEYS = (
     "digestate_gas_holder",
     "lt8",
 )
-IMPORTED_READING_KEYS = TEMPERATURE_KEYS + LEVEL_KEYS
+METER_OUTPUT_KEYS = (
+    "fit_meter",
+    "chp_2_export",
+    "chp_parasitic",
+    "export_mpan",
+    "import_mpan",
+    "ad_site",
+    "alh_farm_use_1",
+    "alh_farm_use_2",
+    "dryer_use",
+    "chp_heat",
+    "boiler_heat",
+    "drier_heat",
+    "digester_1_heat",
+    "digester_2_heat",
+    "digester_3_heat",
+    "pasteurisation_heat",
+    "biogas_boiler_1_gas",
+    "biogas_boiler_2_gas",
+    "chp_gas_flow",
+)
+IMPORTED_READING_KEYS = TEMPERATURE_KEYS + LEVEL_KEYS + METER_OUTPUT_KEYS
 
 
 def _norm(value) -> str:
@@ -153,6 +187,10 @@ def _description_key(label) -> str | None:
         return "digester_1_heat"
     if text.startswith("digester 2"):
         return "digester_2_heat"
+    if text.startswith("digester 3"):
+        return "digester_3_heat"
+    if text.startswith("pasteursation heat meter") or text.startswith("pasteurisation heat meter"):
+        return "pasteurisation_heat"
     return None
 
 
@@ -504,11 +542,12 @@ def load_ad_history_records(path: Path | None = None) -> list[dict]:
 
 
 def correct_imported_temperatures(session, days) -> int:
-    """Rewrite temperatures and tank levels on spreadsheet days imported before the rename.
+    """Rewrite temperatures, tank levels and meter output on spreadsheet days.
 
     tt1 and tt2 used to hold pre-treatment 1 and 2, and tt3 held digester
-    temperature no.1. Only four tank levels were stored. A day a person has
-    saved is left as they saved it.
+    temperature no.1. Only four tank levels were stored, and several meter
+    output readings were never imported. A day a person has saved is left as
+    they saved it.
     """
     by_date = {}
     for day in days:
