@@ -182,7 +182,7 @@
       -webkit-overflow-scrolling: touch;
     }
     .pen-table {
-      min-width: 18rem;
+      min-width: 46rem;
       font-size: 0.875rem;
     }
     .pen-table th,
@@ -214,6 +214,37 @@
     .pen-table thead th:first-child {
       left: 0;
       z-index: 3;
+    }
+    .pen-table thead th {
+      padding: 0.4rem 0.35rem;
+      vertical-align: bottom;
+    }
+    .pen-table thead th[data-sort] {
+      cursor: pointer;
+    }
+    .pen-table thead th[data-sort]::after {
+      content: "";
+      display: inline-block;
+      width: 0.85em;
+    }
+    .pen-table thead th[aria-sort="ascending"]::after { content: " ↑"; }
+    .pen-table thead th[aria-sort="descending"]::after { content: " ↓"; }
+    .pen-table .pen-group {
+      display: block;
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .pen-table .pen-measure {
+      display: block;
+      color: var(--ink);
+    }
+    .pen-table .group-start {
+      border-left: 2px solid var(--line);
+    }
+    .pen-table td.is-alert {
+      color: var(--error);
+      font-weight: 700;
     }
     .weights-table {
       min-width: 34rem;
@@ -332,23 +363,30 @@
       <div class="table-panel" id="pen-panel">
         <h2>Calf pens</h2>
         <p class="chart-note">
-          Pens 100 to 136. Daily gain runs from the birth weight to the latest weight at 120 days of age or under.
-          The calf counts on the pen they were in for that weight. A move puts them in the new pen that day.
-          A pen with no qualifying calf leaves the gain blank.
+          Pens 100 to 136. DLWG runs from the birth weight to the latest weight at 120 days or under, on the pen the calf was in for that weight.
+          The last group is the latest 20 of those calves. Historical figures leave that group out.
+          Scours, pneumonia and deaths count while the calf was in the pen, up to 120 days old. Deaths match the rest of the dashboard, from day 1.
+          A pen with no calves and no cases is left out.
         </p>
         <p class="chart-note">
-          Scours and pneumonia are cases recorded while the calf was in that pen, up to 120 days old.
-          Lowest gain is first. The farm filter applies.
+          Red means 25% worse than the average of the calves in the table: higher for scours, pneumonia and deaths, lower for DLWG.
+          Click a heading to sort, and click again to reverse it. The farm filter applies.
         </p>
         <div class="table-scroll pen-scroll">
           <table class="pen-table" aria-label="Calf pens 100 to 136">
             <thead>
               <tr>
-                <th scope="col">Pen</th>
-                <th scope="col">Calves</th>
-                <th scope="col">Daily gain</th>
-                <th scope="col">Scours</th>
-                <th scope="col">Pneumonia</th>
+                <th scope="col" data-sort="pen" aria-sort="none" tabindex="0">Pen</th>
+                <th scope="col" data-sort="last_calves" aria-sort="none" tabindex="0"><span class="pen-group">Last</span><span class="pen-measure">Calves</span></th>
+                <th scope="col" data-sort="last_daily_gain" aria-sort="ascending" tabindex="0"><span class="pen-group">Last</span><span class="pen-measure">DLWG</span></th>
+                <th scope="col" data-sort="last_scours" aria-sort="none" tabindex="0"><span class="pen-group">Last</span><span class="pen-measure">Scours</span></th>
+                <th scope="col" data-sort="last_pneumonia" aria-sort="none" tabindex="0"><span class="pen-group">Last</span><span class="pen-measure">Pneumonia</span></th>
+                <th scope="col" data-sort="last_deaths" aria-sort="none" tabindex="0"><span class="pen-group">Last</span><span class="pen-measure">Deaths</span></th>
+                <th scope="col" class="group-start" data-sort="historical_calves" aria-sort="none" tabindex="0"><span class="pen-group">Historical</span><span class="pen-measure">Calves</span></th>
+                <th scope="col" data-sort="historical_daily_gain" aria-sort="none" tabindex="0"><span class="pen-group">Historical</span><span class="pen-measure">DLWG</span></th>
+                <th scope="col" data-sort="historical_scours" aria-sort="none" tabindex="0"><span class="pen-group">Historical</span><span class="pen-measure">Scours</span></th>
+                <th scope="col" data-sort="historical_pneumonia" aria-sort="none" tabindex="0"><span class="pen-group">Historical</span><span class="pen-measure">Pneumonia</span></th>
+                <th scope="col" data-sort="historical_deaths" aria-sort="none" tabindex="0"><span class="pen-group">Historical</span><span class="pen-measure">Deaths</span></th>
               </tr>
             </thead>
             <tbody id="pen-body"></tbody>
@@ -375,6 +413,17 @@
     let lastPayload = null;
     let resizeTimer = null;
     let ageUnit = "months";
+    let penRows = [];
+    let penSortKey = "last_daily_gain";
+    let penSortDir = 1;
+    const PEN_HIGH_FIRST = new Set([
+      "last_scours",
+      "last_pneumonia",
+      "last_deaths",
+      "historical_scours",
+      "historical_pneumonia",
+      "historical_deaths",
+    ]);
 
     function selectedFarms() {
       return [...document.querySelectorAll(".farm-slicer .slicer-btn.selected")]
@@ -848,20 +897,105 @@
       return Number(value).toFixed(2);
     }
 
-    function renderPens(pens) {
+    function penField(row, key) {
+      if (key === "pen") return row.pen;
+      const splitAt = key.indexOf("_");
+      const group = row[key.slice(0, splitAt)] || {};
+      return group[key.slice(splitAt + 1)];
+    }
+
+    function comparePenRows(a, b) {
+      const av = penField(a, penSortKey);
+      const bv = penField(b, penSortKey);
+      const aNil = av == null;
+      const bNil = bv == null;
+      if (aNil || bNil) {
+        if (aNil && bNil) return a.pen - b.pen;
+        return aNil ? 1 : -1;
+      }
+      if (av !== bv) return av < bv ? -penSortDir : penSortDir;
+      return a.pen - b.pen;
+    }
+
+    function markPenSort() {
+      document.querySelectorAll("#pen-panel th[data-sort]").forEach(th => {
+        const on = th.dataset.sort === penSortKey;
+        th.setAttribute("aria-sort", on ? (penSortDir < 0 ? "descending" : "ascending") : "none");
+      });
+    }
+
+    function alertCell(value, alert) {
+      const cell = textCell(value);
+      if (alert) {
+        cell.classList.add("is-alert");
+        cell.title = "25% worse than the average of the calves in this table";
+      }
+      return cell;
+    }
+
+    function groupCells(group, divider) {
+      const calves = textCell(String(group.calves));
+      if (divider) calves.classList.add("group-start");
+      return [
+        calves,
+        alertCell(formatPenGain(group.daily_gain), group.alerts.daily_gain),
+        alertCell(String(group.scours), group.alerts.scours),
+        alertCell(String(group.pneumonia), group.alerts.pneumonia),
+        alertCell(String(group.deaths), group.alerts.deaths),
+      ];
+    }
+
+    function drawPens() {
       const body = document.getElementById("pen-body");
       if (!body) return;
       body.replaceChildren();
-      pens.forEach(row => {
+      markPenSort();
+      if (!penRows.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 11;
+        td.className = "empty-state";
+        td.textContent = "No calf pens in this filter.";
+        tr.append(td);
+        body.append(tr);
+        return;
+      }
+      penRows.slice().sort(comparePenRows).forEach(row => {
         const tr = document.createElement("tr");
         tr.append(
           textCell(String(row.pen), true),
-          textCell(String(row.calves)),
-          textCell(formatPenGain(row.daily_gain)),
-          textCell(String(row.scours)),
-          textCell(String(row.pneumonia))
+          ...groupCells(row.last, false),
+          ...groupCells(row.historical, true)
         );
         body.append(tr);
+      });
+    }
+
+    function renderPens(pens) {
+      penRows = pens || [];
+      drawPens();
+    }
+
+    function bindPenSort() {
+      const head = document.querySelector("#pen-panel thead");
+      if (!head) return;
+      head.addEventListener("click", event => {
+        const th = event.target.closest("th[data-sort]");
+        if (!th) return;
+        const key = th.dataset.sort;
+        if (key === penSortKey) penSortDir = -penSortDir;
+        else {
+          penSortKey = key;
+          penSortDir = PEN_HIGH_FIRST.has(key) ? -1 : 1;
+        }
+        drawPens();
+      });
+      head.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        const th = event.target.closest("th[data-sort]");
+        if (!th) return;
+        event.preventDefault();
+        th.click();
       });
     }
 
@@ -887,6 +1021,7 @@
     });
     bindFarmSlicers();
     bindAgeUnit();
+    bindPenSort();
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {

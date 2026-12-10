@@ -1,4 +1,4 @@
-"""Calf pen table: gain to day 120, and scours and pneumonia by pen."""
+"""Calf pen table: last group and historical gain, scours, pneumonia and deaths."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ os.environ.pop("WERKZEUG_RUN_MAIN", None)
 
 from services.auth import create_user  # noqa: E402
 from services.database import CowEvent, HerdBirth, HerdInventory, get_session, init_db  # noqa: E402
-from services.pen_gain_table import build_pen_gain_table  # noqa: E402
+from services.pen_gain_table import LAST_GROUP_SIZE, build_pen_gain_table  # noqa: E402
 
 
 class PenGainTableTests(unittest.TestCase):
@@ -54,6 +54,7 @@ class PenGainTableTests(unittest.TestCase):
         on: dt.date,
         *,
         remark: str | None = None,
+        dest: str | None = None,
         born: dt.date | None = None,
         farm: str = "ALH",
         lact: int | None = 0,
@@ -68,6 +69,7 @@ class PenGainTableTests(unittest.TestCase):
                 lact=lact,
                 farm=farm,
                 remark=remark,
+                dest=dest,
                 gndr=gndr,
             )
         )
@@ -82,14 +84,8 @@ class PenGainTableTests(unittest.TestCase):
     def _pen(self, number: int, farms: list[str] | None = None) -> dict:
         return next(row for row in self._table(farms) if row["pen"] == number)
 
-    def test_every_pen_from_100_to_136_is_listed_with_a_blank_gain(self):
-        table = self._table()
-        self.assertEqual([row["pen"] for row in table], list(range(100, 137)))
-        for row in table:
-            self.assertEqual(row["calves"], 0)
-            self.assertIsNone(row["daily_gain"])
-            self.assertEqual(row["scours"], 0)
-            self.assertEqual(row["pneumonia"], 0)
+    def test_a_pen_with_no_calves_and_no_cases_is_left_out(self):
+        self.assertEqual(self._table(), [])
 
     def test_gain_uses_birth_weight_and_the_latest_weight_by_day_120(self):
         with get_session() as db:
@@ -102,11 +98,14 @@ class PenGainTableTests(unittest.TestCase):
             self._birth(db, "edge", 40)
             self._inventory(db, "a", "100")
             self._inventory(db, "edge", "136")
-        self.assertEqual(self._pen(100)["calves"], 1)
-        self.assertEqual(self._pen(100)["daily_gain"], 0.43)
-        self.assertEqual(self._pen(136)["calves"], 1)
-        self.assertEqual(self._pen(136)["daily_gain"], 1.0)
-        self.assertTrue(all(row["pen"] <= 136 for row in self._table()))
+        last = self._pen(100)["last"]
+        self.assertEqual(last["calves"], 1)
+        self.assertEqual(last["daily_gain"], 0.43)
+        self.assertEqual(self._pen(100)["historical"]["calves"], 0)
+        self.assertIsNone(self._pen(100)["historical"]["daily_gain"])
+        self.assertEqual(self._pen(136)["last"]["calves"], 1)
+        self.assertEqual(self._pen(136)["last"]["daily_gain"], 1.0)
+        self.assertEqual([row["pen"] for row in self._table()], [100, 136])
 
     def test_same_day_weights_keep_the_later_one_and_round_half_up(self):
         with get_session() as db:
@@ -117,8 +116,8 @@ class PenGainTableTests(unittest.TestCase):
             self._event(db, "round", "MEASURE", self.born + dt.timedelta(days=8), remark="41")
             self._inventory(db, "same", "101")
             self._inventory(db, "round", "102")
-        self.assertEqual(self._pen(101)["daily_gain"], 1.25)
-        self.assertEqual(self._pen(102)["daily_gain"], 0.13)
+        self.assertEqual(self._pen(101)["last"]["daily_gain"], 1.25)
+        self.assertEqual(self._pen(102)["last"]["daily_gain"], 0.13)
 
     def test_a_calf_without_a_usable_birth_weight_or_early_weight_does_not_count(self):
         with get_session() as db:
@@ -138,9 +137,7 @@ class PenGainTableTests(unittest.TestCase):
             self._inventory(db, "negative", "103")
             self._inventory(db, "late", "103")
             self._inventory(db, "text", "103")
-        row = self._pen(103)
-        self.assertEqual(row["calves"], 0)
-        self.assertIsNone(row["daily_gain"])
+        self.assertTrue(all(row["pen"] != 103 for row in self._table()))
 
     def test_a_later_birth_row_replaces_the_weight(self):
         with get_session() as db:
@@ -152,8 +149,8 @@ class PenGainTableTests(unittest.TestCase):
             self._birth(db, "cleared", None)
             self._event(db, "cleared", "MEASURE", self.born + dt.timedelta(days=20), remark="80")
             self._inventory(db, "cleared", "105")
-        self.assertEqual(self._pen(104)["daily_gain"], 1.0)
-        self.assertIsNone(self._pen(105)["daily_gain"])
+        self.assertEqual(self._pen(104)["last"]["daily_gain"], 1.0)
+        self.assertTrue(all(row["pen"] != 105 for row in self._table()))
 
     def test_the_pen_comes_from_moves_at_the_later_weight(self):
         with get_session() as db:
@@ -164,20 +161,18 @@ class PenGainTableTests(unittest.TestCase):
             self._event(db, "moved", "MOVE", self.born + dt.timedelta(days=40), remark="F110T120")
             self._event(db, "moved", "MEASURE", self.born + dt.timedelta(days=130), remark="200")
             self._inventory(db, "moved", "136")
-        self.assertEqual(self._pen(100)["calves"], 0)
-        self.assertEqual(self._pen(110)["calves"], 1)
-        self.assertEqual(self._pen(110)["daily_gain"], 1.0)
-        self.assertEqual(self._pen(120)["calves"], 0)
-        self.assertEqual(self._pen(136)["calves"], 0)
+        self.assertEqual([row["pen"] for row in self._table()], [110])
+        self.assertEqual(self._pen(110)["last"]["calves"], 1)
+        self.assertEqual(self._pen(110)["last"]["daily_gain"], 1.0)
 
     def test_a_weight_on_the_move_day_uses_the_new_pen(self):
         with get_session() as db:
             self._birth(db, "day", 40)
             self._event(db, "day", "MOVE", self.born + dt.timedelta(days=15), remark="F100T108")
             self._event(db, "day", "MEASURE", self.born + dt.timedelta(days=15), remark="55")
-        self.assertEqual(self._pen(108)["calves"], 1)
-        self.assertEqual(self._pen(108)["daily_gain"], 1.0)
-        self.assertEqual(self._pen(100)["calves"], 0)
+        self.assertEqual([row["pen"] for row in self._table()], [108])
+        self.assertEqual(self._pen(108)["last"]["calves"], 1)
+        self.assertEqual(self._pen(108)["last"]["daily_gain"], 1.0)
 
     def test_same_day_moves_are_chained_back_to_the_pen_they_left(self):
         moved = self.born + dt.timedelta(days=10)
@@ -188,11 +183,11 @@ class PenGainTableTests(unittest.TestCase):
                 self._event(db, cow_id, "MOVE", moved, remark="F100T101")
             self._event(db, "early", "MEASURE", moved - dt.timedelta(days=1), remark="49")
             self._event(db, "late", "MEASURE", moved, remark="52")
-        self.assertEqual(self._pen(100)["calves"], 1)
-        self.assertEqual(self._pen(100)["daily_gain"], 1.0)
-        self.assertEqual(self._pen(102)["calves"], 1)
-        self.assertEqual(self._pen(102)["daily_gain"], 1.2)
-        self.assertEqual(self._pen(101)["calves"], 0)
+        self.assertEqual(self._pen(100)["last"]["calves"], 1)
+        self.assertEqual(self._pen(100)["last"]["daily_gain"], 1.0)
+        self.assertEqual(self._pen(102)["last"]["calves"], 1)
+        self.assertEqual(self._pen(102)["last"]["daily_gain"], 1.2)
+        self.assertTrue(all(row["pen"] != 101 for row in self._table()))
 
     def test_no_moves_uses_the_herd_file_pen(self):
         with get_session() as db:
@@ -204,11 +199,11 @@ class PenGainTableTests(unittest.TestCase):
             self._birth(db, "other", 40)
             self._event(db, "other", "MEASURE", self.born + dt.timedelta(days=10), remark="50")
             self._inventory(db, "other", "99")
-        self.assertEqual(self._pen(112)["calves"], 1)
-        self.assertEqual(self._pen(112)["daily_gain"], 1.0)
-        self.assertTrue(all(row["calves"] == 0 for row in self._table() if row["pen"] != 112))
+        self.assertEqual([row["pen"] for row in self._table()], [112])
+        self.assertEqual(self._pen(112)["last"]["calves"], 1)
+        self.assertEqual(self._pen(112)["last"]["daily_gain"], 1.0)
 
-    def test_two_calves_are_averaged_and_sorted_lowest_gain_first(self):
+    def test_two_calves_are_averaged_in_the_last_group(self):
         with get_session() as db:
             self._birth(db, "low", 40)
             self._event(db, "low", "MEASURE", self.born + dt.timedelta(days=40), remark="50")
@@ -225,20 +220,13 @@ class PenGainTableTests(unittest.TestCase):
             self._birth(db, "bull", 40)
             self._event(db, "bull", "MEASURE", self.born + dt.timedelta(days=40), remark="80", gndr="M", lact=1)
             self._inventory(db, "bull", "118")
-        table = self._table()
-        ranked = [row["pen"] for row in table if row["daily_gain"] is not None]
-        blanks = [row["pen"] for row in table if row["daily_gain"] is None]
-        self.assertEqual(ranked, [120, 115, 110, 118])
-        self.assertEqual(blanks, sorted(blanks))
-        self.assertLess(table.index(self._pen_row(table, 118)), table.index(self._pen_row(table, blanks[0])))
-        self.assertEqual(self._pen(110)["calves"], 2)
-        self.assertEqual(self._pen(110)["daily_gain"], 0.75)
-        self.assertEqual(self._pen(120)["daily_gain"], 0.25)
-        self.assertEqual(self._pen(115)["daily_gain"], 0.5)
-        self.assertEqual(self._pen(118)["calves"], 1)
-
-    def _pen_row(self, table: list[dict], pen: int) -> dict:
-        return next(row for row in table if row["pen"] == pen)
+        self.assertEqual([row["pen"] for row in self._table()], [110, 115, 118, 120])
+        self.assertEqual(self._pen(110)["last"]["calves"], 2)
+        self.assertEqual(self._pen(110)["last"]["daily_gain"], 0.75)
+        self.assertEqual(self._pen(110)["historical"]["calves"], 0)
+        self.assertEqual(self._pen(120)["last"]["daily_gain"], 0.25)
+        self.assertEqual(self._pen(115)["last"]["daily_gain"], 0.5)
+        self.assertEqual(self._pen(118)["last"]["calves"], 1)
 
     def test_cases_follow_the_pen_and_stop_after_day_120(self):
         with get_session() as db:
@@ -253,12 +241,14 @@ class PenGainTableTests(unittest.TestCase):
             self._event(db, "ill", "PNEU", self.born - dt.timedelta(days=1))
         early = self._pen(100)
         later = self._pen(130)
-        self.assertEqual(early["scours"], 2)
-        self.assertEqual(early["pneumonia"], 0)
-        self.assertIsNone(early["daily_gain"])
-        self.assertEqual(early["calves"], 0)
-        self.assertEqual(later["pneumonia"], 2)
-        self.assertEqual(later["scours"], 0)
+        self.assertEqual(early["historical"]["scours"], 2)
+        self.assertEqual(early["historical"]["pneumonia"], 0)
+        self.assertEqual(early["last"]["scours"], 0)
+        self.assertIsNone(early["last"]["daily_gain"])
+        self.assertEqual(early["last"]["calves"], 0)
+        self.assertEqual(later["historical"]["pneumonia"], 2)
+        self.assertEqual(later["historical"]["scours"], 0)
+        self.assertEqual(later["last"]["pneumonia"], 0)
 
     def test_age_uses_the_birth_file_when_the_event_date_disagrees(self):
         real_born = self.born
@@ -269,10 +259,7 @@ class PenGainTableTests(unittest.TestCase):
             self._event(db, "aged", "MEASURE", weighed, remark="80", born=fake_born)
             self._event(db, "aged", "PNEU", weighed, born=fake_born)
             self._inventory(db, "aged", "109")
-        row = self._pen(109)
-        self.assertEqual(row["calves"], 0)
-        self.assertIsNone(row["daily_gain"])
-        self.assertEqual(row["pneumonia"], 0)
+        self.assertEqual(self._table(), [])
 
     def test_farm_filter_keeps_each_farm_separate(self):
         with get_session() as db:
@@ -282,11 +269,137 @@ class PenGainTableTests(unittest.TestCase):
             self._birth(db, "a", 40, farm="COF")
             self._event(db, "a", "MEASURE", self.born + dt.timedelta(days=40), remark="60", farm="COF")
             self._inventory(db, "a", "100", farm="COF")
-        self.assertEqual(self._pen(100)["calves"], 2)
-        self.assertEqual(self._pen(100)["daily_gain"], 0.75)
-        self.assertEqual(self._pen(100, ["ALH"])["daily_gain"], 1.0)
-        self.assertEqual(self._pen(100, ["ALH"])["calves"], 1)
-        self.assertEqual(self._pen(100, ["COF"])["daily_gain"], 0.5)
+        self.assertEqual(self._pen(100)["last"]["calves"], 2)
+        self.assertEqual(self._pen(100)["last"]["daily_gain"], 0.75)
+        self.assertEqual(self._pen(100, ["ALH"])["last"]["daily_gain"], 1.0)
+        self.assertEqual(self._pen(100, ["ALH"])["last"]["calves"], 1)
+        self.assertEqual(self._pen(100, ["COF"])["last"]["daily_gain"], 0.5)
+
+    def test_last_group_is_the_latest_20_and_historical_excludes_them(self):
+        with get_session() as db:
+            for index in range(LAST_GROUP_SIZE + 1):
+                cow_id = f"c{index:02d}"
+                self._birth(db, cow_id, 40)
+                age = 10 + index
+                kg = 42 if index == 0 else 40 + age
+                self._event(db, cow_id, "MEASURE", self.born + dt.timedelta(days=age), remark=str(kg))
+                self._inventory(db, cow_id, "110")
+            self._event(db, "c00", "SCOURS", self.born + dt.timedelta(days=12))
+            self._event(db, "c00", "DIED", self.born + dt.timedelta(days=20))
+            self._event(db, "c20", "PNEU", self.born + dt.timedelta(days=25))
+            self._event(db, "c20", "DIED", self.born + dt.timedelta(days=31))
+            self._birth(db, "loose", 40)
+            self._event(db, "loose", "SCOURS", self.born + dt.timedelta(days=8))
+            self._event(db, "loose", "DIED", self.born + dt.timedelta(days=15))
+            self._inventory(db, "loose", "110")
+            self._event(db, "c00", "DIED", self.born + dt.timedelta(days=16), remark="TB")
+        row = self._pen(110)
+        self.assertEqual(row["last"]["calves"], LAST_GROUP_SIZE)
+        self.assertEqual(row["last"]["daily_gain"], 1.0)
+        self.assertEqual(row["last"]["scours"], 0)
+        self.assertEqual(row["last"]["pneumonia"], 1)
+        self.assertEqual(row["last"]["deaths"], 1)
+        self.assertEqual(row["historical"]["calves"], 1)
+        self.assertEqual(row["historical"]["daily_gain"], 0.2)
+        self.assertEqual(row["historical"]["scours"], 2)
+        self.assertEqual(row["historical"]["pneumonia"], 0)
+        self.assertEqual(row["historical"]["deaths"], 2)
+        self.assertTrue(row["historical"]["alerts"]["daily_gain"])
+        self.assertFalse(row["last"]["alerts"]["daily_gain"])
+        self.assertTrue(row["historical"]["alerts"]["scours"])
+        self.assertFalse(row["last"]["alerts"]["scours"])
+        self.assertFalse(row["last"]["alerts"]["pneumonia"])
+        self.assertTrue(row["historical"]["alerts"]["deaths"])
+        self.assertFalse(row["last"]["alerts"]["deaths"])
+
+    def test_same_day_tie_keeps_the_later_recorded_weight_in_the_last_group(self):
+        weighed = self.born + dt.timedelta(days=40)
+        with get_session() as db:
+            for index in range(LAST_GROUP_SIZE + 1):
+                cow_id = f"s{index:02d}"
+                self._birth(db, cow_id, 40)
+                self._event(db, cow_id, "MEASURE", weighed, remark="80")
+                self._inventory(db, cow_id, "111")
+        row = self._pen(111)
+        self.assertEqual(row["last"]["calves"], LAST_GROUP_SIZE)
+        self.assertEqual(row["historical"]["calves"], 1)
+        self.assertEqual(row["last"]["daily_gain"], 1.0)
+        self.assertEqual(row["historical"]["daily_gain"], 1.0)
+
+    def test_deaths_follow_the_pen_and_the_dashboard_rules(self):
+        with get_session() as db:
+            self._birth(db, "kept", 40)
+            self._event(db, "kept", "DIED", self.born + dt.timedelta(days=1))
+            self._event(db, "kept", "DIED", self.born + dt.timedelta(days=120))
+            self._inventory(db, "kept", "100")
+            self._birth(db, "still", 40)
+            self._event(db, "still", "DIED", self.born)
+            self._inventory(db, "still", "100")
+            for cow_id, remark, dest in (
+                ("tb", "TB", None),
+                ("car", "CAR11", None),
+                ("ofs", "OFS", None),
+                ("cert", "CERT BL", None),
+                ("collector", None, "Cneild"),
+                ("other", "OTHER", None),
+                ("small", "SMALL", None),
+                ("bvd", "BVD", None),
+            ):
+                self._birth(db, cow_id, 40)
+                self._event(
+                    db,
+                    cow_id,
+                    "DIED",
+                    self.born + dt.timedelta(days=10),
+                    remark=remark,
+                    dest=dest,
+                )
+                self._inventory(db, cow_id, "100")
+            self._birth(db, "late", 40)
+            self._event(db, "late", "DIED", self.born + dt.timedelta(days=121))
+            self._inventory(db, "late", "100")
+            self._birth(db, "sold", 40)
+            self._event(db, "sold", "SOLD", self.born + dt.timedelta(days=10))
+            self._inventory(db, "sold", "100")
+            self._birth(db, "moved", 40)
+            self._event(db, "moved", "MOVE", self.born + dt.timedelta(days=12), remark="F100T120")
+            self._event(db, "moved", "DIED", self.born + dt.timedelta(days=12))
+            self._event(db, "moved", "DIED", self.born + dt.timedelta(days=11))
+        early = self._pen(100)
+        self.assertEqual(early["last"]["deaths"], 0)
+        self.assertEqual(early["last"]["calves"], 0)
+        self.assertEqual(early["historical"]["deaths"], 3)
+        self.assertEqual(self._pen(120)["historical"]["deaths"], 1)
+
+    def test_a_low_gain_and_a_high_case_rate_are_marked(self):
+        with get_session() as db:
+            self._birth(db, "fast", 40)
+            self._event(db, "fast", "MEASURE", self.born + dt.timedelta(days=10), remark="50")
+            self._inventory(db, "fast", "100")
+            for _ in range(3):
+                self._event(db, "fast", "SCOURS", self.born + dt.timedelta(days=6))
+            self._birth(db, "slow", 40)
+            self._event(db, "slow", "MEASURE", self.born + dt.timedelta(days=10), remark="46")
+            self._inventory(db, "slow", "101")
+            for _ in range(5):
+                self._event(db, "slow", "SCOURS", self.born + dt.timedelta(days=6))
+            self._event(db, "slow", "DIED", self.born + dt.timedelta(days=40))
+            self._event(db, "slow", "PNEU", self.born + dt.timedelta(days=8))
+            self._event(db, "slow", "PNEU", self.born + dt.timedelta(days=9))
+        fast = self._pen(100)["last"]
+        slow = self._pen(101)["last"]
+        self.assertEqual(fast["daily_gain"], 1.0)
+        self.assertEqual(slow["daily_gain"], 0.6)
+        self.assertFalse(fast["alerts"]["daily_gain"])
+        self.assertTrue(slow["alerts"]["daily_gain"])
+        self.assertFalse(fast["alerts"]["scours"])
+        self.assertTrue(slow["alerts"]["scours"])
+        self.assertFalse(fast["alerts"]["pneumonia"])
+        self.assertTrue(slow["alerts"]["pneumonia"])
+        self.assertFalse(fast["alerts"]["deaths"])
+        self.assertTrue(slow["alerts"]["deaths"])
+        self.assertFalse(self._pen(100)["historical"]["alerts"]["scours"])
+        self.assertFalse(self._pen(101)["historical"]["alerts"]["deaths"])
 
 
 class PenGainPageTests(unittest.TestCase):
@@ -316,9 +429,14 @@ class PenGainPageTests(unittest.TestCase):
         pens = html.index('id="pen-panel"')
         self.assertLess(scatter, pens)
         self.assertIn("Calf pens", html)
-        self.assertIn("Daily gain", html)
+        self.assertIn(">DLWG<", html)
         self.assertIn(">Scours<", html)
         self.assertIn(">Pneumonia<", html)
+        self.assertIn(">Deaths<", html)
+        self.assertIn('data-sort="last_deaths"', html)
+        self.assertIn('data-sort="historical_scours"', html)
+        self.assertIn("is-alert", html)
+        self.assertIn("latest 20", html)
         self.assertIn("Every weight", html)
 
     def test_weights_api_returns_the_pen_table(self):
@@ -346,11 +464,15 @@ class PenGainPageTests(unittest.TestCase):
         self.assertIn("ages", payload)
         self.assertIn("points", payload)
         pens = payload["pens"]
-        self.assertEqual(len(pens), 37)
+        self.assertEqual(len(pens), 1)
         first = pens[0]
         self.assertEqual(first["pen"], 100)
-        self.assertEqual(first["calves"], 1)
-        self.assertEqual(first["daily_gain"], 1.0)
-        self.assertEqual(first["scours"], 0)
-        self.assertEqual(first["pneumonia"], 0)
-        self.assertIsNone(pens[1]["daily_gain"])
+        self.assertEqual(first["last"]["calves"], 1)
+        self.assertEqual(first["last"]["daily_gain"], 1.0)
+        self.assertEqual(first["last"]["scours"], 0)
+        self.assertEqual(first["last"]["pneumonia"], 0)
+        self.assertEqual(first["last"]["deaths"], 0)
+        self.assertEqual(first["historical"]["calves"], 0)
+        self.assertIsNone(first["historical"]["daily_gain"])
+        self.assertEqual(first["historical"]["deaths"], 0)
+        self.assertFalse(first["last"]["alerts"]["daily_gain"])
