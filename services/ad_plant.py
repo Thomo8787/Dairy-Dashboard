@@ -133,7 +133,6 @@ READING_FIELDS: tuple[DailyField, ...] = (
     _hours("m101", "M101", "Sump Pump", "A2 meter hours"),
     _hours("m102", "M102", "Liquids Feed Mixer", "A2 meter hours"),
     _hours("m103", "M103", "Liquid Macerator", "A2 meter hours"),
-    _hours("m105", "M105", "Digestate Recirculation Pump", "A2 meter hours"),
     _hours("m107", "M107", "Substrate Macerator", "A2 meter hours"),
     _hours("m146", "M146", "Liquids Tank Mixer", "A2 meter hours"),
     _hours("m147", "M147", "Stationary Mixer 1", "A2 meter hours"),
@@ -164,7 +163,6 @@ READING_FIELDS: tuple[DailyField, ...] = (
     _hours("m341", "M341", "Hydraulic Mixing Pump", "A5 meter hours"),
     _hours("m351", "M351", "Gas Holder Air Fan", "A5 meter hours"),
     _hours("m352", "M352", "Micro Aeration Pump", "A5 meter hours"),
-    _hours("m251", "M251", "Spare", "A5 meter hours"),
     _hours("m401", "M401", "Digester Discharge Pump", "A6 meter hours"),
     _hours("m402", "M402", "Separator 1", "A6 meter hours"),
     _hours("m451", "M451", "Gas Holder Air Fan", "A6 meter hours"),
@@ -238,6 +236,10 @@ PHOTO_METERS = tuple(field for field in READING_FIELDS if field.photo)
 PHOTO_METER_KEYS = frozenset(field.key for field in PHOTO_METERS)
 READING_BY_KEY = {field.key: field for field in READING_FIELDS}
 
+# Taken off the entry form, the readings table, and Parameters. A later save
+# of the day must not wipe numbers already stored under these keys.
+RETAINED_READING_KEYS = frozenset({"m105", "m251"})
+
 # Limits from Daily Readings, column A (low) and column D (high) on the formula
 # row under each captured reading. Temperatures and tank levels have both.
 # Meter hours and meter outputs have a high on the daily difference. Readings
@@ -268,7 +270,6 @@ _HOUR_HIGHS = {
     "m101": 5,
     "m102": 12,
     "m103": 12,
-    "m105": 10,
     "m107": 12,
     "m146": 5,
     "m147": 10,
@@ -299,7 +300,6 @@ _HOUR_HIGHS = {
     "m341": 25,
     "m351": 25,
     "m352": 25,
-    "m251": 25,
     "m401": 25,
     "m402": 25,
     "m451": 25,
@@ -1123,6 +1123,10 @@ def save_day(session, entry_date, *, readings=None, feeds=None, updated_by: str 
         row = AdDailyEntry(entry_date=entry_date, readings_json="{}", feeds_json="{}")
         session.add(row)
     if cleaned_readings is not None:
+        previous = _loads(row.readings_json)
+        for key in RETAINED_READING_KEYS:
+            if key in previous and key not in cleaned_readings:
+                cleaned_readings[key] = previous[key]
         row.readings_json = json.dumps(cleaned_readings)
     if cleaned_feeds is not None:
         row.feeds_json = json.dumps(cleaned_feeds)

@@ -169,12 +169,10 @@ html:has(.ad-page) {
 }
 
 .ad-reading {
-  display: grid;
-  grid-template-columns: minmax(5.75rem, 0.42fr) minmax(0, 1fr);
-  column-gap: 0.5rem;
-  row-gap: 0.2rem;
-  align-items: center;
-  padding: 0.35rem 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem 0.55rem 0.45rem;
 }
 
 #ad-entry-readings .ad-fields {
@@ -182,7 +180,6 @@ html:has(.ad-page) {
 }
 
 .ad-reading .ad-field-name {
-  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -193,34 +190,67 @@ html:has(.ad-page) {
   font-size: 0.98rem;
 }
 
-.ad-reading .ad-yesterday {
-  min-height: 2.4rem;
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: 8px;
-  background: #eef2ec;
-  color: var(--ink);
-  font-weight: 700;
+.ad-reading-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: end;
+}
+
+.ad-yesterday-slot,
+.ad-today-slot {
+  min-width: 0;
+}
+
+.ad-yesterday-slot {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .ad-reading .ad-yesterday-caption {
+  display: block;
+  margin: 0 0 0.2rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  line-height: 1.1;
+}
+
+.ad-reading .ad-yesterday {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.35rem 0.7rem;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow: hidden;
 }
 
 .ad-reading .ad-yesterday-value {
-  font-size: 1rem;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.05rem;
 }
 
 .ad-reading .field-input {
-  margin-top: 0;
-  min-height: 2.4rem;
-  padding-top: 0.3rem;
-  padding-bottom: 0.3rem;
+  width: 100%;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
   font-size: 1.05rem;
 }
 
