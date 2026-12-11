@@ -33,6 +33,8 @@ from services.auth import (
     filter_issues_for_user,
     first_allowed_endpoint,
     list_users,
+    user_can_open_display,
+    user_lands_on_display,
     login_user,
     logout_user,
     permission_required,
@@ -497,9 +499,29 @@ def events_api_issue_archive():
         })
 
 
+def _render_display_home():
+    """Farm menu for an account whose only menu is Display."""
+    items = filter_nav_items(current_user())
+    display = next((item for item in items if item["id"] == "display"), None)
+    return render_template(
+        "display_menu.html",
+        display_links=(display or {}).get("children") or [],
+        **_page_context(active_nav="display"),
+    )
+
+
 @app.route("/")
-@permission_required("perm_home")
 def home():
+    user = current_user()
+    if user is None:
+        return redirect(url_for("login", next=request.path))
+    if user_lands_on_display(user):
+        if request.args.get("menu") != "display":
+            return redirect(url_for("home", menu="display"))
+        return _render_display_home()
+    if not user_has_permission(user, "perm_home"):
+        flash("You do not have permission to view that page.", "error")
+        return redirect(url_for(first_allowed_endpoint(user)))
     health_display = "count"
     try:
         with get_session() as session:
@@ -532,8 +554,18 @@ def _display_json_user():
     user = current_user()
     if user is None:
         return None, (jsonify({"error": "Authentication required."}), 401)
-    if not user_has_permission(user, "perm_home"):
+    if not user_can_open_display(user):
         return None, (jsonify({"error": "Permission denied."}), 403)
+    return user, None
+
+
+def _display_page_user():
+    user = current_user()
+    if user is None:
+        return None, redirect(url_for("login", next=request.path))
+    if not user_can_open_display(user):
+        flash("You do not have permission to view that page.", "error")
+        return None, redirect(url_for(first_allowed_endpoint(user)))
     return user, None
 
 
@@ -544,23 +576,30 @@ def _display_response(payload):
 
 
 @app.route("/display")
-@permission_required("perm_home")
 def room_display():
-    user = current_user()
-    if user_has_permission(user, "perm_milk_quality") or user_has_permission(user, "perm_events"):
+    user, error = _display_page_user()
+    if error:
+        return error
+    if (
+        user_has_permission(user, "perm_milk_quality")
+        or user_has_permission(user, "perm_events")
+        or user_has_permission(user, "perm_display")
+    ):
         return redirect(url_for("room_display_farm", farm=HERD_FARM_OPTIONS[0]))
     if user_has_permission(user, "perm_ad"):
         return redirect(url_for("room_display_ad"))
     flash("You do not have permission to view that page.", "error")
-    return redirect(url_for("home"))
+    return redirect(url_for(first_allowed_endpoint(user)))
 
 
 @app.route("/display/ad")
-@permission_required("perm_home")
 def room_display_ad():
-    if not user_has_permission(current_user(), "perm_ad"):
+    user, error = _display_page_user()
+    if error:
+        return error
+    if not user_has_permission(user, "perm_ad"):
         flash("You do not have permission to view that page.", "error")
-        return redirect(url_for("home"))
+        return redirect(url_for(first_allowed_endpoint(user)))
     return render_template(
         "display.html",
         display_api=url_for("room_display_ad_api"),
@@ -580,8 +619,10 @@ def room_display_ad_api():
 
 
 @app.route("/display/<farm>")
-@permission_required("perm_home")
 def room_display_farm(farm: str):
+    _user, error = _display_page_user()
+    if error:
+        return error
     code = (farm or "").upper()
     if code not in HERD_FARM_OPTIONS:
         abort(404)
@@ -2902,9 +2943,14 @@ def stock_api_heifers_due():
 
 # Keep old URL working
 @app.route("/dashboard")
-@permission_required("perm_home")
 def dashboard():
-    return redirect(url_for("home"))
+    user = current_user()
+    if user is None:
+        return redirect(url_for("login", next=request.path))
+    if user_has_permission(user, "perm_home") or user_lands_on_display(user):
+        return redirect(url_for("home"))
+    flash("You do not have permission to view that page.", "error")
+    return redirect(url_for(first_allowed_endpoint(user)))
 
 
 @app.route("/auth/login")

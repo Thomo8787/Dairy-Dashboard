@@ -86,6 +86,7 @@ class User(Base):
     is_admin = Column(Boolean, nullable=False, default=False)
     is_active = Column(Boolean, nullable=False, default=True)
     perm_home = Column(Boolean, nullable=False, default=True)
+    perm_display = Column(Boolean, nullable=False, default=False)
     perm_office = Column(Boolean, nullable=False, default=False)
     perm_parlours = Column(Boolean, nullable=False, default=False)
     perm_stock = Column(Boolean, nullable=False, default=False)
@@ -1270,6 +1271,7 @@ def _ensure_user_permission_columns(engine) -> None:
         return
     existing = {col["name"] for col in inspector.get_columns("users")}
     needed = {
+        "perm_display": "ALTER TABLE users ADD COLUMN perm_display BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_events": "ALTER TABLE users ADD COLUMN perm_events BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_stock": "ALTER TABLE users ADD COLUMN perm_stock BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_genetics": "ALTER TABLE users ADD COLUMN perm_genetics BOOLEAN NOT NULL DEFAULT FALSE",
