@@ -408,6 +408,27 @@
       </div>
     </div>
     <div class="home-farm-block">
+      <h3 class="home-farm-label">DNB heifers</h3>
+      <p class="home-row-label">All ages</p>
+      {% for code in beef_calf_farms %}
+      <div class="home-farm-line">
+        {% set file_status = herd_file_status.get(code) if herd_file_status else none %}
+        {% set file_ok = file_status.ok if file_status else false %}
+        <div class="home-farm-head">
+          <h3 class="home-farm-label">{{ code }}</h3>
+          <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
+        </div>
+        <div class="home-widgets">
+          <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="dnb-heifers" data-farm="{{ code }}" data-metric="dnb" data-health-figures="1" aria-label="{{ code }} dairy heifers DNB">
+            <p class="widget-kicker">{{ code }} - DNB</p>
+            <p class="widget-title" title="Dairy heifers in the current herd file who are do not breed: lactation 0, female, dairy sire">—</p>
+            <p class="widget-sub" title="The herd file keeps only the current animals, so this is not a 3-month average.">Current herd</p>
+          </a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="home-farm-block">
       <h3 class="home-farm-label">Beef</h3>
       <p class="home-row-label">All ages</p>
       {% for code in beef_calf_farms %}
@@ -637,6 +658,10 @@
     for (const row of data.beef_calves || []) {
       if (row && row.farm) beefByFarm[row.farm] = row;
     }
+    const dnbByFarm = {};
+    for (const row of data.dnb_heifers || []) {
+      if (row && row.farm) dnbByFarm[row.farm] = row;
+    }
     tiles.forEach((tile) => {
       const row = tile.dataset.scope === "youngstock"
         ? (data.youngstock || null)
@@ -644,7 +669,9 @@
           ? (data.calves || null)
           : tile.dataset.scope === "beef-calves"
             ? (beefByFarm[tile.dataset.farm] || null)
-            : byFarm[tile.dataset.farm];
+            : tile.dataset.scope === "dnb-heifers"
+              ? (dnbByFarm[tile.dataset.farm] || null)
+              : byFarm[tile.dataset.farm];
       const metric = tile.dataset.metric;
       const value = row ? row[metric] : null;
       const title = tile.querySelector(".widget-title");

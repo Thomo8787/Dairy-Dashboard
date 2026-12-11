@@ -46,6 +46,7 @@ _HERD = {
     },
     "calves": {"scours": 4, "pneumonia": 2, "growth": 0.9, "unweighed": 0},
     "beef_calves": [{"farm": "ALH", "scours": 1, "pneumonia": 0}],
+    "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],
 }
 _ISSUES = [
     {
@@ -72,7 +73,13 @@ class StoredHerdTilesTests(unittest.TestCase):
                 self.assertEqual(stored_cows_in_milk(db), {"farms": []})
                 self.assertEqual(
                     stored_herd_summary(db),
-                    {"farms": [], "youngstock": {}, "calves": {}, "beef_calves": []},
+                    {
+                        "farms": [],
+                        "youngstock": {},
+                        "calves": {},
+                        "beef_calves": [],
+                        "dnb_heifers": [],
+                    },
                 )
                 self.assertEqual(stored_herd_issues(db), [])
         for mock in mocks.values():
@@ -232,6 +239,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             },
             "calves": {"scours": 5, "pneumonia": 1, "growth": 0.9, "unweighed": 0},
             "beef_calves": [],
+            "dnb_heifers": [],
         }
         mocks = self._mocks()
         mocks["build_home_herd_summary"].return_value = rebuilt
@@ -278,6 +286,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             },
             "calves": {"mortality": 1, "growth": 0.9, "unweighed": 0},
             "beef_calves": [],
+            "dnb_heifers": [],
         }
         mocks = self._mocks()
         mocks["build_home_herd_summary"].return_value = rebuilt
@@ -321,6 +330,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             },
             "calves": {"scours": 1, "pneumonia": 0, "growth": 0.9, "unweighed": 2},
             "beef_calves": [],
+            "dnb_heifers": [],
         }
         mocks = self._mocks()
         mocks["build_home_herd_summary"].return_value = rebuilt

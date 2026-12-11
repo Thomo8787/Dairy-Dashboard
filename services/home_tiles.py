@@ -30,6 +30,7 @@ from services.events_common import (
     health_issues,
     youngstock_health_snapshot_is_split,
 )
+from services.dnb_heifers import herd_summary_missing_dnb_heifers
 from services.health_weight_tiles import herd_summary_missing_weight_tiles
 from services.production_summary import get_home_cows_in_milk, get_production_summary
 
@@ -158,26 +159,40 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
 
     A snapshot from before calves were split out, from before beef calves
     had their own tiles, from when youngstock still had a tile per age
-    band, or from before the weight tiles, is rebuilt once so the tiles
-    have figures.
+    band, from before the weight tiles, or from before the DNB heifer
+    tiles, is rebuilt once so the tiles have figures.
     """
     found = _read(db, "herd_summary")
     if found is None:
-        return {"farms": [], "youngstock": {}, "calves": {}, "beef_calves": []}
+        return {
+            "farms": [],
+            "youngstock": {},
+            "calves": {},
+            "beef_calves": [],
+            "dnb_heifers": [],
+        }
     if (
         "calves" not in found
         or "beef_calves" not in found
         or youngstock_health_snapshot_is_split(found.get("youngstock"))
         or herd_summary_missing_weight_tiles(found)
+        or herd_summary_missing_dnb_heifers(found)
     ):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")
     if found is None:
-        return {"farms": [], "youngstock": {}, "calves": {}, "beef_calves": []}
+        return {
+            "farms": [],
+            "youngstock": {},
+            "calves": {},
+            "beef_calves": [],
+            "dnb_heifers": [],
+        }
     public = _public(found)
     public.setdefault("youngstock", {})
     public.setdefault("calves", {})
     public.setdefault("beef_calves", [])
+    public.setdefault("dnb_heifers", [])
     # Old snapshots have the counts and not the percentages. Each group
     # uses the animals in that tile's herd now.
     attach_health_tile_percents(db, public)

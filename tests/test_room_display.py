@@ -187,6 +187,7 @@ class RoomDisplayTests(unittest.TestCase):
                 },
                 "calves": {"mortality": 88, "pneumonia": 88, "growth": 0.9, "unweighed": 0},
                 "beef_calves": [{"farm": "ALH", "mortality": 6, "pneumonia": 6}],
+                "dnb_heifers": [],
             },
         )
 
