@@ -231,6 +231,7 @@ from services.home_tiles import (
     stored_herd_summary,
     stored_production_summary,
 )
+from services.room_display import ad_display_payload, farm_display_payload
 from services.nml_results import (
     XLSX_CONTENT_TYPE,
     build_nml_results_csv,
@@ -405,6 +406,7 @@ def require_login():
             or request.endpoint.startswith("api_sensehub")
             or request.endpoint.startswith("api_cts")
             or request.endpoint.startswith("genetics_api")
+            or request.endpoint in {"room_display_farm_api", "room_display_ad_api"}
         ):
             return jsonify({"error": "Authentication required."}), 401
         return redirect(url_for("login", next=request.path))
@@ -524,6 +526,82 @@ def home():
         else ",".join(code for code in HERD_FARM_OPTIONS if code in issue_farms),
         **_page_context(active_nav="home"),
     )
+
+
+def _display_json_user():
+    user = current_user()
+    if user is None:
+        return None, (jsonify({"error": "Authentication required."}), 401)
+    if not user_has_permission(user, "perm_home"):
+        return None, (jsonify({"error": "Permission denied."}), 403)
+    return user, None
+
+
+def _display_response(payload):
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/display")
+@permission_required("perm_home")
+def room_display():
+    user = current_user()
+    if user_has_permission(user, "perm_milk_quality") or user_has_permission(user, "perm_events"):
+        return redirect(url_for("room_display_farm", farm=HERD_FARM_OPTIONS[0]))
+    if user_has_permission(user, "perm_ad"):
+        return redirect(url_for("room_display_ad"))
+    flash("You do not have permission to view that page.", "error")
+    return redirect(url_for("home"))
+
+
+@app.route("/display/ad")
+@permission_required("perm_home")
+def room_display_ad():
+    if not user_has_permission(current_user(), "perm_ad"):
+        flash("You do not have permission to view that page.", "error")
+        return redirect(url_for("home"))
+    return render_template(
+        "display.html",
+        display_api=url_for("room_display_ad_api"),
+    )
+
+
+@app.route("/display/ad/api")
+def room_display_ad_api():
+    user, error = _display_json_user()
+    if error:
+        return error
+    if not user_has_permission(user, "perm_ad"):
+        return jsonify({"error": "Permission denied."}), 403
+    with get_session() as session:
+        payload = ad_display_payload(session, user)
+    return _display_response(payload)
+
+
+@app.route("/display/<farm>")
+@permission_required("perm_home")
+def room_display_farm(farm: str):
+    code = (farm or "").upper()
+    if code not in HERD_FARM_OPTIONS:
+        abort(404)
+    return render_template(
+        "display.html",
+        display_api=url_for("room_display_farm_api", farm=code),
+    )
+
+
+@app.route("/display/<farm>/api")
+def room_display_farm_api(farm: str):
+    user, error = _display_json_user()
+    if error:
+        return error
+    code = (farm or "").upper()
+    if code not in HERD_FARM_OPTIONS:
+        return jsonify({"error": "Unknown farm."}), 404
+    with get_session() as session:
+        payload = farm_display_payload(session, user, code)
+    return _display_response(payload)
 
 
 @app.route("/office")
