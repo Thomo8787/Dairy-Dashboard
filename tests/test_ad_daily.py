@@ -18,6 +18,7 @@ from services.ad_plant import (  # noqa: E402
     PARAMETER_SEEDS,
     READING_FIELDS,
     AdDailyError,
+    calc_kind,
     calculated_figure,
     export_photos_zip,
     feed_sheet_columns,
@@ -255,8 +256,8 @@ class AdDailyTests(unittest.TestCase):
         groups = [row["name"] for row in reading_sheet_rows() if row["kind"] == "group"]
         self.assertEqual(fields[:6], ["weather", "time", "initials", "ch4", "h2s", "o2"])
         self.assertEqual(
-            groups[:4],
-            ["Gas quality", "Temperatures", "Tank levels", "A2 meter hours"],
+            groups[:5],
+            ["Gas quality", "Temperatures", "Tank levels", "Feedrate", "A2 meter hours"],
         )
         self.assertIn("m101", fields)
         self.assertIn("m574", fields)
@@ -365,6 +366,9 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(
             fields[fields.index("pre_treatment_3") + 1 : fields.index("m101")],
             [
+                "digestate_temp_1",
+                "digestate_temp_2",
+                "digestate_temp_3",
                 "lt2",
                 "pt6",
                 "lt10",
@@ -373,6 +377,7 @@ class AdDailyTests(unittest.TestCase):
                 "digestate_level",
                 "digestate_gas_holder",
                 "lt8",
+                "feedrate_hmi",
             ],
         )
 
@@ -625,7 +630,17 @@ class AdDailyTests(unittest.TestCase):
         self.assertLess(html.index('data-ad-field="pre_treatment_tank"'), html.index('data-ad-field="digestate_level"'))
         self.assertLess(html.index('data-ad-field="digestate_level"'), html.index('data-ad-field="digestate_gas_holder"'))
         self.assertLess(html.index('data-ad-field="digestate_gas_holder"'), html.index('data-ad-field="lt8"'))
-        self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="m101"'))
+        self.assertLess(html.index('data-ad-field="pre_treatment_3"'), html.index('data-ad-field="digestate_temp_1"'))
+        self.assertLess(html.index('data-ad-field="digestate_temp_1"'), html.index('data-ad-field="digestate_temp_2"'))
+        self.assertLess(html.index('data-ad-field="digestate_temp_3"'), html.index('data-ad-field="lt2"'))
+        self.assertIn("Digestate temp 1", html)
+        self.assertIn("Digestate temp 2", html)
+        self.assertIn("Digestate temp 3", html)
+        self.assertIn("Feedrate from HMI", html)
+        self.assertIn('name="digestate_temp_1"', entry_html)
+        self.assertIn('name="feedrate_hmi"', entry_html)
+        self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="feedrate_hmi"'))
+        self.assertLess(html.index('data-ad-field="feedrate_hmi"'), html.index('data-ad-field="m101"'))
         self.assertIn("Meter output readings", html)
         self.assertIn("CHP 1 Export (733) Meter", html)
         self.assertIn("CHP 2 Export KW", html)
@@ -810,11 +825,36 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(coloured["parameters"]["tt1"]["high_label"], "40")
         self.assertEqual(coloured["parameters"]["tt1"]["low_label"], "35")
 
+        digestate = next(field for field in READING_FIELDS if field.key == "digestate_temp_1")
+        feedrate = next(field for field in READING_FIELDS if field.key == "feedrate_hmi")
+        self.assertEqual(calc_kind(digestate), "round")
+        self.assertEqual(calc_kind(feedrate), "round")
+        self.assertIsNone(calculated_figure(digestate, "", None, True))
+        with get_session() as db:
+            save_day(
+                db,
+                WED,
+                readings={
+                    "digestate_temp_1": "46.6",
+                    "digestate_temp_2": "48.5",
+                    "feedrate_hmi": "11999.4",
+                },
+            )
+            extra = load_sheet(db, WED, days=1, today=THU)
+        column = extra["columns"][0]
+        self.assertEqual(column["reading_cells"]["digestate_temp_1"], "46.6")
+        self.assertEqual(column["calculated_cells"]["digestate_temp_1"], "47")
+        self.assertEqual(column["calculated_tones"]["digestate_temp_1"], "")
+        self.assertEqual(column["calculated_cells"]["digestate_temp_2"], "49")
+        self.assertEqual(column["calculated_tones"]["digestate_temp_2"], "above")
+        self.assertEqual(column["calculated_cells"]["feedrate_hmi"], "11999")
+        self.assertEqual(column["calculated_tones"]["feedrate_hmi"], "below")
+
     def test_sheet_parameters_match_the_spreadsheet_and_a_save_does_not_touch_readings(self):
         both = [key for key, low, high in PARAMETER_SEEDS if low is not None and high is not None]
         high_only = [key for key, low, high in PARAMETER_SEEDS if low is None and high is not None]
         low_only = [key for key, low, high in PARAMETER_SEEDS if low is not None and high is None]
-        self.assertEqual(len(both), 16)
+        self.assertEqual(len(both), 20)
         self.assertEqual(len(high_only), 62)
         self.assertEqual(low_only, [])
         seeds = {key: (low, high) for key, low, high in PARAMETER_SEEDS}
@@ -823,7 +863,11 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(seeds["tt6"], (40, 75))
         self.assertEqual(seeds["separated_digestate"], (6, 85))
         self.assertEqual(seeds["digestate_level"], (80, 112))
+        self.assertEqual(seeds["digestate_temp_1"], (35, 47))
+        self.assertEqual(seeds["digestate_temp_2"], (35, 48))
+        self.assertEqual(seeds["digestate_temp_3"], (35, 48))
         self.assertEqual(seeds["lt8"], (85, 120))
+        self.assertEqual(seeds["feedrate_hmi"], (12000, 25000))
         self.assertEqual(seeds["m101"], (None, 5))
         self.assertEqual(seeds["m102"], (None, 12))
         self.assertEqual(seeds["m301"], (None, 10))
@@ -850,6 +894,10 @@ class AdDailyTests(unittest.TestCase):
             stored = load_reading_parameters(db)
         self.assertEqual(stored["tt1"]["low"], 35)
         self.assertEqual(stored["tt1"]["high"], 40)
+        self.assertEqual(stored["digestate_temp_1"]["low"], 35)
+        self.assertEqual(stored["digestate_temp_1"]["high"], 47)
+        self.assertEqual(stored["feedrate_hmi"]["low"], 12000)
+        self.assertEqual(stored["feedrate_hmi"]["high"], 25000)
         self.assertIsNone(stored["m101"]["low"])
         self.assertEqual(stored["m101"]["high"], 5)
         self.assertEqual(stored["import_mpan"]["high"], 1)

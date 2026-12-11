@@ -42,6 +42,10 @@ _DESCRIPTION_FIELDS = {
     "pre-treatment no.1 temperature": "pre_treatment_1",
     "pre-treatment no.2 temperature": "pre_treatment_2",
     "pre-treatment no.3 temperature": "pre_treatment_3",
+    "digestate temp 1": "digestate_temp_1",
+    "digestate temp 2": "digestate_temp_2",
+    "digestate temp 3": "digestate_temp_3",
+    "feedrate from hmi": "feedrate_hmi",
     "buffer tank level": "lt2",
     "primary digester level": "pt6",
     "digestate storage level": "lt10",
@@ -135,6 +139,13 @@ METER_OUTPUT_KEYS = (
     "biogas_boiler_2_gas",
     "chp_gas_flow",
 )
+# Digestate temperatures and the HMI feedrate, added after the first import.
+SHEET_ROUND_KEYS = (
+    "digestate_temp_1",
+    "digestate_temp_2",
+    "digestate_temp_3",
+    "feedrate_hmi",
+)
 A2_HOUR_KEYS = ("m103", "m149")
 # Meters added after the first import. M202 is the sheet's discharge macerator.
 NEW_HOUR_KEYS = (
@@ -156,7 +167,12 @@ NEW_HOUR_KEYS = (
     "m451",
 )
 IMPORTED_READING_KEYS = (
-    TEMPERATURE_KEYS + LEVEL_KEYS + METER_OUTPUT_KEYS + A2_HOUR_KEYS + NEW_HOUR_KEYS
+    TEMPERATURE_KEYS
+    + LEVEL_KEYS
+    + SHEET_ROUND_KEYS
+    + METER_OUTPUT_KEYS
+    + A2_HOUR_KEYS
+    + NEW_HOUR_KEYS
 )
 
 
@@ -568,7 +584,8 @@ def correct_imported_temperatures(session, days) -> int:
 
     tt1 and tt2 used to hold pre-treatment 1 and 2, and tt3 held digester
     temperature no.1. Only four tank levels were stored, and several meter
-    output readings were never imported. A day a person has saved is left as
+    output readings were never imported. Digestate temperatures and the HMI
+    feedrate were added the same way. A day a person has saved is left as
     they saved it.
     """
     by_date = {}

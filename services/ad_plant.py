@@ -118,6 +118,9 @@ READING_FIELDS: tuple[DailyField, ...] = (
     _num("pre_treatment_1", "", "Pre-Treatment No.1 Temperature", "°C", "Temperatures"),
     _num("pre_treatment_2", "", "Pre-Treatment No.2 Temperature", "°C", "Temperatures"),
     _num("pre_treatment_3", "", "Pre-Treatment No.3 Temperature", "°C", "Temperatures"),
+    _num("digestate_temp_1", "", "Digestate temp 1", "°C", "Temperatures"),
+    _num("digestate_temp_2", "", "Digestate temp 2", "°C", "Temperatures"),
+    _num("digestate_temp_3", "", "Digestate temp 3", "°C", "Temperatures"),
     _num("lt2", "", "Buffer Tank Level", "%", "Tank levels"),
     _num("pt6", "", "Primary Digester Level", "%", "Tank levels"),
     _num("lt10", "", "Digestate Storage Level", "%", "Tank levels"),
@@ -126,6 +129,7 @@ READING_FIELDS: tuple[DailyField, ...] = (
     _num("digestate_level", "", "Digestate Level", "%", "Tank levels"),
     _num("digestate_gas_holder", "", "Digestate Gas Holder Level", "%", "Tank levels"),
     _num("lt8", "", "Combined Gas Holder Level", "%", "Tank levels"),
+    _num("feedrate_hmi", "", "Feedrate from HMI", "kg/day", "Feedrate"),
     _hours("m101", "M101", "Sump Pump", "A2 meter hours"),
     _hours("m102", "M102", "Liquids Feed Mixer", "A2 meter hours"),
     _hours("m103", "M103", "Liquid Macerator", "A2 meter hours"),
@@ -247,6 +251,9 @@ _ROUND_BOUNDS = {
     "pre_treatment_1": (35, 60),
     "pre_treatment_2": (35, 60),
     "pre_treatment_3": (35, 60),
+    "digestate_temp_1": (35, 47),
+    "digestate_temp_2": (35, 48),
+    "digestate_temp_3": (35, 48),
     "lt2": (30, 90),
     "pt6": (92, 98),
     "lt10": (80, 85),
@@ -255,6 +262,7 @@ _ROUND_BOUNDS = {
     "digestate_level": (80, 112),
     "digestate_gas_holder": (50, 100),
     "lt8": (85, 120),
+    "feedrate_hmi": (12000, 25000),
 }
 _HOUR_HIGHS = {
     "m101": 5,
@@ -543,7 +551,7 @@ def _cell(field: DailyField, stored: dict) -> str:
 
 def calc_kind(field: DailyField) -> str:
     """How the sheet's formula row turns a captured reading into a figure."""
-    if field.group in {"Temperatures", "Tank levels"}:
+    if field.group in {"Temperatures", "Tank levels", "Feedrate"}:
         return "round"
     if "meter hours" in field.group or field.group == "Meter output readings":
         return "delta"
