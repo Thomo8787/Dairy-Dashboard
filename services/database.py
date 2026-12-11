@@ -268,6 +268,27 @@ class AdReadingParameter(Base):
     updated_by = Column(String(255), nullable=False, default="")
 
 
+class AdFeedPrice(Base):
+    """A feed price from the day it starts.
+
+    A later row for the same feed leaves earlier days on the earlier price.
+    The price in force on a day is the latest start date on or before that
+    day. create_all adds this table on existing databases.
+    """
+
+    __tablename__ = "ad_feed_prices"
+    __table_args__ = (
+        UniqueConstraint("feed_key", "effective_date", name="uq_ad_feed_price_start"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    feed_key = Column(String(64), nullable=False, index=True)
+    effective_date = Column(Date, nullable=False, index=True)
+    price_pence = Column(Integer, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_by = Column(String(255), nullable=False, default="")
+
+
 class AdMeterPhoto(Base):
     """A photo taken of one meter on one reading day."""
 
@@ -1617,9 +1638,10 @@ def init_db():
     _ensure_sales_payment_columns(engine)
     _ensure_cattle_sale_bonus_key(engine)
     with get_session() as session:
-        from services.ad_plant import ensure_reading_parameters
+        from services.ad_plant import ensure_feed_prices, ensure_reading_parameters
 
         ensure_reading_parameters(session)
+        ensure_feed_prices(session)
     return engine
 
 

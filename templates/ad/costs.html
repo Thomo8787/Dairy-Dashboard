@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Costs · {{ app_name }}{% endblock %}
+{% block page_title %}Costs{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ad.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ad-page">
+  <section class="ad-sheet-block" aria-labelledby="ad-costs-heading">
+    <h2 id="ad-costs-heading" class="ad-sheet-title">Feed prices</h2>
+    <p class="ad-quiet">A price applies from the day it starts until the next price for that feed. Saving a later date leaves earlier days on the earlier price. Solids are £ per tonne of the kilograms recorded. Iron is the ferric chloride figure, priced on the number recorded.</p>
+    <form method="post" action="{{ url_for('ad_costs') }}">
+      <div class="ad-sheet-scroll" id="ad-costs-sheet" tabindex="0">
+        <table class="ad-sheet ad-params">
+          <caption class="sr-only">Feed prices and the day each price starts</caption>
+          <thead>
+            <tr>
+              <th class="ad-sheet-label" scope="col">Feed</th>
+              <th scope="col">Price</th>
+              <th scope="col">Starts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for feed in cost_rows %}
+              {% for period in feed.periods %}
+                <tr>
+                  <th class="ad-sheet-label" scope="row" data-ad-cost="{{ feed.key }}">
+                    {% if loop.first %}
+                      <span class="ad-sheet-name">{{ feed.label }}</span>
+                      <span class="ad-unit">{{ feed.unit }}</span>
+                    {% endif %}
+                  </th>
+                  <td>
+                    <input
+                      class="ad-param-input"
+                      name="price_{{ feed.key }}_{{ period.id }}"
+                      value="{{ period.price }}"
+                      inputmode="decimal"
+                      autocomplete="off"
+                      aria-label="Price for {{ feed.label }} starting {{ period.starts }}"
+                    >
+                  </td>
+                  <td>
+                    <input
+                      class="ad-param-input ad-cost-date"
+                      type="date"
+                      name="starts_{{ feed.key }}_{{ period.id }}"
+                      value="{{ period.starts }}"
+                      autocomplete="off"
+                      aria-label="Date the {{ feed.label }} price {{ period.price }} starts"
+                    >
+                  </td>
+                </tr>
+              {% endfor %}
+              <tr>
+                <th class="ad-sheet-label" scope="row">
+                  {% if feed.periods %}
+                    <span class="ad-sheet-name">Next {{ feed.label }} price</span>
+                  {% else %}
+                    <span class="ad-sheet-name">{{ feed.label }}</span>
+                    <span class="ad-unit">{{ feed.unit }}</span>
+                  {% endif %}
+                </th>
+                <td>
+                  <input
+                    class="ad-param-input"
+                    name="price_{{ feed.key }}_new"
+                    value="{{ feed.new_price }}"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    aria-label="Next price for {{ feed.label }}"
+                  >
+                </td>
+                <td>
+                  <input
+                    class="ad-param-input ad-cost-date"
+                    type="date"
+                    name="starts_{{ feed.key }}_new"
+                    value="{{ feed.new_starts }}"
+                    autocomplete="off"
+                    aria-label="Date the next {{ feed.label }} price starts"
+                  >
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="ad-savebar">
+        <button class="btn ad-save" type="submit">Save prices</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

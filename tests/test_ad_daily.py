@@ -27,6 +27,9 @@ from services.ad_plant import (  # noqa: E402
     limit_tone,
     load_day,
     load_reading_parameters,
+    ensure_feed_prices,
+    ensure_reading_parameters,
+    feed_price_editor_rows,
     heat_balance_chart,
     heat_balance_unmapped,
     load_sheet,
@@ -43,6 +46,7 @@ from services.ad_plant import (  # noqa: E402
 )
 from services.database import (  # noqa: E402
     AdDailyEntry,
+    AdFeedPrice,
     AdMeterPhoto,
     AdPhotoSchedule,
     AdReadingParameter,
@@ -496,6 +500,7 @@ class AdDailyTests(unittest.TestCase):
                 ("Enter Meter Readings", "ad_daily"),
                 ("Daily Readings", "ad_readings"),
                 ("Daily Feeds", "ad_feeds"),
+                ("Costs", "ad_costs"),
                 ("Parameters", "ad_parameters"),
             ],
         )
@@ -1561,6 +1566,150 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("11.93", row)
         self.assertIn("97.79", row)
         self.assertNotIn("17.70", row)
+        self.assertIn("Gas Yield", html)
+        self.assertIn("Plant Efficiency", html)
+        self.assertIn("Cost Analysis", html)
+        self.assertIn('id="ad-temp-chart"', html)
+        self.assertIn('id="ad-gas-holder-chart"', html)
+        self.assertIn('id="ad-feedrate-chart"', html)
+        self.assertIn('"label": "Low"', html)
+        self.assertIn('"label": "High"', html)
+
+    def test_dated_feed_prices_cost_the_day_they_are_in_force(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        def reset_prices():
+            with get_session() as db:
+                db.query(AdFeedPrice).delete(synchronize_session=False)
+                ensure_feed_prices(db)
+
+        reset_prices()
+        try:
+            with get_session() as db:
+                db.query(AdReadingParameter).delete(synchronize_session=False)
+                ensure_reading_parameters(db)
+            yesterday = date(2026, 12, 10)
+            today = date(2026, 12, 11)
+            with get_session() as db:
+                save_day(
+                    db,
+                    yesterday,
+                    readings={"chp_heat": "10", "drier_heat": "0", "chp_gas_flow": "1000", "tt1": "39.34"},
+                    feeds={"maize": "1000", "ferric_chloride": "3", "milk": "5000", "crisps": "100"},
+                )
+                save_day(
+                    db,
+                    today,
+                    readings={
+                        "chp_heat": "12",
+                        "drier_heat": "1",
+                        "chp_gas_flow": "1500.4",
+                        "tt1": "39.5",
+                        "tt2": "39.6",
+                        "tt3": "40.2",
+                        "digestate_gas_holder": "97.5",
+                        "lt8": "111.2",
+                        "feedrate_hmi": "32100.4",
+                    },
+                    feeds={
+                        "left_over_tmr": "10000",
+                        "maize": "2000",
+                        "grass_silage": "0",
+                        "bread": "1800",
+                        "bedding": "12000",
+                        "box_manure": "8560",
+                        "ferric_hydroxide": "200kgs",
+                        "residue_triolet_kg": "4740",
+                        "slurry_m3": "27052",
+                    },
+                )
+                chart = heat_balance_chart(db, today=today)
+            by_day = {point["iso"]: point for point in chart["points"]}
+            self.assertEqual(by_day["2026-12-10"]["feed_cost"], "52.10")
+            self.assertEqual(by_day["2026-12-11"]["feed_cost"], "991.68")
+            self.assertEqual(by_day["2026-12-11"]["gas_yield"], "500")
+            self.assertEqual(by_day["2026-12-11"]["percent_used"], "50.00")
+            self.assertEqual(by_day["2026-12-11"]["tt1"], "40")
+            self.assertEqual(by_day["2026-12-11"]["tt2"], "40")
+            self.assertEqual(by_day["2026-12-11"]["tt3"], "40")
+            self.assertEqual(by_day["2026-12-10"]["tt1"], "39")
+            self.assertEqual(by_day["2026-12-11"]["digestate_gas_holder"], "98")
+            self.assertEqual(by_day["2026-12-11"]["lt8"], "111")
+            self.assertEqual(by_day["2026-12-11"]["feedrate_hmi"], "32100")
+            self.assertEqual(
+                [(line["label"], line["value"]) for line in chart["charts"][0]["limits"]],
+                [("Low", 35), ("High", 40)],
+            )
+            self.assertEqual(chart["summary"]["feed_cost"]["value"], "991.68")
+            self.assertEqual(chart["summary"]["feed_cost"]["day"], "11 Dec 2026")
+            self.assertEqual(chart["summary"]["gas_yield"]["value"], "500")
+            self.assertEqual(chart["summary"]["plant_efficiency"]["value"], "50.00")
+
+            email = "ad-costs@example.com"
+            if get_user_by_email(email) is None:
+                create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+            client = dashboard.app.test_client()
+            login = client.post(
+                "/login",
+                data={"email": email, "password": "test-pass-123"},
+                follow_redirects=False,
+            )
+            self.assertEqual(login.status_code, 302)
+            page = client.get("/ad/costs")
+            html = page.get_data(as_text=True)
+            self.assertRegex(
+                html,
+                r'class="nav-sub-link is-active"\s+href="/ad/costs"\s*>\s*Costs',
+            )
+            self.assertIn("Iron", html)
+            self.assertIn("TMR", html)
+            self.assertIn('value="0.70"', html)
+            self.assertIn('value="50"', html)
+            self.assertIn('value="2000-01-01"', html)
+            self.assertNotIn("Milk", html)
+            self.assertNotIn("Crisps", html)
+            with get_session() as db:
+                editor = feed_price_editor_rows(db)
+            form = {}
+            for feed in editor:
+                for period in feed["periods"]:
+                    form[f"price_{feed['key']}_{period['id']}"] = period["price"]
+                    form[f"starts_{feed['key']}_{period['id']}"] = period["starts"]
+            form["price_maize_new"] = "80"
+            form["starts_maize_new"] = "2026-12-11"
+            saved = client.post("/ad/costs", data=form, follow_redirects=True)
+            saved_html = saved.get_data(as_text=True)
+            self.assertIn("Prices saved.", saved_html)
+            self.assertIn('value="80"', saved_html)
+            self.assertIn('value="2000-01-01"', saved_html)
+            self.assertIn('value="2026-12-11"', saved_html)
+            with get_session() as db:
+                chart = heat_balance_chart(db, today=today)
+                opening = (
+                    db.query(AdFeedPrice)
+                    .filter_by(feed_key="maize", effective_date=date(2000, 1, 1))
+                    .one()
+                )
+            self.assertEqual(opening.price_pence, 5000)
+            by_day = {point["iso"]: point for point in chart["points"]}
+            self.assertEqual(by_day["2026-12-10"]["feed_cost"], "52.10")
+            self.assertEqual(by_day["2026-12-11"]["feed_cost"], "1051.68")
+
+            rejected = client.post(
+                "/ad/costs",
+                data={**form, "price_maize_new": "hot", "starts_maize_new": "2026-12-12"},
+                follow_redirects=True,
+            )
+            self.assertIn("needs a price", rejected.get_data(as_text=True))
+            with get_session() as db:
+                chart = heat_balance_chart(db, today=today)
+            self.assertEqual(
+                {point["iso"]: point["feed_cost"] for point in chart["points"]}["2026-12-11"],
+                "1051.68",
+            )
+        finally:
+            reset_prices()
 
 
 def _days(start, end):

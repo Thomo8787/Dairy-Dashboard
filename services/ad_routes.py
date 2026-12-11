@@ -30,6 +30,8 @@ from services.ad_plant import (
     photo_schedule,
     queued_copy_is_older,
     raw_inputs,
+    feed_price_editor_rows,
+    feed_price_rows_from_form,
     heat_balance_chart,
     reading_dashboard,
     reading_limit_labels,
@@ -37,6 +39,7 @@ from services.ad_plant import (
     replace_photo_schedule,
     resolve_sheet_window,
     save_day,
+    save_feed_prices,
     save_photo,
     save_reading_parameters,
     yesterday_reading_state,
@@ -307,6 +310,30 @@ def register_ad_routes(app, page_context_fn):
         with get_session() as db:
             stored = load_reading_parameters(db)
         return _render_parameters(parameter_inputs_from_store(stored))
+
+    def _render_costs(rows):
+        return render_template(
+            "ad/costs.html",
+            **page_context_fn("ad_costs", cost_rows=rows),
+        )
+
+    @app.route("/ad/costs", methods=["GET", "POST"])
+    @permission_required("perm_ad")
+    def ad_costs():
+        if request.method == "POST":
+            user = current_user()
+            email = user.email if user else ""
+            try:
+                with get_session() as db:
+                    save_feed_prices(db, request.form, updated_by=email)
+            except AdDailyError as exc:
+                flash(str(exc), "error")
+                return _render_costs(feed_price_rows_from_form(request.form))
+            flash("Prices saved.", "success")
+            return redirect(url_for("ad_costs"))
+        with get_session() as db:
+            rows = feed_price_editor_rows(db)
+        return _render_costs(rows)
 
     def _sheet_page(kind):
         return _render_sheet(kind)

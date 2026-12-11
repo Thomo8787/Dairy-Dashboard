@@ -1073,6 +1073,63 @@ html:has(.ad-page) {
   border: 0;
 }
 
+.ad-summary-tiles {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ad-summary-tile {
+  margin: 0;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.9rem 1rem 1rem;
+}
+
+.ad-summary-kicker {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.ad-summary-figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  margin: 0.25rem 0;
+  font-size: 1.85rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.ad-summary-note {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.ad-graph-title {
+  margin-top: 1.25rem;
+}
+
+.ad-cost-date {
+  width: 10.5rem;
+}
+
+@media (min-width: 800px) {
+  .ad-summary-tiles {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
+
 .ad-heat-chart-wrap {
   position: relative;
   height: 22rem;

@@ -45,6 +45,12 @@ NAV_ITEMS = [
                 "permission": "perm_ad",
             },
             {
+                "id": "ad_costs",
+                "label": "Costs",
+                "endpoint": "ad_costs",
+                "permission": "perm_ad",
+            },
+            {
                 "id": "ad_parameters",
                 "label": "Parameters",
                 "endpoint": "ad_parameters",
