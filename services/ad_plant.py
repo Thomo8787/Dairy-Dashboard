@@ -873,6 +873,105 @@ def _heat_text(value: Decimal | None) -> str | None:
     return f"{rounded:.2f}"
 
 
+def _heat_meters_recorded(readings: dict) -> bool:
+    """True when this day stored a produced or used heat meter."""
+    for _label, key, role in HEAT_BALANCE_ROWS:
+        if role not in ("produced", "use"):
+            continue
+        if readings.get(key) not in (None, ""):
+            return True
+    return False
+
+
+def _produced_and_used(
+    readings: dict,
+    previous_readings: dict,
+    has_previous: bool,
+    produced_key: tuple[str, ...],
+    use_keys: tuple[str, ...],
+    uses_incomplete: bool,
+) -> tuple[Decimal | None, Decimal | None]:
+    """Daily Produced and Used. A day with no heat meter stays unknown.
+
+    On a day that did record a heat meter, a blank meter is still no
+    movement, the same rule as the calculated Daily Readings row.
+    """
+    if not produced_key or not _heat_meters_recorded(readings):
+        return None, None
+    produced_raw = _meter_difference(
+        readings.get(produced_key[0]),
+        previous_readings.get(produced_key[0]),
+        has_previous,
+    )
+    use_parts = [
+        _meter_difference(readings.get(key), previous_readings.get(key), has_previous)
+        for key in use_keys
+    ]
+    if uses_incomplete or any(part is None for part in use_parts):
+        used_raw = None
+    else:
+        used_raw = sum(use_parts, Decimal(0))
+    return produced_raw, used_raw
+
+
+def _used_percent(produced: str | None, used: str | None) -> str | None:
+    if produced is None or used is None or Decimal(produced) == 0:
+        return None
+    return _heat_text((Decimal(used) / Decimal(produced)) * Decimal(100))
+
+
+def _reading_day(pair: tuple[Decimal | None, Decimal | None]) -> bool:
+    """A heat reading is a day with both a Produced and a Used figure."""
+    return pair[0] is not None and pair[1] is not None
+
+
+def _trailing_heat_pair(
+    series: list[tuple[Decimal | None, Decimal | None]],
+    index: int,
+    window: int,
+) -> tuple[Decimal | None, Decimal | None]:
+    """Mean Produced and Used over this day and earlier days that have both.
+
+    The two means use the same days. A day missing either figure is skipped,
+    not counted as zero. If this day is missing either figure, it stays off
+    the line.
+    """
+    if index < 0 or index >= len(series) or not _reading_day(series[index]):
+        return None, None
+    values = [series[index]]
+    cursor = index - 1
+    while cursor >= 0 and len(values) < window:
+        if _reading_day(series[cursor]):
+            values.append(series[cursor])
+        cursor -= 1
+    count = Decimal(len(values))
+    produced = sum((pair[0] for pair in values), Decimal(0)) / count
+    used = sum((pair[1] for pair in values), Decimal(0)) / count
+    return produced, used
+
+
+def _apply_trailing_heat_average(
+    points: list[dict],
+    series: list[tuple[Decimal | None, Decimal | None]],
+    earliest: date,
+    start: date,
+) -> None:
+    """Replace Produced, Used and % Used with a trailing average of readings.
+
+    % Used is recalculated from the averaged volumes. The percentage itself
+    is not averaged. Days before the visible range still count, so the first
+    day of the slider is levelled with the days that led into it.
+    """
+    offset = (start - earliest).days
+    for index, point in enumerate(points):
+        produced_raw, used_raw = _trailing_heat_pair(series, offset + index, HEAT_AVERAGE_DAYS)
+        produced = _heat_text(produced_raw)
+        used = _heat_text(used_raw)
+        point["produced"] = produced
+        point["used"] = used
+        point["percent_used"] = _used_percent(produced, used)
+
+
 def heat_balance_unmapped() -> list[str]:
     """Sheet rows that are not an existing meter output reading."""
     missing = []
@@ -894,6 +993,9 @@ def _heat_balance_keys(role: str) -> tuple[str, ...]:
 
 # The dashboard graph opens on this many days, ending today.
 HEAT_GRAPH_DAYS = 30
+# Produced and Used on the heat graph are each averaged over this many
+# days that have a reading, ending on the day itself.
+HEAT_AVERAGE_DAYS = 3
 
 # Biogas leaving the plant through the meters already stored. There is no
 # separate biogas-produced reading.
@@ -1388,14 +1490,17 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
     The graph opens on the last 30 days. From and To can move between the
     first stored heat reading and today. Produced is today's CHP heat meter
     minus yesterday's. Used is the same daily movement for Boiler 1, the
-    dryer and the three digesters, added together. % Used is that Used
-    divided by Produced. A blank meter today counts as no movement. The
-    pasteuriser meter is not added.
+    dryer and the three digesters, added together. The graph plots each of
+    those as a trailing average of that day and the previous two days that
+    have a reading. A day with no heat reading stays out of the average and
+    off the line. It is not treated as zero. % Used is the averaged Used
+    divided by the averaged Produced. On a day that did record a heat meter,
+    a blank meter counts as no movement. The pasteuriser meter is not added.
 
     The same days carry digester temperature, both gas holder levels and
     feedrate. Gas Yield is the CHP gas flow meter plus the two biogas boiler
-    gas flows. Plant Efficiency is % Used. Feed cost uses the price in force
-    on that day.
+    gas flows. Plant Efficiency is that day's own % Used, before the graph
+    average. Feed cost uses the price in force on that day.
     """
     today = _as_date(today) if today is not None else date.today()
     earliest = _first_heat_day(session)
@@ -1421,9 +1526,12 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
     use_keys = _heat_balance_keys("use")
     unmapped = set(heat_balance_unmapped())
     uses_incomplete = any(label in unmapped for label, _key, role in HEAT_BALANCE_ROWS if role == "use")
+    # The average looks back past the slider, and the first visible day's gas
+    # yield still needs the calendar day before the range.
+    history_from = min(earliest, start - timedelta(days=1))
     rows = (
         session.query(AdDailyEntry)
-        .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))
+        .filter(AdDailyEntry.entry_date >= history_from)
         .filter(AdDailyEntry.entry_date <= end)
         .all()
     )
@@ -1431,6 +1539,25 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
     for row in rows:
         by_date[row.entry_date] = (_loads(row.readings_json), _loads(row.feeds_json))
     priced = load_feed_prices(session)
+    heat_series: list[tuple[Decimal | None, Decimal | None]] = []
+    if produced_key:
+        day = earliest
+        while day <= end:
+            stored = by_date.get(day)
+            readings = stored[0] if stored is not None else {}
+            previous = by_date.get(day - timedelta(days=1))
+            previous_readings = previous[0] if previous is not None else {}
+            heat_series.append(
+                _produced_and_used(
+                    readings,
+                    previous_readings,
+                    previous is not None,
+                    produced_key,
+                    use_keys,
+                    uses_incomplete,
+                )
+            )
+            day += timedelta(days=1)
     points = []
     if produced_key:
         day = start
@@ -1440,24 +1567,9 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
             previous = by_date.get(day - timedelta(days=1))
             previous_readings = previous[0] if previous is not None else {}
             has_previous = previous is not None
-            produced_raw = _meter_difference(
-                readings.get(produced_key[0]),
-                previous_readings.get(produced_key[0]),
-                has_previous,
-            )
-            use_parts = [
-                _meter_difference(readings.get(key), previous_readings.get(key), has_previous)
-                for key in use_keys
-            ]
-            if uses_incomplete or any(part is None for part in use_parts):
-                used_raw = None
-            else:
-                used_raw = sum(use_parts, Decimal(0))
+            produced_raw, used_raw = heat_series[(day - earliest).days]
             produced = _heat_text(produced_raw)
             used = _heat_text(used_raw)
-            percent = None
-            if produced is not None and used is not None and Decimal(produced) != 0:
-                percent = _heat_text((Decimal(used) / Decimal(produced)) * Decimal(100))
             points.append(
                 {
                     "iso": day.isoformat(),
@@ -1465,7 +1577,7 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
                     "day_label": _summary_day_label(day),
                     "produced": produced,
                     "used": used,
-                    "percent_used": percent,
+                    "percent_used": _used_percent(produced, used),
                     "tt1": _rounded_text("tt1", readings),
                     "tt2": _rounded_text("tt2", readings),
                     "tt3": _rounded_text("tt3", readings),
@@ -1478,6 +1590,10 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
                 }
             )
             day += timedelta(days=1)
+    # Tiles keep the day's own % Used. The graph then levels Produced and Used.
+    summary = _dashboard_summary(points)
+    if points:
+        _apply_trailing_heat_average(points, heat_series, earliest, start)
     range_label = _sheet_range_label(start, end)
     return {
         "range_label": range_label,
@@ -1489,7 +1605,7 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
             "from": start.isoformat(),
             "to": end.isoformat(),
         },
-        "summary": _dashboard_summary(points),
+        "summary": summary,
         "charts": _plant_charts(load_reading_parameters(session), range_label),
     }
 
