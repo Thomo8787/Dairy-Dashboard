@@ -2231,12 +2231,67 @@ def _extension(content_type: str, filename: str) -> str:
     return ".jpg"
 
 
+# Windows and common unzip tools reject these in a file name. The day folder
+# is added separately, with "/" as the zip separator.
+_EXPORT_NAME_BREAKS = frozenset('<>:"/\\|?*')
+_WINDOWS_DEVICE_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{n}" for n in range(10)]
+    + [f"LPT{n}" for n in range(10)]
+)
+
+
+def _export_filename_stem(label: str) -> str:
+    """A meter name that can be a file inside a zip on Windows.
+
+    The visible name is kept, including spaces, periods, and parentheses.
+    Characters that break a filename are turned into spaces. The result is
+    at most 120 characters so a ``-2`` suffix and an extension still fit.
+    """
+    chars = []
+    for ch in label or "":
+        if ch in _EXPORT_NAME_BREAKS or ord(ch) < 32:
+            chars.append(" ")
+        else:
+            chars.append(ch)
+    stem = " ".join("".join(chars).split()).strip(" .")
+    device = stem.split(".", 1)[0].upper()
+    if device in _WINDOWS_DEVICE_NAMES:
+        rest = stem[len(device):].lstrip(". ")
+        stem = f"{device} photo"
+        if rest:
+            stem = f"{stem} {rest}"
+    if len(stem) > 120:
+        stem = stem[:120].rstrip(" .")
+    return stem
+
+
+def _photo_export_stem(meter_key: str) -> str:
+    """The reading-form label for this meter, made safe as a file stem."""
+    field = READING_BY_KEY.get(meter_key)
+    label = field.label if field is not None else ""
+    return _export_filename_stem(label) or _export_filename_stem(meter_key) or "photo"
+
+
+def _unique_photo_arcname(used: set[str], day: str, stem: str, ext: str) -> str:
+    """``day/stem.ext``, or ``day/stem-2.ext`` when that name is already taken."""
+    arcname = f"{day}/{stem}{ext}"
+    if arcname not in used:
+        return arcname
+    number = 2
+    while True:
+        candidate = f"{day}/{stem}-{number}{ext}"
+        if candidate not in used:
+            return candidate
+        number += 1
+
+
 def export_photos_zip(session, *, on_date=None, meter_key=None, start=None, end=None):
     """Zip photos for one day, or for one meter across days.
 
-    Returns (zip bytes, download filename, photo count). Names inside the zip
-    are ``YYYY-MM-DD/meter-key-n.ext`` so a day download and a meter download
-    both say which day and which meter the picture belongs to.
+    Returns (zip bytes, download filename, photo count). Each picture is
+    ``YYYY-MM-DD/<name on the form>.ext``. A later picture that would reuse
+    that name in the same day folder is ``<name>-2``, then ``<name>-3``.
     """
     photos = list_photos(
         session,
@@ -2246,14 +2301,14 @@ def export_photos_zip(session, *, on_date=None, meter_key=None, start=None, end=
         end=end,
     )
     buffer = io.BytesIO()
-    counts: dict[tuple[str, str], int] = {}
+    used: set[str] = set()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for photo in photos:
             day = photo.entry_date.isoformat()
-            key = (day, photo.meter_key)
-            counts[key] = counts.get(key, 0) + 1
             ext = _extension(photo.content_type, photo.filename)
-            arcname = f"{day}/{photo.meter_key}-{counts[key]}{ext}"
+            stem = _photo_export_stem(photo.meter_key)
+            arcname = _unique_photo_arcname(used, day, stem, ext)
+            used.add(arcname)
             archive.writestr(arcname, bytes(photo.image))
     if on_date is not None and not meter_key:
         filename = f"ad-photos-{_as_date(on_date).isoformat()}.zip"
