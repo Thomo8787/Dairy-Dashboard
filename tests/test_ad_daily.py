@@ -1130,6 +1130,10 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Which meters need a photo", photos_html)
         self.assertIn('name="days_m101"', photos_html)
         self.assertIn("Download photos", photos_html)
+        self.assertLess(
+            photos_html.index("Download photos"),
+            photos_html.index("Which meters need a photo"),
+        )
 
     def test_rounding_matches_excel_integer_format(self):
         self.assertEqual(round_half_away_from_zero("49.08"), 49)
