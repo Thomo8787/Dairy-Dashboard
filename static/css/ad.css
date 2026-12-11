@@ -194,28 +194,21 @@ html:has(.ad-page) {
 }
 
 .ad-reading-pair {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.45rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "caption ."
+    "yesterday today";
+  column-gap: 0.45rem;
+  row-gap: 0.15rem;
   width: 100%;
-}
-
-.ad-yesterday-slot,
-.ad-today-slot {
-  flex: 1 1 0;
-  width: 0;
-  min-width: 0;
-}
-
-.ad-yesterday-slot {
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
+  align-items: stretch;
 }
 
 .ad-reading .ad-yesterday-caption {
+  grid-area: caption;
   display: block;
-  margin: 0 0 0.15rem;
+  margin: 0;
   color: var(--muted);
   font-size: 0.65rem;
   font-weight: 650;
@@ -223,11 +216,13 @@ html:has(.ad-page) {
 }
 
 .ad-reading .ad-yesterday {
+  grid-area: yesterday;
   display: flex;
   align-items: center;
   width: 100%;
   height: 2.75rem;
   min-height: 2.75rem;
+  max-height: 2.75rem;
   margin: 0;
   padding: 0.35rem 0.7rem;
   border: 2px solid var(--line);
@@ -238,6 +233,20 @@ html:has(.ad-page) {
   font-weight: 650;
   line-height: 1.2;
   overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ad-today-slot {
+  grid-area: today;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  max-height: 2.75rem;
 }
 
 .ad-reading .ad-yesterday-value {
@@ -249,17 +258,20 @@ html:has(.ad-page) {
   font-weight: 650;
 }
 
-.ad-reading .field-input {
+#ad-entry-readings .ad-today-slot .field-input {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   height: 2.75rem;
   min-height: 2.75rem;
+  max-height: 2.75rem;
   margin: 0;
   padding-top: 0.35rem;
   padding-bottom: 0.35rem;
   font-size: 1.05rem;
+  box-sizing: border-box;
 }
 
 .ad-reading .field-input.is-out-of-range {
