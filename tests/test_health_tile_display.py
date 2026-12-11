@@ -211,6 +211,7 @@ class HealthTilePercentTests(unittest.TestCase):
                 {"farm": "SFR", "mortality": 0, "certs": 0, "scours": 0, "pneumonia": 0},
                 {"farm": "PRK", "mortality": 0, "certs": 0, "scours": 0, "pneumonia": 0},
             ],
+            "dnb_heifers": [{"farm": "ALH", "dnb": 1, "animals": 5}],
         }
         with get_session() as db:
             db.add(AppSetting(key="home.tiles.herd_summary", value=json.dumps(payload)))
@@ -272,6 +273,7 @@ class HealthTilePercentTests(unittest.TestCase):
             },
             "calves": {"growth": 0, "unweighed": 0},
             "beef_calves": [],
+            "dnb_heifers": [],
         }
         with get_session() as db:
             db.add(AppSetting(key="home.tiles.herd_summary", value=json.dumps(payload)))
