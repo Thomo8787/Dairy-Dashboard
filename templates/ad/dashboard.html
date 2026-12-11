@@ -13,6 +13,10 @@
     <section class="ad-sheet-block" aria-label="Summary">
       <ul class="ad-summary-tiles">
         <li class="ad-summary-tile" data-ad-summary="gas-yield">
+          <svg class="ad-summary-icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <path fill="#e36a12" d="M16.1 2.2c.6 4.4 3.4 7 5.2 9.6 2.2 3.1 4.2 5.6 4.2 9.6 0 5.4-4.2 9.4-9.4 9.4S6.7 26.8 6.7 21.4c0-3.4 1.5-6 3.1-8.2 1.1-1.6 2.2-3 2.6-4.8.5 2.8 2.4 4.4 3.6 5.2-1.6-3-1.2-6.8.1-11.4z"/>
+            <path fill="#ffd56a" d="M16.1 15.2c1.5 2.2 3.8 3.8 3.8 6.4 0 2.5-1.7 4.3-3.9 4.3s-3.9-1.8-3.9-4.3c0-1.8.9-3.1 1.9-4.3.5 1.3 1.5 2 2.3 2.2-.5-1.6-.5-3.2-.2-4.3z"/>
+          </svg>
           <p class="ad-summary-kicker">Gas Yield</p>
           <p class="ad-summary-figure">
             {% if ad_heat.summary.gas_yield.value %}{{ ad_heat.summary.gas_yield.value }}{% else %}—{% endif %}
@@ -22,6 +26,13 @@
           <p class="ad-summary-note">{{ ad_heat.summary.gas_yield.note }}</p>
         </li>
         <li class="ad-summary-tile" data-ad-summary="plant-efficiency">
+          <svg class="ad-summary-icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <path fill="#1d4f91" d="M16 6.45 17.01 6.5 18.99 2.12 21.43 2.88 23.7 4.07 22.75 9.25 23.43 10 27.93 8.3 29.12 10.57 29.88 13.01 25.55 16 25.5 17.01 29.88 18.99 29.12 21.43 27.93 23.7 22.75 22.75 22 23.43 23.7 27.93 21.43 29.12 18.99 29.88 16 25.55 14.99 25.5 13.01 29.88 10.57 29.12 8.3 27.93 9.25 22.75 8.57 22 4.07 23.7 2.88 21.43 2.12 18.99 6.45 16 6.5 14.99 2.12 13.01 2.88 10.57 4.07 8.3 9.25 9.25 10 8.57 8.3 4.07 10.57 2.88 13.01 2.12Z"/>
+            <circle class="ad-summary-icon-hole" cx="16" cy="16" r="6.45"/>
+            <path fill="#2f6b45" d="M16 10.2C19.3 13 20.6 16.1 19.3 18.7 18.2 20.8 16.9 21.4 16 21.4 15.1 21.4 13.8 20.8 12.7 18.7 11.4 16.1 12.7 13 16 10.2Z"/>
+            <path fill="none" stroke="#e7f6ec" stroke-width="0.9" stroke-linecap="round" d="M16 12.4v7.6"/>
+            <path fill="#2f6b45" d="M15.55 21.15h.9v1.05h-.9z"/>
+          </svg>
           <p class="ad-summary-kicker">Plant Efficiency</p>
           <p class="ad-summary-figure">
             {% if ad_heat.summary.plant_efficiency.value %}{{ ad_heat.summary.plant_efficiency.value }}{% else %}—{% endif %}
@@ -31,6 +42,17 @@
           <p class="ad-summary-note">{{ ad_heat.summary.plant_efficiency.note }}</p>
         </li>
         <li class="ad-summary-tile" data-ad-summary="feed-cost">
+          <svg class="ad-summary-icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <g fill="#b86e00">
+              <path d="M7.2 22.2v3.05c0 1.7 3.94 3.05 8.8 3.05s8.8-1.35 8.8-3.05v-3.05c0 1.7-3.94 3.05-8.8 3.05s-8.8-1.35-8.8-3.05Z" opacity="0.62"/>
+              <ellipse cx="16" cy="22.2" rx="8.8" ry="3.05" opacity="0.82"/>
+              <path d="M7.2 16.35v3.05c0 1.7 3.94 3.05 8.8 3.05s8.8-1.35 8.8-3.05v-3.05c0 1.7-3.94 3.05-8.8 3.05s-8.8-1.35-8.8-3.05Z" opacity="0.78"/>
+              <ellipse cx="16" cy="16.35" rx="8.8" ry="3.05" opacity="0.92"/>
+              <path d="M7.2 10.5v3.05c0 1.7 3.94 3.05 8.8 3.05s8.8-1.35 8.8-3.05V10.5c0 1.7-3.94 3.05-8.8 3.05S7.2 12.2 7.2 10.5Z"/>
+              <ellipse cx="16" cy="10.5" rx="8.8" ry="3.05"/>
+            </g>
+            <ellipse cx="16" cy="10.5" rx="5.1" ry="1.45" fill="none" stroke="#fff7e6" stroke-width="1.15"/>
+          </svg>
           <p class="ad-summary-kicker">Cost Analysis</p>
           <p class="ad-summary-figure">
             {% if ad_heat.summary.feed_cost.value %}£{{ ad_heat.summary.feed_cost.value }}{% else %}—{% endif %}
