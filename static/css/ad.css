@@ -771,4 +771,103 @@ html:has(.ad-page) {
     min-width: 4.8rem;
     max-width: 5.6rem;
   }
+
+  .ad-params {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  .ad-sheet.ad-params .ad-sheet-label {
+    min-width: 0;
+    max-width: none;
+    width: 46%;
+  }
+
+  .ad-params thead th:not(.ad-sheet-label),
+  .ad-params tbody td {
+    width: 27%;
+  }
+
+  .ad-param-input {
+    width: 100%;
+    min-width: 0;
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
+  }
+
+  #ad-parameters-sheet {
+    max-height: calc(100dvh - 15.5rem);
+  }
+}
+
+.ad-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 0.85rem;
+}
+
+.ad-mode .ad-tab {
+  flex: 1 1 8.5rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.ad-limits {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #1f3a2c;
+  line-height: 1.2;
+}
+
+.ad-sheet tbody tr:nth-child(n) > td.is-above {
+  --row-keep: #d7e6ff;
+  background: #d7e6ff;
+  color: #0b3d91;
+  font-weight: 700;
+}
+
+.ad-sheet tbody tr:nth-child(n) > td.is-below {
+  --row-keep: #ffd6d6;
+  background: #ffd6d6;
+  color: #9d1420;
+  font-weight: 700;
+}
+
+.ad-params td {
+  text-align: center;
+}
+
+.ad-param-input {
+  width: 5.75rem;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.45rem;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  touch-action: manipulation;
+}
+
+.ad-param-input:focus {
+  outline: 3px solid rgba(47, 107, 69, 0.45);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+#ad-parameters-sheet {
+  max-height: min(70vh, 42rem);
 }

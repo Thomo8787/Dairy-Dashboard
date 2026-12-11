@@ -251,6 +251,23 @@ class AdPhotoSchedule(Base):
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class AdReadingParameter(Base):
+    """Low and high limits for one captured AD reading.
+
+    Empty low or high means that side is not checked. create_all adds this
+    table on existing databases, the same way the other AD tables are created.
+    """
+
+    __tablename__ = "ad_reading_parameters"
+
+    id = Column(Integer, primary_key=True)
+    field_key = Column(String(64), nullable=False, unique=True, index=True)
+    low_value = Column(Float, nullable=True)
+    high_value = Column(Float, nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_by = Column(String(255), nullable=False, default="")
+
+
 class AdMeterPhoto(Base):
     """A photo taken of one meter on one reading day."""
 
@@ -1595,6 +1612,10 @@ def init_db():
     _ensure_nml_milk_result_columns(engine)
     _ensure_sales_payment_columns(engine)
     _ensure_cattle_sale_bonus_key(engine)
+    with get_session() as session:
+        from services.ad_plant import ensure_reading_parameters
+
+        ensure_reading_parameters(session)
     return engine
 
 

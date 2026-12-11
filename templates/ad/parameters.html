@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}Parameters · {{ app_name }}{% endblock %}
+{% block page_title %}Parameters{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ad.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ad-page">
+  <section class="ad-sheet-block" aria-labelledby="ad-parameters-heading">
+    <h2 id="ad-parameters-heading" class="ad-sheet-title">Reading limits</h2>
+    <p class="ad-quiet">These limits colour the calculated Daily Readings. Leave a low or a high empty when that side should not be checked. Saving here does not change a day's readings.</p>
+    <form method="post" action="{{ url_for('ad_parameters') }}">
+      <div class="ad-sheet-scroll" id="ad-parameters-sheet" tabindex="0">
+        <table class="ad-sheet ad-params">
+          <caption class="sr-only">Low and high parameters for captured AD readings</caption>
+          <thead>
+            <tr>
+              <th class="ad-sheet-label" scope="col">Reading</th>
+              <th scope="col">Low</th>
+              <th scope="col">High</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in parameter_rows %}
+              {% if row.kind == 'group' %}
+                <tr class="ad-sheet-group">
+                  <th class="ad-sheet-label" scope="row">{{ row.name }}</th>
+                  <td colspan="2"></td>
+                </tr>
+              {% else %}
+                <tr>
+                  <th class="ad-sheet-label" scope="row" data-ad-parameter="{{ row.key }}">
+                    {% if row.code %}<span class="ad-code">{{ row.code }}</span>{% endif %}
+                    <span class="ad-sheet-name">{{ row.label }}</span>
+                    {% if row.unit %}<span class="ad-unit">{{ row.unit }}</span>{% endif %}
+                  </th>
+                  <td>
+                    <input
+                      class="ad-param-input"
+                      name="low_{{ row.key }}"
+                      value="{{ row.low }}"
+                      inputmode="decimal"
+                      autocomplete="off"
+                      aria-label="Low for {{ row.label }}"
+                    >
+                  </td>
+                  <td>
+                    <input
+                      class="ad-param-input"
+                      name="high_{{ row.key }}"
+                      value="{{ row.high }}"
+                      inputmode="decimal"
+                      autocomplete="off"
+                      aria-label="High for {{ row.label }}"
+                    >
+                  </td>
+                </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="ad-savebar">
+        <button class="btn ad-save" type="submit">Save parameters</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

@@ -14,8 +14,9 @@ import math
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
-from services.database import AdDailyEntry, AdMeterPhoto, AdPhotoSchedule
+from services.database import AdDailyEntry, AdMeterPhoto, AdPhotoSchedule, AdReadingParameter
 
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
 
@@ -233,6 +234,117 @@ PHOTO_METERS = tuple(field for field in READING_FIELDS if field.photo)
 PHOTO_METER_KEYS = frozenset(field.key for field in PHOTO_METERS)
 READING_BY_KEY = {field.key: field for field in READING_FIELDS}
 
+# Limits from Daily Readings, column A (low) and column D (high) on the formula
+# row under each captured reading. Temperatures and tank levels have both.
+# Meter hours and meter outputs have a high on the daily difference. Readings
+# with neither limit, and meters that are not on the form, are left out.
+_ROUND_BOUNDS = {
+    "tt1": (35, 40),
+    "tt2": (35, 40),
+    "tt3": (35, 40),
+    "tt5": (45, 80),
+    "tt6": (40, 75),
+    "pre_treatment_1": (35, 60),
+    "pre_treatment_2": (35, 60),
+    "pre_treatment_3": (35, 60),
+    "lt2": (30, 90),
+    "pt6": (92, 98),
+    "lt10": (80, 85),
+    "separated_digestate": (6, 85),
+    "pre_treatment_tank": (45, 58),
+    "digestate_level": (80, 112),
+    "digestate_gas_holder": (50, 100),
+    "lt8": (85, 120),
+}
+_HOUR_HIGHS = {
+    "m101": 5,
+    "m102": 12,
+    "m103": 12,
+    "m105": 10,
+    "m107": 12,
+    "m146": 5,
+    "m147": 10,
+    "m148": 10,
+    "m149": 10,
+    "m151": 25,
+    "m201": 25,
+    "m202": 25,
+    "m211": 25,
+    "m231": 25,
+    "m232": 25,
+    "m261": 25,
+    "m262": 25,
+    "m311": 25,
+    "m312": 25,
+    "m313": 25,
+    "m314": 25,
+    "m315": 25,
+    "m316": 25,
+    "m317": 25,
+    "m318": 25,
+    "m319": 25,
+    "m320": 25,
+    "m321": 25,
+    "m322": 25,
+    "m301": 10,
+    "m337": 25,
+    "m341": 25,
+    "m351": 25,
+    "m352": 25,
+    "m251": 25,
+    "m401": 25,
+    "m402": 25,
+    "m451": 25,
+    "m562": 25,
+    "m563": 25,
+    "m565": 25,
+    "m566": 25,
+    "m567": 25,
+    "m571": 25,
+    "m573": 25,
+    "m574": 25,
+}
+_OUTPUT_HIGHS = {
+    "fit_meter": 12000,
+    "chp_parasitic": 1000,
+    "export_mpan": 10000,
+    "import_mpan": 1,
+    "ad_site": 2000,
+    "dryer_use": 750,
+    "chp_heat": 12,
+    "boiler_heat": 5,
+    "drier_heat": 10,
+    "digester_1_heat": 5,
+    "digester_2_heat": 5,
+    "digester_3_heat": 5,
+    "pasteurisation_heat": 1000,
+    "biogas_boiler_1_gas": 1000,
+    "biogas_boiler_2_gas": 1000,
+    "chp_gas_flow": 10000,
+}
+
+
+def _parameter_seeds() -> tuple[tuple[str, int | None, int | None], ...]:
+    rows = []
+    for field in READING_FIELDS:
+        if field.key in _ROUND_BOUNDS:
+            low, high = _ROUND_BOUNDS[field.key]
+            rows.append((field.key, low, high))
+        elif field.key in _HOUR_HIGHS:
+            rows.append((field.key, None, _HOUR_HIGHS[field.key]))
+        elif field.key in _OUTPUT_HIGHS:
+            rows.append((field.key, None, _OUTPUT_HIGHS[field.key]))
+    seeded = {key for key, _low, _high in rows}
+    expected = set(_ROUND_BOUNDS) | set(_HOUR_HIGHS) | set(_OUTPUT_HIGHS)
+    if seeded != expected:
+        missing = expected - seeded
+        raise RuntimeError(f"Parameter seed keys are not captured readings: {sorted(missing)}")
+    return tuple(rows)
+
+
+PARAMETER_SEEDS = _parameter_seeds()
+PARAMETER_KEYS = frozenset(key for key, _low, _high in PARAMETER_SEEDS)
+
 
 def group_fields(fields) -> list[dict]:
     groups: list[dict] = []
@@ -427,6 +539,207 @@ def _cell(field: DailyField, stored: dict) -> str:
     if field.kind == "number":
         return format_quantity(raw)
     return str(raw)
+
+
+def calc_kind(field: DailyField) -> str:
+    """How the sheet's formula row turns a captured reading into a figure."""
+    if field.group in {"Temperatures", "Tank levels"}:
+        return "round"
+    if "meter hours" in field.group or field.group == "Meter output readings":
+        return "delta"
+    return ""
+
+
+def _as_decimal(value) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value))
+    except Exception:
+        return None
+    if not number.is_finite():
+        return None
+    return number
+
+
+def round_half_away_from_zero(value) -> int:
+    """Excel integer format: halves go away from zero, so 2.5 is 3 and -1.5 is -2."""
+    number = _as_decimal(value)
+    if number is None:
+        raise AdDailyError("Enter a number.")
+    return int(number.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def calculated_figure(field: DailyField, today, yesterday, has_previous_day: bool) -> int | None:
+    """Sheet figure for one cell. None means the calculated cell stays blank.
+
+    Temperatures and tank levels are the reading rounded to a whole number.
+    A blank reading stays blank. Hours and meter outputs are today minus the
+    previous calendar day, or 0 when today is 0 or blank. A non-zero today
+    with no previous day stays blank.
+    """
+    kind = calc_kind(field)
+    if kind == "round":
+        number = _as_decimal(today)
+        if number is None:
+            return None
+        return round_half_away_from_zero(number)
+    if kind != "delta":
+        return None
+    today_number = _as_decimal(today)
+    if today_number is None or today_number == 0:
+        return 0
+    if not has_previous_day:
+        return None
+    yesterday_number = _as_decimal(yesterday)
+    if yesterday_number is None:
+        yesterday_number = Decimal(0)
+    return round_half_away_from_zero(today_number - yesterday_number)
+
+
+def limit_tone(figure: int | None, low, high) -> str:
+    """Blue above the high, red below the low. Equal to a limit is neither."""
+    if figure is None:
+        return ""
+    if high is not None and figure > float(high):
+        return "above"
+    if low is not None and figure < float(low):
+        return "below"
+    return ""
+
+
+def _limit_label(value) -> str:
+    if value is None:
+        return ""
+    return format_quantity(value)
+
+
+def load_reading_parameters(session) -> dict[str, dict]:
+    rows = session.query(AdReadingParameter).all()
+    found = {}
+    for row in rows:
+        if row.field_key not in PARAMETER_KEYS:
+            continue
+        low = None if row.low_value is None else float(row.low_value)
+        high = None if row.high_value is None else float(row.high_value)
+        found[row.field_key] = {
+            "low": low,
+            "high": high,
+            "low_label": _limit_label(low),
+            "high_label": _limit_label(high),
+        }
+    return found
+
+
+def ensure_reading_parameters(session) -> int:
+    """Insert spreadsheet limits that are not stored yet. Saved rows stay as they are."""
+    existing = {row.field_key for row in session.query(AdReadingParameter.field_key).all()}
+    added = 0
+    for key, low, high in PARAMETER_SEEDS:
+        if key in existing:
+            continue
+        session.add(
+            AdReadingParameter(
+                field_key=key,
+                low_value=None if low is None else float(low),
+                high_value=None if high is None else float(high),
+                updated_by="",
+            )
+        )
+        added += 1
+    if added:
+        session.flush()
+    return added
+
+
+def parameter_editor_rows(values: dict) -> list[dict]:
+    rows = []
+    current = None
+    for key, _low, _high in PARAMETER_SEEDS:
+        field = READING_BY_KEY[key]
+        if field.group != current:
+            current = field.group
+            rows.append({"kind": "group", "name": current})
+        raw = values.get(key) or {}
+        rows.append(
+            {
+                "kind": "field",
+                "key": key,
+                "code": field.code,
+                "label": field.label,
+                "unit": field.unit,
+                "low": raw.get("low", ""),
+                "high": raw.get("high", ""),
+            }
+        )
+    return rows
+
+
+def parameter_inputs_from_store(stored: dict) -> dict[str, dict]:
+    values = {}
+    for key, _low, _high in PARAMETER_SEEDS:
+        row = stored.get(key) or {}
+        values[key] = {"low": row.get("low_label", ""), "high": row.get("high_label", "")}
+    return values
+
+
+def parameter_inputs_from_form(source) -> dict[str, dict]:
+    values = {}
+    for key, _low, _high in PARAMETER_SEEDS:
+        low = source.get(f"low_{key}", "")
+        high = source.get(f"high_{key}", "")
+        values[key] = {
+            "low": "" if low is None else str(low).strip(),
+            "high": "" if high is None else str(high).strip(),
+        }
+    return values
+
+
+def save_reading_parameters(session, source, updated_by: str = "") -> dict[str, dict]:
+    """Store edited limits. Does not read or write daily readings."""
+    cleaned = []
+    errors = []
+    for key, _low, _high in PARAMETER_SEEDS:
+        field = READING_BY_KEY[key]
+        name = _field_name(field)
+        parsed = {}
+        present = False
+        for side, label in (("low", "Low"), ("high", "High")):
+            form_key = f"{side}_{key}"
+            if form_key not in source:
+                continue
+            present = True
+            raw = source.get(form_key, "")
+            text = "" if raw is None else str(raw).strip()
+            if text == "":
+                parsed[side] = None
+                continue
+            try:
+                parsed[side] = parse_number(text)
+            except AdDailyError:
+                errors.append(f"{label} for {name} needs a number.")
+        if present:
+            cleaned.append((key, parsed))
+    if errors:
+        raise AdDailyError(" ".join(errors))
+
+    existing = {row.field_key: row for row in session.query(AdReadingParameter).all()}
+    now = datetime.now(timezone.utc)
+    who = (updated_by or "")[:255]
+    for key, parsed in cleaned:
+        row = existing.get(key)
+        if row is None:
+            row = AdReadingParameter(field_key=key)
+            session.add(row)
+            existing[key] = row
+        if "low" in parsed:
+            row.low_value = None if parsed["low"] is None else float(parsed["low"])
+        if "high" in parsed:
+            row.high_value = None if parsed["high"] is None else float(parsed["high"])
+        row.updated_at = now
+        row.updated_by = who
+    session.flush()
+    return load_reading_parameters(session)
 
 
 def _add_months(month_start: date, count: int) -> date:
@@ -624,6 +937,7 @@ def load_sheet(
         .all()
     )
     by_date = {row.entry_date: row for row in rows}
+    parameters = load_reading_parameters(session)
     feed_columns = feed_sheet_columns()
     feed_by_key = {field.key: field for field in FEED_FIELDS}
     columns = []
@@ -633,7 +947,9 @@ def load_sheet(
         readings = _loads(row.readings_json) if row else {}
         feeds = _loads(row.feeds_json) if row else {}
         previous = by_date.get(day - timedelta(days=1))
+        previous_readings = _loads(previous.readings_json) if previous else {}
         previous_feeds = _loads(previous.feeds_json) if previous else {}
+        has_previous = previous is not None
         cattle = cattle_slurry_today(feeds, previous_feeds)
         total = total_dry_feed(feeds)
         feed_cells = {}
@@ -645,6 +961,26 @@ def load_sheet(
                 feed_cells[key] = format_quantity(total)
             else:
                 feed_cells[key] = _cell(feed_by_key[key], feeds)
+        calculated_cells = {}
+        calculated_tones = {}
+        for field in READING_FIELDS:
+            if calc_kind(field) == "":
+                calculated_cells[field.key] = _cell(field, readings)
+                calculated_tones[field.key] = ""
+                continue
+            figure = calculated_figure(
+                field,
+                readings.get(field.key),
+                previous_readings.get(field.key),
+                has_previous,
+            )
+            if figure is None:
+                calculated_cells[field.key] = ""
+                calculated_tones[field.key] = ""
+                continue
+            calculated_cells[field.key] = str(figure)
+            bound = parameters.get(field.key) or {}
+            calculated_tones[field.key] = limit_tone(figure, bound.get("low"), bound.get("high"))
         columns.append(
             {
                 "date": day,
@@ -652,6 +988,8 @@ def load_sheet(
                 "weekday": day.strftime("%a"),
                 "day_label": f"{day.day} {day.strftime('%b')}",
                 "reading_cells": {field.key: _cell(field, readings) for field in READING_FIELDS},
+                "calculated_cells": calculated_cells,
+                "calculated_tones": calculated_tones,
                 "feed_cells": feed_cells,
                 "has_entry": row is not None,
                 "is_selected": day == end,
@@ -662,6 +1000,7 @@ def load_sheet(
         "end": end,
         "days": span,
         "columns": columns,
+        "parameters": parameters,
         "feed_columns": feed_columns,
         "prev_end": (start - timedelta(days=1)).isoformat(),
         "next_end": (end + timedelta(days=span)).isoformat(),

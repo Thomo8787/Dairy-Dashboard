@@ -38,6 +38,12 @@ NAV_ITEMS = [
                 "endpoint": "ad_feeds",
                 "permission": "perm_ad",
             },
+            {
+                "id": "ad_parameters",
+                "label": "Parameters",
+                "endpoint": "ad_parameters",
+                "permission": "perm_ad",
+            },
         ],
     },
     {
