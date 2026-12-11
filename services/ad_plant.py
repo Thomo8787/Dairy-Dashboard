@@ -862,22 +862,70 @@ def _heat_balance_keys(role: str) -> tuple[str, ...]:
     )
 
 
-def heat_balance_chart(session, today: date | None = None) -> dict:
-    """Produced, Used and % Used for each day in the Daily Readings window.
+# The dashboard graph opens on this many days, ending today.
+HEAT_GRAPH_DAYS = 30
 
-    Produced is today's CHP heat meter minus yesterday's. Used is the same
-    daily movement for Boiler 1, the dryer and the three digesters, added
-    together. % Used is that Used divided by Produced. A blank meter today
-    counts as no movement. The pasteuriser meter is not added.
+
+def _parse_iso_day(raw) -> date | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if len(text) < 10 or text[4] != "-" or text[7] != "-":
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _first_heat_day(session) -> date | None:
+    """Earliest stored day that has one of the heat meters."""
+    watched = tuple(key for _label, key, _role in HEAT_BALANCE_ROWS if key in READING_BY_KEY)
+    rows = (
+        session.query(AdDailyEntry.entry_date, AdDailyEntry.readings_json)
+        .order_by(AdDailyEntry.entry_date.asc())
+        .all()
+    )
+    for entry_date, raw in rows:
+        readings = _loads(raw)
+        if any(key in readings and readings.get(key) not in (None, "") for key in watched):
+            return _as_date(entry_date)
+    return None
+
+
+def _heat_day_label(day: date, start: date, end: date) -> str:
+    if start.year != end.year:
+        return f"{day.day} {day.strftime('%b %Y')}"
+    return f"{day.day} {day.strftime('%b')}"
+
+
+def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None = None) -> dict:
+    """Produced, Used and % Used for each day in the selected range.
+
+    The graph opens on the last 30 days. From and To can move between the
+    first stored heat reading and today. Produced is today's CHP heat meter
+    minus yesterday's. Used is the same daily movement for Boiler 1, the
+    dryer and the three digesters, added together. % Used is that Used
+    divided by Produced. A blank meter today counts as no movement. The
+    pasteuriser meter is not added.
     """
-    window = resolve_sheet_window(session, None, None, today)
-    start = window["start"]
-    end = window["end"]
+    today = _as_date(today) if today is not None else date.today()
+    earliest = _first_heat_day(session)
+    if earliest is None:
+        return {"range_label": "", "unmapped": heat_balance_unmapped(), "points": [], "slider": None}
+    latest = today if earliest <= today else earliest
+    default_end = today if earliest <= today else earliest
+    default_start = default_end - timedelta(days=HEAT_GRAPH_DAYS - 1)
+    start = _parse_iso_day(raw_from) or default_start
+    end = _parse_iso_day(raw_to) or default_end
+    start = min(max(start, earliest), latest)
+    end = min(max(end, earliest), latest)
+    if start > end:
+        start, end = end, start
     produced_key = _heat_balance_keys("produced")
     use_keys = _heat_balance_keys("use")
     unmapped = set(heat_balance_unmapped())
     uses_incomplete = any(label in unmapped for label, _key, role in HEAT_BALANCE_ROWS if role == "use")
-    watched = tuple(key for _label, key, _role in HEAT_BALANCE_ROWS if key in READING_BY_KEY)
     rows = (
         session.query(AdDailyEntry)
         .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))
@@ -885,14 +933,10 @@ def heat_balance_chart(session, today: date | None = None) -> dict:
         .all()
     )
     by_date = {}
-    has_heat = False
     for row in rows:
-        readings = _loads(row.readings_json)
-        by_date[row.entry_date] = readings
-        if any(key in readings and readings.get(key) not in (None, "") for key in watched):
-            has_heat = True
+        by_date[row.entry_date] = _loads(row.readings_json)
     points = []
-    if has_heat and produced_key:
+    if produced_key:
         day = start
         while day <= end:
             readings = by_date.get(day) or {}
@@ -920,7 +964,7 @@ def heat_balance_chart(session, today: date | None = None) -> dict:
             points.append(
                 {
                     "iso": day.isoformat(),
-                    "label": f"{day.day} {day.strftime('%b')}",
+                    "label": _heat_day_label(day, start, end),
                     "produced": produced,
                     "used": used,
                     "percent_used": percent,
@@ -931,6 +975,12 @@ def heat_balance_chart(session, today: date | None = None) -> dict:
         "range_label": _sheet_range_label(start, end),
         "unmapped": heat_balance_unmapped(),
         "points": points,
+        "slider": {
+            "earliest": earliest.isoformat(),
+            "latest": latest.isoformat(),
+            "from": start.isoformat(),
+            "to": end.isoformat(),
+        },
     }
 
 

@@ -1408,9 +1408,13 @@ class AdDailyTests(unittest.TestCase):
             chart = heat_balance_chart(db, today=date(2026, 12, 11))
         self.assertEqual(heat_balance_unmapped(), [])
         self.assertEqual(chart["unmapped"], [])
-        self.assertEqual(chart["range_label"], "1 Nov – 11 Dec 2026")
+        self.assertEqual(chart["range_label"], "30 Nov – 11 Dec 2026")
+        self.assertEqual(chart["slider"]["earliest"], "2026-11-30")
+        self.assertEqual(chart["slider"]["latest"], "2026-12-11")
+        self.assertEqual(chart["slider"]["from"], "2026-11-30")
+        self.assertEqual(chart["slider"]["to"], "2026-12-11")
         by_day = {point["iso"]: point for point in chart["points"]}
-        self.assertEqual(list(by_day), [day.isoformat() for day in _days(date(2026, 11, 1), date(2026, 12, 11))])
+        self.assertEqual(list(by_day), [day.isoformat() for day in _days(date(2026, 11, 30), date(2026, 12, 11))])
         opening = by_day["2026-11-30"]
         self.assertIsNone(opening["produced"])
         self.assertIsNone(opening["used"])
@@ -1458,6 +1462,37 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(worked["produced"], "3.00")
         self.assertEqual(worked["used"], "2.00")
         self.assertEqual(worked["percent_used"], "66.67")
+
+    def test_heat_graph_opens_on_the_last_thirty_days_and_the_slider_moves_it(self):
+        today = date(2026, 12, 11)
+        older = today - timedelta(days=40)
+        with get_session() as db:
+            save_day(db, older, readings={"chp_heat": "10", "drier_heat": "4"})
+            save_day(db, older + timedelta(days=1), readings={"chp_heat": "12", "drier_heat": "5"})
+            save_day(db, today - timedelta(days=1), readings={"chp_heat": "20", "drier_heat": "8"})
+            save_day(db, today, readings={"chp_heat": "23", "drier_heat": "9"})
+            chart = heat_balance_chart(db, today=today)
+            chosen = heat_balance_chart(
+                db,
+                older.isoformat(),
+                (older + timedelta(days=1)).isoformat(),
+                today=today,
+            )
+            swapped = heat_balance_chart(db, "2099-01-01", "2000-01-01", today=today)
+        self.assertEqual(len(chart["points"]), 30)
+        self.assertEqual(chart["points"][0]["iso"], (today - timedelta(days=29)).isoformat())
+        self.assertEqual(chart["points"][-1]["iso"], today.isoformat())
+        self.assertEqual(chart["slider"]["earliest"], older.isoformat())
+        self.assertEqual(chart["slider"]["latest"], today.isoformat())
+        self.assertNotIn(older.isoformat(), {point["iso"] for point in chart["points"]})
+        self.assertEqual([point["iso"] for point in chosen["points"]], [
+            older.isoformat(),
+            (older + timedelta(days=1)).isoformat(),
+        ])
+        self.assertEqual(chosen["points"][1]["produced"], "2.00")
+        self.assertEqual(chosen["points"][1]["used"], "1.00")
+        self.assertEqual(swapped["slider"]["from"], older.isoformat())
+        self.assertEqual(swapped["slider"]["to"], today.isoformat())
 
     def test_dashboard_graphs_produced_used_and_percent(self):
         import app as dashboard
@@ -1511,6 +1546,15 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn('position: "right"', html)
         self.assertIn('title: { display: true, text: "Date"', html)
         self.assertIn("chart.js@4.4.7", html)
+        self.assertIn('id="heat-from-slider"', html)
+        self.assertIn('id="heat-to-slider"', html)
+        self.assertIn('type="range"', html)
+        self.assertIn(f'value="{yesterday.isoformat()}"', html)
+        self.assertIn(f'value="{today.isoformat()}"', html)
+        narrow = client.get(f"/ad/dashboard?from={today.isoformat()}&to={today.isoformat()}")
+        narrow_html = narrow.get_data(as_text=True)
+        self.assertIn(f'data-ad-heat-day="{today.isoformat()}"', narrow_html)
+        self.assertNotIn(f'data-ad-heat-day="{yesterday.isoformat()}"', narrow_html)
         row = html[html.index(f'data-ad-heat-day="{today.isoformat()}"'):]
         row = row[:row.index("</tr>")]
         self.assertIn("12.20", row)

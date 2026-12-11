@@ -275,7 +275,7 @@ def register_ad_routes(app, page_context_fn):
     def ad_dashboard():
         with get_session() as db:
             board = reading_dashboard(db)
-            heat = heat_balance_chart(db)
+            heat = heat_balance_chart(db, request.args.get("from"), request.args.get("to"))
         return render_template(
             "ad/dashboard.html",
             **page_context_fn("ad_dashboard", ad_dashboard=board, ad_heat=heat),
