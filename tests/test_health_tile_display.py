@@ -1,4 +1,4 @@
-"""Cow Health tiles can show a count, a percentage of the farm's cows, or both."""
+"""Health tiles can show a count, a percentage of that tile's group, or both."""
 
 from __future__ import annotations
 
@@ -21,6 +21,15 @@ from services.health_tile_display import health_tile_display, save_health_tile_d
 from services.home_tiles import stored_herd_summary  # noqa: E402
 
 import app as dashboard  # noqa: E402
+
+
+def _birthday(on: dt.date, months: int) -> dt.date:
+    """Birth date whose completed age on ``on`` is exactly ``months``."""
+    month_index = on.month - 1 - months
+    year = on.year + month_index // 12
+    month = month_index % 12 + 1
+    last = (dt.date(year + (month == 12), 1 if month == 12 else month + 1, 1) - dt.timedelta(days=1)).day
+    return dt.date(year, month, min(on.day, last))
 
 
 class HealthTilePercentTests(unittest.TestCase):
@@ -100,6 +109,146 @@ class HealthTilePercentTests(unittest.TestCase):
         self.assertEqual(cof["cows"], 0)
         self.assertIsNone(cof["mortality_pct"])
         self.assertIsNone(cof["foot_trim_pct"])
+
+    def _animal(
+        self,
+        db,
+        cow_id: str,
+        farm: str,
+        *,
+        lact: float,
+        months: int | None,
+        category: str,
+        gender: str,
+        sbrd: str = "HO",
+    ) -> None:
+        db.add(
+            HerdInventory(
+                cow_id=cow_id,
+                farm=farm,
+                lact=lact,
+                category=category,
+                gender=gender,
+                sbrd=sbrd,
+                bdat=None if months is None else _birthday(self.today, months),
+            )
+        )
+
+    def test_each_rearing_tile_uses_its_own_group(self):
+        with get_session() as db:
+            for index in range(10):
+                self._animal(db, f"calf-{index}", "ALH", lact=0, months=1, category="Youngstock", gender="Female")
+            for index in range(5):
+                self._animal(db, f"ys-{index}", "SFR", lact=0, months=8, category="Youngstock", gender="Female")
+            for index in range(4):
+                self._animal(db, f"beef-alh-{index}", "ALH", lact=0, months=2, category="Beef", gender="Male")
+            for index in range(2):
+                self._animal(db, f"beef-bnk-{index}", "BNK", lact=0, months=4, category="Beef", gender="Male")
+            for index in range(3):
+                self._animal(db, f"bull-{index}", "COF", lact=0, months=1, category="Dairy", gender="Male")
+            self._animal(db, "cow", "ALH", lact=2, months=40, category="Dairy", gender="Female")
+            self._animal(db, "no-age", "ALH", lact=0, months=None, category="Youngstock", gender="Female")
+
+        with get_session() as db:
+            live = build_home_herd_summary(db)
+        self.assertEqual(live["calves"]["animals"], 10)
+        self.assertEqual(live["calves"]["mortality_pct"], 0.0)
+        self.assertNotIn("growth_pct", live["calves"])
+        self.assertEqual(live["youngstock"]["animals"], 5)
+        self.assertNotIn("dlwg_6_pct", live["youngstock"])
+        self.assertNotIn("dlwg_11_pct", live["youngstock"])
+        beef = {row["farm"]: row for row in live["beef_calves"]}
+        self.assertEqual(beef["ALH"]["animals"], 6)
+        self.assertEqual(beef["COF"]["animals"], 3)
+        self.assertEqual(beef["SFR"]["animals"], 0)
+        self.assertIsNone(beef["SFR"]["mortality_pct"])
+
+        payload = {
+            "farms": [{"farm": "ALH", "mortality": 0, "mortality_avg_30d_120": 0, "mortality_status": "green"}],
+            "youngstock": {
+                "mortality": 2,
+                "mortality_avg_30d_120": 1.0,
+                "mortality_status": "red",
+                "certs": 0,
+                "scours": 0,
+                "pneumonia": 0,
+                "da": 0,
+                "dlwg_6": 0.85,
+                "dlwg_11": 0.7,
+                "under_390": 1,
+                "under_390_avg_30d_120": 0.3,
+            },
+            "calves": {
+                "mortality": 1,
+                "mortality_avg_30d_120": 0.3,
+                "mortality_status": "red",
+                "certs": 0,
+                "scours": 2,
+                "pneumonia": 0,
+                "growth": 0.91,
+                "unweighed": 4,
+                "unweighed_avg_30d_120": 1.0,
+            },
+            "beef_calves": [
+                {
+                    "farm": "ALH",
+                    "mortality": 3,
+                    "mortality_avg_30d_120": 1.0,
+                    "mortality_status": "red",
+                    "certs": 0,
+                    "scours": 0,
+                    "pneumonia": 0,
+                },
+                {
+                    "farm": "COF",
+                    "mortality": 0,
+                    "certs": 0,
+                    "scours": 0,
+                    "pneumonia": 1,
+                    "pneumonia_avg_30d_120": 0.3,
+                    "pneumonia_status": "yellow",
+                },
+                {"farm": "SFR", "mortality": 0, "certs": 0, "scours": 0, "pneumonia": 0},
+                {"farm": "PRK", "mortality": 0, "certs": 0, "scours": 0, "pneumonia": 0},
+            ],
+        }
+        with get_session() as db:
+            db.add(AppSetting(key="home.tiles.herd_summary", value=json.dumps(payload)))
+            db.flush()
+            summary = stored_herd_summary(db)
+        calves = summary["calves"]
+        self.assertEqual(calves["animals"], 10)
+        self.assertEqual(calves["mortality"], 1)
+        self.assertEqual(calves["mortality_pct"], 10.0)
+        self.assertEqual(calves["mortality_avg_30d_120_pct"], 3.0)
+        self.assertEqual(calves["mortality_status"], "red")
+        self.assertEqual(calves["scours_pct"], 20.0)
+        self.assertEqual(calves["unweighed_pct"], 40.0)
+        self.assertEqual(calves["unweighed_avg_30d_120_pct"], 10.0)
+        self.assertEqual(calves["growth"], 0.91)
+        self.assertNotIn("growth_pct", calves)
+        young = summary["youngstock"]
+        self.assertEqual(young["animals"], 5)
+        self.assertEqual(young["mortality_pct"], 40.0)
+        self.assertEqual(young["mortality_avg_30d_120_pct"], 20.0)
+        self.assertEqual(young["mortality_status"], "red")
+        self.assertEqual(young["under_390_pct"], 20.0)
+        self.assertEqual(young["under_390_avg_30d_120_pct"], 6.0)
+        self.assertEqual(young["dlwg_6"], 0.85)
+        self.assertEqual(young["dlwg_11"], 0.7)
+        self.assertNotIn("dlwg_6_pct", young)
+        self.assertNotIn("dlwg_11_pct", young)
+        saved_beef = {row["farm"]: row for row in summary["beef_calves"]}
+        self.assertEqual(saved_beef["ALH"]["animals"], 6)
+        self.assertEqual(saved_beef["ALH"]["mortality_pct"], 50.0)
+        self.assertEqual(saved_beef["ALH"]["mortality_avg_30d_120_pct"], 16.7)
+        self.assertEqual(saved_beef["ALH"]["mortality_status"], "red")
+        self.assertEqual(saved_beef["COF"]["animals"], 3)
+        self.assertEqual(saved_beef["COF"]["pneumonia_pct"], 33.3)
+        self.assertEqual(saved_beef["COF"]["pneumonia_avg_30d_120_pct"], 10.0)
+        self.assertEqual(saved_beef["COF"]["pneumonia_status"], "yellow")
+        self.assertEqual(saved_beef["SFR"]["animals"], 0)
+        self.assertIsNone(saved_beef["SFR"]["mortality_pct"])
 
     def test_a_saved_count_still_becomes_a_percentage(self):
         payload = {
@@ -191,7 +340,27 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertIn(">%</button>", health)
         self.assertIn(">BOTH<", health)
         self.assertIn('data-health-display="both" aria-checked="true"', health)
+        self.assertIn('class="home-screen-btn is-selected"', health)
+        self.assertNotIn("health-display-btn", health)
         self.assertIn('data-health-figures="1"', health)
+        self.assertIn(
+            'data-metric="scours" data-health-figures="1" aria-label="Dairy calves Scours"',
+            health,
+        )
+        self.assertIn('data-metric="unweighed" data-health-figures="1"', health)
+        self.assertIn(
+            'data-metric="mortality" data-health-figures="1" aria-label="Beef ALH - Mortality"',
+            health,
+        )
+        self.assertIn(
+            'data-metric="pneumonia" data-health-figures="1" aria-label="Youngstock Pneumonia"',
+            health,
+        )
+        self.assertIn('data-metric="under_390" data-health-figures="1"', health)
+        self.assertIn('data-metric="growth" data-decimals="2" aria-label="Dairy calves DLWG"', health)
+        self.assertNotIn('data-health-figures="1" aria-label="Dairy calves DLWG"', health)
+        self.assertNotIn('data-health-figures="1" aria-label="Youngstock 5-8 month DLWG"', health)
+        self.assertNotIn('data-health-figures="1" aria-label="Youngstock 11 month DLWG"', health)
         self.assertEqual(client.get("/api/events/health-tile-display").get_json()["mode"], "both")
         self.assertEqual(other.get("/api/events/health-tile-display").get_json()["mode"], "percent")
 

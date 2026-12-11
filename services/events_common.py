@@ -3639,10 +3639,10 @@ def _count_home_health(
 
 
 def health_tile_percent(count: float | int | None, cows: int | None) -> float | None:
-    """Cases per 100 cows in the farm's cow herd, to one decimal.
+    """Cases per 100 animals in the tile's own group, to one decimal.
 
-    Half rounds up, so 0.65 is 0.7. There is no percentage when the herd
-    is missing or empty.
+    Half rounds up, so 0.65 is 0.7. There is no percentage when that
+    group is missing or empty.
     """
     if cows is None or cows <= 0 or count is None:
         return None
@@ -3656,8 +3656,11 @@ def health_tile_percent(count: float | int | None, cows: int | None) -> float | 
     return float(percent.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
-# Cow tiles only. Calves, beef, and youngstock keep their counts.
 _COW_HEALTH_PERCENT_METRICS = _HOME_FARM_HEALTH_METRICS + ("foot_trim",)
+# Count tiles in the other Health groups. Daily gain stays a kg/day figure.
+_CALF_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "unweighed")
+_YOUNGSTOCK_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "da", "under_390")
+_BEEF_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia")
 
 
 def _cow_herd_counts(db: Session, farms: list[str]) -> dict[str, int]:
@@ -3699,6 +3702,80 @@ def attach_farm_health_percents(db: Session, farms: list[dict[str, Any]]) -> Non
                 row.get(f"{metric}_avg_30d_120"),
                 cows,
             )
+
+
+def _attach_group_percents(row: dict[str, Any], animals: int, metrics: tuple[str, ...]) -> None:
+    """Percentage of this tile group's own animals. Status stays on the count."""
+    row["animals"] = animals
+    for metric in metrics:
+        row[f"{metric}_pct"] = health_tile_percent(row.get(metric), animals)
+        row[f"{metric}_avg_30d_120_pct"] = health_tile_percent(
+            row.get(f"{metric}_avg_30d_120"),
+            animals,
+        )
+
+
+def _rearing_herd_counts(db: Session, today: dt.date) -> tuple[int, int, dict[str, int]]:
+    """Dairy calves, youngstock, and beef by the farm the beef tile uses.
+
+    The same split as the Health tiles. A lactation-0 dairy heifer under
+    3 months is a dairy calf, one herd. From the 3-month birthday she is
+    youngstock, one herd. A dairy bull or a beef animal at any lactation-0
+    age is beef. An animal recorded as BNK is in the ALH beef set.
+    """
+    farms = list(HERD_FARM_OPTIONS)
+    rows = db.execute(
+        select(
+            HerdInventory.farm,
+            HerdInventory.lact,
+            HerdInventory.bdat,
+            HerdInventory.category,
+            HerdInventory.sbrd,
+            HerdInventory.gender,
+        ).where(HerdInventory.farm.in_(farms))
+    ).all()
+    calves = 0
+    youngstock = 0
+    beef = {code: 0 for code in BEEF_CALF_FARMS}
+    for farm, lact, born, category, sbrd, gender in rows:
+        if _lact_number(lact) != 0:
+            continue
+        band = _rearing_age_band(_coerce_date(born), today)
+        if band is None:
+            continue
+        kind = _inventory_kind(category, sbrd, gender, lact)
+        if kind == "beef":
+            tile_farm = calf_tile_farm(str(farm))
+            if tile_farm in beef:
+                beef[tile_farm] += 1
+            continue
+        if kind != "dairy":
+            continue
+        if band == "calf":
+            calves += 1
+        else:
+            youngstock += 1
+    return calves, youngstock, beef
+
+
+def attach_health_tile_percents(db: Session, summary: dict[str, Any]) -> None:
+    """Add each Health count tile's percentage of its own group.
+
+    Cow tiles use the cows on that farm. Dairy calves, beef, and youngstock
+    use the animals in that tile's group. Daily gain is left as a rate.
+    """
+    attach_farm_health_percents(db, summary.get("farms") or [])
+    calf_count, young_count, beef_counts = _rearing_herd_counts(db, dt.date.today())
+    calves = summary.get("calves")
+    if isinstance(calves, dict):
+        _attach_group_percents(calves, calf_count, _CALF_COUNT_METRICS)
+    youngstock = summary.get("youngstock")
+    if isinstance(youngstock, dict):
+        _attach_group_percents(youngstock, young_count, _YOUNGSTOCK_COUNT_METRICS)
+    for row in summary.get("beef_calves") or []:
+        if not isinstance(row, dict) or not row.get("farm"):
+            continue
+        _attach_group_percents(row, beef_counts.get(str(row["farm"]), 0), _BEEF_COUNT_METRICS)
 
 
 def build_home_herd_summary(db: Session) -> dict[str, Any]:
@@ -3899,15 +3976,14 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     calves.update(calf_weight_tiles)
     youngstock.update(young_weight_tiles)
 
-    farm_rows = [rows[code] for code in farms]
-    attach_farm_health_percents(db, farm_rows)
-
-    return {
-        "farms": farm_rows,
+    summary = {
+        "farms": [rows[code] for code in farms],
         "youngstock": youngstock,
         "calves": calves,
         "beef_calves": beef_calves,
     }
+    attach_health_tile_percents(db, summary)
+    return summary
 
 
 def _shown_count(value: float) -> int:
