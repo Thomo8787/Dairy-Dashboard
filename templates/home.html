@@ -43,14 +43,15 @@
     {% endif %}
     {% if can_herd %}
     <button type="button" class="home-screen-btn{% if not can_production %} is-selected{% endif %}" role="tab" data-home-screen="fertility" aria-selected="{{ 'true' if not can_production else 'false' }}" aria-pressed="{{ 'true' if not can_production else 'false' }}">Fertility</button>
-    <button type="button" class="home-screen-btn" role="tab" data-home-screen="health" aria-selected="false" aria-pressed="false">Health</button>
+    <button type="button" class="home-screen-btn" role="tab" data-home-screen="health" aria-selected="false" aria-pressed="false">Cow Health</button>
+    <button type="button" class="home-screen-btn" role="tab" data-home-screen="youngstock-health" aria-selected="false" aria-pressed="false">Youngstock Health</button>
     {% endif %}
     {% if show_issues %}
     <button type="button" class="home-screen-btn" role="tab" data-home-screen="issues" aria-selected="false" aria-pressed="false">Issues <span id="home-issues-count" class="home-issues-count" hidden></span></button>
     {% endif %}
   </div>
   {% if can_herd %}
-  <div class="health-display" role="radiogroup" aria-label="Health tile figures" hidden>
+  <div class="health-display" role="radiogroup" aria-label="Cow Health tile figures" hidden>
     {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
     <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
     {% endfor %}
@@ -306,7 +307,7 @@
       </div>
     </div>
   </section>
-  <section class="home-section" id="home-health" aria-label="Health" hidden>
+  <section class="home-section home-health-screen" id="home-health" aria-label="Cow Health" hidden>
     {% for farm in farms %}
     <div class="home-farm-block">
       {% set file_status = herd_file_status.get(farm.code) if herd_file_status else none %}
@@ -337,6 +338,8 @@
       </div>
     </div>
     {% endfor %}
+  </section>
+  <section class="home-section home-health-screen" id="home-youngstock-health" aria-label="Youngstock Health" hidden>
     <div class="home-farm-block">
       <h3 class="home-farm-label">Dairy calves</h3>
       <p class="home-row-label">0-3 months</p>
@@ -358,40 +361,11 @@
           <p class="widget-title" title="Average daily gain (kg/day) from birth weight to the latest weight by 110 days of age, weighed in the last 30 days">—</p>
           <p class="widget-sub" title="Average daily gain from birth weight to the latest weight by 110 days of age, weighed in the 90 days before that">—</p>
         </a>
-        <a href="#home-health" class="home-widget status-loading" data-scope="calves" data-metric="unweighed" data-health-figures="1" aria-label="Dairy calves Not weighed">
+        <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="calves" data-metric="unweighed" data-health-figures="1" aria-label="Dairy calves Not weighed">
           <p class="widget-kicker">Not weighed</p>
           <p class="widget-title" title="Dairy calves who reached 100 days in the last 30 days with no weight in the 30 days up to that day">—</p>
           <p class="widget-sub" title="Same count over the 90 days before that ÷ 3">—</p>
         </a>
-      </div>
-    </div>
-    <div class="home-farm-block">
-      <h3 class="home-farm-label">Beef</h3>
-      <p class="home-row-label">All ages</p>
-      <div class="home-widgets home-widgets-beef">
-        {% for row in (beef_calf_farms[:2], beef_calf_farms[2:]) %}
-        <div class="home-beef-row">
-          {% for code in row %}
-          {% if not loop.first %}
-          <div class="home-beef-gap" aria-hidden="true"></div>
-          {% endif %}
-          <div class="home-beef-farm">
-            {% for metric, label, page in [
-              ('mortality', 'Mortality', 'deaths'),
-              ('certs', 'Certs', 'certs'),
-              ('scours', 'Scours', 'scours'),
-              ('pneumonia', 'Pneumonia', 'pneumonia'),
-            ] %}
-            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="Beef {{ code }} - {{ label }}">
-              <p class="widget-kicker">{{ code }} - {{ label }}</p>
-              <p class="widget-title">—</p>
-              <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
-            </a>
-            {% endfor %}
-          </div>
-          {% endfor %}
-        </div>
-        {% endfor %}
       </div>
     </div>
     <div class="home-farm-block">
@@ -421,12 +395,40 @@
           <p class="widget-title" title="Average daily gain to the weight nearest 335 days (within 30 days of that age), weighed in the last 30 days">—</p>
           <p class="widget-sub" title="Average daily gain to the weight nearest 335 days (within 30 days of that age), weighed in the 90 days before that">—</p>
         </a>
-        <a href="#home-health" class="home-widget status-loading" data-scope="youngstock" data-metric="under_390" data-health-figures="1" aria-label="Youngstock Under 390 kg">
+        <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="youngstock" data-metric="under_390" data-health-figures="1" aria-label="Youngstock Under 390 kg">
           <p class="widget-kicker">Under 390 kg</p>
           <p class="widget-title" title="Youngstock under 390 kg at the weight nearest 335 days (within 30 days of that age) in the last 30 days">—</p>
           <p class="widget-sub" title="Same count over the 90 days before that ÷ 3">—</p>
         </a>
       </div>
+    </div>
+    <div class="home-farm-block">
+      <h3 class="home-farm-label">Beef</h3>
+      <p class="home-row-label">All ages</p>
+      {% for code in beef_calf_farms %}
+      <div class="home-farm-line">
+        {% set file_status = herd_file_status.get(code) if herd_file_status else none %}
+        {% set file_ok = file_status.ok if file_status else false %}
+        <div class="home-farm-head">
+          <h3 class="home-farm-label">{{ code }}</h3>
+          <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
+        </div>
+        <div class="home-widgets">
+          {% for metric, label, page in [
+            ('mortality', 'Mortality', 'deaths'),
+            ('certs', 'Certs', 'certs'),
+            ('scours', 'Scours', 'scours'),
+            ('pneumonia', 'Pneumonia', 'pneumonia'),
+          ] %}
+          <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="Beef {{ code }} - {{ label }}">
+            <p class="widget-kicker">{{ code }} - {{ label }}</p>
+            <p class="widget-title">—</p>
+            <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
+          </a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
     </div>
   </section>
   {% endif %}
@@ -478,7 +480,7 @@
 </script>
 <script>
 (() => {
-  const tiles = [...document.querySelectorAll("#home-fertility [data-metric], #home-health [data-metric]")];
+  const tiles = [...document.querySelectorAll("#home-fertility [data-metric], #home-health [data-metric], #home-youngstock-health [data-metric]")];
   if (!tiles.length) return;
 
   const comparisonMetrics = {
@@ -994,12 +996,13 @@
     issues: document.getElementById("home-issues"),
     fertility: document.getElementById("home-fertility"),
     health: document.getElementById("home-health"),
+    "youngstock-health": document.getElementById("home-youngstock-health"),
   };
 
   const SCREEN_PARAM = "screen";
 
   // Home screens share one address. Keep the chosen screen on that address
-  // so Back from a tile (Health → Disease, for example) reopens this screen
+  // so Back from a tile (Cow Health → Disease, for example) reopens this screen
   // instead of the default tab.
   function writeScreen(name) {
     const url = new URL(window.location.href);
