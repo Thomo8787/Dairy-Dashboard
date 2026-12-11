@@ -3,7 +3,8 @@
 One CSV row is one tanker collection. Litres is written to litres_weighbridge.
 Payment Date is the primary calendar day. When that day and the Actual
 Collection date differ, the collection day is used if it has the same sample
-and the same litres.
+and the same litres. The load day stays on the ticket. Collections shows
+Payment Date for that match, and keeps the load day when Payment Date is blank.
 
 ALH uses volume-tolerant matching (within 1000 L / 5%), sample override, and
 provisional blank-sample order matching. Other farms match by sample ID and
@@ -173,6 +174,8 @@ def clear_unfit_weighbridges(rows: list[Any]) -> int:
             continue
         row.litres_weighbridge = None
         row.weighbridge_confirmed = False
+        if hasattr(row, "payment_date"):
+            row.payment_date = None
         cleared += 1
     return cleared
 
@@ -1026,6 +1029,7 @@ def _insert_weighbridge_row(
         shown_sample_id=shown_sample,
         load_number=(max(taken) if taken else 0) + 1,
         litres_weighbridge=litres,
+        payment_date=record.get("payment_date"),
         weighbridge_confirmed=not sample_missing,
         report_month=f"{calendar.month_name[sample_date.month]} {sample_date.year}",
         sample_missing=sample_missing,
@@ -1197,6 +1201,9 @@ def apply_muller_records(
                     continue
                 row.litres_weighbridge = record["litres"]
                 row.weighbridge_confirmed = confirmed
+                # The load day stays on sample_date so the match window is unchanged.
+                # Collections shows the payment day when Müller sent one.
+                row.payment_date = record.get("payment_date")
                 updated_ids.add(row.id)
                 if (
                     fill_temp

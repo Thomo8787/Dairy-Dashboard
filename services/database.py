@@ -1030,6 +1030,9 @@ class NmlMilkResult(Base):
     report_month = Column(String(16))
     report_date = Column(Date)
     sample_date = Column(Date, nullable=False, index=True)
+    # Müller Payment Date for the weighbridge on this load. Collections shows
+    # this day. sample_date stays the load day the match uses.
+    payment_date = Column(Date)
     sample_id = Column(String(32), nullable=False)
     # Sample shown when this load repeats a number already stored on another row.
     shown_sample_id = Column(String(32))
@@ -1473,6 +1476,7 @@ def _ensure_nml_milk_result_columns(engine) -> None:
         ),
         "shown_sample_id": "ALTER TABLE nml_milk_results ADD COLUMN shown_sample_id VARCHAR(32)",
         "match_parts": "ALTER TABLE nml_milk_results ADD COLUMN match_parts TEXT",
+        "payment_date": "ALTER TABLE nml_milk_results ADD COLUMN payment_date DATE",
     }
     with engine.begin() as conn:
         for column, ddl in needed.items():

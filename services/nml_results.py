@@ -190,6 +190,14 @@ def _backfill_nml_matched_flags(session: Any) -> int:
 
 
 
+def _shown_collection_date(row: NmlMilkResult) -> dt.date | None:
+    """Date on the Collections row: Müller payment day, or the load day."""
+    payment = getattr(row, "payment_date", None)
+    if payment is not None:
+        return payment
+    return row.sample_date
+
+
 def _visible_sample(row: NmlMilkResult) -> str:
     """Sample number shown on Collections. A repeated sample keeps the same number."""
     shown = str(getattr(row, "shown_sample_id", None) or "").strip()
@@ -201,12 +209,14 @@ def _visible_sample(row: NmlMilkResult) -> str:
 def _row_to_dict(row: NmlMilkResult, *, today: dt.date | None = None) -> dict[str, Any]:
     sample_missing = bool(row.sample_missing)
     status = _nml_status(row)
+    shown = _shown_collection_date(row)
     return {
         "id": row.id,
         "farm": row.farm or "",
         "producer_ref": row.producer_ref or "",
         "milk_buyer": row.milk_buyer or "",
-        "sample_date": row.sample_date.isoformat() if row.sample_date else "",
+        "sample_date": shown.isoformat() if shown else "",
+        "load_date": row.sample_date.isoformat() if row.sample_date else "",
         "load_number": row.load_number,
         "sample_id": "" if sample_missing else _visible_sample(row),
         "sample_missing": sample_missing,
@@ -579,7 +589,10 @@ def _assemble_collection_rows() -> list[dict[str, Any]]:
         fill_missing_nml_quality(history, today=dt.date.today())
         history.sort(key=lambda row: row.sample_id or "", reverse=True)
         history.sort(key=lambda row: row.load_number if row.load_number is not None else 10**9)
-        history.sort(key=lambda row: row.sample_date or dt.date.min, reverse=True)
+        history.sort(
+            key=lambda row: _shown_collection_date(row) or dt.date.min,
+            reverse=True,
+        )
         rows = [_row_to_dict(row, today=dt.date.today()) for row in history]
         _attach_payment_flags(session, history, rows, selected_farms, None, None)
         _attach_cows_in_milk(session, rows)
