@@ -710,11 +710,17 @@ html.is-pwa .pwa-refresh {
   letter-spacing: 0.02em;
 }
 
-.home-screen-switch {
+.home-screen-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
   margin: 1.35rem 0 0.75rem;
+}
+
+/* The tabs join this row, so the figure buttons can sit on the right. */
+.home-screen-switch {
+  display: contents;
 }
 
 .home-screen-btn {
@@ -740,8 +746,13 @@ html.is-pwa .pwa-refresh {
 .health-display {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.4rem;
-  margin: 0 0 0.75rem;
+  margin-left: auto;
+}
+
+.health-display[hidden] {
+  display: none;
 }
 
 .home-issues-count {
@@ -910,7 +921,7 @@ html.is-pwa .pwa-refresh {
   }
 }
 
-.home-screen-switch + .home-section {
+.home-screen-row + .home-section {
   margin-top: 0;
 }
 
@@ -1025,12 +1036,8 @@ html.is-pwa .pwa-refresh {
   height: clamp(1.35rem, 14cqi, 1.75rem);
 }
 
-/* Both figures share the existing tile. The box size stays put.
+/* Both figures use the same type size as the count and the percent.
    The count sits on the left and the percentage on the right. */
-#home-health .home-widget.is-both {
-  container-type: inline-size;
-}
-
 #home-health .home-widget.is-both .widget-title,
 #home-health .home-widget.is-both .widget-sub {
   align-self: stretch;
@@ -1046,21 +1053,6 @@ html.is-pwa .pwa-refresh {
   gap: 0.45rem;
   white-space: nowrap;
   line-height: 1;
-}
-
-#home-health .home-widget.is-both .widget-title {
-  font-size: clamp(0.72rem, 13cqi, 1.05rem);
-  letter-spacing: 0;
-}
-
-#home-health .home-widget.is-both .health-pair-pct {
-  font-size: 0.78em;
-  font-weight: 700;
-}
-
-#home-health .home-widget.is-both .widget-sub {
-  font-size: clamp(0.62rem, 10cqi, 0.75rem);
-  letter-spacing: 0;
 }
 
 #home-health .home-widgets-beef {

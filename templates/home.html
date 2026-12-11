@@ -36,6 +36,7 @@
   {% set can_production = current_user and current_user.perm_milk_quality %}
   {% set can_herd = current_user and current_user.perm_events %}
   {% if can_production or can_herd %}
+  <div class="home-screen-row">
   <div class="home-screen-switch" role="tablist" aria-label="Home screens">
     {% if can_production %}
     <button type="button" class="home-screen-btn is-selected" role="tab" data-home-screen="production" aria-selected="true" aria-pressed="true">Production</button>
@@ -47,6 +48,14 @@
     {% if show_issues %}
     <button type="button" class="home-screen-btn" role="tab" data-home-screen="issues" aria-selected="false" aria-pressed="false">Issues <span id="home-issues-count" class="home-issues-count" hidden></span></button>
     {% endif %}
+  </div>
+  {% if can_herd %}
+  <div class="health-display" role="radiogroup" aria-label="Health tile figures" hidden>
+    {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
+    <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
   </div>
   {% endif %}
 
@@ -298,11 +307,6 @@
     </div>
   </section>
   <section class="home-section" id="home-health" aria-label="Health" hidden>
-    <div class="health-display" role="radiogroup" aria-label="Health tile figures">
-      {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
-      <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
-      {% endfor %}
-    </div>
     {% for farm in farms %}
     <div class="home-farm-block">
       {% set file_status = herd_file_status.get(farm.code) if herd_file_status else none %}
@@ -983,6 +987,7 @@
 <script>
 (() => {
   const buttons = [...document.querySelectorAll(".home-screen-switch .home-screen-btn")];
+  const healthDisplay = document.querySelector(".home-screen-row .health-display");
   if (!buttons.length) return;
   const panels = {
     production: document.getElementById("home-production"),
@@ -1018,6 +1023,7 @@
     Object.entries(panels).forEach(([key, panel]) => {
       if (panel) panel.hidden = key !== name;
     });
+    if (healthDisplay) healthDisplay.hidden = name !== "health";
     writeScreen(name);
   }
 
