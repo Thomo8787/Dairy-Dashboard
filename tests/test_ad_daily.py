@@ -21,6 +21,8 @@ from services.ad_plant import (  # noqa: E402
     AdDailyError,
     calc_kind,
     calculated_figure,
+    _export_filename_stem,
+    _photo_export_stem,
     export_photos_zip,
     feed_sheet_columns,
     limit_colour,
@@ -378,14 +380,22 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(
             names,
             {
-                "2026-12-07/ch4-1.jpg",
-                "2026-12-07/ch4-2.jpg",
-                "2026-12-07/fit_meter-1.png",
+                "2026-12-07/CH4 pre sulphur plant.jpg",
+                "2026-12-07/CH4 pre sulphur plant-2.jpg",
+                "2026-12-07/CHP 1 Export (733) Meter.png",
             },
         )
-        self.assertEqual(contents["2026-12-07/ch4-1.jpg"], JPEG)
-        self.assertEqual(contents["2026-12-07/fit_meter-1.png"], PNG)
+        self.assertEqual(contents["2026-12-07/CH4 pre sulphur plant.jpg"], JPEG)
+        self.assertEqual(contents["2026-12-07/CH4 pre sulphur plant-2.jpg"], JPEG + b"2")
+        self.assertEqual(contents["2026-12-07/CHP 1 Export (733) Meter.png"], PNG)
         self.assertTrue(all(not name.startswith("2026-12-09/") for name in names))
+
+        with get_session() as db:
+            stored = sorted(
+                photo.filename
+                for photo in db.query(AdMeterPhoto).filter(AdMeterPhoto.meter_key == "ch4")
+            )
+        self.assertEqual(stored, ["ch4.jpg", "later.jpg", "second.jpg"])
 
         with get_session() as db:
             payload, filename, count = export_photos_zip(db, meter_key="ch4")
@@ -395,13 +405,13 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(
             names,
             {
-                "2026-12-07/ch4-1.jpg",
-                "2026-12-07/ch4-2.jpg",
-                "2026-12-09/ch4-1.jpg",
+                "2026-12-07/CH4 pre sulphur plant.jpg",
+                "2026-12-07/CH4 pre sulphur plant-2.jpg",
+                "2026-12-09/CH4 pre sulphur plant.jpg",
             },
         )
-        self.assertEqual(contents["2026-12-09/ch4-1.jpg"], JPEG_OTHER_DAY)
-        self.assertTrue(all("fit_meter" not in name for name in names))
+        self.assertEqual(contents["2026-12-09/CH4 pre sulphur plant.jpg"], JPEG_OTHER_DAY)
+        self.assertTrue(all("CHP 1 Export" not in name for name in names))
 
         with get_session() as db:
             payload, filename, count = export_photos_zip(
@@ -412,12 +422,82 @@ class AdDailyTests(unittest.TestCase):
             )
         names, contents = _zip_contents(payload)
         self.assertEqual(count, 1)
-        self.assertEqual(names, {"2026-12-09/ch4-1.jpg"})
-        self.assertEqual(contents["2026-12-09/ch4-1.jpg"], JPEG_OTHER_DAY)
+        self.assertEqual(names, {"2026-12-09/CH4 pre sulphur plant.jpg"})
+        self.assertEqual(contents["2026-12-09/CH4 pre sulphur plant.jpg"], JPEG_OTHER_DAY)
 
         with get_session() as db:
             _payload, _filename, count = export_photos_zip(db, on_date=THU)
         self.assertEqual(count, 0)
+
+    def test_export_names_use_the_meter_name_on_the_form(self):
+        with get_session() as db:
+            save_photo(db, MON, "tt1", JPEG, content_type="image/jpeg", filename="IMG_1001.jpg")
+            save_photo(db, MON, "tt1", JPEG + b"b", content_type="image/jpeg", filename="IMG_1002.jpg")
+            save_photo(db, MON, "m351", PNG, content_type="image/png", filename="fan-a.png")
+            save_photo(db, MON, "m451", PNG + b"b", content_type="image/png", filename="fan-b.png")
+            save_photo(db, WED, "tt1", JPEG_OTHER_DAY, content_type="image/jpeg", filename="IMG_1003.jpg")
+
+        with get_session() as db:
+            payload, _filename, count = export_photos_zip(db, on_date=MON)
+            rows = db.query(AdMeterPhoto).order_by(AdMeterPhoto.id).all()
+            stored = [(row.meter_key, row.filename) for row in rows]
+        self.assertEqual(count, 4)
+        self.assertEqual(
+            stored,
+            [
+                ("tt1", "IMG_1001.jpg"),
+                ("tt1", "IMG_1002.jpg"),
+                ("m351", "fan-a.png"),
+                ("m451", "fan-b.png"),
+                ("tt1", "IMG_1003.jpg"),
+            ],
+        )
+        names, contents = _zip_contents(payload)
+        self.assertEqual(
+            names,
+            {
+                "2026-12-07/Digester Temperature No.1.jpg",
+                "2026-12-07/Digester Temperature No.1-2.jpg",
+                "2026-12-07/Gas Holder Air Fan.png",
+                "2026-12-07/Gas Holder Air Fan-2.png",
+            },
+        )
+        self.assertEqual(contents["2026-12-07/Digester Temperature No.1.jpg"], JPEG)
+        self.assertEqual(contents["2026-12-07/Digester Temperature No.1-2.jpg"], JPEG + b"b")
+        self.assertEqual(contents["2026-12-07/Gas Holder Air Fan.png"], PNG)
+        self.assertEqual(contents["2026-12-07/Gas Holder Air Fan-2.png"], PNG + b"b")
+
+        with get_session() as db:
+            payload, _filename, count = export_photos_zip(db, meter_key="tt1")
+        self.assertEqual(count, 3)
+        names, contents = _zip_contents(payload)
+        self.assertEqual(
+            names,
+            {
+                "2026-12-07/Digester Temperature No.1.jpg",
+                "2026-12-07/Digester Temperature No.1-2.jpg",
+                "2026-12-09/Digester Temperature No.1.jpg",
+            },
+        )
+        self.assertEqual(contents["2026-12-09/Digester Temperature No.1.jpg"], JPEG_OTHER_DAY)
+
+    def test_export_stem_keeps_the_form_name_and_drops_broken_characters(self):
+        self.assertEqual(_photo_export_stem("ch4"), "CH4 pre sulphur plant")
+        self.assertEqual(_photo_export_stem("tt1"), "Digester Temperature No.1")
+        self.assertEqual(_export_filename_stem("CHP 1 Export (733) Meter"), "CHP 1 Export (733) Meter")
+        self.assertEqual(_export_filename_stem('bad/name: "x" <y>?'), "bad name x y")
+        self.assertEqual(_export_filename_stem("trailing."), "trailing")
+        self.assertEqual(_export_filename_stem("  spaced  "), "spaced")
+        self.assertEqual(_export_filename_stem("CON"), "CON photo")
+        self.assertEqual(_export_filename_stem("aux.txt"), "AUX photo txt")
+        self.assertEqual(_export_filename_stem("a\x00b*c|d"), "a b c d")
+        self.assertEqual(_export_filename_stem("???"), "")
+        self.assertEqual(_photo_export_stem("not-a-meter"), "not-a-meter")
+        long_stem = _export_filename_stem("word " * 80)
+        self.assertLessEqual(len(long_stem), 120)
+        self.assertGreater(len(long_stem), 80)
+        self.assertFalse(long_stem.endswith(" ") or long_stem.endswith("."))
+        self.assertTrue(long_stem.startswith("word word"))
 
     def test_photo_must_be_an_image_of_a_known_meter(self):
         with get_session() as db:
