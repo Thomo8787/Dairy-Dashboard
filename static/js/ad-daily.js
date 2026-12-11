@@ -96,16 +96,29 @@
   var entryDate = page.getAttribute("data-entry-date") || "";
   var saving = false;
 
+  function readingTile(node) {
+    return node && node.closest ? node.closest(".ad-reading") : null;
+  }
+
+  function photoStillNeeded(tile) {
+    return Boolean(tile) && tile.getAttribute("data-photo-required") === "1" && tile.getAttribute("data-photo-have") !== "1";
+  }
+
   function paintLimit(input) {
-    if (!queue || !input || !input.hasAttribute("data-calc")) return;
-    var out = queue.readingIsOutOfRange({
-      value: input.value,
-      yesterday: input.getAttribute("data-yesterday") || "",
-      hasPrevious: input.getAttribute("data-has-previous") === "1",
-      calc: input.getAttribute("data-calc") || "",
-      low: input.getAttribute("data-low") || "",
-      high: input.getAttribute("data-high") || "",
-    });
+    if (!input) return;
+    var tile = readingTile(input);
+    var needsPhoto = photoStillNeeded(tile);
+    var out = needsPhoto;
+    if (queue && input.hasAttribute("data-calc")) {
+      out = needsPhoto || queue.readingIsOutOfRange({
+        value: input.value,
+        yesterday: input.getAttribute("data-yesterday") || "",
+        hasPrevious: input.getAttribute("data-has-previous") === "1",
+        calc: input.getAttribute("data-calc") || "",
+        low: input.getAttribute("data-low") || "",
+        high: input.getAttribute("data-high") || "",
+      });
+    }
     input.classList.toggle("is-out-of-range", out);
   }
 
@@ -185,6 +198,53 @@
     return queue.readAll(localStorage)[entryDate] || null;
   }
 
+  function readingsSaveButton() {
+    var root = document.getElementById("ad-entry-readings");
+    return root ? root.querySelector(".ad-save") : null;
+  }
+
+  function hidePhotoPrompt(tile) {
+    if (!tile) return;
+    var prompt = tile.querySelector("[data-photo-prompt]");
+    var warn = tile.querySelector("[data-photo-warn]");
+    if (prompt) prompt.hidden = true;
+    if (warn) warn.hidden = true;
+  }
+
+  function showPhotoRequired(tile) {
+    if (!tile) return;
+    var prompt = tile.querySelector("[data-photo-prompt]");
+    var warn = tile.querySelector("[data-photo-warn]");
+    if (prompt) prompt.hidden = false;
+    if (warn) {
+      warn.hidden = false;
+      warn.textContent = "Photo required today";
+    }
+    if (prompt && prompt.scrollIntoView) prompt.scrollIntoView({ block: "nearest" });
+  }
+
+  function updateSaveLock() {
+    var save = readingsSaveButton();
+    if (!save) return;
+    var waiting = Array.prototype.some.call(
+      document.querySelectorAll("#ad-entry-readings [data-photo-required]"),
+      function (tile) { return tile.getAttribute("data-photo-have") !== "1"; }
+    );
+    save.disabled = waiting;
+  }
+
+  function confirmPhoto(input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    var tile = readingTile(input);
+    if (!tile || tile.getAttribute("data-photo-required") !== "1") return;
+    tile.setAttribute("data-photo-have", "1");
+    hidePhotoPrompt(tile);
+    var reading = tile.querySelector(".ad-today-slot .field-input");
+    if (reading) paintLimit(reading);
+    updateSaveLock();
+  }
+
   function applyOutcome(outcome) {
     if (!outcome) return;
     if (outcome.state === "saved") {
@@ -193,6 +253,19 @@
       if (outcome.updatedAt) page.setAttribute("data-server-updated-at", outcome.updatedAt);
       var savedDetail = outcome.photoError ? "The photo was not saved. " + outcome.photoError : "";
       showStatus("saved", savedDetail);
+      if (outcome.photoError) {
+        Array.prototype.forEach.call(document.querySelectorAll("#ad-entry-readings [data-photo-required]"), function (tile) {
+          var input = tile.querySelector(".ad-photo-input");
+          var kept = input && input.files && input.files[0];
+          if (kept) return;
+          tile.removeAttribute("data-photo-have");
+          var prompt = tile.querySelector("[data-photo-prompt]");
+          if (prompt) prompt.hidden = false;
+          var reading = tile.querySelector(".ad-today-slot .field-input");
+          if (reading) paintLimit(reading);
+        });
+        updateSaveLock();
+      }
       return;
     }
     if (outcome.state === "stale") {
@@ -299,6 +372,11 @@
       showStatus("pending", "");
     });
     form.addEventListener("submit", function (event) {
+      var readingsSave = readingsSaveButton();
+      if (readingsSave && readingsSave.disabled && event.submitter === readingsSave) {
+        event.preventDefault();
+        return;
+      }
       if (!queue) return;
       event.preventDefault();
       var previous = currentRecord();
@@ -329,8 +407,29 @@
     });
   }
 
+  function noteQueuedPhotos() {
+    var record = currentRecord();
+    var names = {};
+    if (record && record.photos) {
+      record.photos.forEach(function (photo) {
+        if (photo && photo.name && photo.data) names[photo.name] = true;
+      });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("#ad-entry-readings [data-photo-required]"), function (tile) {
+      var input = tile.querySelector(".ad-photo-input");
+      if (!input || !names[input.name]) return;
+      tile.setAttribute("data-photo-have", "1");
+      hidePhotoPrompt(tile);
+      var reading = tile.querySelector(".ad-today-slot .field-input");
+      if (reading) paintLimit(reading);
+    });
+    updateSaveLock();
+  }
+
   paintLimits();
+  updateSaveLock();
   restoreQueued();
+  noteQueuedPhotos();
   flushQueue();
   window.addEventListener("online", function () {
     flushQueue();
@@ -382,10 +481,32 @@
 
   Array.prototype.forEach.call(document.querySelectorAll(".ad-photo-input"), function (input) {
     input.addEventListener("change", function () {
-      var chosen = input.parentElement && input.parentElement.querySelector(".ad-photo-chosen");
-      if (!chosen) return;
-      var file = input.files && input.files[0];
-      chosen.textContent = file ? file.name : "";
+      confirmPhoto(input);
     });
   });
+
+  var readingsRoot = document.getElementById("ad-entry-readings");
+  if (readingsRoot) {
+    readingsRoot.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" || event.isComposing) return;
+      var input = event.target;
+      if (!input || !input.classList || !input.classList.contains("field-input")) return;
+      if (!input.closest(".ad-today-slot")) return;
+      event.preventDefault();
+      var tile = readingTile(input);
+      var filled = String(input.value || "").trim() !== "";
+      if (filled && photoStillNeeded(tile)) {
+        showPhotoRequired(tile);
+        return;
+      }
+      var inputs = Array.prototype.slice.call(readingsRoot.querySelectorAll(".ad-today-slot .field-input"));
+      var next = inputs[inputs.indexOf(input) + 1];
+      if (next) {
+        next.focus();
+        return;
+      }
+      var save = readingsSaveButton();
+      if (save && !save.disabled) save.focus();
+    });
+  }
 })();

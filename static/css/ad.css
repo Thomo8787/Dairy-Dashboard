@@ -290,6 +290,17 @@ html:has(.ad-page) {
   box-shadow: inset 0 0 0 1px #b42318;
 }
 
+.ad-reading-photo {
+  margin-top: 0.35rem;
+}
+
+.ad-photo-warn {
+  margin: 0.25rem 0 0;
+  color: #8a4b08;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
 .ad-reading .ad-photo-flag {
   margin-top: 0;
 }
