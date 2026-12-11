@@ -17,7 +17,7 @@ def _display_children() -> list[dict]:
             "label": code,
             "endpoint": "room_display_farm",
             "endpoint_values": {"farm": code},
-            "any_permissions": ["perm_milk_quality", "perm_events"],
+            "any_permissions": ["perm_display", "perm_milk_quality", "perm_events"],
         }
         for code in HERD_FARM_OPTIONS
     ]
@@ -448,7 +448,7 @@ NAV_ITEMS = [
         "id": "display",
         "label": "Display",
         "endpoint": "room_display",
-        "permission": "perm_home",
+        "any_permissions": ["perm_display", "perm_home"],
         "children": _display_children(),
     },
 ]
@@ -470,17 +470,23 @@ def parent_nav_id(active_nav: str) -> str | None:
 
 def filter_nav_items(user) -> list[dict]:
     """Return nav items the current user may see."""
-    from services.auth import user_has_permission
+    from services.auth import user_has_permission, user_lands_on_display
 
     if user is None:
         return []
 
+    display_home = user_lands_on_display(user)
     filtered: list[dict] = []
     for item in NAV_ITEMS:
+        if item["id"] == "home" and display_home:
+            continue
         if item.get("admin_only") and not user.is_admin:
             continue
         perm = item.get("permission")
         if perm and not user_has_permission(user, perm):
+            continue
+        item_any = item.get("any_permissions")
+        if item_any and not any(user_has_permission(user, key) for key in item_any):
             continue
 
         children = []

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 PERMISSION_KEYS = (
     "perm_home",
+    "perm_display",
     "perm_office",
     "perm_parlours",
     "perm_events",
@@ -37,6 +38,7 @@ PERMISSION_KEYS = (
 
 PERMISSION_LABELS = {
     "perm_home": "Home",
+    "perm_display": "Display",
     "perm_office": "Office",
     "perm_parlours": "Parlours",
     "perm_events": "Events",
@@ -361,7 +363,34 @@ def user_has_permission(user: User | None, permission: str) -> bool:
     return bool(getattr(user, permission, False))
 
 
+# Page menus other than Home and Display. A person with one of these keeps Home.
+_OTHER_MENUS = (
+    "perm_office",
+    "perm_parlours",
+    "perm_events",
+    "perm_stock",
+    "perm_genetics",
+    "perm_milk_quality",
+    "perm_sensehub",
+    "perm_bcms",
+    "perm_ad",
+)
+
+
+def user_lands_on_display(user: User | None) -> bool:
+    """True when Display is the only menu, so Home would be empty."""
+    if not user_has_permission(user, "perm_display"):
+        return False
+    return not any(user_has_permission(user, key) for key in _OTHER_MENUS)
+
+
+def user_can_open_display(user: User | None) -> bool:
+    return user_has_permission(user, "perm_display") or user_has_permission(user, "perm_home")
+
+
 def first_allowed_endpoint(user: User) -> str:
+    if user_lands_on_display(user):
+        return "home"
     mapping = (
         ("perm_home", "home"),
         ("perm_office", "office"),

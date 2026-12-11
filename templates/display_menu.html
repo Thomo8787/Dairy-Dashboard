@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Display · {{ app_name }}{% endblock %}
+{% block page_title %}Display{% endblock %}
+
+{% block content %}
+  <section class="panel">
+    <h2>Farms</h2>
+    <p class="lead">Open a farm display.</p>
+    <div class="actions">
+      {% for link in display_links %}
+        <a class="btn" href="{{ url_for(link.endpoint, **(link.endpoint_values or {})) }}">{{ link.label }}</a>
+      {% else %}
+        <p class="empty">No farms are available.</p>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}

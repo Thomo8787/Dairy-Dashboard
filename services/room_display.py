@@ -86,8 +86,11 @@ def farm_display_payload(db: Session, user, farm: str) -> dict[str, Any]:
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "boards": [],
     }
-    milk = user_has_permission(user, "perm_milk_quality")
-    events = user_has_permission(user, "perm_events")
+    # Display on its own opens the same farm cycle. Milk Quality and Events
+    # still choose the pages when Display is not ticked.
+    show_display = user_has_permission(user, "perm_display")
+    milk = user_has_permission(user, "perm_milk_quality") or show_display
+    events = user_has_permission(user, "perm_events") or show_display
     if milk:
         payload["boards"].append("production")
         payload["production"] = _page(_production_page, db, code)

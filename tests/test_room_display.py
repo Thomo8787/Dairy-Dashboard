@@ -113,6 +113,26 @@ class RoomDisplayTests(unittest.TestCase):
             password="test-pass-123",
             permissions={"perm_home": True},
         )
+        cls.display_only = create_user(
+            email="display-only@example.com",
+            password="test-pass-123",
+            permissions={"perm_display": True},
+        )
+        cls.home_and_display = create_user(
+            email="display-home-and-display@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_display": True},
+        )
+        cls.home_and_office = create_user(
+            email="display-office@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_office": True, "perm_display": True},
+        )
+        cls.ad_home = create_user(
+            email="display-ad-home@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_ad": True},
+        )
 
     def setUp(self):
         _save(
@@ -347,6 +367,110 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertIn('href="/display"', home_html)
         items = filter_nav_items(self.home_only)
         self.assertNotIn("display", [item["id"] for item in items])
+
+    def test_display_only_lands_on_the_farm_menu(self):
+        items = filter_nav_items(self.display_only)
+        self.assertEqual([item["id"] for item in items], ["display"])
+        self.assertEqual(
+            [child["label"] for child in items[0]["children"]],
+            ["ALH", "BNK", "SFR", "PRK", "COF"],
+        )
+        client = self._client(self.display_only.email)
+        home = client.get("/")
+        self.assertEqual(home.status_code, 302)
+        self.assertIn("menu=display", home.headers["Location"])
+        page = client.get("/?menu=display")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        menu = html.split('aria-label="Main"', 1)[1].split("</nav>", 1)[0]
+        self.assertIn('href="/display/ALH"', menu)
+        self.assertNotIn("Home", menu)
+        self.assertNotIn("Herd files", html)
+        self.assertIn(">ALH</a>", html)
+        with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
+            alh = client.get("/display/ALH/api").get_json()
+            bnk = client.get("/display/BNK/api").get_json()
+        self.assertEqual(
+            alh["boards"],
+            ["production", "fertility", "cows", "milk_trend", "fertility_trend", "health_trend"],
+        )
+        self.assertNotIn("youngstock", alh)
+        self.assertIn("youngstock", bnk["boards"])
+        screen = client.get("/display/ALH")
+        self.assertEqual(screen.status_code, 200)
+        self.assertIn('data-menu="/?menu=display"', screen.get_data(as_text=True))
+
+        both = self._client(self.home_and_display.email)
+        landed = both.get("/")
+        self.assertEqual(landed.status_code, 302)
+        self.assertIn("menu=display", landed.headers["Location"])
+        both_menu = both.get("/?menu=display").get_data(as_text=True)
+        both_nav = both_menu.split('aria-label="Main"', 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn("Home", both_nav)
+        self.assertIn('href="/display/ALH"', both_nav)
+        self.assertNotIn("Herd files", both_menu)
+
+    def test_other_menus_keep_home(self):
+        ids = [item["id"] for item in filter_nav_items(self.home_and_office)]
+        self.assertIn("home", ids)
+        self.assertIn("office", ids)
+        self.assertEqual(ids[-1], "display")
+        client = self._client(self.home_and_office.email)
+        page = client.get("/")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("Herd files", html)
+        menu = html.split('aria-label="Main"', 1)[1].split("</nav>", 1)[0]
+        self.assertIn("Home", menu)
+        self.assertIn("Office", menu)
+        self.assertIn("Display", menu)
+
+        ad_items = filter_nav_items(self.ad_home)
+        ad_ids = [item["id"] for item in ad_items]
+        self.assertIn("home", ad_ids)
+        display = next(item for item in ad_items if item["id"] == "display")
+        self.assertEqual([child["label"] for child in display["children"]], ["AD"])
+
+    def test_display_is_a_page_permission_on_the_user_form(self):
+        from services.auth import get_user_by_email
+
+        admin = create_user(
+            email="display-admin@example.com",
+            password="test-pass-123",
+            is_admin=True,
+        )
+        client = self._client(admin.email)
+        html = client.get("/users").get_data(as_text=True)
+        create = html.split("<h2>Existing users</h2>", 1)[0]
+        pages = create.split("<legend>Pages</legend>", 1)[1].split("</fieldset>", 1)[0]
+        actions = create.split("<legend>Actions</legend>", 1)[1].split("</fieldset>", 1)[0]
+        self.assertIn('name="perm_display"', pages)
+        self.assertIn("Display", pages)
+        self.assertLess(pages.index("Home"), pages.index("Display"))
+        self.assertIn('name="perm_home" value="1" checked', pages)
+        self.assertNotIn('name="perm_display" value="1" checked', pages)
+        self.assertNotIn("perm_display", actions)
+
+        saved = client.post(
+            "/users/create",
+            data={
+                "email": "screen@example.com",
+                "password": "test-pass-123",
+                "perm_display": "1",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+        account = get_user_by_email("screen@example.com")
+        self.assertIsNotNone(account)
+        self.assertTrue(account.perm_display)
+        self.assertFalse(account.perm_home)
+        screen = self._client(account.email)
+        menu_page = screen.get("/?menu=display")
+        self.assertEqual(menu_page.status_code, 200)
+        menu = menu_page.get_data(as_text=True).split('aria-label="Main"', 1)[1].split("</nav>", 1)[0]
+        self.assertIn('href="/display/ALH"', menu)
+        self.assertNotIn("Home", menu)
 
     def test_the_farm_screen_has_no_buttons(self):
         client = self._client(self.keeper.email)
