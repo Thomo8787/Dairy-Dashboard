@@ -346,6 +346,62 @@ queue
       }),
       false,
     );
+    // Slurry meter has no high or low. Below yesterday is red. Equal or above stays plain.
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "27051",
+        calc: "delta",
+        low: "",
+        high: "",
+        hasPrevious: true,
+        yesterday: "27052",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "27052",
+        calc: "delta",
+        low: "",
+        high: "",
+        hasPrevious: true,
+        yesterday: "27052",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "27080",
+        calc: "delta",
+        low: "",
+        high: "",
+        hasPrevious: true,
+        yesterday: "27052",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "",
+        calc: "delta",
+        low: "",
+        high: "",
+        hasPrevious: true,
+        yesterday: "27052",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "100",
+        calc: "delta",
+        low: "",
+        high: "",
+        hasPrevious: false,
+        yesterday: "",
+      }),
+      false,
+    );
 
     const payload = "A".repeat(2000);
     const photo = { name: "photo_ch4", filename: "ch4.jpg", type: "image/jpeg", data: payload };
