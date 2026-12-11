@@ -22,9 +22,8 @@
             <p class="ad-alert-name">
               {% if tile.code %}<span class="ad-code">{{ tile.code }}</span>{% endif %}
               <span class="ad-sheet-name">{{ tile.label }}</span>
-              {% if tile.unit %}<span class="ad-unit">{{ tile.unit }}</span>{% endif %}
             </p>
-            <p class="ad-alert-figure">{{ tile.figure }}</p>
+            <p class="ad-alert-figure">{{ tile.figure }}{% if tile.unit %}<span class="ad-unit">{{ tile.unit }}</span>{% endif %}</p>
             <p class="ad-alert-note">{{ tile.note }}</p>
           </li>
         {% endfor %}

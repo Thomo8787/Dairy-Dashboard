@@ -1035,10 +1035,10 @@ html:has(.ad-page) {
   max-height: min(70vh, 42rem);
 }
 
-/* Dashboard tiles. One column on a phone, more once the screen is wide enough
-   for two or three readings side by side. A temperature below its low limit is
-   blue. Every other reading outside its limits is red, the same as calculated
-   Daily Readings. */
+/* Dashboard tiles. Two columns on a phone, more once the screen is wide
+   enough for four or six readings side by side. A temperature below its low
+   limit is blue. Every other reading outside its limits is red, the same as
+   calculated Daily Readings. The unit sits beside the figure. */
 
 .ad-alert-day {
   margin: -0.35rem 0 1rem;
@@ -1048,7 +1048,7 @@ html:has(.ad-page) {
 
 .ad-alert-tiles {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 0.75rem;
   margin: 0;
   padding: 0;
@@ -1060,8 +1060,9 @@ html:has(.ad-page) {
   margin: 0;
   min-width: 0;
   border-radius: 12px;
-  padding: 0.9rem 1rem 1rem;
+  padding: 0.75rem 0.55rem 0.85rem;
   border: 2px solid transparent;
+  container-type: inline-size;
 }
 
 .ad-alert-tile.is-blue {
@@ -1082,15 +1083,30 @@ html:has(.ad-page) {
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.3;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .ad-alert-figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 0.28rem;
   margin: 0.35rem 0 0.2rem;
+  min-width: 0;
   font-size: 2rem;
+  font-size: min(2rem, 18cqi);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
+}
+
+.ad-alert-figure .ad-unit {
+  margin-left: 0;
+  flex: none;
+  font-size: 0.55em;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .ad-alert-note {
@@ -1098,7 +1114,7 @@ html:has(.ad-page) {
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.3;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .ad-alert-clear {
@@ -1113,12 +1129,12 @@ html:has(.ad-page) {
 
 @media (min-width: 700px) {
   .ad-alert-tiles {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr 1fr;
   }
 }
 
 @media (min-width: 1100px) {
   .ad-alert-tiles {
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr 1fr 1fr 1fr;
   }
 }
