@@ -261,9 +261,9 @@ def _fertility_trend_page(db: Session, code: str) -> dict[str, Any]:
         "title": "Last 12 months",
         "note": "Pregnancy rate, heat detection, conception rate, and days to first service.",
         "charts": [
-            {"label": "Preg rate", "points": pregnancy},
-            {"label": "Heat detection", "points": heat},
-            {"label": "Conception rate", "points": conception},
+            {"label": "Preg rate", "suffix": "%", "points": pregnancy},
+            {"label": "Heat detection", "suffix": "%", "points": heat},
+            {"label": "Conception rate", "suffix": "%", "points": conception},
             {"label": "Days to first service", "points": _first_service_points(db, code, start, today, months)},
         ],
     }

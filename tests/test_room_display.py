@@ -248,6 +248,12 @@ class RoomDisplayTests(unittest.TestCase):
             ["Preg rate", "Heat detection", "Conception rate", "Days to first service"],
         )
         self.assertEqual(
+            [chart.get("suffix") for chart in payload["fertility_trend"]["charts"]],
+            ["%", "%", "%", None],
+        )
+        self.assertNotIn("suffix", payload["milk_trend"]["charts"][0])
+        self.assertNotIn("suffix", payload["health_trend"]["charts"][0])
+        self.assertEqual(
             [chart["label"] for chart in payload["health_trend"]["charts"]],
             ["Mortality", "Certs", "Mastitis", "Lameness"],
         )

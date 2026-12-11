@@ -152,7 +152,8 @@
     const shown = Number.isInteger(latest)
       ? latest.toLocaleString("en-GB")
       : latest.toLocaleString("en-GB", { maximumFractionDigits: 1 });
-    card.append(el("p", "room-chart-now", shown));
+    const suffix = chart && chart.suffix === "%" ? "%" : "";
+    card.append(el("p", "room-chart-now", shown + suffix));
     card.append(bars ? barSvg(numbers) : lineSvg(numbers));
     const labelled = points.filter((point) => point && point.label);
     const first = labelled[0];
