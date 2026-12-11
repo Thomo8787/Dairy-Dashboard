@@ -15,41 +15,29 @@
         <li class="ad-summary-tile" data-ad-summary="gas-yield">
           <p class="ad-summary-kicker">Gas Yield</p>
           <p class="ad-summary-figure">
-            {% if ad_heat.summary.gas_yield.value %}
-              {{ ad_heat.summary.gas_yield.value }}<span class="ad-unit">m³/day</span>
-            {% else %}
-              —
-            {% endif %}
+            {% if ad_heat.summary.gas_yield.value %}{{ ad_heat.summary.gas_yield.value }}{% else %}—{% endif %}
           </p>
-          <p class="ad-summary-note">
-            {% if ad_heat.summary.gas_yield.day %}{{ ad_heat.summary.gas_yield.day }}. {% endif %}{{ ad_heat.summary.gas_yield.note }}
-          </p>
+          <p class="ad-summary-label">m³/day</p>
+          {% if ad_heat.summary.gas_yield.day %}<p class="ad-summary-day">{{ ad_heat.summary.gas_yield.day }}</p>{% endif %}
+          <p class="ad-summary-note">{{ ad_heat.summary.gas_yield.note }}</p>
         </li>
         <li class="ad-summary-tile" data-ad-summary="plant-efficiency">
           <p class="ad-summary-kicker">Plant Efficiency</p>
           <p class="ad-summary-figure">
-            {% if ad_heat.summary.plant_efficiency.value %}
-              {{ ad_heat.summary.plant_efficiency.value }}<span class="ad-unit">%</span>
-            {% else %}
-              —
-            {% endif %}
+            {% if ad_heat.summary.plant_efficiency.value %}{{ ad_heat.summary.plant_efficiency.value }}{% else %}—{% endif %}
           </p>
-          <p class="ad-summary-note">
-            {% if ad_heat.summary.plant_efficiency.day %}{{ ad_heat.summary.plant_efficiency.day }}. {% endif %}{{ ad_heat.summary.plant_efficiency.note }}
-          </p>
+          <p class="ad-summary-label">% used</p>
+          {% if ad_heat.summary.plant_efficiency.day %}<p class="ad-summary-day">{{ ad_heat.summary.plant_efficiency.day }}</p>{% endif %}
+          <p class="ad-summary-note">{{ ad_heat.summary.plant_efficiency.note }}</p>
         </li>
         <li class="ad-summary-tile" data-ad-summary="feed-cost">
           <p class="ad-summary-kicker">Cost Analysis</p>
           <p class="ad-summary-figure">
-            {% if ad_heat.summary.feed_cost.value %}
-              £{{ ad_heat.summary.feed_cost.value }}
-            {% else %}
-              —
-            {% endif %}
+            {% if ad_heat.summary.feed_cost.value %}£{{ ad_heat.summary.feed_cost.value }}{% else %}—{% endif %}
           </p>
-          <p class="ad-summary-note">
-            {% if ad_heat.summary.feed_cost.day %}{{ ad_heat.summary.feed_cost.day }}. {% endif %}{{ ad_heat.summary.feed_cost.note }}
-          </p>
+          <p class="ad-summary-label">Feed cost</p>
+          {% if ad_heat.summary.feed_cost.day %}<p class="ad-summary-day">{{ ad_heat.summary.feed_cost.day }}</p>{% endif %}
+          <p class="ad-summary-note">{{ ad_heat.summary.feed_cost.note }}</p>
         </li>
       </ul>
     </section>
@@ -78,17 +66,23 @@
       <p class="ad-alert-clear">No stored meter for {{ ad_heat.unmapped | join(', ') }}.</p>
     {% endif %}
     {% if ad_heat.points %}
-      <h2 id="ad-heat-heading" class="ad-sheet-title">Produced and Used</h2>
-      <p class="ad-quiet">Produced is the CHP heat meter, today minus yesterday. Used adds Boiler 1, the dryer and the three digesters. % Used is Used divided by Produced.</p>
-      <div class="ad-heat-chart-wrap">
-        <canvas id="ad-heat-chart" aria-label="Produced and Used by date, with percent Used on the right axis, {{ ad_heat.range_label }}"></canvas>
-      </div>
-      {% for chart in ad_heat.charts %}
-        <h2 class="ad-sheet-title ad-graph-title">{{ chart.title }}</h2>
-        <div class="ad-heat-chart-wrap">
-          <canvas id="{{ chart.id }}" aria-label="{{ chart.aria }}"></canvas>
+      <div class="ad-graph-rows">
+        <div class="ad-graph-row">
+          <h2 id="ad-heat-heading" class="ad-sheet-title">Produced and Used</h2>
+          <p class="ad-quiet">Produced is the CHP heat meter, today minus yesterday. Used adds Boiler 1, the dryer and the three digesters. % Used is Used divided by Produced.</p>
+          <div class="ad-heat-chart-wrap">
+            <canvas id="ad-heat-chart" aria-label="Produced and Used by date, with percent Used on the right axis, {{ ad_heat.range_label }}"></canvas>
+          </div>
         </div>
-      {% endfor %}
+        {% for chart in ad_heat.charts %}
+          <div class="ad-graph-row">
+            <h2 class="ad-sheet-title">{{ chart.title }}</h2>
+            <div class="ad-heat-chart-wrap">
+              <canvas id="{{ chart.id }}" aria-label="{{ chart.aria }}"></canvas>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
       <div class="ad-heat-data">
       <table>
         <caption>Produced, Used and percent Used by date, {{ ad_heat.range_label }}</caption>
@@ -254,10 +248,10 @@
           yAxisID: "y",
           borderColor: "#2f6b45",
           backgroundColor: "#2f6b45",
-          borderWidth: 2,
-          pointRadius: 2,
-          pointHoverRadius: 4,
-          tension: 0.15,
+          borderWidth: 2.5,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0,
           spanGaps: false,
         },
         {
@@ -266,10 +260,10 @@
           yAxisID: "y",
           borderColor: "#1d4f91",
           backgroundColor: "#1d4f91",
-          borderWidth: 2,
-          pointRadius: 2,
-          pointHoverRadius: 4,
-          tension: 0.15,
+          borderWidth: 2.5,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0,
           spanGaps: false,
         },
         {
@@ -278,10 +272,10 @@
           yAxisID: "y1",
           borderColor: "#b86e00",
           backgroundColor: "#b86e00",
-          borderWidth: 2,
-          pointRadius: 2,
-          pointHoverRadius: 4,
-          tension: 0.15,
+          borderWidth: 2.5,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0,
           spanGaps: false,
         },
       ],
@@ -308,7 +302,7 @@
       scales: {
         x: {
           title: { display: true, text: "Date", color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
-          ticks: { color: "#1a2a1f", maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { family: "Outfit, Segoe UI, sans-serif", size: 12 } },
+          ticks: { color: "#1a2a1f", maxRotation: 0, autoSkip: true, maxTicksLimit: 16, font: { family: "Outfit, Segoe UI, sans-serif", size: 13 } },
           grid: { color: "#e4ebe6" },
         },
         y: {
@@ -344,10 +338,10 @@
       data: points.map((point) => number(point[series.key])),
       borderColor: series.color,
       backgroundColor: series.color,
-      borderWidth: 2,
-      pointRadius: 2,
-      pointHoverRadius: 4,
-      tension: 0.15,
+      borderWidth: 2.5,
+      pointRadius: 4,
+      pointHoverRadius: 6,
+      tension: 0,
       spanGaps: false,
     }));
     for (const limit of spec.limits || []) {
@@ -390,7 +384,7 @@
         scales: {
           x: {
             title: { display: true, text: "Date", color: "#1a2a1f", font: { family: fontFamily, size: 14, weight: 700 } },
-            ticks: { color: "#1a2a1f", maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { family: fontFamily, size: 12 } },
+            ticks: { color: "#1a2a1f", maxRotation: 0, autoSkip: true, maxTicksLimit: 16, font: { family: fontFamily, size: 13 } },
             grid: { color: "#e4ebe6" },
           },
           y: {

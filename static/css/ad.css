@@ -1075,69 +1075,124 @@ html:has(.ad-page) {
 
 .ad-summary-tiles {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.75rem;
-  margin: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0 0 0.35rem;
   padding: 0;
   list-style: none;
 }
 
 .ad-summary-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   margin: 0;
   min-width: 0;
+  min-height: 10.5rem;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 0.9rem 1rem 1rem;
+  border-top: 4px solid var(--accent);
+  border-radius: 14px;
+  padding: 1.15rem 0.85rem 1.2rem;
+  box-shadow: var(--shadow);
+  text-align: center;
+  container-type: inline-size;
+}
+
+.ad-summary-tile[data-ad-summary="plant-efficiency"] {
+  border-top-color: #1d4f91;
+}
+
+.ad-summary-tile[data-ad-summary="feed-cost"] {
+  border-top-color: #b86e00;
 }
 
 .ad-summary-kicker {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 800;
+  letter-spacing: 0.01em;
 }
 
 .ad-summary-figure {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.28rem;
-  margin: 0.25rem 0;
-  font-size: 1.85rem;
+  margin: 0.45rem 0 0.2rem;
+  font-size: clamp(2rem, 16cqi, 3.35rem);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  line-height: 1.1;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.ad-summary-label {
+  margin: 0.35rem 0 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ad-summary-day {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .ad-summary-note {
-  margin: 0;
-  color: var(--muted);
-  font-weight: 700;
-  line-height: 1.35;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
 }
 
-.ad-graph-title {
-  margin-top: 1.25rem;
+.ad-graph-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  margin-top: 0.25rem;
+}
+
+.ad-graph-row {
+  min-width: 0;
+}
+
+.ad-graph-row .ad-sheet-title {
+  margin-bottom: 0.25rem;
+}
+
+.ad-graph-row .ad-quiet {
+  margin-bottom: 0.55rem;
 }
 
 .ad-cost-date {
   width: 10.5rem;
 }
 
-@media (min-width: 800px) {
+@media (max-width: 720px) {
   .ad-summary-tiles {
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: 1fr;
+  }
+
+  .ad-summary-figure {
+    font-size: 2.75rem;
   }
 }
 
 .ad-heat-chart-wrap {
   position: relative;
-  height: 22rem;
-  margin-top: 0.75rem;
-  padding: 0.75rem 0.5rem 0.25rem;
+  height: clamp(32rem, 68vh, 46rem);
+  margin-top: 0.35rem;
+  padding: 0.85rem 0.65rem 0.4rem;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--panel);
+  box-shadow: var(--shadow);
 }
 
 .ad-alert-day {
