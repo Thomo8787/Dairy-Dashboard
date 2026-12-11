@@ -1430,8 +1430,8 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(worked["percent_used"], "97.79")
         self.assertNotEqual(worked["used"], "17.70")
         blank = by_day["2026-12-02"]
-        self.assertEqual(blank["produced"], "0.00")
-        self.assertEqual(blank["used"], "0.00")
+        self.assertIsNone(blank["produced"])
+        self.assertIsNone(blank["used"])
         self.assertIsNone(blank["percent_used"])
 
     def test_heat_balance_adds_boiler_and_rounds_percent(self):
@@ -1467,6 +1467,66 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(worked["produced"], "3.00")
         self.assertEqual(worked["used"], "2.00")
         self.assertEqual(worked["percent_used"], "66.67")
+
+    def test_heat_graph_averages_the_previous_two_reading_days(self):
+        # Daily movements, then the trailing average. A gap is left out rather
+        # than counted as zero. % Used is recalculated from the averages, so
+        # it is not the average of 10 and 90. An explicit zero movement stays
+        # in the average. Plant Efficiency keeps the day's own percentage.
+        def meters(chp, dryer, **extra):
+            readings = {
+                "chp_heat": str(chp),
+                "boiler_heat": "0",
+                "drier_heat": str(dryer),
+                "digester_1_heat": "0",
+                "digester_2_heat": "0",
+                "digester_3_heat": "0",
+            }
+            readings.update(extra)
+            return readings
+
+        with get_session() as db:
+            save_day(db, date(2026, 11, 30), readings=meters(1000, 500, tt1="36"))
+            save_day(db, date(2026, 12, 1), readings=meters(1010, 501, tt1="37.2"))
+            save_day(db, date(2026, 12, 2), readings={"tt1": "38.4"})
+            save_day(db, date(2026, 12, 3), readings=meters(30, 27, tt1="39.1"))
+            save_day(db, date(2026, 12, 4), readings=meters(42, 33, tt1="39.6", chp_gas_flow="1000"))
+            save_day(
+                db,
+                date(2026, 12, 5),
+                readings=meters(42, 33, tt1="39.2", chp_gas_flow="1100"),
+            )
+            chart = heat_balance_chart(db, today=date(2026, 12, 5))
+            narrowed = heat_balance_chart(db, "2026-12-04", "2026-12-04", today=date(2026, 12, 5))
+        by_day = {point["iso"]: point for point in chart["points"]}
+        self.assertEqual(by_day["2026-12-01"]["produced"], "10.00")
+        self.assertEqual(by_day["2026-12-01"]["used"], "1.00")
+        self.assertEqual(by_day["2026-12-01"]["percent_used"], "10.00")
+        gap = by_day["2026-12-02"]
+        self.assertIsNone(gap["produced"])
+        self.assertIsNone(gap["used"])
+        self.assertIsNone(gap["percent_used"])
+        self.assertEqual(gap["tt1"], "38")
+        self.assertEqual(by_day["2026-12-03"]["produced"], "20.00")
+        self.assertEqual(by_day["2026-12-03"]["used"], "14.00")
+        self.assertEqual(by_day["2026-12-03"]["percent_used"], "70.00")
+        self.assertNotEqual(by_day["2026-12-03"]["percent_used"], "50.00")
+        levelled = by_day["2026-12-04"]
+        self.assertEqual(levelled["produced"], "17.33")
+        self.assertEqual(levelled["used"], "11.33")
+        self.assertEqual(levelled["percent_used"], "65.38")
+        self.assertEqual(levelled["tt1"], "40")
+        self.assertNotEqual(levelled["percent_used"], "50.00")
+        zero_day = by_day["2026-12-05"]
+        self.assertEqual(zero_day["produced"], "14.00")
+        self.assertEqual(zero_day["used"], "11.00")
+        self.assertEqual(zero_day["percent_used"], "78.57")
+        self.assertEqual(chart["summary"]["plant_efficiency"]["value"], "50.00")
+        self.assertEqual(chart["summary"]["plant_efficiency"]["iso"], "2026-12-04")
+        self.assertEqual(narrowed["points"][0]["produced"], "17.33")
+        self.assertEqual(narrowed["points"][0]["used"], "11.33")
+        self.assertEqual(narrowed["points"][0]["percent_used"], "65.38")
+        self.assertEqual([point["iso"] for point in narrowed["points"]], ["2026-12-04"])
 
     def test_heat_graph_opens_on_the_last_thirty_days_and_the_slider_moves_it(self):
         today = date(2026, 12, 11)
@@ -1549,6 +1609,10 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn('text: "% Used"', html)
         self.assertIn('position: "left"', html)
         self.assertIn('position: "right"', html)
+        self.assertIn("beginAtZero: true", html)
+        self.assertIn("min: 60", html)
+        self.assertIn("max: 200", html)
+        self.assertIn("previous two days that have readings", html)
         self.assertIn('title: { display: true, text: "Date"', html)
         self.assertIn("chart.js@4.4.7", html)
         self.assertIn('id="heat-from-slider"', html)

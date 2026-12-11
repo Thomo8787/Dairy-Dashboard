@@ -69,7 +69,7 @@
       <div class="ad-graph-rows">
         <div class="ad-graph-row">
           <h2 id="ad-heat-heading" class="ad-sheet-title">Produced and Used</h2>
-          <p class="ad-quiet">Produced is the CHP heat meter, today minus yesterday. Used adds Boiler 1, the dryer and the three digesters. % Used is Used divided by Produced.</p>
+          <p class="ad-quiet">Produced is the CHP heat meter, today minus yesterday. Used adds Boiler 1, the dryer and the three digesters. The lines average that day with the previous two days that have readings, and a day with no reading is left out. % Used is averaged Used divided by averaged Produced.</p>
           <div class="ad-heat-chart-wrap">
             <canvas id="ad-heat-chart" aria-label="Produced and Used by date, with percent Used on the right axis, {{ ad_heat.range_label }}"></canvas>
           </div>
@@ -85,7 +85,7 @@
       </div>
       <div class="ad-heat-data">
       <table>
-        <caption>Produced, Used and percent Used by date, {{ ad_heat.range_label }}</caption>
+        <caption>Trailing 3-day average of Produced, Used and percent Used, {{ ad_heat.range_label }}</caption>
         <thead>
           <tr>
             <th scope="col">Date</th>
@@ -308,6 +308,7 @@
         y: {
           type: "linear",
           position: "left",
+          beginAtZero: true,
           title: { display: true, text: "Produced and Used", color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
           ticks: { color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 12 } },
           grid: { color: "#e4ebe6" },
@@ -315,6 +316,8 @@
         y1: {
           type: "linear",
           position: "right",
+          min: 60,
+          max: 200,
           title: { display: true, text: "% Used", color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
           ticks: {
             color: "#1a2a1f",
