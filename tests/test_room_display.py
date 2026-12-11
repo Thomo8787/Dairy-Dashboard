@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="room-display-", suffix=".sqlite")
@@ -13,7 +14,7 @@ os.close(_fd)
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from services.auth import create_user  # noqa: E402
-from services.database import AppSetting, get_session, init_db  # noqa: E402
+from services.database import AppSetting, HerdInventory, get_session, init_db  # noqa: E402
 from services.events_common import youngstock_health_by_farm  # noqa: E402
 from services.navigation import filter_nav_items  # noqa: E402
 
@@ -184,8 +185,9 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertEqual(payload["farm"], "ALH")
         self.assertEqual(
             payload["boards"],
-            ["production", "fertility", "cows", "milk_trend", "fertility_trend", "youngstock", "health_trend"],
+            ["production", "fertility", "cows", "milk_trend", "fertility_trend", "health_trend"],
         )
+        self.assertNotIn("youngstock", payload)
         self.assertEqual(
             [row["label"] for row in payload["production"]["metrics"]],
             [
@@ -208,10 +210,14 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertNotIn("12.3", json.dumps(payload))
         self.assertNotIn("111", json.dumps(payload["production"]))
         self.assertEqual(payload["cows"]["metrics"][0]["value"], "3")
+        self.assertEqual(payload["cows"]["metrics"][0]["compare"], "1")
         self.assertEqual(payload["cows"]["metrics"][0]["status"], "red")
+        self.assertIn("percent", payload["cows"]["metrics"][0])
+        self.assertIn("compare_percent", payload["cows"]["metrics"][0])
         self.assertEqual(payload["cows"]["metrics"][2]["label"], "Mastitis")
         self.assertEqual(payload["cows"]["metrics"][2]["value"], "9")
         self.assertEqual(len(payload["cows"]["metrics"]), 9)
+        self.assertNotIn("percent", payload["production"]["metrics"][0])
         self.assertEqual(len(payload["fertility"]["metrics"]), 8)
         self.assertEqual(
             [chart["label"] for chart in payload["milk_trend"]["charts"]],
@@ -226,24 +232,25 @@ class RoomDisplayTests(unittest.TestCase):
             ["Mortality", "Certs", "Mastitis", "Lameness"],
         )
         self.assertEqual(len(payload["health_trend"]["charts"][0]["points"]), 6)
-        self.assertNotIn("99", json.dumps(payload["youngstock"]))
-        self.assertEqual(
-            [group["label"] for group in payload["youngstock"]["groups"]],
-            ["Dairy calves", "Youngstock", "Beef"],
-        )
-        beef = payload["youngstock"]["groups"][2]
-        self.assertEqual(beef["metrics"][0]["value"], "7")
-        self.assertNotEqual(beef["metrics"][0]["value"], "6")
+        self.assertEqual(payload["health_trend"]["chart"], "bar")
+        self.assertIsNone(payload["milk_trend"].get("chart"))
+        self.assertIsNone(payload["fertility_trend"].get("chart"))
 
         with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
             bnk = client.get("/display/bnk/api").get_json()
         self.assertEqual(bnk["farm"], "BNK")
+        self.assertIn("youngstock", bnk["boards"])
         self.assertEqual(bnk["production"]["metrics"][0]["value"], "12.3")
         self.assertEqual(bnk["production"]["metrics"][0]["status"], "unknown")
         self.assertEqual(
             [group["label"] for group in bnk["youngstock"]["groups"]],
             ["Dairy calves", "Youngstock"],
         )
+        calf = bnk["youngstock"]["groups"][0]["metrics"][0]
+        self.assertEqual(calf["value"], "0")
+        self.assertEqual(calf["compare"], "0")
+        self.assertNotIn("percent", calf)
+        self.assertNotIn("99", json.dumps(bnk["youngstock"]))
         self.assertNotIn("30.0", json.dumps(bnk["production"]))
 
         with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
@@ -251,6 +258,7 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertEqual(cof["production"]["metrics"][0]["value"], "95.5")
         self.assertEqual(cof["production"]["metrics"][0]["status"], "unknown")
         self.assertEqual(cof["cows"]["metrics"][0]["value"], "—")
+        self.assertIn("youngstock", cof["boards"])
 
     def test_permissions_choose_which_pages_cycle(self):
         milk = self._client(self.milk_only.email)
@@ -264,12 +272,38 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertNotIn("health_trend", milk_payload)
         self.assertEqual(
             events_payload["boards"],
-            ["fertility", "cows", "fertility_trend", "youngstock", "health_trend"],
+            ["fertility", "cows", "fertility_trend", "health_trend"],
         )
+        self.assertNotIn("youngstock", events_payload)
         self.assertNotIn("production", events_payload)
         self.assertNotIn("milk_trend", events_payload)
         self.assertEqual(milk.get("/display").status_code, 302)
         self.assertEqual(milk.get("/display").headers["Location"].endswith("/display/ALH"), True)
+
+    def test_cow_health_shows_the_count_and_the_percent(self):
+        with get_session() as db:
+            for index in range(50):
+                db.add(HerdInventory(farm="ALH", cow_id=f"disp-{index}", lact=2))
+        try:
+            client = self._client(self.keeper.email)
+            with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
+                payload = client.get("/display/ALH/api").get_json()
+            mortality = payload["cows"]["metrics"][0]
+            self.assertEqual(mortality["value"], "3")
+            self.assertEqual(mortality["percent"], "6%")
+            self.assertEqual(mortality["compare"], "1")
+            self.assertEqual(mortality["compare_percent"], "2.8%")
+            mastitis = payload["cows"]["metrics"][2]
+            self.assertEqual(mastitis["value"], "9")
+            self.assertEqual(mastitis["percent"], "18%")
+            self.assertEqual(mastitis["compare"], "—")
+            self.assertEqual(mastitis["compare_percent"], "—")
+            self.assertNotIn("youngstock", payload)
+        finally:
+            with get_session() as db:
+                db.query(HerdInventory).filter(HerdInventory.cow_id.like("disp-%")).delete(
+                    synchronize_session=False
+                )
 
     def test_ad_cycles_its_own_pages_and_stays_off_the_farm(self):
         client = self._client(self.keeper.email)
@@ -300,6 +334,7 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertIn("is-remote-focus", html)
         self.assertIn("ArrowDown", html)
         self.assertIn("ArrowUp", html)
+        self.assertIn('openedMenu === "display"', html)
         home = self._client(self.home_only.email)
         home_html = home.get("/").get_data(as_text=True)
         self.assertNotIn('href="/display/ALH"', home_html)
@@ -315,6 +350,15 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertNotIn("<button", html.lower())
         self.assertNotIn("<a ", html.lower())
         self.assertIn('data-api="/display/ALH/api"', html)
+        self.assertIn("thomasson-farms-logo.webp", html)
+        self.assertIn('class="room-mark room-clock"', html)
+        self.assertNotIn("room-updated", html)
+        self.assertNotIn(">Thomasson Farms<", html)
+        self.assertIn('data-menu="/?menu=display"', html)
+        script = Path("static/js/display.js").read_text(encoding="utf-8")
+        self.assertIn("Escape", script)
+        self.assertIn("Backspace", script)
+        self.assertIn("leaveToMenu", script)
         self.assertIn('data-board-ms="20000"', html)
         self.assertEqual(client.get("/display/nope").status_code, 404)
 
