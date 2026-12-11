@@ -677,6 +677,7 @@ _SNAPSHOT_FIELDS = (
     "report_month",
     "report_date",
     "sample_date",
+    "payment_date",
     "sample_id",
     "shown_sample_id",
     "load_number",
@@ -728,7 +729,7 @@ def _restore_row(session: Any, payload: dict[str, Any]) -> NmlMilkResult:
     values: dict[str, Any] = {}
     for field in _SNAPSHOT_FIELDS:
         value = payload.get(field)
-        if field in {"sample_date", "report_date"} and isinstance(value, str) and value:
+        if field in {"sample_date", "payment_date", "report_date"} and isinstance(value, str) and value:
             value = dt.date.fromisoformat(value)
         values[field] = value
     row = NmlMilkResult(**values)

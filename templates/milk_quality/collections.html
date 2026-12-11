@@ -329,7 +329,8 @@
           average of the other loads that day, or the nearest day for that farm that has
           results. The cross stays, and a later NML file replaces the estimate.
           Upload Müller writes the tanker litres from a Müller CSV onto the weighbridge
-          column. A weighbridge that is a different size from the ticket, or more than about
+          column. The date on that row is the Müller payment date. A row with no
+          payment date keeps the load date. A weighbridge that is a different size from the ticket, or more than about
           1,000 L away, is cleared so the next import can place it on the right load.
           A weighbridge that does not land on a load is added as its own row, including
           a blank sample, a repeated sample, a volume under 1,000 L, or one that could
@@ -1740,7 +1741,7 @@
     const loadLabel = row.load_number != null ? " · Load " + row.load_number : "";
     document.getElementById("edit-collection-title").textContent = "Edit Collection";
     document.getElementById("edit-collection-farm").textContent = farmLabel + loadLabel;
-    document.getElementById("edit-date").value = row.sample_date || "";
+    document.getElementById("edit-date").value = row.load_date || row.sample_date || "";
     document.getElementById("edit-load").value = row.load_number != null ? row.load_number : "";
     document.getElementById("edit-volume").value = row.litres_load != null ? row.litres_load : "";
     document.getElementById("edit-temp").value = formatTemp(row.temp_c);
