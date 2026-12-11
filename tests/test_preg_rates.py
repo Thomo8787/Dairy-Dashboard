@@ -31,7 +31,7 @@ from services.herd_onedrive import (  # noqa: E402
     files_for_kind,
 )
 from services.preg_rate_import import import_preg_rates, parse_preg_rate_csv, parse_preg_rate_file  # noqa: E402
-from services.preg_rate_report import pregnancy_rate_tables  # noqa: E402
+from services.preg_rate_report import pregnancy_rate_tables, preg_rate_tile_sources  # noqa: E402
 
 _SAMPLE = Path(__file__).resolve().parent / "fixtures" / "COFPREGRATE.CSV"
 _FILE_TOTAL = {
@@ -149,6 +149,7 @@ class ParseAndTileTests(unittest.TestCase):
         self.assertEqual(cof["pregnancy_rate"], 0)
         self.assertEqual(cof["heat_detection"], 80)
         self.assertIn("01 Jan 2026", cof["pregnancy_rate_title"])
+        self.assertIn("last complete 21-day pregnancy rate", cof["pregnancy_rate_title"])
         self.assertIn("22 Jan 2026", cof["heat_detection_title"])
 
 
@@ -187,17 +188,46 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertEqual(totals["COF"].aborts, 46)
 
     def test_tiles_use_the_sample_windows(self):
+        as_of = dt.date.today()
         with get_session() as db:
             summary = build_home_herd_summary(db)
+            tiles = preg_rate_tile_sources(db, [row["farm"] for row in summary["farms"]], as_of=as_of)
         for row in summary["farms"]:
-            self.assertEqual(row["pregnancy_rate"], 32)
-            self.assertEqual(row["pregnancy_rate_avg_120"], 32.5)
+            tile = tiles[row["farm"]]
+            self.assertEqual(row["pregnancy_rate"], _shown_rate(tile["pregnancy_rate"]))
+            self.assertEqual(row["pregnancy_rate_avg_120"], _shown_rate(tile["pregnancy_baseline"]))
+            self.assertEqual(row["pregnancy_rate_title"], tile["pregnancy_title"])
+            self.assertEqual(row["pregnancy_rate_avg_120_title"], tile["pregnancy_baseline_title"])
+            self.assertIn("complete 21-day pregnancy", row["pregnancy_rate_title"])
+            self.assertIn("last 6 months", row["pregnancy_rate_avg_120_title"])
             self.assertEqual(row["heat_detection"], 67)
             self.assertEqual(row["heat_detection_avg_120"], 69.17)
-            self.assertIn("02 Oct 2026", row["pregnancy_rate_title"])
-            self.assertIn("29 May 2026 to 11 Sep 2026", row["pregnancy_rate_avg_120_title"])
             self.assertIn("13 Nov 2026", row["heat_detection_title"])
             self.assertIn("10 Jul 2026 to 23 Oct 2026", row["heat_detection_avg_120_title"])
+
+    def test_sample_pregnancy_windows_on_11_december_2026(self):
+        with get_session() as db:
+            tile = preg_rate_tile_sources(db, ["SFR"], as_of=dt.date(2026, 12, 11))["SFR"]
+        # Last 3 complete windows: 21 Aug 36, 11 Sep 36, 02 Oct 32.
+        # Complete windows ending 11 Jun–11 Dec: 19 Jun 29, 10 Jul 26, 31 Jul 40,
+        # 21 Aug 36, 11 Sep 36, 02 Oct 32. 23 Oct and 13 Nov are not pregnancy-checked.
+        self.assertAlmostEqual(tile["pregnancy_rate"], (36 + 36 + 32) / 3)
+        self.assertAlmostEqual(tile["pregnancy_baseline"], (29 + 26 + 40 + 36 + 36 + 32) / 6)
+        self.assertEqual(round(tile["pregnancy_rate"], 2), 34.67)
+        self.assertEqual(round(tile["pregnancy_baseline"], 2), 33.17)
+        self.assertEqual(
+            tile["pregnancy_title"],
+            "Average of the last 3 complete 21-day pregnancy rates, "
+            "windows ending 21 Aug 2026 to 02 Oct 2026",
+        )
+        self.assertEqual(
+            tile["pregnancy_baseline_title"],
+            "Average of the 6 complete 21-day pregnancy rates "
+            "ending in the last 6 months (11 Jun 2026 to 11 Dec 2026), "
+            "windows ending 19 Jun 2026 to 02 Oct 2026",
+        )
+        self.assertEqual(tile["heat_detection"], 67)
+        self.assertAlmostEqual(tile["heat_baseline"], (56 + 76 + 67 + 75 + 72 + 69) / 6)
 
     def test_page_shows_one_table_per_farm_and_the_sample_numbers(self):
         with get_session() as db:
@@ -268,6 +298,9 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertEqual(home.status_code, 200)
         home_html = home.get_data(as_text=True)
         self.assertIn(">Preg rate<", home_html)
+        self.assertIn("Average of the last 3 complete 21-day pregnancy rates", home_html)
+        self.assertIn("ending in the last 6 months", home_html)
+        self.assertNotIn("Average of the 6 pregnancy rates in the windows before that", home_html)
         self.assertNotIn("Youngstock pregnancy rate", home_html)
         self.assertLess(
             home_html.find(">Preg rate<"),
@@ -290,8 +323,12 @@ class ImportAndPageTests(unittest.TestCase):
         api = client.get("/api/events/home-herd-summary")
         body = api.get_json()
         cof = next(row for row in body["farms"] if row["farm"] == "COF")
-        self.assertEqual(cof["pregnancy_rate"], 32)
-        self.assertEqual(cof["pregnancy_rate_avg_120"], 32.5)
+        with get_session() as db:
+            tile = preg_rate_tile_sources(db, ["COF"], as_of=dt.date.today())["COF"]
+        self.assertEqual(cof["pregnancy_rate"], _shown_rate(tile["pregnancy_rate"]))
+        self.assertEqual(cof["pregnancy_rate_avg_120"], _shown_rate(tile["pregnancy_baseline"]))
+        self.assertEqual(cof["pregnancy_rate_title"], tile["pregnancy_title"])
+        self.assertEqual(cof["pregnancy_rate_avg_120_title"], tile["pregnancy_baseline_title"])
         self.assertEqual(cof["heat_detection"], 67)
         self.assertEqual(cof["heat_detection_avg_120"], 69.17)
 
@@ -397,6 +434,127 @@ class TotalRowTests(unittest.TestCase):
         table = self._tables(["SFR"])[0]
         self.assertEqual(len(table["rows"]), 1)
         self.assertIsNone(table["total"])
+
+
+def _shown_rate(value: float | None) -> float | None:
+    if value is None:
+        return None
+    return round(value, 2)
+
+
+class PregnancyWindowTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(HerdPregRate).delete()
+
+    def _save(self, farm: str, rows: list[dict]) -> None:
+        with get_session() as db:
+            for row in rows:
+                db.add(HerdPregRate(farm=farm, **row))
+
+    def _tile(self, farm: str, as_of: dt.date) -> dict:
+        with get_session() as db:
+            return preg_rate_tile_sources(db, [farm], as_of=as_of)[farm]
+
+    def test_six_month_window_includes_the_start_day_and_skips_unchecked_cycles(self):
+        self._save(
+            "SFR",
+            [
+                _rate_row(dt.date(2026, 6, 10), pregnancy_pct=10),
+                _rate_row(dt.date(2026, 6, 11), pregnancy_pct=20),
+                _rate_row(dt.date(2026, 8, 1), pregnancy_pct=30),
+                _rate_row(dt.date(2026, 9, 1), pregnancy_pct=40),
+                _rate_row(dt.date(2026, 10, 1), pregnancy_pct=50),
+                _rate_row(
+                    dt.date(2026, 10, 22),
+                    heat_detection_pct=80,
+                    preg_eligible=0,
+                    pregnant=0,
+                    pregnancy_pct=0,
+                ),
+                _rate_row(
+                    dt.date(2026, 11, 12),
+                    heat_detection_pct=90,
+                    preg_eligible=0,
+                    pregnant=0,
+                    pregnancy_pct=0,
+                ),
+                _rate_row(dt.date(2026, 12, 20), pregnancy_pct=99, heat_detection_pct=99),
+            ],
+        )
+        tile = self._tile("SFR", dt.date(2026, 12, 11))
+        self.assertAlmostEqual(tile["pregnancy_rate"], (30 + 40 + 50) / 3)
+        self.assertAlmostEqual(tile["pregnancy_baseline"], (20 + 30 + 40 + 50) / 4)
+        self.assertIn("01 Aug 2026 to 01 Oct 2026", tile["pregnancy_title"])
+        self.assertIn("11 Jun 2026 to 11 Dec 2026", tile["pregnancy_baseline_title"])
+        self.assertIn("11 Jun 2026 to 01 Oct 2026", tile["pregnancy_baseline_title"])
+        self.assertNotIn("10 Jun 2026", tile["pregnancy_baseline_title"])
+        self.assertNotIn("20 Dec 2026", tile["pregnancy_title"])
+        self.assertEqual(tile["heat_detection"], 99)
+        self.assertIn("20 Dec 2026", tile["heat_title"])
+
+    def test_a_real_zero_counts_and_a_cycle_on_the_as_of_day_counts(self):
+        self._save(
+            "COF",
+            [
+                _rate_row(dt.date(2026, 10, 1), pregnancy_pct=30),
+                _rate_row(dt.date(2026, 10, 22), pregnancy_pct=0, preg_eligible=10, pregnant=0),
+                _rate_row(dt.date(2026, 11, 12), pregnancy_pct=40),
+            ],
+        )
+        tile = self._tile("COF", dt.date(2026, 11, 12))
+        self.assertAlmostEqual(tile["pregnancy_rate"], (30 + 0 + 40) / 3)
+        self.assertIn("01 Oct 2026 to 12 Nov 2026", tile["pregnancy_title"])
+        self.assertAlmostEqual(tile["pregnancy_baseline"], (30 + 0 + 40) / 3)
+
+    def test_fewer_than_three_cycles_uses_the_ones_that_exist(self):
+        self._save(
+            "PRK",
+            [
+                _rate_row(dt.date(2026, 1, 1), pregnancy_pct=0, preg_eligible=10, pregnant=0),
+                _rate_row(dt.date(2026, 1, 22), heat_detection_pct=80, preg_eligible=0, pregnant=0, pregnancy_pct=0),
+            ],
+        )
+        tile = self._tile("PRK", dt.date(2026, 12, 11))
+        self.assertEqual(tile["pregnancy_rate"], 0)
+        self.assertIsNone(tile["pregnancy_baseline"])
+        self.assertEqual(
+            tile["pregnancy_title"],
+            "Average of the last complete 21-day pregnancy rate, window ending 01 Jan 2026",
+        )
+        self.assertEqual(
+            tile["pregnancy_baseline_title"],
+            "No complete 21-day pregnancy rate in the last 6 months (11 Jun 2026 to 11 Dec 2026)",
+        )
+        self.assertEqual(tile["heat_detection"], 80)
+
+    def test_six_months_before_a_short_month_uses_the_last_day(self):
+        self._save(
+            "ALH",
+            [
+                _rate_row(dt.date(2025, 2, 27), pregnancy_pct=10),
+                _rate_row(dt.date(2025, 2, 28), pregnancy_pct=20),
+                _rate_row(dt.date(2024, 2, 28), pregnancy_pct=30),
+                _rate_row(dt.date(2024, 2, 29), pregnancy_pct=40),
+            ],
+        )
+        ordinary = self._tile("ALH", dt.date(2025, 8, 31))
+        self.assertAlmostEqual(ordinary["pregnancy_baseline"], 20)
+        self.assertNotIn("27 Feb 2025", ordinary["pregnancy_baseline_title"])
+        self.assertIn("28 Feb 2025", ordinary["pregnancy_baseline_title"])
+        leap = self._tile("ALH", dt.date(2024, 8, 31))
+        self.assertAlmostEqual(leap["pregnancy_baseline"], 40)
+        self.assertNotIn("28 Feb 2024", leap["pregnancy_baseline_title"])
+        self.assertIn("29 Feb 2024", leap["pregnancy_baseline_title"])
+
+    def test_no_windows_says_so(self):
+        tile = self._tile("BNK", dt.date(2026, 12, 11))
+        self.assertIsNone(tile["pregnancy_rate"])
+        self.assertIsNone(tile["pregnancy_baseline"])
+        self.assertEqual(tile["pregnancy_title"], "No complete 21-day pregnancy rate imported")
+        self.assertIn("11 Jun 2026 to 11 Dec 2026", tile["pregnancy_baseline_title"])
+        self.assertIsNone(tile["heat_detection"])
 
 
 def _every_21_days(end: dt.date, count: int, **overrides) -> list[dict]:
