@@ -375,6 +375,24 @@
         }
         if (key === "Enter" && link.href) window.location.assign(link.href);
       });
+
+      const openedMenu = new URLSearchParams(location.search).get("menu");
+      if (openedMenu === "display") {
+        const parent = [...sidebar.querySelectorAll("a.nav-link")].find((link) => {
+          const href = link.getAttribute("href") || "";
+          return href === "/display" || href.endsWith("/display");
+        });
+        const group = parent && parent.closest(".nav-group");
+        if (group) {
+          openSubmenu(group);
+          const focus = (new URLSearchParams(location.search).get("focus") || "").toLowerCase();
+          const farms = [...group.querySelectorAll("a.nav-sub-link")];
+          const current = focus
+            ? farms.find((link) => (link.getAttribute("href") || "").toLowerCase().endsWith("/display/" + focus))
+            : null;
+          focusNavLink(current || farms[0] || parent);
+        }
+      }
     }
 
     const SYNC_POLL_KEY = "dairyDashboard.syncPollUrl";

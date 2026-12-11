@@ -2,9 +2,11 @@
 
 A farm display cycles that farm only: the production tiles, the fertility
 tiles, the cow health tiles, a 3-month milk graph, a 12-month fertility
-graph, youngstock, then a 6-month cow health graph. Youngstock uses the
-same counts as the Home tiles, kept on the farm. Beef recorded as BNK stays
-on ALH. The AD display is shared and cycles its own pages.
+graph, youngstock, then a 6-month cow health graph. ALH skips youngstock.
+The other farms keep it, using the same counts as the Home tiles, kept on
+the farm. Beef recorded as BNK stays on ALH. Cow health shows the count and
+the percentage, with the usual average underneath. The 6-month health page
+is bars. The AD display is shared and cycles its own pages.
 """
 
 from __future__ import annotations
@@ -100,8 +102,9 @@ def farm_display_payload(db: Session, user, farm: str) -> dict[str, Any]:
     if events:
         payload["boards"].append("fertility_trend")
         payload["fertility_trend"] = _page(_fertility_trend_page, db, code)
-        payload["boards"].append("youngstock")
-        payload["youngstock"] = _page(_youngstock_page, db, code)
+        if code != "ALH":
+            payload["boards"].append("youngstock")
+            payload["youngstock"] = _page(_youngstock_page, db, code)
         payload["boards"].append("health_trend")
         payload["health_trend"] = _page(_health_trend_page, db, code)
     return payload
@@ -192,7 +195,9 @@ def _cows_page(db: Session, code: str) -> dict[str, Any]:
     return {
         "title": "Cow health",
         "note": _HEALTH_NOTE,
-        "metrics": _health_metrics(_farm_row(summary.get("farms"), code), _COW_TILES),
+        "metrics": _health_metrics(
+            _farm_row(summary.get("farms"), code), _COW_TILES, percents=True
+        ),
     }
 
 
@@ -281,6 +286,7 @@ def _health_trend_page(db: Session, code: str) -> dict[str, Any]:
     return {
         "title": "Health, last 6 months",
         "note": "Cow mortality, certs, mastitis, and lameness.",
+        "chart": "bar",
         "charts": charts,
     }
 
@@ -320,17 +326,27 @@ def _ad_pages(db: Session) -> dict[str, Any]:
     }
 
 
-def _health_metrics(row: dict | None, tiles: tuple) -> list[dict[str, str]]:
+def _health_metrics(row: dict | None, tiles: tuple, *, percents: bool = False) -> list[dict[str, str]]:
+    """Count, with the usual average underneath.
+
+    Cow health also shows the percentage of the current herd beside the
+    count, and the usual average as a count and a percentage. Youngstock
+    stays a count.
+    """
     source = row or {}
-    return [
-        _metric(
+    metrics = []
+    for key, label in tiles:
+        metric = _metric(
             label,
             _fmt_int(source.get(key)),
             _fmt_int(source.get(f"{key}_avg_30d_120")),
             _status(source.get(f"{key}_status")),
         )
-        for key, label in tiles
-    ]
+        if percents:
+            metric["percent"] = _fmt_health_pct(source.get(f"{key}_pct"))
+            metric["compare_percent"] = _fmt_health_pct(source.get(f"{key}_avg_30d_120_pct"))
+        metrics.append(metric)
+    return metrics
 
 
 def _production_status(key, value, compare, bacto_days, temp_days) -> str:
@@ -601,6 +617,17 @@ def _number(value: Any) -> float | None:
     if not math.isfinite(number):
         return None
     return number
+
+
+def _fmt_health_pct(value: Any) -> str:
+    """One decimal, matching the Home BOTH percentage. A whole number drops the decimal."""
+    number = _number(value)
+    if number is None:
+        return _DASH
+    quant = Decimal(str(number)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if quant == quant.to_integral_value():
+        return f"{int(quant)}%"
+    return f"{quant}%"
 
 
 def _fmt_int(value: Any) -> str:

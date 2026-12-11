@@ -13,7 +13,6 @@
   const noteEl = document.getElementById("room-note");
   const boardEl = document.getElementById("room-board");
   const clockEl = document.getElementById("room-clock");
-  const updatedEl = document.getElementById("room-updated");
   const progressEl = document.getElementById("room-progress-bar");
 
   let payload = null;
@@ -33,13 +32,25 @@
     return "status-" + (STATUSES.has(status) ? status : "unknown");
   }
 
+  function pairFigure(node, primary, secondary) {
+    const main = primary || "—";
+    const other = secondary || "—";
+    if (secondary == null || secondary === "" || (main === "—" && other === "—")) {
+      node.textContent = main;
+      return;
+    }
+    const pair = el("span", "room-metric-pair");
+    pair.append(el("span", "room-metric-count", main), el("span", "room-metric-pct", other));
+    node.append(pair);
+  }
+
   function metricCard(metric) {
     const card = el("div", "room-metric " + statusClass(metric && metric.status));
-    card.append(
-      el("p", "room-metric-label", (metric && metric.label) || ""),
-      el("p", "room-metric-value", (metric && metric.value) || "—"),
-      el("p", "room-metric-compare", (metric && metric.compare) || "—")
-    );
+    const value = el("p", "room-metric-value");
+    const compare = el("p", "room-metric-compare");
+    pairFigure(value, metric && metric.value, metric && metric.percent);
+    pairFigure(compare, metric && metric.compare, metric && metric.compare_percent);
+    card.append(el("p", "room-metric-label", (metric && metric.label) || ""), value, compare);
     return card;
   }
 
@@ -88,8 +99,44 @@
     return svg;
   }
 
-  function chartCard(chart) {
-    const card = el("section", "room-chart");
+  function barSvg(values) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 100 40");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "room-bars");
+    const finite = values.filter((value) => value != null);
+    const max = Math.max(0, ...finite);
+    const span = max || 1;
+    const count = Math.max(values.length, 1);
+    const slot = 100 / count;
+    const barWidth = Math.max(slot * 0.62, 0.8);
+    const baseline = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    baseline.setAttribute("x1", "0");
+    baseline.setAttribute("x2", "100");
+    baseline.setAttribute("y1", "38");
+    baseline.setAttribute("y2", "38");
+    baseline.setAttribute("stroke", "currentColor");
+    baseline.setAttribute("stroke-width", "1");
+    baseline.setAttribute("vector-effect", "non-scaling-stroke");
+    baseline.setAttribute("opacity", "0.35");
+    svg.append(baseline);
+    values.forEach((value, index) => {
+      if (value == null || value <= 0) return;
+      const height = Math.max((value / span) * 34, 0.8);
+      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      rect.setAttribute("x", (index * slot + (slot - barWidth) / 2).toFixed(2));
+      rect.setAttribute("y", (38 - height).toFixed(2));
+      rect.setAttribute("width", barWidth.toFixed(2));
+      rect.setAttribute("height", height.toFixed(2));
+      rect.setAttribute("fill", "currentColor");
+      svg.append(rect);
+    });
+    return svg;
+  }
+
+  function chartCard(chart, bars) {
+    const card = el("section", "room-chart" + (bars ? " is-bars" : ""));
     card.append(el("h2", "room-chart-label", (chart && chart.label) || ""));
     const points = (chart && chart.points) || [];
     const numbers = points.map((point) => {
@@ -106,7 +153,7 @@
       ? latest.toLocaleString("en-GB")
       : latest.toLocaleString("en-GB", { maximumFractionDigits: 1 });
     card.append(el("p", "room-chart-now", shown));
-    card.append(lineSvg(numbers));
+    card.append(bars ? barSvg(numbers) : lineSvg(numbers));
     const labelled = points.filter((point) => point && point.label);
     const first = labelled[0];
     const last = labelled[labelled.length - 1];
@@ -116,7 +163,8 @@
 
   function renderCharts(data) {
     const page = el("div", "room-charts");
-    (data.charts || []).slice(0, 4).forEach((chart) => page.append(chartCard(chart)));
+    const bars = data && data.chart === "bar";
+    (data.charts || []).slice(0, 4).forEach((chart) => page.append(chartCard(chart, bars)));
     boardEl.replaceChildren(page);
   }
 
@@ -241,33 +289,11 @@
     const found = boards.indexOf(current);
     index = found >= 0 ? found : 0;
     render();
-    paintUpdated(data.updated_at, false);
     if (!started) {
       started = true;
       startProgress();
       timer = window.setTimeout(advance, BOARD_MS);
     }
-  }
-
-  function paintUpdated(iso, stale) {
-    if (!updatedEl) return;
-    updatedEl.classList.toggle("is-stale", Boolean(stale));
-    if (!iso) {
-      updatedEl.textContent = stale ? "Not updated" : "";
-      return;
-    }
-    const when = new Date(iso);
-    if (Number.isNaN(when.getTime())) {
-      updatedEl.textContent = stale ? "Not updated" : "";
-      return;
-    }
-    const clock = when.toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      timeZone: "Europe/London",
-    });
-    updatedEl.textContent = stale ? "Last updated " + clock : "Updated " + clock;
   }
 
   function paintClock() {
@@ -287,8 +313,7 @@
       if (!res.ok) throw new Error("status");
       apply(data);
     } catch (_err) {
-      if (payload) paintUpdated(payload.updated_at, true);
-      else showMessage("Figures are not available right now.");
+      if (!payload) showMessage("Figures are not available right now.");
     }
   }
 
@@ -297,7 +322,31 @@
   refresh();
   window.setInterval(refresh, REFRESH_MS);
 
+  let leaving = false;
+
+  function leaveToMenu() {
+    if (leaving) return;
+    leaving = true;
+    window.clearTimeout(timer);
+    const menu = root.dataset.menu || "/?menu=display";
+    const parts = location.pathname.split("/").filter(Boolean);
+    const focus = parts[0] === "display" && parts[1] && parts[1] !== "api" ? parts[1] : "";
+    const url = new URL(menu, location.origin);
+    if (focus) url.searchParams.set("focus", focus);
+    window.location.assign(url.pathname + url.search);
+  }
+
+  const BACK_KEYS = new Set(["Escape", "Backspace", "Back", "BrowserBack", "GoBack", "XF86Back"]);
+  const BACK_CODES = new Set([4, 461, 10009]);
+
   window.addEventListener("keydown", (event) => {
-    if (event.key.indexOf("Arrow") === 0 || event.key === "Enter") event.preventDefault();
+    if (event.key.indexOf("Arrow") === 0 || event.key === "Enter") {
+      event.preventDefault();
+      return;
+    }
+    if (BACK_KEYS.has(event.key) || BACK_CODES.has(event.keyCode)) {
+      event.preventDefault();
+      leaveToMenu();
+    }
   });
 })();

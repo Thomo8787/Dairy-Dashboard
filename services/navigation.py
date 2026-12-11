@@ -41,13 +41,6 @@ NAV_ITEMS = [
         "children": [],
     },
     {
-        "id": "display",
-        "label": "Display",
-        "endpoint": "room_display",
-        "permission": "perm_home",
-        "children": _display_children(),
-    },
-    {
         "id": "ad",
         "label": "AD Plant",
         "endpoint": "ad_daily",
@@ -451,6 +444,13 @@ NAV_ITEMS = [
             },
         ],
     },
+    {
+        "id": "display",
+        "label": "Display",
+        "endpoint": "room_display",
+        "permission": "perm_home",
+        "children": _display_children(),
+    },
 ]
 
 
@@ -506,4 +506,7 @@ def filter_nav_items(user) -> list[dict]:
         if item["id"] == "display" and not children:
             continue
         filtered.append({**item, "children": children})
-    return filtered
+    # Display stays the last menu item, above the email and Sign out.
+    display = [item for item in filtered if item["id"] == "display"]
+    others = [item for item in filtered if item["id"] != "display"]
+    return others + display

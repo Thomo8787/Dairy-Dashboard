@@ -12,14 +12,13 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/display.css') }}">
 </head>
 <body>
-  <main class="room" id="room-display" data-api="{{ display_api }}" data-board-ms="20000" data-refresh-ms="60000">
+  <main class="room" id="room-display" data-api="{{ display_api }}" data-menu="{{ url_for('home', menu='display') }}" data-board-ms="20000" data-refresh-ms="60000">
     <header class="room-head">
-      <p class="room-brand">Thomasson Farms</p>
-      <h1 class="room-title" id="room-title">Display</h1>
-      <div class="room-clock-block">
-        <p class="room-clock" id="room-clock"></p>
-        <p class="room-updated" id="room-updated"></p>
+      <div class="room-mark">
+        <img class="room-logo" src="{{ url_for('static', filename='img/thomasson-farms-logo.webp') }}" alt="Thomasson Farms">
       </div>
+      <h1 class="room-title" id="room-title">Display</h1>
+      <p class="room-mark room-clock" id="room-clock"></p>
       <p class="room-note" id="room-note"></p>
     </header>
     <div class="room-progress" aria-hidden="true"><span id="room-progress-bar"></span></div>
