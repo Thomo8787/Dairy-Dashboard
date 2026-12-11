@@ -1025,6 +1025,86 @@ html.is-pwa .pwa-refresh {
   margin-top: 0.85rem;
 }
 
+/* Cow Health puts nine tiles on a row, so flex-grow sets their width.
+   Dairy calves, youngstock, and beef have fewer tiles and would stretch.
+   Each one takes the same column, height, and type size as a Cow Health tile. */
+#home-youngstock-health .home-widgets {
+  container-type: inline-size;
+}
+
+#home-youngstock-health .home-widget {
+  flex: 0 0 auto;
+  width: min(10rem, 100cqi);
+  min-width: 0;
+  height: 7.15rem;
+  min-height: 7.15rem;
+  max-height: 7.15rem;
+}
+
+#home-youngstock-health .home-widget .widget-kicker {
+  font-size: 0.7rem;
+  line-height: 1.15;
+}
+
+#home-youngstock-health .home-widget .widget-title {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+#home-youngstock-health .home-widget .widget-sub {
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+/* How many Cow Health tiles fit at 6.75rem with a 0.65rem gap, then share that row. */
+@container (min-width: 14.15rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 0.65rem) / 2));
+  }
+}
+
+@container (min-width: 21.55rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 1.3rem) / 3));
+  }
+}
+
+@container (min-width: 28.95rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 1.95rem) / 4));
+  }
+}
+
+@container (min-width: 36.35rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 2.6rem) / 5));
+  }
+}
+
+@container (min-width: 43.75rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 3.25rem) / 6));
+  }
+}
+
+@container (min-width: 51.15rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 3.9rem) / 7));
+  }
+}
+
+@container (min-width: 58.55rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 4.55rem) / 8));
+  }
+}
+
+@container (min-width: 65.95rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 5.2rem) / 9));
+  }
+}
+
 .home-widget .widget-icon {
   width: 1.75rem;
   height: 1.75rem;
@@ -1044,6 +1124,60 @@ html.is-pwa .pwa-refresh {
   #home-fertility .home-widget,
   .home-health-screen .home-widget {
     max-width: none;
+  }
+
+  /* Cow Health drops the 10rem cap here, so these tiles do too. */
+  #home-youngstock-health .home-widget {
+    width: 100cqi;
+    max-width: none;
+  }
+
+  @container (min-width: 14.15rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 0.65rem) / 2);
+    }
+  }
+
+  @container (min-width: 21.55rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 1.3rem) / 3);
+    }
+  }
+
+  @container (min-width: 28.95rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 1.95rem) / 4);
+    }
+  }
+
+  @container (min-width: 36.35rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 2.6rem) / 5);
+    }
+  }
+
+  @container (min-width: 43.75rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 3.25rem) / 6);
+    }
+  }
+
+  @container (min-width: 51.15rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 3.9rem) / 7);
+    }
+  }
+
+  @container (min-width: 58.55rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 4.55rem) / 8);
+    }
+  }
+
+  @container (min-width: 65.95rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 5.2rem) / 9);
+    }
   }
 }
 
