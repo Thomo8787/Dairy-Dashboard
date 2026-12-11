@@ -1250,3 +1250,437 @@ def cows_in_milk_for_dates(
                 result[(farm, day)] = max(0, running)
 
     return result
+
+
+def _dim_on_fresh_day(fdat: dt.date | None, interval_start: dt.date, day: dt.date) -> int | None:
+    """Days in milk on ``day`` from the lactation fresh date (same rule as event DIM)."""
+    fresh = fdat if fdat is not None else interval_start
+    if day < fresh:
+        return None
+    return (day - fresh).days
+
+
+def _average_dim_for_day(
+    intervals: Sequence[tuple[dt.date, dt.date | None, dt.date | None]],
+    day: dt.date,
+) -> int | None:
+    dims: list[int] = []
+    for start, end, fdat in intervals:
+        if day < start:
+            continue
+        if end is not None and day >= end:
+            continue
+        dim = _dim_on_fresh_day(fdat, start, day)
+        if dim is not None and dim >= 0:
+            dims.append(dim)
+    if not dims:
+        return None
+    return round(sum(dims) / len(dims))
+
+
+def _segment_dim_intervals(
+    segments: Sequence[MilkSegment],
+    *,
+    min_dim: int | None,
+    cap: dt.date | None,
+) -> dict[str, list[tuple[dt.date, dt.date | None, dt.date | None]]]:
+    """Milking intervals per shared farm with a fresh date for DIM."""
+    by_farm: dict[str, list[tuple[dt.date, dt.date | None, dt.date | None]]] = {
+        "ALH": [],
+        "BNK": [],
+    }
+    for index, segment in enumerate(segments):
+        if not segment.in_milk or segment.fdat is None:
+            continue
+        farm = shared_inventory_farm(segment.pen)
+        if farm is None:
+            continue
+        if min_dim is None:
+            start = max(segment.start, segment.fdat)
+        else:
+            start = max(segment.start, segment.fdat + dt.timedelta(days=min_dim + 1))
+        end = segments[index + 1].start if index + 1 < len(segments) else None
+        if cap is not None:
+            if start >= cap:
+                continue
+            if end is None or end > cap:
+                end = cap
+        if end is not None and start >= end:
+            continue
+        by_farm[farm].append((start, end, segment.fdat))
+    return by_farm
+
+
+def _shared_dim_intervals(
+    db: Session,
+    date_max: dt.date,
+    moved_cows: dict[str, HerdInventory],
+    *,
+    min_dim: int | None,
+    transfers: TransferDates = NO_TRANSFER_DATES,
+) -> dict[str, list[tuple[dt.date, dt.date | None, dt.date | None]]]:
+    """ALH/BNK milking intervals with fresh dates, rebuilt from moves."""
+    intervals: dict[str, list[tuple[dt.date, dt.date | None, dt.date | None]]] = {
+        "ALH": [],
+        "BNK": [],
+    }
+    rows = db.execute(
+        select(
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event,
+            CowEvent.event_date,
+            CowEvent.remark,
+            CowEvent.fdat,
+            CowEvent.lact,
+            CowEvent.edat,
+            CowEvent.id,
+            CowEvent.farm,
+        ).where(
+            CowEvent.farm.in_(tuple(SHARED_HERD_FARMS)),
+            CowEvent.event_date.isnot(None),
+            CowEvent.event_date <= date_max,
+            CowEvent.event.in_(_PEN_HISTORY_EVENTS),
+        )
+    ).all()
+    lactation_rows = db.execute(
+        select(
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.fdat,
+            CowEvent.lact,
+            func.max(CowEvent.event_date),
+            func.min(CowEvent.edat),
+        )
+        .where(
+            CowEvent.farm.in_(tuple(SHARED_HERD_FARMS)),
+            CowEvent.event_date.isnot(None),
+            CowEvent.event_date <= date_max,
+            CowEvent.fdat.isnot(None),
+            CowEvent.lact > 0,
+        )
+        .group_by(CowEvent.cow_id, CowEvent.etag, CowEvent.fdat, CowEvent.lact)
+    ).all()
+
+    by_cow: dict[str, list[_HistoryEvent]] = defaultdict(list)
+    entry_dates: dict[str, dt.date] = {}
+    seen: dict[str, set[tuple[object, ...]]] = defaultdict(set)
+    fresh_dates_by_cow: dict[str, set[dt.date]] = defaultdict(set)
+    for cow_id, etag, event, event_date, remark, fdat, lact, edat, event_id, farm in rows:
+        key = _animal_key(cow_id, etag)
+        if key == "ID":
+            continue
+        event_day = _as_date(event_date)
+        if event_day is None:
+            continue
+        name = (event or "").strip().upper()
+        event_day = _transfer_event(transfers, str(farm), key, event_id, name, event_day)
+        if event_day is None:
+            continue
+        entered = _as_date(edat)
+        if entered is not None:
+            previous = entry_dates.get(key)
+            if previous is None or entered < previous:
+                entry_dates[key] = entered
+        try:
+            lact_n = int(lact or 0)
+        except (TypeError, ValueError):
+            lact_n = 0
+        remark_text = (remark or "").strip().upper()
+        fresh_day = _as_date(fdat)
+        identity = (event_day, name, remark_text, lact_n, fresh_day)
+        if identity in seen[key]:
+            continue
+        seen[key].add(identity)
+        if fresh_day is not None:
+            fresh_dates_by_cow[key].add(fresh_day)
+        by_cow[key].append(
+            _HistoryEvent(
+                date=event_day,
+                order=int(event_id or 0),
+                name=name,
+                remark=remark_text,
+                fdat=fresh_day,
+                lact=lact_n,
+            )
+        )
+
+    for cow_id, etag, fdat, lact, last_date, first_edat in lactation_rows:
+        key = _animal_key(cow_id, etag)
+        if key == "ID":
+            continue
+        fresh_day = _as_date(fdat)
+        last_day = _as_date(last_date)
+        if fresh_day is None or last_day is None or fresh_day in fresh_dates_by_cow[key]:
+            continue
+        if any(transfers.left_farm_by(farm, key, fresh_day) for farm in SHARED_HERD_FARMS):
+            continue
+        entered = _as_date(first_edat)
+        if entered is not None:
+            previous = entry_dates.get(key)
+            if previous is None or entered < previous:
+                entry_dates[key] = entered
+        try:
+            lact_n = int(lact or 0)
+        except (TypeError, ValueError):
+            lact_n = 0
+        fresh_dates_by_cow[key].add(fresh_day)
+        by_cow[key].append(
+            _HistoryEvent(
+                date=last_day,
+                order=-2,
+                name="LACT",
+                remark="",
+                fdat=fresh_day,
+                lact=lact_n,
+            )
+        )
+
+    for leaving_farm, key, fresh_day, arrived in transfers.calved_before_arrival:
+        if leaving_farm not in SHARED_HERD_FARMS or fresh_day > date_max:
+            continue
+        if fresh_day >= arrived:
+            continue
+        if any(event.name == "FRESH" and event.date == fresh_day for event in by_cow.get(key, ())):
+            continue
+        fresh_dates_by_cow[key].add(fresh_day)
+        by_cow[key].append(
+            _HistoryEvent(
+                date=fresh_day,
+                order=-1,
+                name="FRESH",
+                remark="",
+                fdat=fresh_day,
+                lact=1,
+            )
+        )
+
+    arrivals = _arrival_on_other_farm(db, moved_cows) if moved_cows else {}
+    caps_by_key: dict[str, dt.date] = {}
+    for cow_id, row in moved_cows.items():
+        arrival = arrivals.get(cow_id)
+        if arrival is not None:
+            caps_by_key.setdefault(_animal_key(row.cow_id, row.etag), arrival)
+
+    for key, cow_events in by_cow.items():
+        cow_events.sort(key=lambda event: (event.date, event.order))
+        entry = (
+            transfers.entry_dates.get(("ALH", key))
+            or transfers.entry_dates.get(("BNK", key))
+            or entry_dates.get(key)
+        )
+        segments, _facts = build_milk_segments(key, cow_events, entry)
+        cap = None
+        if not any(segment.pen in MOVED_PENS for segment in segments):
+            cap = caps_by_key.get(key)
+        part = _segment_dim_intervals(segments, min_dim=min_dim, cap=cap)
+        for farm, farm_intervals in part.items():
+            intervals[farm].extend(farm_intervals)
+    return intervals
+
+
+def _other_farm_dim_intervals(
+    db: Session,
+    farm: str,
+    *,
+    date_min: dt.date,
+    date_max: dt.date,
+    today: dt.date,
+    min_dim: int | None,
+    transfers: TransferDates,
+    arrivals: dict[tuple[str, str], list[tuple[dt.date, dt.date | None]]],
+    by_farm_cow: dict[str, dict[str, list[tuple[dt.date, str]]]],
+    inv_by_farm: dict[str, dict[str, HerdInventory]],
+    key_by_farm_cow: dict[tuple[str, str], str],
+) -> list[tuple[dt.date, dt.date | None, dt.date | None]]:
+    """Milking intervals with fresh dates for a single-farm DairyComp herd."""
+    intervals: list[tuple[dt.date, dt.date | None, dt.date | None]] = []
+    inv_map = inv_by_farm.get(farm, {})
+    cow_ids = set(by_farm_cow.get(farm, {})) | set(inv_map)
+    for (dest, cow_id), spans in arrivals.items():
+        if dest != farm:
+            continue
+        on_file = inv_map.get(cow_id)
+        if on_file is not None and on_file.fdat is not None and on_file.fdat <= spans[0][0]:
+            continue
+        fresh = spans[0][0]
+        for start, end in spans:
+            intervals.append((start, end, fresh))
+
+    for cow_id in cow_ids:
+        inv_row = inv_map.get(cow_id)
+        currently_milking = None
+        fdat = None
+        if inv_row is not None:
+            fdat = inv_row.fdat
+            currently_milking = (inv_row.rpro or "").strip().upper() != "DRY"
+        entry = transfers.entry_dates.get((farm, key_by_farm_cow.get((farm, cow_id), "")))
+        for start, end in _from_entry(
+            _cow_intervals(
+                by_farm_cow.get(farm, {}).get(cow_id, []),
+                fdat=fdat,
+                currently_milking=currently_milking,
+                today=today,
+                min_dim=min_dim,
+            ),
+            entry,
+        ):
+            if end is not None and end <= date_min:
+                continue
+            if start > date_max:
+                continue
+            intervals.append((start, end, fdat))
+    return intervals
+
+
+def average_days_in_milk_for_dates(
+    db: Session,
+    farms: Iterable[str],
+    dates: Iterable[dt.date],
+    *,
+    min_dim: int | None = None,
+) -> dict[tuple[str, dt.date], int | None]:
+    """Average days in milk for milking cows on each day (same cows as counts)."""
+    farm_keys = sorted({(f or "").strip().upper() for f in farms if f})
+    date_list = sorted({d for d in dates if isinstance(d, dt.date)})
+    if not farm_keys or not date_list:
+        return {}
+
+    date_min = date_list[0]
+    date_max = date_list[-1]
+    today = dt.date.today()
+    other_farms = [farm for farm in farm_keys if farm not in SHARED_HERD_FARMS]
+    shared_farms = [farm for farm in farm_keys if farm in SHARED_HERD_FARMS]
+    load_farms = set(other_farms)
+    if shared_farms:
+        load_farms |= SHARED_HERD_FARMS
+    load_farm_keys = sorted(load_farms)
+    transfers = load_transfer_dates(db)
+
+    events = []
+    if other_farms:
+        events = db.execute(
+            select(
+                CowEvent.farm,
+                CowEvent.cow_id,
+                CowEvent.event,
+                CowEvent.event_date,
+                CowEvent.id,
+                CowEvent.etag,
+            )
+            .where(
+                CowEvent.farm.in_(other_farms),
+                CowEvent.event.in_(_TRACKED_EVENTS),
+                CowEvent.cow_id.isnot(None),
+                CowEvent.event_date.isnot(None),
+                CowEvent.event_date <= date_max,
+            )
+            .order_by(
+                CowEvent.farm,
+                CowEvent.cow_id,
+                CowEvent.event_date,
+                CowEvent.id,
+            )
+        ).all()
+
+    by_farm_cow: dict[str, dict[str, list[tuple[dt.date, str]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    key_by_farm_cow: dict[tuple[str, str], str] = {}
+    for farm, cow_id, event, event_date, event_id, etag in events:
+        if not cow_id or event_date is None:
+            continue
+        key = _animal_key(cow_id, etag)
+        event_date = _transfer_event(transfers, farm, key, event_id, event, event_date)
+        if event_date is None:
+            continue
+        by_farm_cow[farm][str(cow_id)].append((event_date, event))
+        key_by_farm_cow.setdefault((farm, str(cow_id)), key)
+    for farm_cows in by_farm_cow.values():
+        for cow_events in farm_cows.values():
+            cow_events.sort(key=lambda item: item[0])
+
+    inventory = db.scalars(
+        select(HerdInventory).where(HerdInventory.farm.in_(load_farm_keys))
+    ).all()
+    inv_by_farm: dict[str, dict[str, HerdInventory]] = defaultdict(dict)
+    moved_cows: dict[str, HerdInventory] = {}
+    for row in inventory:
+        if (
+            row.farm in SHARED_HERD_FARMS
+            and row.cow_id
+            and pen_number(row.pen) in MOVED_PENS
+        ):
+            moved_cows.setdefault(str(row.cow_id), row)
+        try:
+            lact_n = float(row.lact) if row.lact is not None else 0.0
+        except (TypeError, ValueError):
+            lact_n = 0.0
+        if lact_n <= 0 or not row.cow_id:
+            continue
+        inv_by_farm[row.farm][str(row.cow_id)] = row
+        key_by_farm_cow.setdefault((row.farm, str(row.cow_id)), _animal_key(row.cow_id, row.etag))
+
+    intervals_by_farm: dict[str, list[tuple[dt.date, dt.date | None, dt.date | None]]] = {
+        farm: [] for farm in farm_keys
+    }
+    if shared_farms:
+        shared_intervals = _shared_dim_intervals(
+            db, date_max, moved_cows, min_dim=min_dim, transfers=transfers
+        )
+        for farm in shared_farms:
+            intervals_by_farm[farm] = list(shared_intervals.get(farm, []))
+
+    arrivals = _milking_arrival_intervals(db, other_farms, by_farm_cow, date_max, transfers)
+    for farm in other_farms:
+        intervals_by_farm[farm].extend(
+            _other_farm_dim_intervals(
+                db,
+                farm,
+                date_min=date_min,
+                date_max=date_max,
+                today=today,
+                min_dim=min_dim,
+                transfers=transfers,
+                arrivals=arrivals,
+                by_farm_cow=by_farm_cow,
+                inv_by_farm=inv_by_farm,
+                key_by_farm_cow=key_by_farm_cow,
+            )
+        )
+
+    result: dict[tuple[str, dt.date], int | None] = {}
+    for farm in farm_keys:
+        farm_intervals = intervals_by_farm.get(farm, [])
+        inv_map = inv_by_farm.get(farm, {})
+        for day in date_list:
+            if day >= today:
+                dims: list[int] = []
+                if farm in SHARED_HERD_FARMS:
+                    inventory_rows = []
+                    for shared in SHARED_HERD_FARMS:
+                        inventory_rows.extend(inv_by_farm.get(shared, {}).values())
+                else:
+                    inventory_rows = list(inv_map.values())
+                for row in inventory_rows:
+                    if farm in SHARED_HERD_FARMS:
+                        if shared_inventory_farm(row.pen) != farm:
+                            continue
+                    if not _is_milking_inventory_row(
+                        row.rpro, row.lact, row.dim, min_dim=min_dim
+                    ):
+                        continue
+                    dim: int | None = None
+                    if row.dim is not None:
+                        try:
+                            dim = int(round(float(row.dim))) + (day - today).days
+                        except (TypeError, ValueError):
+                            dim = None
+                    if dim is None:
+                        dim = _dim_on_fresh_day(row.fdat, today, day)
+                    if dim is not None and dim >= 0:
+                        dims.append(dim)
+                result[(farm, day)] = round(sum(dims) / len(dims)) if dims else None
+            else:
+                result[(farm, day)] = _average_dim_for_day(farm_intervals, day)
+    return result
