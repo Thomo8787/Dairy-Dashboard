@@ -124,11 +124,9 @@
                   {% endif %}
                 </div>
                 <div class="ad-reading-pair">
-                  <div class="ad-yesterday-slot">
-                    <span class="ad-yesterday-caption">Yesterday</span>
-                    <div class="ad-yesterday" aria-readonly="true">
-                      <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>
-                    </div>
+                  <span class="ad-yesterday-caption">Yesterday</span>
+                  <div class="ad-yesterday" aria-readonly="true">
+                    <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>
                   </div>
                   <div class="ad-today-slot">
                     {% if field.kind == 'time' %}
