@@ -71,17 +71,252 @@
     return Boolean(form) && form.dataset.dirty === "1";
   }
 
-  if (form) {
-    form.addEventListener("input", function () {
-      form.dataset.dirty = "1";
+  var queue = window.AdReadingsQueue;
+  var entryDate = page.getAttribute("data-entry-date") || "";
+  var saving = false;
+
+  function paintLimit(input) {
+    if (!queue || !input || !input.hasAttribute("data-calc")) return;
+    var out = queue.readingIsOutOfRange({
+      value: input.value,
+      yesterday: input.getAttribute("data-yesterday") || "",
+      hasPrevious: input.getAttribute("data-has-previous") === "1",
+      calc: input.getAttribute("data-calc") || "",
+      low: input.getAttribute("data-low") || "",
+      high: input.getAttribute("data-high") || "",
     });
-    form.addEventListener("change", function () {
-      form.dataset.dirty = "1";
+    input.classList.toggle("is-out-of-range", out);
+  }
+
+  function paintLimits() {
+    if (!form) return;
+    Array.prototype.forEach.call(form.querySelectorAll(".ad-reading .field-input"), paintLimit);
+  }
+
+  function showStatus(state, detail) {
+    if (!queue) return;
+    var text = state === "saved" ? queue.SAVED_TEXT : queue.PENDING_TEXT;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ad-save-status]"), function (el) {
+      el.textContent = text;
+      el.classList.toggle("is-saved", state === "saved");
+      el.classList.toggle("is-pending", state !== "saved");
     });
-    form.addEventListener("submit", function () {
-      form.dataset.dirty = "";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ad-save-detail]"), function (el) {
+      el.textContent = detail || "";
     });
   }
+
+  function collectFields(target) {
+    var fields = {};
+    Array.prototype.forEach.call(target.elements, function (el) {
+      if (!el.name || el.disabled) return;
+      if (el.type === "file" || el.type === "submit" || el.type === "button") return;
+      fields[el.name] = el.value;
+    });
+    return fields;
+  }
+
+  function readPhoto(file, name) {
+    return new Promise(function (resolve) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var url = String(reader.result || "");
+        var comma = url.indexOf(",");
+        resolve({
+          name: name,
+          filename: file.name || "photo",
+          type: file.type || "application/octet-stream",
+          data: comma >= 0 ? url.slice(comma + 1) : url,
+        });
+      };
+      reader.onerror = function () {
+        resolve({ failed: true, name: name });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function collectPhotos(target, previous) {
+    var kept = {};
+    (previous || []).forEach(function (photo) {
+      if (photo && photo.name) kept[photo.name] = photo;
+    });
+    var jobs = [];
+    var failed = false;
+    Array.prototype.forEach.call(target.querySelectorAll('input[type="file"]'), function (input) {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      jobs.push(readPhoto(file, input.name).then(function (photo) {
+        if (photo.failed) {
+          failed = true;
+          return;
+        }
+        kept[photo.name] = photo;
+      }));
+    });
+    return Promise.all(jobs).then(function () {
+      return { photos: Object.keys(kept).map(function (name) { return kept[name]; }), failed: failed };
+    });
+  }
+
+  function currentRecord() {
+    if (!queue) return null;
+    return queue.readAll(localStorage)[entryDate] || null;
+  }
+
+  function applyOutcome(outcome) {
+    if (!outcome) return;
+    if (outcome.state === "saved") {
+      form.dataset.dirty = "";
+      page.setAttribute("data-has-entry", "1");
+      if (outcome.updatedAt) page.setAttribute("data-server-updated-at", outcome.updatedAt);
+      var savedDetail = outcome.photoError ? "The photo was not saved. " + outcome.photoError : "";
+      showStatus("saved", savedDetail);
+      return;
+    }
+    if (outcome.state === "stale") {
+      window.location.reload();
+      return;
+    }
+    showStatus("pending", outcome.detail || (queue && queue.QUEUED_DETAIL) || "");
+  }
+
+  function postCurrent(fields, photos, baseUpdatedAt, photoNote, queuedAt) {
+    saving = true;
+    return queue.saveAttempt({
+      storage: localStorage,
+      fetch: window.fetch.bind(window),
+      action: form.getAttribute("action") || "/ad",
+      entryDate: entryDate,
+      fields: fields,
+      photos: photos,
+      baseUpdatedAt: baseUpdatedAt,
+      photoNote: photoNote || "",
+      queuedAt: queuedAt,
+    }).then(function (outcome) {
+      saving = false;
+      if (outcome.state === "saved") {
+        if (outcome.updatedAt) page.setAttribute("data-server-updated-at", outcome.updatedAt);
+        page.setAttribute("data-has-entry", "1");
+        if (form.dataset.dirty === "1") {
+          showStatus("pending", "");
+          return outcome;
+        }
+      }
+      if (outcome.state === "saved" && photoNote && !outcome.photoError) {
+        outcome.photoError = photoNote;
+      }
+      applyOutcome(outcome);
+      return outcome;
+    }, function () {
+      saving = false;
+      showStatus("pending", photoNote || queue.QUEUED_DETAIL);
+    });
+  }
+
+  function flushQueue() {
+    if (!queue || saving) return Promise.resolve();
+    var serverUpdatedAt = page.getAttribute("data-server-updated-at") || "";
+    var record = currentRecord();
+    if (record && queue.serverReplacedQueue(record, serverUpdatedAt)) {
+      queue.removeDay(localStorage, entryDate);
+      record = null;
+      if (page.getAttribute("data-has-entry") === "1") showStatus("saved", "");
+    }
+    var skip = {};
+    if (form && form.dataset.dirty === "1") skip[entryDate] = true;
+    return queue.flush({
+      storage: localStorage,
+      fetch: window.fetch.bind(window),
+      action: (form && form.getAttribute("action")) || "/ad",
+      skip: skip,
+    }).then(function (results) {
+      results.forEach(function (result) {
+        if (result.entryDate !== entryDate) return;
+        if (form.dataset.dirty === "1") return;
+        applyOutcome(result);
+      });
+    });
+  }
+
+  function restoreQueued() {
+    if (!queue || !form) return;
+    var serverUpdatedAt = page.getAttribute("data-server-updated-at") || "";
+    var record = currentRecord();
+    if (!record) return;
+    if (queue.serverReplacedQueue(record, serverUpdatedAt)) {
+      queue.removeDay(localStorage, entryDate);
+      return;
+    }
+    form.dataset.restoring = "1";
+    var fields = record.fields || {};
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name || el.type === "file") return;
+      if (Object.prototype.hasOwnProperty.call(fields, el.name)) el.value = fields[el.name];
+    });
+    form.dataset.restoring = "";
+    form.dataset.dirty = "";
+    paintLimits();
+    showStatus("pending", record.photoNote || queue.QUEUED_DETAIL);
+  }
+
+  if (form) {
+    form.addEventListener("input", function (event) {
+      if (form.dataset.restoring === "1") return;
+      form.dataset.dirty = "1";
+      if (event.target && event.target.classList && event.target.classList.contains("field-input")) {
+        paintLimit(event.target);
+      }
+      showStatus("pending", "");
+    });
+    form.addEventListener("change", function (event) {
+      if (form.dataset.restoring === "1") return;
+      form.dataset.dirty = "1";
+      if (event.target && event.target.classList && event.target.classList.contains("field-input")) {
+        paintLimit(event.target);
+      }
+      showStatus("pending", "");
+    });
+    form.addEventListener("submit", function (event) {
+      if (!queue) return;
+      event.preventDefault();
+      var previous = currentRecord();
+      var fields = collectFields(form);
+      var baseUpdatedAt = page.getAttribute("data-server-updated-at") || "";
+      var queuedAt = new Date().toISOString();
+      saving = true;
+      showStatus("pending", "");
+      form.dataset.dirty = "";
+      try {
+        queue.enqueue(localStorage, entryDate, {
+          queuedAt: queuedAt,
+          baseUpdatedAt: baseUpdatedAt,
+          fields: fields,
+          photos: (previous && previous.photos) || [],
+        });
+      } catch (_error) {
+        showStatus("pending", "This phone could not keep the readings.");
+      }
+      collectPhotos(form, previous && previous.photos).then(function (collected) {
+        var note = collected.failed ? queue.PHOTO_DETAIL : "";
+        if (note) showStatus("pending", note);
+        return postCurrent(fields, collected.photos, baseUpdatedAt, note, queuedAt);
+      }).catch(function () {
+        saving = false;
+        showStatus("pending", queue.QUEUED_DETAIL);
+      });
+    });
+  }
+
+  paintLimits();
+  restoreQueued();
+  flushQueue();
+  window.addEventListener("online", function () {
+    flushQueue();
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) flushQueue();
+  });
 
   function confirmLeave(event) {
     if (formIsDirty() && !window.confirm("This day has unsaved changes. Leave without saving?")) {

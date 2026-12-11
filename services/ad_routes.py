@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from flask import Response, abort, flash, redirect, render_template, request, url_for
+from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
 from services.ad_plant import (
     FEED_FIELDS,
@@ -17,6 +17,7 @@ from services.ad_plant import (
     export_photos_zip,
     group_fields,
     list_photos,
+    calc_kind,
     load_day,
     load_reading_parameters,
     load_sheet,
@@ -25,14 +26,18 @@ from services.ad_plant import (
     parameter_editor_rows,
     parameter_inputs_from_form,
     parameter_inputs_from_store,
+    parse_queued_at,
     photo_schedule,
+    queued_copy_is_older,
     raw_inputs,
+    reading_limit_labels,
     reading_sheet_rows,
     replace_photo_schedule,
     resolve_sheet_window,
     save_day,
     save_photo,
     save_reading_parameters,
+    yesterday_reading_state,
 )
 from services.ad_weather import opening_reading_inputs
 from services.auth import current_user, permission_required
@@ -55,6 +60,8 @@ def register_ad_routes(app, page_context_fn):
             schedule = photo_schedule(db)
             due_keys = meters_due_for_photo(schedule, entry_date)
             photo_rows = [(photo.id, photo.meter_key) for photo in list_photos(db, on_date=entry_date)]
+            yesterday_inputs, has_previous_day = yesterday_reading_state(db, entry_date)
+            reading_limits = reading_limit_labels(load_reading_parameters(db))
         photos = {}
         for photo_id, meter_key in photo_rows:
             photos.setdefault(meter_key, []).append(
@@ -80,6 +87,11 @@ def register_ad_routes(app, page_context_fn):
                     reading_inputs,
                 ),
                 feed_inputs=feed_inputs if feed_inputs is not None else loaded["feed_inputs"],
+                yesterday_inputs=yesterday_inputs,
+                has_previous_day=has_previous_day,
+                reading_limits=reading_limits,
+                calc_kind=calc_kind,
+                server_updated_at=loaded["updated_at"],
                 due_keys=due_keys,
                 due_fields=[READING_BY_KEY[key] for key in due_keys],
                 reading_by_key=READING_BY_KEY,
@@ -133,6 +145,34 @@ def register_ad_routes(app, page_context_fn):
             flash("Photo days saved.", "success")
             return _back(entry_date, "photos")
 
+        wants_json = request.form.get("client_save") == "1"
+        if "base_updated_at" in request.form:
+            base_updated_at = request.form.get("base_updated_at") or ""
+        else:
+            base_updated_at = None
+        queued_at = parse_queued_at(request.form.get("queued_at"))
+        with get_session() as db:
+            older = queued_copy_is_older(
+                db,
+                entry_date,
+                base_updated_at,
+                queued_at=queued_at,
+            )
+        if older:
+            if wants_json:
+                return jsonify(
+                    {
+                        "status": "stale",
+                        "saved": False,
+                        "message": "These readings are not saved yet.",
+                    }
+                )
+            flash(
+                "A newer save of this day is already on the server. The older copy was not applied.",
+                "info",
+            )
+            return _back(entry_date, view)
+
         saved_photos = 0
         photo_errors = []
         with get_session() as db:
@@ -164,6 +204,11 @@ def register_ad_routes(app, page_context_fn):
                     updated_by=email,
                 )
         except AdDailyError as exc:
+            message = str(exc)
+            if saved_photos:
+                message = f"{message} The photo was kept. Correct the numbers and save again."
+            if wants_json:
+                return jsonify({"status": "rejected", "saved": False, "message": message}), 422
             flash(str(exc), "error")
             if saved_photos:
                 flash("The photo was kept. Correct the numbers and save again.", "info")
@@ -172,6 +217,19 @@ def register_ad_routes(app, page_context_fn):
                 view,
                 reading_inputs=raw_inputs(READING_FIELDS, request.form),
                 feed_inputs=raw_inputs(FEED_FIELDS, request.form),
+            )
+
+        if wants_json:
+            with get_session() as db:
+                updated_at = load_day(db, entry_date)["updated_at"]
+            return jsonify(
+                {
+                    "status": "saved",
+                    "saved": True,
+                    "message": "These readings are saved.",
+                    "updated_at": updated_at,
+                    "photo_error": " ".join(photo_errors),
+                }
             )
 
         if photo_errors:

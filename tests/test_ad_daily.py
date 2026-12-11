@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -1039,6 +1040,135 @@ class AdDailyTests(unittest.TestCase):
             stored = load_reading_parameters(db)
         self.assertEqual(stored["tt1"]["low"], 36)
         self.assertEqual(stored["tt1"]["high"], 42)
+
+    def test_failed_save_is_queued_then_posted(self):
+        script = os.path.join(os.path.dirname(__file__), "ad_queue_client.js")
+        completed = subprocess.run(
+            ["node", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
+    def test_queued_post_saves_and_an_older_copy_does_not_overwrite(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-queue@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        with get_session() as db:
+            save_day(db, THU, readings={"ch4": "54.1"})
+            stamp = load_day(db, THU)["updated_at"]
+        self.assertTrue(stamp)
+
+        accepted = client.post(
+            "/ad",
+            data={
+                "action": "save-day",
+                "client_save": "1",
+                "entry_date": THU.isoformat(),
+                "view": "readings",
+                "base_updated_at": stamp,
+                "queued_at": "2026-12-11T09:00:00.000Z",
+                "ch4": "61",
+                "photo_ch4": (io.BytesIO(JPEG), "ch4.jpg"),
+            },
+        )
+        self.assertEqual(accepted.status_code, 200)
+        accepted_body = accepted.get_json()
+        self.assertEqual(accepted_body["status"], "saved")
+        self.assertTrue(accepted_body["saved"])
+        self.assertEqual(accepted_body["message"], "These readings are saved.")
+        with get_session() as db:
+            loaded = load_day(db, THU)
+            photos = db.query(AdMeterPhoto).filter_by(entry_date=THU).all()
+        self.assertEqual(loaded["readings"]["ch4"], 61)
+        self.assertEqual(len(photos), 1)
+        self.assertEqual(photos[0].meter_key, "ch4")
+
+        stale = client.post(
+            "/ad",
+            data={
+                "action": "save-day",
+                "client_save": "1",
+                "entry_date": THU.isoformat(),
+                "view": "readings",
+                "base_updated_at": stamp,
+                "queued_at": "2026-12-11T08:00:00.000Z",
+                "ch4": "99",
+            },
+        )
+        stale_body = stale.get_json()
+        self.assertEqual(stale.status_code, 200)
+        self.assertEqual(stale_body["status"], "stale")
+        self.assertFalse(stale_body["saved"])
+        self.assertNotEqual(stale_body["message"], "These readings are saved.")
+        with get_session() as db:
+            loaded = load_day(db, THU)
+            photos = db.query(AdMeterPhoto).filter_by(entry_date=THU).all()
+        self.assertEqual(loaded["readings"]["ch4"], 61)
+        self.assertEqual(len(photos), 1)
+
+    def test_reading_form_embeds_yesterday_and_saved_limits(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-limits@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        with get_session() as db:
+            save_day(db, TUE, readings={"ch4": "54.1", "tt1": "36"})
+            save_reading_parameters(
+                db,
+                {"low_tt1": "35", "high_tt1": "40", "low_m101": "", "high_m101": "5"},
+            )
+
+        page = client.get("/ad?date=2026-12-09&view=readings")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("These readings are not saved yet.", html)
+        self.assertNotIn(">✓<", html)
+        self.assertIn('id="yesterday-ch4">54.1</span>', html)
+        self.assertIn('id="yesterday-tt1">36</span>', html)
+        self.assertIn('id="yesterday-m101"></span>', html)
+        self.assertRegex(
+            html,
+            r'id="input-tt1"[^>]*data-calc="round"[^>]*data-yesterday="36"[^>]*data-has-previous="1"[^>]*data-low="35"[^>]*data-high="40"',
+        )
+        self.assertRegex(
+            html,
+            r'id="input-m101"[^>]*data-calc="delta"[^>]*data-yesterday=""[^>]*data-has-previous="1"[^>]*data-low=""[^>]*data-high="5"',
+        )
+        self.assertIn("/static/js/ad-queue.js", html)
+
+        with get_session() as db:
+            save_day(db, WED, readings={"ch4": "55", "tt1": "37"})
+        saved = client.get("/ad?date=2026-12-09&view=readings")
+        saved_html = saved.get_data(as_text=True)
+        self.assertIn("These readings are saved.", saved_html)
+        self.assertIn('id="adSaveStatus"', saved_html)
+        status = saved_html[saved_html.index('id="adSaveStatus"'):saved_html.index('id="adSaveStatus"') + 220]
+        self.assertIn("These readings are saved.", status)
+        self.assertNotIn("✓", status)
+        self.assertNotIn("✔", status)
 
 
 def _zip_contents(payload: bytes):

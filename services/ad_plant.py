@@ -536,8 +536,93 @@ def load_day(session, entry_date) -> dict:
         "total_dry_display": format_quantity(total),
         "has_previous_slurry": previous_feeds.get("slurry_m3") is not None,
         "updated_by": row.updated_by if row else "",
+        "updated_at": utc_stamp(row.updated_at) if row else "",
         "has_entry": row is not None,
     }
+
+
+def utc_stamp(value) -> str:
+    """UTC timestamp the entry form can send back unchanged."""
+    if value is None:
+        return ""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def parse_queued_at(raw) -> datetime | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def queued_copy_is_older(session, entry_date, base_updated_at, queued_at=None) -> bool:
+    """True when applying this copy would overwrite a newer day already stored.
+
+    A queued save says which server copy it was typed against. If that day has
+    been saved since, the queued copy is older and must not replace it. A
+    normal save from the page sends no base and is stored as usual.
+    """
+    if base_updated_at is None and queued_at is None:
+        return False
+    entry_date = _as_date(entry_date)
+    row = session.query(AdDailyEntry).filter_by(entry_date=entry_date).one_or_none()
+    if base_updated_at is not None:
+        if row is None:
+            return False
+        return utc_stamp(row.updated_at) != base_updated_at
+    if row is None or row.updated_at is None or queued_at is None:
+        return False
+    server_at = row.updated_at
+    if server_at.tzinfo is None:
+        server_at = server_at.replace(tzinfo=timezone.utc)
+    else:
+        server_at = server_at.astimezone(timezone.utc)
+    return queued_at < server_at
+
+
+def yesterday_reading_state(session, entry_date) -> tuple[dict[str, str], bool]:
+    """Yesterday's typed readings, already loaded with the form.
+
+    The second value is whether a row exists for the previous calendar day.
+    A missing number stays blank; it is not filled with zero.
+    """
+    entry_date = _as_date(entry_date)
+    previous = (
+        session.query(AdDailyEntry)
+        .filter_by(entry_date=entry_date - timedelta(days=1))
+        .one_or_none()
+    )
+    if previous is None:
+        return input_values(READING_FIELDS, {}), False
+    return input_values(READING_FIELDS, _loads(previous.readings_json)), True
+
+
+def reading_limit_labels(parameters: dict) -> dict[str, dict[str, str]]:
+    """Saved low and high for each limited reading. A missing side is blank."""
+    labels = {}
+    for key, _low, _high in PARAMETER_SEEDS:
+        row = parameters.get(key) or {}
+        low = row.get("low")
+        high = row.get("high")
+        labels[key] = {
+            "low": "" if low is None else format_quantity(low),
+            "high": "" if high is None else format_quantity(high),
+        }
+    return labels
 
 
 def _cell(field: DailyField, stored: dict) -> str:
