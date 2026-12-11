@@ -3656,6 +3656,138 @@ def health_tile_percent(count: float | int | None, cows: int | None) -> float | 
     return float(percent.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
+# Rolling year, the same span the lunch-room calls the last 12 months.
+_MASTITIS_YEAR_DAYS = 365
+MASTITIS_PER_100_TITLE = (
+    "Cases per 100 cows: clinical cases over 12 months "
+    "÷ average milking cows, × 100"
+)
+
+
+def cases_per_100_cows(
+    cases: int | float | None,
+    average_cows: Decimal | int | float | None,
+) -> float | None:
+    """Cases per 100 cows per year, to one decimal.
+
+    (clinical cases over 12 months ÷ average milking cows) × 100.
+    Half rounds up. There is no rate when that average is missing or empty.
+    """
+    if average_cows is None or cases is None:
+        return None
+    try:
+        number = Decimal(str(cases))
+        cows = average_cows if isinstance(average_cows, Decimal) else Decimal(str(average_cows))
+    except (ArithmeticError, ValueError):
+        return None
+    if cows <= 0 or not number.is_finite():
+        return None
+    rate = (number * Decimal(100)) / cows
+    return float(rate.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _clinical_mastitis_cases(
+    db: Session,
+    farms: list[str],
+    start: dt.date,
+    today: dt.date,
+) -> dict[str, int]:
+    """Cow mastitis episodes in the year ending ``today``.
+
+    The same clinical cases as the cow mastitis tile: every MAST episode
+    on a cow (lactation 1 and above). A repeat inside the episode gap is
+    one case. A heifer case is not included.
+    """
+    counts = {farm: 0 for farm in farms}
+    if not farms:
+        return counts
+    lookback = start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
+    rows = db.execute(
+        select(
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event,
+            CowEvent.event_date,
+            CowEvent.farm,
+            CowEvent.lact,
+        )
+        .where(CowEvent.event == "MAST")
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date >= lookback)
+        .where(CowEvent.event_date <= today)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
+    kept = filter_disease_episode_records(
+        [
+            {
+                "cow_id": cow_id,
+                "etag": etag,
+                "event": event,
+                "event_date": event_date,
+                "farm": farm,
+                "lact": lact,
+            }
+            for cow_id, etag, event, event_date, farm, lact in rows
+        ]
+    )
+    for record in kept:
+        day = _disease_event_date(record)
+        farm = record.get("farm")
+        if not isinstance(day, dt.date) or farm not in counts or day < start or day > today:
+            continue
+        if not _is_cow_lact(record.get("lact")):
+            continue
+        counts[farm] += 1
+    return counts
+
+
+def _average_milking_cows(
+    db: Session,
+    farms: list[str],
+    start: dt.date,
+    today: dt.date,
+) -> dict[str, Decimal | None]:
+    """Mean daily cows in milk from ``start`` through ``today``."""
+    from services.cows_in_milk import cows_in_milk_for_dates
+
+    averages: dict[str, Decimal | None] = {farm: None for farm in farms}
+    if not farms:
+        return averages
+    days = [start + dt.timedelta(days=offset) for offset in range((today - start).days + 1)]
+    counts = cows_in_milk_for_dates(db, farms, days)
+    for farm in farms:
+        total = 0
+        present = 0
+        for day in days:
+            key = (farm, day)
+            if key not in counts:
+                continue
+            total += int(counts[key])
+            present += 1
+        if present:
+            averages[farm] = Decimal(total) / Decimal(present)
+    return averages
+
+
+def attach_mastitis_per_100(db: Session, farms: list[dict[str, Any]], today: dt.date | None = None) -> None:
+    """Replace the mastitis percentage with cases per 100 cows per year.
+
+    The 30-day case count stays. This rate is clinical cases over the last
+    12 months divided by the average number of milking cows, times 100.
+    """
+    today = today or dt.date.today()
+    codes = [str(row.get("farm")) for row in farms if isinstance(row, dict) and row.get("farm")]
+    start = today - dt.timedelta(days=_MASTITIS_YEAR_DAYS)
+    cases = _clinical_mastitis_cases(db, codes, start, today)
+    averages = _average_milking_cows(db, codes, start, today)
+    for row in farms:
+        if not isinstance(row, dict) or not row.get("farm"):
+            continue
+        farm = str(row["farm"])
+        row["mastitis_per_100"] = cases_per_100_cows(cases.get(farm, 0), averages.get(farm))
+        row["mastitis_per_100_title"] = MASTITIS_PER_100_TITLE
+
+
 _COW_HEALTH_PERCENT_METRICS = _HOME_FARM_HEALTH_METRICS + ("foot_trim",)
 # Count tiles in the other Health groups. Daily gain stays a kg/day figure.
 _CALF_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "unweighed")
@@ -3702,6 +3834,7 @@ def attach_farm_health_percents(db: Session, farms: list[dict[str, Any]]) -> Non
                 row.get(f"{metric}_avg_30d_120"),
                 cows,
             )
+    attach_mastitis_per_100(db, farms)
 
 
 def _attach_group_percents(row: dict[str, Any], animals: int, metrics: tuple[str, ...]) -> None:

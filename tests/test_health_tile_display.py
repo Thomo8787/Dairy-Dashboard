@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import unittest
+from decimal import Decimal
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="health-display-", suffix=".sqlite")
 os.close(_fd)
@@ -16,7 +17,11 @@ os.environ.pop("WERKZEUG_RUN_MAIN", None)
 
 from services.auth import create_user  # noqa: E402
 from services.database import AppSetting, CowEvent, HerdInventory, User, get_session, init_db  # noqa: E402
-from services.events_common import build_home_herd_summary, health_tile_percent  # noqa: E402
+from services.events_common import (  # noqa: E402
+    build_home_herd_summary,
+    cases_per_100_cows,
+    health_tile_percent,
+)
 from services.health_tile_display import health_tile_display, save_health_tile_display  # noqa: E402
 from services.home_tiles import stored_herd_summary  # noqa: E402
 
@@ -63,6 +68,95 @@ class HealthTilePercentTests(unittest.TestCase):
                     lact=lact,
                 )
             )
+
+    def test_cases_per_100_cows_uses_the_annual_formula(self):
+        self.assertEqual(cases_per_100_cows(60, Decimal(200)), 30.0)
+        self.assertEqual(cases_per_100_cows(1, 3), 33.3)
+        self.assertEqual(cases_per_100_cows(0, 200), 0.0)
+        self.assertIsNone(cases_per_100_cows(60, 0))
+        self.assertIsNone(cases_per_100_cows(60, None))
+        self.assertIsNone(cases_per_100_cows(None, 200))
+
+    def test_mastitis_rate_is_12_month_cases_over_average_milking_cows(self):
+        start = self.today - dt.timedelta(days=365)
+        with get_session() as db:
+            for index in range(200):
+                db.add(
+                    HerdInventory(
+                        cow_id=f"milk-{index}",
+                        farm="SFR",
+                        lact=2,
+                        rpro="PREG",
+                        fdat=start - dt.timedelta(days=30),
+                    )
+                )
+            db.add(
+                HerdInventory(
+                    cow_id="dry",
+                    farm="SFR",
+                    lact=3,
+                    rpro="DRY",
+                    fdat=start - dt.timedelta(days=80),
+                )
+            )
+            db.add(
+                CowEvent(
+                    cow_id="dry",
+                    event="DRY",
+                    event_date=start - dt.timedelta(days=40),
+                    lact=3,
+                    farm="SFR",
+                )
+            )
+            db.add(
+                CowEvent(
+                    cow_id="heifer",
+                    event="MAST",
+                    event_date=self.today - dt.timedelta(days=10),
+                    lact=0,
+                    farm="SFR",
+                )
+            )
+            db.add(
+                CowEvent(
+                    cow_id="old",
+                    event="MAST",
+                    event_date=start - dt.timedelta(days=2),
+                    lact=2,
+                    farm="SFR",
+                )
+            )
+            for index in range(60):
+                db.add(
+                    CowEvent(
+                        cow_id=f"case-{index}",
+                        event="MAST",
+                        event_date=self.today - dt.timedelta(days=20 + index),
+                        lact=2,
+                        farm="SFR",
+                    )
+                )
+            db.add(
+                CowEvent(
+                    cow_id="case-0",
+                    event="MAST",
+                    event_date=self.today - dt.timedelta(days=18),
+                    lact=2,
+                    farm="SFR",
+                )
+            )
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+        sfr = next(row for row in summary["farms"] if row["farm"] == "SFR")
+        cof = next(row for row in summary["farms"] if row["farm"] == "COF")
+
+        self.assertEqual(sfr["mastitis_per_100"], 30.0)
+        self.assertEqual(sfr["mastitis"], 11)
+        self.assertEqual(sfr["mastitis_pct"], 5.5)
+        self.assertEqual(sfr["lameness_pct"], 0.0)
+        self.assertIn("cases per 100 cows", sfr["mastitis_per_100_title"].lower())
+        self.assertIsNone(cof["mastitis_per_100"])
 
     def test_percentage_uses_the_farm_cow_herd(self):
         self.assertIsNone(health_tile_percent(1, 0))
@@ -379,6 +473,9 @@ class HealthTileChoiceTests(unittest.TestCase):
         )
         self.assertIn('data-metric="under_390" data-health-figures="1"', young)
         self.assertIn('data-metric="growth" data-decimals="2" aria-label="Dairy calves DLWG"', young)
+        self.assertIn("cases per 100 cows", html)
+        self.assertIn("row.mastitis_per_100", html)
+        self.assertIn('metric === "mastitis"', html)
         self.assertNotIn('data-health-figures="1" aria-label="Dairy calves DLWG"', young)
         self.assertNotIn('data-health-figures="1" aria-label="Youngstock 5-8 month DLWG"', young)
         self.assertNotIn('data-health-figures="1" aria-label="Youngstock 11 month DLWG"', young)
