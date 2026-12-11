@@ -246,8 +246,8 @@
       <div class="home-widgets">
         <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="pregnancy_rate" data-suffix="%" aria-label="{{ farm.code }} preg rate">
           <p class="widget-kicker">Preg rate</p>
-          <p class="widget-title" title="Latest 21-day pregnancy rate that has been pregnancy-checked">—</p>
-          <p class="widget-sub" title="Average of the 6 pregnancy rates in the windows before that">—</p>
+          <p class="widget-title" title="Average of the last 3 complete 21-day pregnancy rates">—</p>
+          <p class="widget-sub" title="Average of the complete 21-day pregnancy rates ending in the last 6 months">—</p>
         </a>
         <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="heat_detection" data-suffix="%" aria-label="{{ farm.code }} heat detection">
           <p class="widget-kicker">Heat detection</p>
