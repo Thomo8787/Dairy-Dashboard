@@ -739,6 +739,13 @@ html:has(.ad-page) {
   background: #fff;
 }
 
+/* The costs table grows with its rows, so this box never scrolls on its
+   own. contain would swallow the wheel and the page would stay still
+   while the pointer is over the feed prices. */
+#ad-costs-sheet {
+  overscroll-behavior: auto;
+}
+
 .ad-sheet-scroll:focus-visible {
   outline: 3px solid rgba(47, 107, 69, 0.45);
   outline-offset: 2px;
