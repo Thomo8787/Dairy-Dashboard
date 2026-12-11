@@ -128,6 +128,96 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(loaded["readings"]["ch4"], 54.1)
         self.assertEqual(loaded["readings"]["h2s"], 120)
 
+    def test_pre_and_post_sulphur_gas_meters_keep_existing_readings(self):
+        gas = [field for field in READING_FIELDS if field.group == "Gas quality"]
+        self.assertEqual(
+            [(field.key, field.label, field.unit) for field in gas],
+            [
+                ("ch4", "CH4", "%"),
+                ("h2s", "H2S pre sulphur", "ppm"),
+                ("h2s_post", "H2S post sulphur", "ppm"),
+                ("o2", "O2 pre sulphur plant", "%"),
+                ("o2_post", "O2 post sulphur plant", "%"),
+            ],
+        )
+        with get_session() as db:
+            save_day(db, THU, readings={"ch4": "57.29", "h2s": "1570", "o2": "1.2"})
+
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-gas-meters@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        page = client.get("/ad?date=2026-12-10&view=readings")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+
+        def field_html(key, following):
+            start = html.index(f'id="field-{key}"')
+            end = html.index(f'id="field-{following}"')
+            return html[start:end]
+
+        h2s = field_html("h2s", "h2s_post")
+        h2s_post = field_html("h2s_post", "o2")
+        o2 = field_html("o2", "o2_post")
+        o2_post_start = html.index('id="field-o2_post"')
+        o2_post = html[o2_post_start:html.index('id="field-tt1"')]
+        self.assertIn("H2S pre sulphur", h2s)
+        self.assertIn('class="ad-unit">ppm</span>', h2s)
+        self.assertIn('name="h2s"', h2s)
+        self.assertIn('value="1570"', h2s)
+        self.assertIn("H2S post sulphur", h2s_post)
+        self.assertIn('name="h2s_post"', h2s_post)
+        self.assertIn('value=""', h2s_post)
+        self.assertIn("O2 pre sulphur plant", o2)
+        self.assertIn('class="ad-unit">%</span>', o2)
+        self.assertIn('name="o2"', o2)
+        self.assertIn('value="1.2"', o2)
+        self.assertIn("O2 post sulphur plant", o2_post)
+        self.assertIn('name="o2_post"', o2_post)
+        self.assertIn('value=""', o2_post)
+
+        saved = client.post(
+            "/ad",
+            data={
+                "action": "save-day",
+                "entry_date": THU.isoformat(),
+                "view": "readings",
+                "ch4": "57.29",
+                "h2s": "1570",
+                "h2s_post": "40",
+                "o2": "1.2",
+                "o2_post": "0.8",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+        saved_html = saved.get_data(as_text=True)
+        self.assertIn("Saved 10 Dec 2026.", saved_html)
+        self.assertLess(saved_html.index('name="h2s"'), saved_html.index('name="h2s_post"'))
+        self.assertLess(saved_html.index('name="h2s_post"'), saved_html.index('name="o2"'))
+        self.assertLess(saved_html.index('name="o2"'), saved_html.index('name="o2_post"'))
+        with get_session() as db:
+            loaded = load_day(db, THU)
+        self.assertEqual(loaded["readings"]["ch4"], 57.29)
+        self.assertEqual(loaded["readings"]["h2s"], 1570)
+        self.assertEqual(loaded["readings"]["h2s_post"], 40)
+        self.assertEqual(loaded["readings"]["o2"], 1.2)
+        self.assertEqual(loaded["readings"]["o2_post"], 0.8)
+        self.assertEqual(loaded["reading_inputs"]["h2s"], "1570")
+        self.assertEqual(loaded["reading_inputs"]["h2s_post"], "40")
+        self.assertEqual(loaded["reading_inputs"]["o2"], "1.2")
+        self.assertEqual(loaded["reading_inputs"]["o2_post"], "0.8")
+
     def test_feed_totals_follow_the_sheet(self):
         """9 Dec 2026 on Daily Feeds: slurry meter 27052, previous 26823, solids sum 34360."""
         solids = {
@@ -320,7 +410,10 @@ class AdDailyTests(unittest.TestCase):
     def test_sheet_rows_follow_the_readings_and_feeds_sheets(self):
         fields = [row["field"].key for row in reading_sheet_rows() if row["kind"] == "field"]
         groups = [row["name"] for row in reading_sheet_rows() if row["kind"] == "group"]
-        self.assertEqual(fields[:6], ["weather", "time", "initials", "ch4", "h2s", "o2"])
+        self.assertEqual(
+            fields[:8],
+            ["weather", "time", "initials", "ch4", "h2s", "h2s_post", "o2", "o2_post"],
+        )
         self.assertEqual(
             groups[:5],
             ["Gas quality", "Temperatures", "Tank levels", "Feedrate", "A2 meter hours"],
@@ -1089,7 +1182,9 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(seeds["chp_heat"], (None, 12))
         self.assertNotIn("ch4", seeds)
         self.assertNotIn("h2s", seeds)
+        self.assertNotIn("h2s_post", seeds)
         self.assertNotIn("o2", seeds)
+        self.assertNotIn("o2_post", seeds)
         self.assertNotIn("chp_2_export", seeds)
         self.assertNotIn("alh_farm_use_1", seeds)
         self.assertNotIn("alh_farm_use_2", seeds)

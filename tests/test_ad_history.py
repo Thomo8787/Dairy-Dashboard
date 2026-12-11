@@ -156,6 +156,14 @@ class AdHistoryTests(unittest.TestCase):
         readings["E7"] = 54.1
         readings["C8"] = "CH4 post sulphur plant"
         readings["E8"] = 99
+        readings["C9"] = "H2S pre sulphur"
+        readings["E9"] = 1570
+        readings["C10"] = "H2S post sulphur"
+        readings["E10"] = 42
+        readings["C11"] = "O2 pre sulphur plant"
+        readings["E11"] = 1.2
+        readings["C12"] = "O2 post sulphur plant"
+        readings["E12"] = 0.8
         readings["B14"] = "TT1"
         readings["C14"] = "Digester Temperature No.1"
         readings["E14"] = 39.3
@@ -235,6 +243,11 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(eighth["readings"]["time"], "07:40")
         self.assertEqual(eighth["readings"]["ch4"], 54.1)
         self.assertNotEqual(eighth["readings"].get("ch4"), 99)
+        self.assertEqual(eighth["readings"]["h2s"], 1570)
+        self.assertEqual(eighth["readings"]["h2s_post"], 42)
+        self.assertEqual(eighth["readings"]["o2"], 1.2)
+        self.assertEqual(eighth["readings"]["o2_post"], 0.8)
+        self.assertNotEqual(eighth["readings"].get("h2s"), 42)
         self.assertEqual(eighth["readings"]["tt1"], 39.3)
         self.assertEqual(eighth["readings"]["tt2"], 39.1)
         self.assertEqual(eighth["readings"]["tt3"], 39.0)
