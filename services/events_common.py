@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from sqlalchemy import and_, case, func, literal, or_, select
@@ -3637,6 +3638,69 @@ def _count_home_health(
     }
 
 
+def health_tile_percent(count: float | int | None, cows: int | None) -> float | None:
+    """Cases per 100 cows in the farm's cow herd, to one decimal.
+
+    Half rounds up, so 0.65 is 0.7. There is no percentage when the herd
+    is missing or empty.
+    """
+    if cows is None or cows <= 0 or count is None:
+        return None
+    try:
+        number = float(count)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    percent = (Decimal(str(number)) * Decimal(100)) / Decimal(int(cows))
+    return float(percent.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+# Cow tiles only. Calves, beef, and youngstock keep their counts.
+_COW_HEALTH_PERCENT_METRICS = _HOME_FARM_HEALTH_METRICS + ("foot_trim",)
+
+
+def _cow_herd_counts(db: Session, farms: list[str]) -> dict[str, int]:
+    """Cows currently on each farm: lactation 1 and above in the herd file.
+
+    That is the herd the cow Health tiles already use.
+    """
+    counts = {farm: 0 for farm in farms}
+    if not farms:
+        return counts
+    rows = db.execute(
+        select(HerdInventory.farm, func.count())
+        .where(HerdInventory.farm.in_(list(farms)))
+        .where(HerdInventory.lact >= 1)
+        .group_by(HerdInventory.farm)
+    ).all()
+    for farm, count in rows:
+        if farm in counts:
+            counts[str(farm)] = int(count or 0)
+    return counts
+
+
+def attach_farm_health_percents(db: Session, farms: list[dict[str, Any]]) -> None:
+    """Add each cow tile's percentage of that farm's current cow herd.
+
+    The count and the comparison average both use that herd. The red,
+    yellow, and green status stays the one already stored on the count.
+    """
+    codes = [str(row.get("farm")) for row in farms if isinstance(row, dict) and row.get("farm")]
+    counts = _cow_herd_counts(db, codes)
+    for row in farms:
+        if not isinstance(row, dict) or not row.get("farm"):
+            continue
+        cows = counts.get(str(row["farm"]), 0)
+        row["cows"] = cows
+        for metric in _COW_HEALTH_PERCENT_METRICS:
+            row[f"{metric}_pct"] = health_tile_percent(row.get(metric), cows)
+            row[f"{metric}_avg_30d_120_pct"] = health_tile_percent(
+                row.get(f"{metric}_avg_30d_120"),
+                cows,
+            )
+
+
 def build_home_herd_summary(db: Session) -> dict[str, Any]:
     """Home Fertility and Health tiles.
 
@@ -3835,8 +3899,11 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     calves.update(calf_weight_tiles)
     youngstock.update(young_weight_tiles)
 
+    farm_rows = [rows[code] for code in farms]
+    attach_farm_health_percents(db, farm_rows)
+
     return {
-        "farms": [rows[code] for code in farms],
+        "farms": farm_rows,
         "youngstock": youngstock,
         "calves": calves,
         "beef_calves": beef_calves,

@@ -223,6 +223,7 @@ from services.parlour_efficiency import (
     rotation_date_bounds,
 )
 from services.nml_email import NML_LOOKBACK_DAYS
+from services.health_tile_display import health_tile_display, save_health_tile_display
 from services.home_tiles import (
     stored_cows_in_milk,
     stored_dairy_semen,
@@ -497,9 +498,13 @@ def events_api_issue_archive():
 @app.route("/")
 @permission_required("perm_home")
 def home():
+    health_display = "count"
     try:
         with get_session() as session:
             herd_file_status = herd_file_status_by_farm(session)
+            user = current_user()
+            if user is not None:
+                health_display = health_tile_display(session, user.id)
     except Exception:
         logger.exception("Could not load herd file status")
         herd_file_status = {}
@@ -508,6 +513,7 @@ def home():
         "home.html",
         farm_chart_colors=FARM_CHART_COLORS,
         herd_file_status=herd_file_status,
+        health_tile_display=health_display,
         beef_calf_farms=BEEF_CALF_FARMS,
         beef_calf_href=beef_calf_href,
         health_disease_href=health_disease_href,
@@ -3194,6 +3200,22 @@ def events_api_home_herd_summary():
         return error
     with get_session() as session:
         return jsonify(stored_herd_summary(session))
+
+
+@app.route("/api/events/health-tile-display", methods=["GET", "POST"])
+def events_api_health_tile_display():
+    user, error = _events_json_user()
+    if error:
+        return error
+    with get_session() as session:
+        if request.method == "GET":
+            return jsonify({"mode": health_tile_display(session, user.id)})
+        body = request.get_json(silent=True) or {}
+        try:
+            mode = save_health_tile_display(session, user.id, body.get("mode"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"mode": mode})
 
 
 @app.route("/events/api/<slug>")
