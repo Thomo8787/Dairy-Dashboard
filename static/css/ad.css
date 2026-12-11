@@ -1141,8 +1141,8 @@ html:has(.ad-page) {
 
 .ad-summary-icon {
   display: block;
-  width: 2.85rem;
-  height: 2.85rem;
+  width: 2.25rem;
+  height: 2.25rem;
   margin: 0 0 0.4rem;
   flex: none;
 }
