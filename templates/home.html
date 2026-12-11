@@ -118,6 +118,21 @@
           <p class="widget-title">—</p>
           <p class="widget-sub">—</p>
         </a>
+        <a href="{{ url_for('milk_quality_collections') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="ave_days_in_milk" aria-label="{{ farm.code }} average days in milk">
+          <span class="widget-icon" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+              <rect x="5" y="7" width="22" height="20" rx="2.5"/>
+              <path d="M5 12.5 h22"/>
+              <path d="M11 5 v4.5"/>
+              <path d="M21 5 v4.5"/>
+              <path d="M16 17.5 v-4"/>
+              <circle cx="16" cy="20.5" r="1.35" fill="currentColor" stroke="none"/>
+            </svg>
+          </span>
+          <p class="widget-kicker">Ave Days In Milk</p>
+          <p class="widget-title">—</p>
+          <p class="widget-sub">—</p>
+        </a>
         <a href="{{ url_for('milk_quality_collections') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="butterfat_pct" aria-label="{{ farm.code }} fat percent">
           <span class="widget-icon" aria-hidden="true">
             <svg viewBox="0 0 32 32" fill="currentColor">
@@ -181,21 +196,6 @@
             </svg>
           </span>
           <p class="widget-kicker">Milk temp</p>
-          <p class="widget-title">—</p>
-          <p class="widget-sub">—</p>
-        </a>
-        <a href="{{ url_for('milk_quality_collections') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="ave_days_in_milk" aria-label="{{ farm.code }} average days in milk">
-          <span class="widget-icon" aria-hidden="true">
-            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
-              <rect x="5" y="7" width="22" height="20" rx="2.5"/>
-              <path d="M5 12.5 h22"/>
-              <path d="M11 5 v4.5"/>
-              <path d="M21 5 v4.5"/>
-              <path d="M16 17.5 v-4"/>
-              <circle cx="16" cy="20.5" r="1.35" fill="currentColor" stroke="none"/>
-            </svg>
-          </span>
-          <p class="widget-kicker">Ave Days In Milk</p>
           <p class="widget-title">—</p>
           <p class="widget-sub">—</p>
         </a>

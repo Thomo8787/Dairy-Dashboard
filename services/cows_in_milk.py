@@ -1533,6 +1533,52 @@ def _other_farm_dim_intervals(
     return intervals
 
 
+def _inventory_rows_for_farm(
+    farm: str,
+    inv_by_farm: dict[str, dict[str, HerdInventory]],
+) -> list[HerdInventory]:
+    if farm in SHARED_HERD_FARMS:
+        rows: list[HerdInventory] = []
+        for shared in SHARED_HERD_FARMS:
+            rows.extend(inv_by_farm.get(shared, {}).values())
+        return rows
+    return list(inv_by_farm.get(farm, {}).values())
+
+
+def _inventory_average_dim(
+    rows: Iterable[HerdInventory],
+    farm: str,
+    day: dt.date,
+    today: dt.date,
+    *,
+    min_dim: int | None,
+) -> int | None:
+    """Mean DIM from the herd file for cows milking on ``farm``.
+
+    ``DIM`` is the figure on the file as of ``today``. Earlier days walk that
+    figure back. A row with no DIM uses the fresh date already on the file.
+    """
+    dims: list[int] = []
+    for row in rows:
+        if farm in SHARED_HERD_FARMS and shared_inventory_farm(row.pen) != farm:
+            continue
+        if not _is_milking_inventory_row(row.rpro, row.lact, row.dim, min_dim=min_dim):
+            continue
+        dim: int | None = None
+        if row.dim is not None:
+            try:
+                dim = int(round(float(row.dim))) + (day - today).days
+            except (TypeError, ValueError):
+                dim = None
+        if dim is None:
+            dim = _dim_on_fresh_day(row.fdat, today, day)
+        if dim is not None and dim >= 0:
+            dims.append(dim)
+    if not dims:
+        return None
+    return round(sum(dims) / len(dims))
+
+
 def average_days_in_milk_for_dates(
     db: Session,
     farms: Iterable[str],
@@ -1652,35 +1698,21 @@ def average_days_in_milk_for_dates(
     result: dict[tuple[str, dt.date], int | None] = {}
     for farm in farm_keys:
         farm_intervals = intervals_by_farm.get(farm, [])
-        inv_map = inv_by_farm.get(farm, {})
+        inventory_rows = _inventory_rows_for_farm(farm, inv_by_farm)
         for day in date_list:
             if day >= today:
-                dims: list[int] = []
-                if farm in SHARED_HERD_FARMS:
-                    inventory_rows = []
-                    for shared in SHARED_HERD_FARMS:
-                        inventory_rows.extend(inv_by_farm.get(shared, {}).values())
-                else:
-                    inventory_rows = list(inv_map.values())
-                for row in inventory_rows:
-                    if farm in SHARED_HERD_FARMS:
-                        if shared_inventory_farm(row.pen) != farm:
-                            continue
-                    if not _is_milking_inventory_row(
-                        row.rpro, row.lact, row.dim, min_dim=min_dim
-                    ):
-                        continue
-                    dim: int | None = None
-                    if row.dim is not None:
-                        try:
-                            dim = int(round(float(row.dim))) + (day - today).days
-                        except (TypeError, ValueError):
-                            dim = None
-                    if dim is None:
-                        dim = _dim_on_fresh_day(row.fdat, today, day)
-                    if dim is not None and dim >= 0:
-                        dims.append(dim)
-                result[(farm, day)] = round(sum(dims) / len(dims)) if dims else None
-            else:
-                result[(farm, day)] = _average_dim_for_day(farm_intervals, day)
+                result[(farm, day)] = _inventory_average_dim(
+                    inventory_rows, farm, day, today, min_dim=min_dim
+                )
+                continue
+            averaged = _average_dim_for_day(farm_intervals, day)
+            # ALH and BNK rebuild earlier days from moves. When that rebuild
+            # has nobody milking, DIM and the fresh date already on the
+            # inventory file are the figure. Other farms already fold that
+            # fresh date into their intervals.
+            if averaged is None and farm in SHARED_HERD_FARMS:
+                averaged = _inventory_average_dim(
+                    inventory_rows, farm, day, today, min_dim=min_dim
+                )
+            result[(farm, day)] = averaged
     return result
