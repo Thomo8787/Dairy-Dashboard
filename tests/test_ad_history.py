@@ -6,7 +6,9 @@ import json
 import os
 import tempfile
 import unittest
+import zipfile
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="ad-history-", suffix=".sqlite")
@@ -17,6 +19,7 @@ from openpyxl import Workbook  # noqa: E402
 
 from services.ad_history import (  # noqa: E402
     correct_imported_temperatures,
+    fill_imported_gas,
     import_ad_days,
     load_ad_history_records,
     parse_ad_workbook,
@@ -46,6 +49,9 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(sample["readings"]["initials"], "Craig")
         self.assertEqual(sample["readings"]["ch4"], 57.29)
         self.assertEqual(sample["readings"]["h2s"], 1570)
+        self.assertEqual(sample["readings"]["h2s_post"], 283)
+        self.assertEqual(sample["readings"]["o2"], 0.02)
+        self.assertEqual(sample["readings"]["o2_post"], 1.81)
         self.assertEqual(sample["readings"]["tt1"], 39.34)
         self.assertEqual(sample["readings"]["tt2"], 39.19)
         self.assertEqual(sample["readings"]["tt3"], 39.17)
@@ -119,6 +125,14 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(loaded["readings"]["feedrate_hmi"], 32100)
         earlier = by_date[date(2026, 11, 12)]
         self.assertEqual(earlier["readings"]["digestate_temp_1"], 40.88)
+        copied = by_date[date(2023, 1, 28)]
+        self.assertEqual(copied["readings"]["h2s"], 23)
+        self.assertEqual(copied["readings"]["o2"], 4.63)
+        self.assertNotIn("h2s_post", copied["readings"])
+        self.assertNotIn("o2_post", copied["readings"])
+        typed = by_date[date(2024, 12, 14)]
+        self.assertEqual(typed["readings"]["h2s_post"], 277)
+        self.assertEqual(typed["readings"]["o2_post"], 1.14)
         self.assertEqual(earlier["readings"]["digestate_temp_2"], 40.85)
         self.assertEqual(earlier["readings"]["digestate_temp_3"], 40.79)
 
@@ -327,6 +341,126 @@ class AdHistoryTests(unittest.TestCase):
         with get_session() as db:
             again = correct_imported_temperatures(db, [corrected_day])
         self.assertEqual(again, 0)
+
+    def test_a_formula_copy_of_pre_is_not_stored_as_post(self):
+        path = Path(tempfile.mkstemp(prefix="ad-gas-", suffix=".xlsx")[1])
+        book = Workbook()
+        readings = book.active
+        readings.title = "Daily Readings "
+        readings["B1"] = "Date"
+        readings["E1"] = date(2024, 12, 13)
+        readings["F1"] = date(2024, 12, 14)
+        readings["C9"] = "H2S pre sulphur"
+        readings["E9"] = 23
+        readings["F9"] = 277
+        readings["C10"] = "H2S post sulphur"
+        readings["E10"] = "=SUM(E9)"
+        readings["F10"] = 40
+        readings["C11"] = "O2 pre sulphur plant"
+        readings["E11"] = 4.63
+        readings["F11"] = 1.14
+        readings["C12"] = "O2 post sulphur plant"
+        readings["E12"] = "=SUM(E11)"
+        readings["F12"] = 0.8
+        book.save(path)
+        book.close()
+        _cache_formula_results(
+            path,
+            {
+                "<f>SUM(E9)</f><v />": "<f>SUM(E9)</f><v>23</v>",
+                "<f>SUM(E11)</f><v />": "<f>SUM(E11)</f><v>4.63</v>",
+            },
+        )
+
+        days = {day["date"]: day for day in parse_ad_workbook(path)}
+        copied = days[date(2024, 12, 13)]
+        self.assertEqual(copied["readings"]["h2s"], 23)
+        self.assertEqual(copied["readings"]["o2"], 4.63)
+        self.assertNotIn("h2s_post", copied["readings"])
+        self.assertNotIn("o2_post", copied["readings"])
+        typed = days[date(2024, 12, 14)]
+        self.assertEqual(typed["readings"]["h2s"], 277)
+        self.assertEqual(typed["readings"]["h2s_post"], 40)
+        self.assertEqual(typed["readings"]["o2"], 1.14)
+        self.assertEqual(typed["readings"]["o2_post"], 0.8)
+
+    def test_post_history_fills_spreadsheet_days_without_replacing_pre(self):
+        gap = date(2026, 12, 7)
+        with get_session() as db:
+            db.add(
+                AdDailyEntry(
+                    entry_date=SAMPLE,
+                    readings_json=json.dumps({"h2s": 1570, "o2": 0.02, "ch4": 57.29}),
+                    feeds_json="{}",
+                    updated_by="spreadsheet",
+                )
+            )
+            db.add(
+                AdDailyEntry(
+                    entry_date=PREVIOUS,
+                    readings_json=json.dumps({"h2s": 80, "o2": 1, "h2s_post": 10}),
+                    feeds_json="{}",
+                    updated_by="mj@example.com",
+                )
+            )
+            db.add(
+                AdDailyEntry(
+                    entry_date=gap,
+                    readings_json=json.dumps({"ch4": 50, "h2s_post": 1}),
+                    feeds_json="{}",
+                    updated_by="spreadsheet",
+                )
+            )
+        days = [
+            {
+                "date": SAMPLE,
+                "readings": {"h2s": 9999, "h2s_post": 283, "o2": 9.9, "o2_post": 1.81},
+            },
+            {
+                "date": PREVIOUS,
+                "readings": {"h2s": 1, "h2s_post": 209, "o2": 0, "o2_post": 1.93},
+            },
+            {
+                "date": gap,
+                "readings": {"h2s": 995, "h2s_post": 113, "o2": 0.42, "o2_post": 2.23},
+            },
+        ]
+        with get_session() as db:
+            changed = fill_imported_gas(db, days)
+        self.assertEqual(changed, 2)
+        with get_session() as db:
+            kept = load_day(db, SAMPLE)
+            person = load_day(db, PREVIOUS)
+            filled = load_day(db, gap)
+        self.assertEqual(kept["readings"]["h2s"], 1570)
+        self.assertEqual(kept["readings"]["o2"], 0.02)
+        self.assertEqual(kept["readings"]["h2s_post"], 283)
+        self.assertEqual(kept["readings"]["o2_post"], 1.81)
+        self.assertEqual(kept["readings"]["ch4"], 57.29)
+        self.assertEqual(person["readings"], {"h2s": 80, "o2": 1, "h2s_post": 10})
+        self.assertEqual(filled["readings"]["h2s"], 995)
+        self.assertEqual(filled["readings"]["o2"], 0.42)
+        self.assertEqual(filled["readings"]["h2s_post"], 1)
+        self.assertEqual(filled["readings"]["o2_post"], 2.23)
+        self.assertEqual(filled["readings"]["ch4"], 50)
+        with get_session() as db:
+            again = fill_imported_gas(db, days)
+        self.assertEqual(again, 0)
+
+
+def _cache_formula_results(path: Path, replacements: dict[str, str]) -> None:
+    """Give formula cells the cached numbers Excel would have stored."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename.startswith("xl/worksheets/"):
+                text = data.decode()
+                for old, new in replacements.items():
+                    text = text.replace(old, new)
+                data = text.encode()
+            target.writestr(item, data)
+    path.write_bytes(buffer.getvalue())
 
 
 if __name__ == "__main__":

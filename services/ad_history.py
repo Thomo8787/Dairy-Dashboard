@@ -2,8 +2,9 @@
 
 Daily Readings is one column per day. Daily Feeds is one row per day.
 Drying floors, the CHP calculator, feed costs, and the calculated daily
-totals stay out. A day that is already in the store is left as it was
-saved.
+totals stay out. A day a person has saved is left as they saved it.
+Spreadsheet days gain post-sulphur gas, and a pre-sulphur reading that
+was never stored. H2S and O2 already saved stay as the pre readings.
 """
 
 from __future__ import annotations
@@ -141,6 +142,11 @@ METER_OUTPUT_KEYS = (
     "biogas_boiler_2_gas",
     "chp_gas_flow",
 )
+# Existing H2S and O2 are the pre-sulphur readings. Post is a later column.
+# Until 14 Dec 2024 the sheet's post cells are =SUM of the pre cell, a
+# second copy rather than the post meter, so those formulas are not stored.
+GAS_PRE_KEYS = ("h2s", "o2")
+GAS_POST_KEYS = ("h2s_post", "o2_post")
 # Digestate temperatures and the HMI feedrate, added after the first import.
 SHEET_ROUND_KEYS = (
     "digestate_temp_1",
@@ -392,9 +398,33 @@ def _sheet(workbook, name: str):
     return None
 
 
-def _parse_readings(worksheet) -> dict[date, dict]:
+def _formula_post_columns(worksheet) -> dict[str, set[int]]:
+    """Columns where the post-sulphur cell is a formula, not a typed reading."""
+    skip = {key: set() for key in GAS_POST_KEYS}
+    if worksheet is None:
+        return skip
+    found: set[str] = set()
+    for row in worksheet.iter_rows(values_only=True):
+        label_b = row[1] if len(row) > 1 else None
+        label_c = row[2] if len(row) > 2 else None
+        if _skip_reading_row(label_b, label_c):
+            continue
+        key = _reading_key(label_b, label_c)
+        if key not in skip or key in found:
+            continue
+        found.add(key)
+        for col, value in enumerate(row, 1):
+            if col >= _FIRST_DAY_COL and isinstance(value, str) and value.startswith("="):
+                skip[key].add(col)
+        if len(found) == len(skip):
+            break
+    return skip
+
+
+def _parse_readings(worksheet, skip_columns: dict[str, set[int]] | None = None) -> dict[date, dict]:
     if worksheet is None:
         return {}
+    skipped = skip_columns or {}
     date_cells: dict[int, object] = {}
     field_rows: dict[str, dict[int, object]] = {}
     for row_number, row in enumerate(worksheet.iter_rows(values_only=True), 1):
@@ -410,9 +440,10 @@ def _parse_readings(worksheet) -> dict[date, dict]:
         key = _reading_key(label_b, label_c)
         if not key or key in field_rows:
             continue
+        blocked = skipped.get(key, ())
         values = {}
         for col, value in enumerate(row, 1):
-            if col >= _FIRST_DAY_COL and value is not None:
+            if col >= _FIRST_DAY_COL and value is not None and col not in blocked:
                 values[col] = value
         if values:
             field_rows[key] = values
@@ -499,9 +530,14 @@ def parse_ad_workbook(path: Path | str) -> list[dict]:
         message="Cell .* is marked as a date",
         category=UserWarning,
     )
+    formula_book = openpyxl.load_workbook(path, read_only=True, data_only=False)
+    try:
+        skip_post = _formula_post_columns(_sheet(formula_book, "Daily Readings"))
+    finally:
+        formula_book.close()
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        readings = _parse_readings(_sheet(workbook, "Daily Readings"))
+        readings = _parse_readings(_sheet(workbook, "Daily Readings"), skip_post)
         feeds = _parse_feeds(_sheet(workbook, "Daily Feeds"))
     finally:
         workbook.close()
@@ -627,18 +663,72 @@ def correct_imported_temperatures(session, days) -> int:
     return changed
 
 
+def _stored_reading(readings: dict, key: str):
+    if key not in readings:
+        return None
+    value = readings.get(key)
+    if value is None or value == "":
+        return None
+    return value
+
+
+def fill_imported_gas(session, days) -> int:
+    """Add post-sulphur gas on spreadsheet days, and pre gas that is missing.
+
+    H2S and O2 already stored stay as the pre readings. A post reading
+    already stored is left as it is. A day a person has saved is left as
+    they saved it.
+    """
+    by_date = {}
+    for day in days:
+        entry_date = day["date"]
+        if isinstance(entry_date, datetime):
+            entry_date = entry_date.date()
+        by_date[entry_date] = day.get("readings") or {}
+    rows = session.query(AdDailyEntry).filter(AdDailyEntry.updated_by == IMPORTED_BY).all()
+    changed = 0
+    for row in rows:
+        sheet = by_date.get(row.entry_date)
+        if sheet is None:
+            continue
+        try:
+            readings = json.loads(row.readings_json or "{}")
+        except json.JSONDecodeError:
+            readings = {}
+        if not isinstance(readings, dict):
+            readings = {}
+        updated = False
+        for key in GAS_POST_KEYS + GAS_PRE_KEYS:
+            if _stored_reading(readings, key) is not None:
+                continue
+            new = sheet.get(key)
+            if new is None:
+                continue
+            readings[key] = new
+            updated = True
+        if not updated:
+            continue
+        row.readings_json = json.dumps(readings, separators=(",", ":"), ensure_ascii=False)
+        changed += 1
+    if changed:
+        session.flush()
+    return changed
+
+
 def load_ad_history_seed(path: Path | None = None) -> dict[str, int]:
     days = load_ad_history_records(path)
     if not days:
-        return {"inserted": 0, "skipped": 0, "corrected": 0}
+        return {"inserted": 0, "skipped": 0, "corrected": 0, "gas": 0}
     with get_session() as session:
         result = import_ad_days(session, days)
         result["corrected"] = correct_imported_temperatures(session, days)
+        result["gas"] = fill_imported_gas(session, days)
     logger.info(
-        "AD history: %s inserted, %s already saved, %s rows corrected",
+        "AD history: %s inserted, %s already saved, %s rows corrected, %s gas rows filled",
         result["inserted"],
         result["skipped"],
         result["corrected"],
+        result["gas"],
     )
     return result
 
