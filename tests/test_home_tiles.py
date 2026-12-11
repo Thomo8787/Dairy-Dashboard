@@ -19,6 +19,7 @@ from services.home_tiles import (  # noqa: E402
     stored_cows_in_milk,
     stored_herd_issues,
     stored_herd_summary,
+    stored_production_summary,
 )
 
 _COWS = {"as_of": "2026-12-04", "farms": [{"farm": "ALH", "today": 420, "d30": 410}]}
@@ -122,6 +123,50 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(mocks["build_home_herd_summary"].call_count, 0)
         self.assertEqual(mocks["conception_issues"].call_count, 0)
         self.assertEqual(mocks["get_production_summary"].call_count, 1)
+
+    def test_production_snapshot_without_ave_days_is_rebuilt_once(self):
+        from datetime import datetime, timezone
+
+        old = {
+            "farms": [
+                {
+                    "farm": "ALH",
+                    "d7": {"milk_per_day": 1000},
+                    "d30": {"milk_per_day": 900},
+                }
+            ],
+            "issues": [],
+            "collection_issues": "missing-weighbridge",
+        }
+        rebuilt = {
+            "farms": [
+                {
+                    "farm": "ALH",
+                    "d7": {"milk_per_day": 1000, "ave_days_in_milk": 180},
+                    "d30": {"milk_per_day": 900, "ave_days_in_milk": 175},
+                }
+            ],
+            "issues": [],
+            "collection_issues": "missing-weighbridge",
+        }
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.production",
+                    value=json.dumps(old),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        mocks = self._mocks()
+        mocks["get_production_summary"].return_value = rebuilt
+        with self._patched(mocks):
+            with get_session() as db:
+                first = stored_production_summary(db)
+                second = stored_production_summary(db)
+        self.assertEqual(mocks["get_production_summary"].call_count, 1)
+        self.assertEqual(first["farms"][0]["d7"]["ave_days_in_milk"], 180)
+        self.assertEqual(second["farms"][0]["d30"]["ave_days_in_milk"], 175)
+        self.assertNotIn("saved_at", first)
 
     def test_saved_sire_issue_is_shown_once_across_farms(self):
         payload = {

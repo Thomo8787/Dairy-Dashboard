@@ -108,10 +108,32 @@ def _public(payload: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _production_missing_ave_days(payload: dict[str, Any]) -> bool:
+    """True when a saved milk snapshot has farms but no Ave Days In Milk."""
+    farms = payload.get("farms")
+    if not isinstance(farms, list) or not farms:
+        return False
+    for row in farms:
+        if not isinstance(row, dict):
+            return True
+        for window in ("d7", "d30"):
+            bundle = row.get(window)
+            if not isinstance(bundle, dict) or "ave_days_in_milk" not in bundle:
+                return True
+    return False
+
+
 def stored_production_summary(db: Session) -> dict[str, Any]:
     found = _read(db, "production")
-    # Snapshots saved before the Issues tab have no comment list. Rebuild once.
-    if found is None or "issues" not in found or found.get("collection_issues") != "missing-weighbridge":
+    # Snapshots saved before the Issues tab have no comment list. A snapshot
+    # from before Ave Days In Milk has the milk figures and not that tile.
+    # Rebuild once.
+    if (
+        found is None
+        or "issues" not in found
+        or found.get("collection_issues") != "missing-weighbridge"
+        or _production_missing_ave_days(found)
+    ):
         _write(db, "production", get_production_summary())
         found = _read(db, "production")
     if found is None:
