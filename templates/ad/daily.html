@@ -126,7 +126,7 @@
                 <div class="ad-reading-pair">
                   <span class="ad-yesterday-caption">Yesterday</span>
                   <div class="ad-yesterday" aria-readonly="true">
-                    <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>
+                    <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>{% if yesterday and field.unit %}<span class="ad-yesterday-unit">{{ field.unit }}</span>{% endif %}
                   </div>
                   <div class="ad-today-slot">
                     {% if field.kind == 'time' %}

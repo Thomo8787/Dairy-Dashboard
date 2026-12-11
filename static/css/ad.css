@@ -219,15 +219,15 @@ html:has(.ad-page) {
   grid-area: yesterday;
   display: flex;
   align-items: center;
+  gap: 0.28rem;
   width: 100%;
   height: 2.75rem;
   min-height: 2.75rem;
   max-height: 2.75rem;
   margin: 0;
-  padding: 0.35rem 0.7rem;
-  border: 2px solid var(--line);
-  border-radius: 10px;
-  background: #fff;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--ink);
   font-size: 1.05rem;
   font-weight: 650;
@@ -251,11 +251,21 @@ html:has(.ad-page) {
 
 .ad-reading .ad-yesterday-value {
   display: block;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 1.05rem;
   font-weight: 650;
+}
+
+.ad-reading .ad-yesterday-unit {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 #ad-entry-readings .ad-today-slot .field-input {

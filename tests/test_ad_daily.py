@@ -1175,9 +1175,10 @@ class AdDailyTests(unittest.TestCase):
         html = page.get_data(as_text=True)
         self.assertIn("These readings are not saved yet.", html)
         self.assertNotIn(">✓<", html)
-        self.assertIn('id="yesterday-ch4">54.1</span>', html)
-        self.assertIn('id="yesterday-tt1">36</span>', html)
+        self.assertIn('id="yesterday-ch4">54.1</span><span class="ad-yesterday-unit">%</span>', html)
+        self.assertIn('id="yesterday-tt1">36</span><span class="ad-yesterday-unit">°C</span>', html)
         self.assertIn('id="yesterday-m101"></span>', html)
+        self.assertNotIn('id="yesterday-m101"></span><span class="ad-yesterday-unit">', html)
         self.assertRegex(
             html,
             r'id="input-tt1"[^>]*data-calc="round"[^>]*data-yesterday="36"[^>]*data-has-previous="1"[^>]*data-low="35"[^>]*data-high="40"',
