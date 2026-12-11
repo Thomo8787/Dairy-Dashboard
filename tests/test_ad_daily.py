@@ -27,6 +27,7 @@ from services.ad_plant import (  # noqa: E402
     load_day,
     load_reading_parameters,
     load_sheet,
+    reading_dashboard,
     meters_due_for_photo,
     photo_schedule,
     reading_sheet_rows,
@@ -488,6 +489,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(
             [(child["label"], child["endpoint"]) for child in ad["children"]],
             [
+                ("Dashboard", "ad_dashboard"),
                 ("Enter Meter Readings", "ad_daily"),
                 ("Daily Readings", "ad_readings"),
                 ("Daily Feeds", "ad_feeds"),
@@ -1196,6 +1198,126 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("These readings are saved.", status)
         self.assertNotIn("✓", status)
         self.assertNotIn("✔", status)
+
+    def test_dashboard_tiles_are_readings_outside_limits_on_the_latest_day(self):
+        import re
+
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        with get_session() as db:
+            db.query(AdReadingParameter).delete(synchronize_session=False)
+        init_db()
+        with get_session() as db:
+            save_reading_parameters(db, {"low_tt3": "35", "high_tt3": ""})
+            save_day(db, TUE, readings={"m101": "100"})
+            save_day(
+                db,
+                WED,
+                readings={
+                    "tt1": "40.49",
+                    "tt2": "34.2",
+                    "tt3": "90",
+                    "digestate_temp_1": "46.6",
+                    "feedrate_hmi": "11999.4",
+                    "m101": "112",
+                    "m102": "0",
+                    "ch4": "57.29",
+                },
+            )
+            save_day(db, THU, feeds={"slurry_m3": "27052"})
+            board = reading_dashboard(db)
+        self.assertEqual(board["iso"], "2026-12-09")
+        self.assertEqual(board["label"], "Wednesday 9 Dec 2026")
+        self.assertEqual(
+            [(tile["key"], tile["figure"], tile["tone"], tile["note"]) for tile in board["tiles"]],
+            [
+                ("tt2", "34", "below", "Below the low of 35"),
+                ("feedrate_hmi", "11999", "below", "Below the low of 12000"),
+                ("m101", "12", "above", "Above the high of 5"),
+            ],
+        )
+
+        email = "ad-dashboard@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        page = client.get("/ad/dashboard")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertLess(html.index('href="/ad/dashboard"'), html.index("Enter Meter Readings"))
+        self.assertLess(html.index("Enter Meter Readings"), html.index("Daily Readings"))
+        self.assertLess(html.index("Daily Readings"), html.index("Daily Feeds"))
+        self.assertLess(html.index("Daily Feeds"), html.index("Parameters"))
+        self.assertRegex(
+            html,
+            r'class="nav-sub-link is-active"\s+href="/ad/dashboard"\s*>\s*Dashboard',
+        )
+        self.assertEqual(
+            re.findall(r'data-ad-alert="([^"]+)"', html),
+            ["tt2", "feedrate_hmi", "m101"],
+        )
+        self.assertIn("Digester Temperature No.2", html)
+        self.assertIn("Feedrate from HMI", html)
+        self.assertIn("Sump Pump", html)
+        self.assertRegex(
+            html,
+            r'class="ad-alert-tile is-below"[^>]*data-ad-alert="tt2"[\s\S]*?'
+            r'class="ad-alert-figure">34</p>[\s\S]*?Below the low of 35',
+        )
+        self.assertRegex(
+            html,
+            r'data-ad-alert="feedrate_hmi"[\s\S]*?class="ad-alert-figure">11999</p>[\s\S]*?'
+            r'Below the low of 12000',
+        )
+        self.assertRegex(
+            html,
+            r'class="ad-alert-tile is-above"[^>]*data-ad-alert="m101"[\s\S]*?'
+            r'class="ad-alert-figure">12</p>[\s\S]*?Above the high of 5',
+        )
+        self.assertIn("Wednesday 9 Dec 2026", html)
+        self.assertNotIn("Thursday 10 Dec 2026", html)
+        self.assertNotIn("Nothing is outside its limits.", html)
+        self.assertNotIn("57.29", html)
+        self.assertIn("ad-alert-tiles", html)
+        self.assertIn("/static/css/ad.css", html)
+
+        later = date(2026, 12, 15)
+        with get_session() as db:
+            save_day(db, later, readings={"tt1": "41.2", "m101": "80"})
+        gap = client.get("/ad/dashboard")
+        gap_html = gap.get_data(as_text=True)
+        self.assertEqual(re.findall(r'data-ad-alert="([^"]+)"', gap_html), ["tt1"])
+        self.assertIn("Tuesday 15 Dec 2026", gap_html)
+        self.assertRegex(
+            gap_html,
+            r'class="ad-alert-tile is-above"[^>]*data-ad-alert="tt1"[\s\S]*?'
+            r'class="ad-alert-figure">41</p>[\s\S]*?Above the high of 40',
+        )
+        self.assertNotIn("Wednesday 9 Dec 2026", gap_html)
+
+        with get_session() as db:
+            save_day(db, later, readings={"tt1": "40", "m101": "80"})
+        clear = client.get("/ad/dashboard")
+        clear_html = clear.get_data(as_text=True)
+        self.assertIn("Nothing is outside its limits.", clear_html)
+        self.assertIn("Tuesday 15 Dec 2026", clear_html)
+        self.assertNotIn("data-ad-alert=", clear_html)
+
+        with get_session() as db:
+            db.query(AdDailyEntry).delete(synchronize_session=False)
+        empty = client.get("/ad/dashboard")
+        empty_html = empty.get_data(as_text=True)
+        self.assertIn("Nothing is outside its limits.", empty_html)
+        self.assertNotIn("Tuesday 15 Dec 2026", empty_html)
+        self.assertNotIn("data-ad-alert=", empty_html)
 
 
 def _zip_contents(payload: bytes):

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard · {{ app_name }}{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ad.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ad-page">
+  <section class="ad-sheet-block" aria-labelledby="ad-dashboard-heading">
+    <h2 id="ad-dashboard-heading" class="ad-sheet-title">Outside limits</h2>
+    {% if ad_dashboard.date %}
+      <p class="ad-quiet">Latest day with readings</p>
+      <p class="ad-alert-day">{{ ad_dashboard.label }}</p>
+    {% endif %}
+    {% if ad_dashboard.tiles %}
+      <ul class="ad-alert-tiles">
+        {% for tile in ad_dashboard.tiles %}
+          <li class="ad-alert-tile is-{{ tile.tone }}" data-ad-alert="{{ tile.key }}">
+            <p class="ad-alert-name">
+              {% if tile.code %}<span class="ad-code">{{ tile.code }}</span>{% endif %}
+              <span class="ad-sheet-name">{{ tile.label }}</span>
+              {% if tile.unit %}<span class="ad-unit">{{ tile.unit }}</span>{% endif %}
+            </p>
+            <p class="ad-alert-figure">{{ tile.figure }}</p>
+            <p class="ad-alert-note">{{ tile.note }}</p>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="ad-alert-clear">Nothing is outside its limits.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1024,3 +1024,90 @@ html:has(.ad-page) {
 #ad-parameters-sheet {
   max-height: min(70vh, 42rem);
 }
+
+/* Dashboard tiles. One column on a phone, more once the screen is wide enough
+   for two or three readings side by side. Blue is above the high, red is below
+   the low, the same colours as the calculated Daily Readings. */
+
+.ad-alert-day {
+  margin: -0.35rem 0 1rem;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.ad-alert-tiles {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.ad-alert-tile {
+  margin: 0;
+  min-width: 0;
+  border-radius: 12px;
+  padding: 0.9rem 1rem 1rem;
+  border: 2px solid transparent;
+}
+
+.ad-alert-tile.is-above {
+  background: #d7e6ff;
+  border-color: #0b3d91;
+  color: #0b3d91;
+}
+
+.ad-alert-tile.is-below {
+  background: #ffd6d6;
+  border-color: #9d1420;
+  color: #9d1420;
+}
+
+.ad-alert-name {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ad-alert-figure {
+  margin: 0.35rem 0 0.2rem;
+  font-size: 2rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.ad-alert-note {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ad-alert-clear {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+@media (min-width: 700px) {
+  .ad-alert-tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 1100px) {
+  .ad-alert-tiles {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}

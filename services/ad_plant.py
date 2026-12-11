@@ -701,6 +701,92 @@ def limit_tone(figure: int | None, low, high) -> str:
     return ""
 
 
+def _stored_reading_present(raw) -> bool:
+    if raw is None:
+        return False
+    if isinstance(raw, str):
+        return raw.strip() != ""
+    return True
+
+
+def day_has_readings(stored: dict | None) -> bool:
+    """True when this day has any captured reading, including a typed zero."""
+    if not stored:
+        return False
+    return any(_stored_reading_present(stored.get(field.key)) for field in READING_FIELDS)
+
+
+def latest_day_with_readings(session) -> date | None:
+    rows = (
+        session.query(AdDailyEntry.entry_date, AdDailyEntry.readings_json)
+        .order_by(AdDailyEntry.entry_date.desc())
+        .all()
+    )
+    for entry_date, readings_json in rows:
+        if day_has_readings(_loads(readings_json)):
+            return _as_date(entry_date)
+    return None
+
+
+def reading_dashboard(session) -> dict:
+    """Tiles for readings outside saved limits on the latest day with readings.
+
+    The figure is the same one Daily Readings colours. Temperatures, levels
+    and feedrate are rounded to a whole number. Hours and meter outputs are
+    today minus the previous day, or 0 when today is 0 or blank. Equal to a
+    limit is inside. A side with no saved limit is not checked.
+    """
+    day = latest_day_with_readings(session)
+    if day is None:
+        return {"date": None, "iso": "", "label": "", "tiles": []}
+    row = session.query(AdDailyEntry).filter_by(entry_date=day).one_or_none()
+    readings = _loads(row.readings_json) if row else {}
+    previous = (
+        session.query(AdDailyEntry)
+        .filter_by(entry_date=day - timedelta(days=1))
+        .one_or_none()
+    )
+    previous_readings = _loads(previous.readings_json) if previous else {}
+    parameters = load_reading_parameters(session)
+    tiles = []
+    for field in READING_FIELDS:
+        if calc_kind(field) == "":
+            continue
+        figure = calculated_figure(
+            field,
+            readings.get(field.key),
+            previous_readings.get(field.key),
+            previous is not None,
+        )
+        bound = parameters.get(field.key) or {}
+        tone = limit_tone(figure, bound.get("low"), bound.get("high"))
+        if tone == "above":
+            limit_label = bound.get("high_label") or _limit_label(bound.get("high"))
+            note = f"Above the high of {limit_label}"
+        elif tone == "below":
+            limit_label = bound.get("low_label") or _limit_label(bound.get("low"))
+            note = f"Below the low of {limit_label}"
+        else:
+            continue
+        tiles.append(
+            {
+                "key": field.key,
+                "code": field.code,
+                "label": field.label,
+                "unit": field.unit,
+                "figure": str(figure),
+                "tone": tone,
+                "note": note,
+            }
+        )
+    return {
+        "date": day,
+        "iso": day.isoformat(),
+        "label": day.strftime("%A %-d %b %Y"),
+        "tiles": tiles,
+    }
+
+
 def _limit_label(value) -> str:
     if value is None:
         return ""

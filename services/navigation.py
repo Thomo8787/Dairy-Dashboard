@@ -21,6 +21,12 @@ NAV_ITEMS = [
         "permission": "perm_ad",
         "children": [
             {
+                "id": "ad_dashboard",
+                "label": "Dashboard",
+                "endpoint": "ad_dashboard",
+                "permission": "perm_ad",
+            },
+            {
                 "id": "ad_enter",
                 "label": "Enter Meter Readings",
                 "endpoint": "ad_daily",
