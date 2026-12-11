@@ -66,6 +66,12 @@ NAV_ITEMS = [
                 "permission": "perm_ad",
             },
             {
+                "id": "ad_enter_feeds",
+                "label": "Enter Daily Feeds",
+                "endpoint": "ad_enter_feeds",
+                "permission": "perm_ad",
+            },
+            {
                 "id": "ad_readings",
                 "label": "Daily Readings",
                 "endpoint": "ad_readings",

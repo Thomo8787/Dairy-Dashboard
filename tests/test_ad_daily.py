@@ -498,12 +498,127 @@ class AdDailyTests(unittest.TestCase):
             [
                 ("Dashboard", "ad_dashboard"),
                 ("Enter Meter Readings", "ad_daily"),
+                ("Enter Daily Feeds", "ad_enter_feeds"),
                 ("Daily Readings", "ad_readings"),
                 ("Daily Feeds", "ad_feeds"),
                 ("Costs", "ad_costs"),
                 ("Parameters", "ad_parameters"),
             ],
         )
+
+    def test_enter_daily_feeds_page_saves_amounts_and_calculates_slurry(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-enter-feeds@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        solids = {
+            "left_over_tmr": "10000",
+            "maize": "2000",
+            "bread": "1800",
+            "bedding": "12000",
+            "box_manure": "8560",
+        }
+        with get_session() as db:
+            save_day(db, TUE, feeds={"slurry_m3": "26823"})
+            save_day(
+                db,
+                WED,
+                readings={"ch4": "57.29", "weather": "Wet"},
+                feeds={"slurry_m3": "27052", "ferric_hydroxide": "200kgs", **solids},
+            )
+
+        page = client.get("/ad/enter-feeds?date=2026-12-09")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("Enter Daily Feeds", html)
+        self.assertIn('id="ad-enter-daily-feeds"', html)
+        self.assertRegex(
+            html,
+            r'class="nav-sub-link is-active"\s+href="/ad/enter-feeds"\s*>\s*Enter Daily Feeds',
+        )
+        nav = html[html.index('aria-label="Main"'):html.index('class="sidebar-foot"')]
+        meter = nav.index("Enter Meter Readings")
+        enter_feeds = nav.index("Enter Daily Feeds")
+        daily_readings = nav.index("Daily Readings", enter_feeds)
+        self.assertLess(meter, enter_feeds)
+        self.assertLess(enter_feeds, daily_readings)
+        self.assertIn('href="/ad/enter-feeds?date=2026-12-08"', html)
+        self.assertIn('name="entry_date" value="2026-12-09"', html)
+        self.assertIn("Save Wednesday 9 Dec 2026", html)
+        self.assertIn("These feeds are saved.", html)
+        self.assertNotIn('name="cattle_slurry"', html)
+        self.assertNotIn('name="total_dry"', html)
+        slurry = html[html.index('id="cattle-slurry-calc"'):html.index('id="total-dry-calc"')]
+        self.assertNotIn("<input", slurry)
+        self.assertIn("Calculated", slurry)
+        self.assertIn('id="cattle-slurry-value" aria-labelledby="cattle-slurry-label">229 m³</p>', slurry)
+        self.assertIn('id="total-dry-value" aria-labelledby="total-dry-label">34360 kg</p>', html)
+        for field in FEED_FIELDS:
+            self.assertIn(f'name="{field.key}"', html)
+            self.assertIn(field.label, html)
+            if field.unit:
+                self.assertIn(f'<span class="ad-unit">{field.unit}</span>', html)
+            self.assertNotIn("cattle slurry", field.label.lower())
+
+        missing = client.get("/ad/enter-feeds?date=2026-12-07")
+        missing_html = missing.get_data(as_text=True)
+        self.assertIn('id="cattle-slurry-value" aria-labelledby="cattle-slurry-label"></p>', missing_html)
+        self.assertIn("Calculated", missing_html)
+        self.assertIn("Enter today's slurry meter and yesterday's.", missing_html)
+        self.assertNotIn('name="cattle_slurry"', missing_html)
+
+        waiting = client.get("/ad/enter-feeds?date=2026-12-10")
+        waiting_html = waiting.get_data(as_text=True)
+        self.assertIn('id="cattle-slurry-value" aria-labelledby="cattle-slurry-label"></p>', waiting_html)
+        self.assertIn("Enter today's slurry meter.", waiting_html)
+        self.assertNotIn('name="cattle_slurry"', waiting_html)
+
+        form = {field.key: "" for field in FEED_FIELDS}
+        form["entry_date"] = WED.isoformat()
+        form["slurry_m3"] = "27080"
+        form["maize"] = "1500"
+        form["ferric_hydroxide"] = "200kgs"
+        saved = client.post("/ad/enter-feeds", data=form, follow_redirects=True)
+        saved_html = saved.get_data(as_text=True)
+        self.assertIn("Saved 9 Dec 2026.", saved_html)
+        self.assertIn('id="cattle-slurry-value" aria-labelledby="cattle-slurry-label">257 m³</p>', saved_html)
+        self.assertIn('id="total-dry-value" aria-labelledby="total-dry-label">1500 kg</p>', saved_html)
+        self.assertIn("Calculated", saved_html)
+        with get_session() as db:
+            loaded = load_day(db, WED)
+        self.assertEqual(loaded["readings"]["ch4"], 57.29)
+        self.assertEqual(loaded["readings"]["weather"], "Wet")
+        self.assertEqual(loaded["feeds"]["slurry_m3"], 27080)
+        self.assertEqual(loaded["feeds"]["maize"], 1500)
+        self.assertEqual(loaded["feeds"]["ferric_hydroxide"], "200kgs")
+        self.assertNotIn("left_over_tmr", loaded["feeds"])
+        self.assertNotIn("cattle_slurry", loaded["feeds"])
+        self.assertEqual(loaded["cattle_slurry_m3"], 257)
+
+        rejected = client.post(
+            "/ad/enter-feeds",
+            data={**form, "maize": "lots"},
+            follow_redirects=True,
+        )
+        rejected_html = rejected.get_data(as_text=True)
+        self.assertIn("Maize needs a number.", rejected_html)
+        self.assertIn('name="maize"', rejected_html)
+        self.assertIn('value="lots"', rejected_html)
+        self.assertNotIn('name="cattle_slurry"', rejected_html)
+        with get_session() as db:
+            kept = load_day(db, WED)
+        self.assertEqual(kept["feeds"]["maize"], 1500)
+        self.assertEqual(kept["readings"]["ch4"], 57.29)
 
     def test_ad_page_shows_the_sheets_and_keeps_the_day_form(self):
         import app as dashboard
@@ -1300,10 +1415,17 @@ class AdDailyTests(unittest.TestCase):
         page = client.get("/ad/dashboard")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertLess(html.index('href="/ad/dashboard"'), html.index("Enter Meter Readings"))
-        self.assertLess(html.index("Enter Meter Readings"), html.index("Daily Readings"))
-        self.assertLess(html.index("Daily Readings"), html.index("Daily Feeds"))
-        self.assertLess(html.index("Daily Feeds"), html.index("Parameters"))
+        nav = html[html.index('aria-label="Main"'):html.index('class="sidebar-foot"')]
+        self.assertLess(nav.index('href="/ad/dashboard"'), nav.index("Enter Meter Readings"))
+        meter = nav.index("Enter Meter Readings")
+        enter_feeds = nav.index("Enter Daily Feeds")
+        daily_readings = nav.index("Daily Readings", enter_feeds)
+        daily_feeds = nav.index("Daily Feeds", daily_readings)
+        parameters = nav.index("Parameters", daily_feeds)
+        self.assertLess(meter, enter_feeds)
+        self.assertLess(enter_feeds, daily_readings)
+        self.assertLess(daily_readings, daily_feeds)
+        self.assertLess(daily_feeds, parameters)
         self.assertRegex(
             html,
             r'class="nav-sub-link is-active"\s+href="/ad/dashboard"\s*>\s*Dashboard',

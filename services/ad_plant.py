@@ -580,6 +580,7 @@ def load_day(session, entry_date) -> dict:
         "total_dry_feed_kg": total,
         "cattle_slurry_display": format_quantity(cattle),
         "total_dry_display": format_quantity(total),
+        "previous_slurry_display": format_quantity(previous_feeds.get("slurry_m3")),
         "has_previous_slurry": previous_feeds.get("slurry_m3") is not None,
         "updated_by": row.updated_by if row else "",
         "updated_at": utc_stamp(row.updated_at) if row else "",
