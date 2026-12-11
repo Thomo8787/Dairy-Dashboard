@@ -1311,17 +1311,30 @@ class AdDailyTests(unittest.TestCase):
         self.assertRegex(
             html,
             r'class="ad-alert-tile is-blue"[^>]*data-ad-alert="tt2"[\s\S]*?'
-            r'class="ad-alert-figure">34</p>[\s\S]*?Below the low of 35',
+            r'class="ad-alert-name">[\s\S]*?Digester Temperature No\.2[\s\S]*?</p>[\s\S]*?'
+            r'class="ad-alert-figure">34<span class="ad-unit">°C</span></p>[\s\S]*?'
+            r'Below the low of 35',
+        )
+        self.assertNotRegex(
+            html,
+            r'data-ad-alert="tt2"(?:(?!</li>)[\s\S])*?<p class="ad-alert-name">(?:(?!</p>)[\s\S])*ad-unit',
         )
         self.assertRegex(
             html,
             r'class="ad-alert-tile is-red"[^>]*data-ad-alert="feedrate_hmi"[\s\S]*?'
-            r'class="ad-alert-figure">11999</p>[\s\S]*?Below the low of 12000',
+            r'class="ad-alert-name">[\s\S]*?Feedrate from HMI[\s\S]*?</p>[\s\S]*?'
+            r'class="ad-alert-figure">11999<span class="ad-unit">kg/day</span></p>[\s\S]*?'
+            r'Below the low of 12000',
+        )
+        self.assertNotRegex(
+            html,
+            r'data-ad-alert="feedrate_hmi"(?:(?!</li>)[\s\S])*?<p class="ad-alert-name">(?:(?!</p>)[\s\S])*ad-unit',
         )
         self.assertRegex(
             html,
             r'class="ad-alert-tile is-red"[^>]*data-ad-alert="m101"[\s\S]*?'
-            r'class="ad-alert-figure">12</p>[\s\S]*?Above the high of 5',
+            r'class="ad-alert-figure">12<span class="ad-unit">hrs</span></p>[\s\S]*?'
+            r'Above the high of 5',
         )
         self.assertIn("Wednesday 9 Dec 2026", html)
         self.assertNotIn("Thursday 10 Dec 2026", html)
@@ -1340,7 +1353,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertRegex(
             gap_html,
             r'class="ad-alert-tile is-red"[^>]*data-ad-alert="tt1"[\s\S]*?'
-            r'class="ad-alert-figure">41</p>[\s\S]*?Above the high of 40',
+            r'class="ad-alert-figure">41<span class="ad-unit">°C</span></p>[\s\S]*?Above the high of 40',
         )
         self.assertNotIn("Wednesday 9 Dec 2026", gap_html)
 
