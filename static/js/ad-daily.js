@@ -95,6 +95,14 @@
   var queue = window.AdReadingsQueue;
   var entryDate = page.getAttribute("data-entry-date") || "";
   var saving = false;
+  var photoStore = null;
+  if (queue && queue.openPhotoStore) {
+    try {
+      photoStore = queue.openPhotoStore();
+    } catch (_error) {
+      photoStore = null;
+    }
+  }
 
   function readingTile(node) {
     return node && node.closest ? node.closest(".ad-reading") : null;
@@ -150,46 +158,60 @@
     return fields;
   }
 
-  function readPhoto(file, name) {
+  function readCapturedFile(file, name) {
     return new Promise(function (resolve) {
+      if (!file || !file.size) {
+        resolve(null);
+        return;
+      }
       var reader = new FileReader();
       reader.onload = function () {
-        var url = String(reader.result || "");
-        var comma = url.indexOf(",");
+        var buffer = reader.result;
+        if (!buffer || !buffer.byteLength) {
+          resolve(null);
+          return;
+        }
         resolve({
           name: name,
           filename: file.name || "photo",
           type: file.type || "application/octet-stream",
-          data: comma >= 0 ? url.slice(comma + 1) : url,
+          blob: new Blob([buffer], { type: file.type || "application/octet-stream" }),
         });
       };
-      reader.onerror = function () {
-        resolve({ failed: true, name: name });
-      };
-      reader.readAsDataURL(file);
+      reader.onerror = function () { resolve(null); };
+      reader.readAsArrayBuffer(file);
     });
   }
 
   function collectPhotos(target, previous) {
-    var kept = {};
-    (previous || []).forEach(function (photo) {
-      if (photo && photo.name) kept[photo.name] = photo;
-    });
-    var jobs = [];
-    var failed = false;
+    var files = {};
     Array.prototype.forEach.call(target.querySelectorAll('input[type="file"]'), function (input) {
       var file = input.files && input.files[0];
-      if (!file) return;
-      jobs.push(readPhoto(file, input.name).then(function (photo) {
-        if (photo.failed) {
-          failed = true;
-          return;
-        }
-        kept[photo.name] = photo;
-      }));
+      if (file && file.size) files[input.name] = file;
     });
-    return Promise.all(jobs).then(function () {
-      return { photos: Object.keys(kept).map(function (name) { return kept[name]; }), failed: failed };
+    var listed = queue && queue.listPhotos ? queue.listPhotos(photoStore, entryDate) : Promise.resolve([]);
+    return listed.then(function (stored) {
+      var kept = {};
+      (previous || []).forEach(function (photo) {
+        if (photo && photo.name && (photo.data || photo.blob || photo.buffer)) kept[photo.name] = photo;
+      });
+      (stored || []).forEach(function (photo) {
+        if (photo && photo.name) kept[photo.name] = photo;
+      });
+      var reads = Object.keys(files).filter(function (name) { return !kept[name]; }).map(function (name) {
+        return readCapturedFile(files[name], name).then(function (photo) {
+          if (photo) kept[name] = photo;
+        });
+      });
+      return Promise.all(reads).then(function () {
+        var failed = false;
+        Array.prototype.forEach.call(target.querySelectorAll('input[type="file"]'), function (input) {
+          var tile = readingTile(input);
+          if (!tile || tile.getAttribute("data-photo-required") !== "1") return;
+          if (!kept[input.name]) failed = true;
+        });
+        return { photos: Object.keys(kept).map(function (name) { return kept[name]; }), failed: failed };
+      });
     });
   }
 
@@ -233,16 +255,41 @@
     save.disabled = waiting;
   }
 
-  function confirmPhoto(input) {
-    var file = input.files && input.files[0];
-    if (!file) return;
-    var tile = readingTile(input);
-    if (!tile || tile.getAttribute("data-photo-required") !== "1") return;
+  function markPhotoKept(tile) {
+    if (!tile) return;
     tile.setAttribute("data-photo-have", "1");
     hidePhotoPrompt(tile);
     var reading = tile.querySelector(".ad-today-slot .field-input");
     if (reading) paintLimit(reading);
     updateSaveLock();
+  }
+
+  function confirmPhoto(input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    var tile = readingTile(input);
+    if (!tile || tile.getAttribute("data-photo-required") !== "1") return;
+    // The camera's OK only counts once the bytes are on this phone. Save stays
+    // locked until then, and nothing is uploaded from here.
+    tile.removeAttribute("data-photo-have");
+    updateSaveLock();
+    readCapturedFile(file, input.name).then(function (photo) {
+      if (!photo || !queue || !queue.keepPhoto) {
+        showStatus("pending", queue ? queue.PHOTO_DETAIL : "");
+        return null;
+      }
+      return queue.keepPhoto(photoStore, entryDate, photo).then(function (kept) {
+        if (kept) {
+          markPhotoKept(tile);
+          return;
+        }
+        return queue.listPhotos(photoStore, entryDate).then(function (rows) {
+          var still = (rows || []).some(function (row) { return row && row.name === input.name; });
+          if (still) markPhotoKept(tile);
+          else showStatus("pending", queue.PHOTO_DETAIL);
+        });
+      });
+    });
   }
 
   function applyOutcome(outcome) {
@@ -286,6 +333,7 @@
       photos: photos,
       baseUpdatedAt: baseUpdatedAt,
       photoNote: photoNote || "",
+      photoStore: photoStore,
       queuedAt: queuedAt,
     }).then(function (outcome) {
       saving = false;
@@ -323,6 +371,7 @@
       storage: localStorage,
       fetch: window.fetch.bind(window),
       action: (form && form.getAttribute("action")) || "/ad",
+      photoStore: photoStore,
       skip: skip,
     }).then(function (results) {
       results.forEach(function (result) {
@@ -407,29 +456,41 @@
     });
   }
 
+  function applyKeptNames(names) {
+    Array.prototype.forEach.call(document.querySelectorAll("#ad-entry-readings [data-photo-required]"), function (tile) {
+      var input = tile.querySelector(".ad-photo-input");
+      if (!input || !names[input.name]) return;
+      markPhotoKept(tile);
+    });
+  }
+
   function noteQueuedPhotos() {
     var record = currentRecord();
     var names = {};
     if (record && record.photos) {
       record.photos.forEach(function (photo) {
-        if (photo && photo.name && photo.data) names[photo.name] = true;
+        if (photo && photo.name && (photo.data || photo.blob || photo.buffer)) names[photo.name] = true;
       });
     }
-    Array.prototype.forEach.call(document.querySelectorAll("#ad-entry-readings [data-photo-required]"), function (tile) {
-      var input = tile.querySelector(".ad-photo-input");
-      if (!input || !names[input.name]) return;
-      tile.setAttribute("data-photo-have", "1");
-      hidePhotoPrompt(tile);
-      var reading = tile.querySelector(".ad-today-slot .field-input");
-      if (reading) paintLimit(reading);
+    applyKeptNames(names);
+  }
+
+  function noteStoredPhotos() {
+    if (!queue || !queue.listPhotos) return;
+    queue.listPhotos(photoStore, entryDate).then(function (photos) {
+      var names = {};
+      (photos || []).forEach(function (photo) {
+        if (photo && photo.name && (photo.data || photo.blob || photo.buffer)) names[photo.name] = true;
+      });
+      applyKeptNames(names);
     });
-    updateSaveLock();
   }
 
   paintLimits();
   updateSaveLock();
   restoreQueued();
   noteQueuedPhotos();
+  noteStoredPhotos();
   flushQueue();
   window.addEventListener("online", function () {
     flushQueue();
