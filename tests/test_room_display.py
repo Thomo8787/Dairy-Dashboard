@@ -1,0 +1,336 @@
+"""Lunch-room display: one farm cycles its own pages, and AD cycles separately."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+_fd, _DB_PATH = tempfile.mkstemp(prefix="room-display-", suffix=".sqlite")
+os.close(_fd)
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+
+from services.auth import create_user  # noqa: E402
+from services.database import AppSetting, get_session, init_db  # noqa: E402
+from services.events_common import youngstock_health_by_farm  # noqa: E402
+from services.navigation import filter_nav_items  # noqa: E402
+
+_YOUNG = {
+    "ALH": {
+        "calves": {
+            "mortality": 4,
+            "mortality_avg_30d_120": 1,
+            "mortality_status": "red",
+            "pneumonia": 2,
+            "pneumonia_avg_30d_120": 2,
+            "pneumonia_status": "green",
+        },
+        "youngstock": {
+            "mortality": 1,
+            "mortality_avg_30d_120": 1,
+            "mortality_status": "green",
+            "pneumonia": 3,
+            "pneumonia_avg_30d_120": 1.2,
+            "pneumonia_status": "red",
+        },
+        "beef": {
+            "mortality": 7,
+            "mortality_avg_30d_120": 1,
+            "mortality_status": "red",
+            "pneumonia": 0,
+            "pneumonia_avg_30d_120": 0,
+            "pneumonia_status": "green",
+        },
+    },
+    "BNK": {
+        "calves": {
+            "mortality": 0,
+            "mortality_avg_30d_120": 0,
+            "mortality_status": "green",
+            "pneumonia": 1,
+            "pneumonia_avg_30d_120": 0,
+            "pneumonia_status": "red",
+        },
+        "youngstock": {
+            "mortality": 2,
+            "mortality_avg_30d_120": 2,
+            "mortality_status": "green",
+            "pneumonia": 0,
+            "pneumonia_avg_30d_120": 1,
+            "pneumonia_status": "green",
+        },
+    },
+}
+
+
+def _milk_row(farm, cow7, cow30, day7, day30):
+    return {
+        "farm": farm,
+        "d7": {"milk_per_cow": cow7, "milk_per_day": day7, "ave_days_in_milk": 160},
+        "d30": {"milk_per_cow": cow30, "milk_per_day": day30, "ave_days_in_milk": 158},
+    }
+
+
+def _save(key, payload):
+    text = json.dumps(payload)
+    with get_session() as db:
+        row = db.query(AppSetting).filter_by(key=key).one_or_none()
+        if row is None:
+            db.add(AppSetting(key=key, value=text))
+        else:
+            row.value = text
+
+
+class RoomDisplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        cls.keeper = create_user(
+            email="display-keeper@example.com",
+            password="test-pass-123",
+            permissions={
+                "perm_home": True,
+                "perm_milk_quality": True,
+                "perm_events": True,
+                "perm_ad": True,
+            },
+        )
+        cls.milk_only = create_user(
+            email="display-milk@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_milk_quality": True},
+        )
+        cls.events_only = create_user(
+            email="display-events@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+        cls.home_only = create_user(
+            email="display-home@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True},
+        )
+
+    def setUp(self):
+        _save(
+            "home.tiles.production",
+            {
+                "issues": [],
+                "collection_issues": "missing-weighbridge",
+                "farms": [
+                    _milk_row("ALH", 30.0, 32.0, 26400, 27000),
+                    _milk_row("BNK", 12.3, 12.4, 8000, 8100),
+                    _milk_row("COF", 95.5, 100.0, 1000, 1000),
+                ],
+            },
+        )
+        _save(
+            "home.tiles.cows_in_milk",
+            {"farms": [{"farm": "ALH", "today": 812, "d30": 805.4}, {"farm": "BNK", "today": 111, "d30": 100}]},
+        )
+        _save(
+            "home.tiles.herd_summary",
+            {
+                "farms": [
+                    {
+                        "farm": "ALH",
+                        "mortality": 3,
+                        "mortality_avg_30d_120": 1.4,
+                        "mortality_status": "red",
+                        "pneumonia": 2,
+                        "pneumonia_avg_30d_120": 2.2,
+                        "pneumonia_status": "green",
+                        "mastitis": 9,
+                    },
+                    {
+                        "farm": "BNK",
+                        "mortality": 0,
+                        "mortality_avg_30d_120": 1,
+                        "mortality_status": "green",
+                        "pneumonia": 5,
+                        "pneumonia_avg_30d_120": 1,
+                        "pneumonia_status": "red",
+                    },
+                ],
+                "youngstock": {
+                    "mortality": 99,
+                    "certs": 0,
+                    "scours": 0,
+                    "pneumonia": 99,
+                    "da": 0,
+                    "dlwg_6": 0.8,
+                    "dlwg_11": 0.7,
+                    "under_390": 1,
+                },
+                "calves": {"mortality": 88, "pneumonia": 88, "growth": 0.9, "unweighed": 0},
+                "beef_calves": [{"farm": "ALH", "mortality": 6, "pneumonia": 6}],
+            },
+        )
+
+    def _client(self, email):
+        import app as dashboard
+
+        client = dashboard.app.test_client()
+        response = client.post("/login", data={"email": email, "password": "test-pass-123"})
+        self.assertEqual(response.status_code, 302)
+        return client
+
+    def test_a_farm_cycles_its_own_pages_and_leaves_other_farms_out(self):
+        client = self._client(self.keeper.email)
+        with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
+            payload = client.get("/display/ALH/api").get_json()
+        self.assertEqual(payload["farm"], "ALH")
+        self.assertEqual(
+            payload["boards"],
+            ["production", "fertility", "cows", "milk_trend", "fertility_trend", "youngstock", "health_trend"],
+        )
+        self.assertEqual(
+            [row["label"] for row in payload["production"]["metrics"]],
+            [
+                "Milk / cow",
+                "Cows in milk",
+                "Milk / day",
+                "Ave days in milk",
+                "Fat %",
+                "Protein %",
+                "BactoScan",
+                "SCC",
+                "Milk temp",
+            ],
+        )
+        self.assertEqual(payload["production"]["metrics"][0]["value"], "30.0")
+        self.assertEqual(payload["production"]["metrics"][0]["status"], "red")
+        self.assertEqual(payload["production"]["metrics"][1]["value"], "812")
+        self.assertEqual(payload["production"]["metrics"][1]["compare"], "805")
+        self.assertEqual(payload["production"]["metrics"][2]["value"], "26,400")
+        self.assertNotIn("12.3", json.dumps(payload))
+        self.assertNotIn("111", json.dumps(payload["production"]))
+        self.assertEqual(payload["cows"]["metrics"][0]["value"], "3")
+        self.assertEqual(payload["cows"]["metrics"][0]["status"], "red")
+        self.assertEqual(payload["cows"]["metrics"][2]["label"], "Mastitis")
+        self.assertEqual(payload["cows"]["metrics"][2]["value"], "9")
+        self.assertEqual(len(payload["cows"]["metrics"]), 9)
+        self.assertEqual(len(payload["fertility"]["metrics"]), 8)
+        self.assertEqual(
+            [chart["label"] for chart in payload["milk_trend"]["charts"]],
+            ["Cows in milk", "Milk / cow", "SCC", "BactoScan"],
+        )
+        self.assertEqual(
+            [chart["label"] for chart in payload["fertility_trend"]["charts"]],
+            ["Preg rate", "Heat detection", "Conception rate", "Days to first service"],
+        )
+        self.assertEqual(
+            [chart["label"] for chart in payload["health_trend"]["charts"]],
+            ["Mortality", "Certs", "Mastitis", "Lameness"],
+        )
+        self.assertEqual(len(payload["health_trend"]["charts"][0]["points"]), 6)
+        self.assertNotIn("99", json.dumps(payload["youngstock"]))
+        self.assertEqual(
+            [group["label"] for group in payload["youngstock"]["groups"]],
+            ["Dairy calves", "Youngstock", "Beef"],
+        )
+        beef = payload["youngstock"]["groups"][2]
+        self.assertEqual(beef["metrics"][0]["value"], "7")
+        self.assertNotEqual(beef["metrics"][0]["value"], "6")
+
+        with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
+            bnk = client.get("/display/bnk/api").get_json()
+        self.assertEqual(bnk["farm"], "BNK")
+        self.assertEqual(bnk["production"]["metrics"][0]["value"], "12.3")
+        self.assertEqual(bnk["production"]["metrics"][0]["status"], "unknown")
+        self.assertEqual(
+            [group["label"] for group in bnk["youngstock"]["groups"]],
+            ["Dairy calves", "Youngstock"],
+        )
+        self.assertNotIn("30.0", json.dumps(bnk["production"]))
+
+        with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
+            cof = client.get("/display/COF/api").get_json()
+        self.assertEqual(cof["production"]["metrics"][0]["value"], "95.5")
+        self.assertEqual(cof["production"]["metrics"][0]["status"], "unknown")
+        self.assertEqual(cof["cows"]["metrics"][0]["value"], "—")
+
+    def test_permissions_choose_which_pages_cycle(self):
+        milk = self._client(self.milk_only.email)
+        events = self._client(self.events_only.email)
+        with patch("services.room_display.youngstock_health_by_farm", return_value=_YOUNG):
+            milk_payload = milk.get("/display/ALH/api").get_json()
+            events_payload = events.get("/display/ALH/api").get_json()
+        self.assertEqual(milk_payload["boards"], ["production", "milk_trend"])
+        self.assertNotIn("cows", milk_payload)
+        self.assertNotIn("youngstock", milk_payload)
+        self.assertNotIn("health_trend", milk_payload)
+        self.assertEqual(
+            events_payload["boards"],
+            ["fertility", "cows", "fertility_trend", "youngstock", "health_trend"],
+        )
+        self.assertNotIn("production", events_payload)
+        self.assertNotIn("milk_trend", events_payload)
+        self.assertEqual(milk.get("/display").status_code, 302)
+        self.assertEqual(milk.get("/display").headers["Location"].endswith("/display/ALH"), True)
+
+    def test_ad_cycles_its_own_pages_and_stays_off_the_farm(self):
+        client = self._client(self.keeper.email)
+        payload = client.get("/display/ad/api").get_json()
+        self.assertEqual(payload["boards"], ["summary", "limits"])
+        self.assertEqual(
+            [payload["summary"]["gas_yield"]["label"], payload["summary"]["plant_efficiency"]["label"], payload["summary"]["feed_cost"]["label"]],
+            ["Gas yield", "Plant efficiency", "Feed cost"],
+        )
+        self.assertIn("tiles", payload["limits"])
+        self.assertNotIn("farm", payload)
+        page = client.get("/display/ad")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertNotIn("<button", html.lower())
+        self.assertIn('data-api="/display/ad/api"', html)
+
+    def test_the_menu_lists_each_farm_and_ad(self):
+        client = self._client(self.keeper.email)
+        html = client.get("/").get_data(as_text=True)
+        menu = html.split('aria-label="Main"', 1)[1].split("</nav>", 1)[0]
+        self.assertLess(menu.index('href="/display/ALH"'), menu.index('href="/display/BNK"'))
+        self.assertLess(menu.index('href="/display/BNK"'), menu.index('href="/display/SFR"'))
+        self.assertLess(menu.index('href="/display/SFR"'), menu.index('href="/display/PRK"'))
+        self.assertLess(menu.index('href="/display/PRK"'), menu.index('href="/display/COF"'))
+        self.assertLess(menu.index('href="/display/COF"'), menu.index('href="/display/ad"'))
+        self.assertIn("AD", menu.split('href="/display/ad"', 1)[1][:120])
+        self.assertIn("is-remote-focus", html)
+        self.assertIn("ArrowDown", html)
+        self.assertIn("ArrowUp", html)
+        home = self._client(self.home_only.email)
+        home_html = home.get("/").get_data(as_text=True)
+        self.assertNotIn('href="/display/ALH"', home_html)
+        self.assertIn('href="/display"', home_html)
+        items = filter_nav_items(self.home_only)
+        self.assertNotIn("display", [item["id"] for item in items])
+
+    def test_the_farm_screen_has_no_buttons(self):
+        client = self._client(self.keeper.email)
+        page = client.get("/display/ALH")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertNotIn("<button", html.lower())
+        self.assertNotIn("<a ", html.lower())
+        self.assertIn('data-api="/display/ALH/api"', html)
+        self.assertIn('data-board-ms="20000"', html)
+        self.assertEqual(client.get("/display/nope").status_code, 404)
+
+    def test_anonymous_calls_are_refused(self):
+        import app as dashboard
+
+        anon = dashboard.app.test_client()
+        self.assertEqual(anon.get("/display/ALH/api").status_code, 401)
+        self.assertEqual(anon.get("/display/ad/api").status_code, 401)
+        self.assertEqual(anon.get("/display/ALH").status_code, 302)
+
+    def test_youngstock_counts_stay_on_the_farm(self):
+        with get_session() as db:
+            pages = youngstock_health_by_farm(db)
+        self.assertEqual(set(pages), {"ALH", "BNK", "SFR", "PRK", "COF"})
+        self.assertIn("beef", pages["ALH"])
+        self.assertNotIn("beef", pages["BNK"])
+        self.assertEqual(pages["ALH"]["calves"]["mortality"], 0)
+        self.assertEqual(pages["BNK"]["youngstock"]["pneumonia"], 0)

@@ -4,7 +4,33 @@ Add future submenus via the `children` list on any item.
 Each item may include:
   permission: required page permission key (admins always pass)
   admin_only: only visible/accessible to admins
+  any_permissions: visible when the user has any one of these keys
 """
+
+from services.farms import HERD_FARM_OPTIONS
+
+
+def _display_children() -> list[dict]:
+    children = [
+        {
+            "id": f"display_{code.lower()}",
+            "label": code,
+            "endpoint": "room_display_farm",
+            "endpoint_values": {"farm": code},
+            "any_permissions": ["perm_milk_quality", "perm_events"],
+        }
+        for code in HERD_FARM_OPTIONS
+    ]
+    children.append(
+        {
+            "id": "display_ad",
+            "label": "AD",
+            "endpoint": "room_display_ad",
+            "permission": "perm_ad",
+        }
+    )
+    return children
+
 
 NAV_ITEMS = [
     {
@@ -13,6 +39,13 @@ NAV_ITEMS = [
         "endpoint": "home",
         "permission": "perm_home",
         "children": [],
+    },
+    {
+        "id": "display",
+        "label": "Display",
+        "endpoint": "room_display",
+        "permission": "perm_home",
+        "children": _display_children(),
     },
     {
         "id": "ad",
@@ -451,6 +484,9 @@ def filter_nav_items(user) -> list[dict]:
             child_perm = child.get("permission") or perm
             if child_perm and not user_has_permission(user, child_perm):
                 continue
+            any_perms = child.get("any_permissions")
+            if any_perms and not any(user_has_permission(user, key) for key in any_perms):
+                continue
             grandchildren = []
             for grandchild in child.get("children") or []:
                 if grandchild.get("admin_only") and not user.is_admin:
@@ -461,5 +497,7 @@ def filter_nav_items(user) -> list[dict]:
                 grandchildren.append(grandchild)
             children.append({**child, "children": grandchildren})
 
+        if item["id"] == "display" and not children:
+            continue
         filtered.append({**item, "children": children})
     return filtered

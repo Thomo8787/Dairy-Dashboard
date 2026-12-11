@@ -77,7 +77,7 @@
           <div class="nav-group">
             <a
               class="nav-link {% if section_open %}is-active{% endif %}"
-              href="{{ url_for(item.endpoint) }}"
+              href="{{ url_for(item.endpoint, **(item.endpoint_values or {})) }}"
               {% if item.children %}aria-expanded="{{ 'true' if section_open else 'false' }}"{% endif %}
             >
               {{ item.label }}
@@ -92,7 +92,7 @@
                       {% for grandchild in child.children %}
                         <a
                           class="nav-sub-link nav-sub-nested {% if active_nav == grandchild.id %}is-active{% endif %}"
-                          href="{{ url_for(grandchild.endpoint) }}"
+                          href="{{ url_for(grandchild.endpoint, **(grandchild.endpoint_values or {})) }}"
                         >
                           {{ grandchild.label }}
                         </a>
@@ -101,7 +101,7 @@
                   {% else %}
                     <a
                       class="nav-sub-link {% if active_nav == child.id %}is-active{% endif %}"
-                      href="{{ url_for(child.endpoint) }}"
+                      href="{{ url_for(child.endpoint, **(child.endpoint_values or {})) }}"
                     >
                       {{ child.label }}
                     </a>
@@ -251,26 +251,129 @@
       });
     }
 
+    function navParent(group) {
+      return group.querySelector(":scope > .nav-link");
+    }
+
+    function navSub(group) {
+      return group.querySelector(":scope > .nav-sub");
+    }
+
+    function openSubmenu(group) {
+      const link = navParent(group);
+      const sub = navSub(group);
+      if (!link || !sub) return;
+      sidebar.querySelectorAll(".nav-sub.is-open").forEach((openSub) => {
+        if (openSub === sub) return;
+        openSub.classList.remove("is-open");
+        const openLink = openSub.parentElement && openSub.parentElement.querySelector(":scope > .nav-link");
+        if (openLink) openLink.setAttribute("aria-expanded", "false");
+      });
+      sub.classList.add("is-open");
+      link.setAttribute("aria-expanded", "true");
+    }
+
+    function visibleNavLinks() {
+      const links = [];
+      sidebar.querySelectorAll(".nav-group").forEach((group) => {
+        const link = navParent(group);
+        if (link) links.push(link);
+        const sub = navSub(group);
+        if (!sub || !sub.classList.contains("is-open")) return;
+        sub.querySelectorAll(".nav-sub-link").forEach((child) => links.push(child));
+      });
+      return links;
+    }
+
+    function focusNavLink(link) {
+      sidebar.querySelectorAll(".is-remote-focus").forEach((node) => node.classList.remove("is-remote-focus"));
+      if (!link) return;
+      link.classList.add("is-remote-focus");
+      link.focus();
+      link.scrollIntoView({ block: "nearest" });
+    }
+
+    function revealSidebar() {
+      if (shell && shell.classList.contains("is-nav-hidden")) {
+        shell.classList.remove("is-nav-hidden");
+        localStorage.setItem(NAV_KEY, "0");
+        setMenuButton(true);
+      }
+      if (mobileNav.matches) {
+        sidebar.classList.add("is-open");
+        setMenuButton(true);
+      }
+    }
+
     if (sidebar) {
       sidebar.querySelectorAll(".nav-group").forEach((group) => {
-        const link = group.querySelector(":scope > .nav-link");
-        const sub = group.querySelector(":scope > .nav-sub");
+        const link = navParent(group);
+        const sub = navSub(group);
         if (!link || !sub) return;
         // Parents with children only open/close the submenu; the page loads
         // when a submenu link is clicked.
         link.addEventListener("click", (event) => {
           event.preventDefault();
           const willOpen = !sub.classList.contains("is-open");
-          sidebar.querySelectorAll(".nav-sub.is-open").forEach((openSub) => {
-            if (openSub === sub) return;
-            openSub.classList.remove("is-open");
-            const openLink = openSub.parentElement?.querySelector(":scope > .nav-link");
-            if (openLink) openLink.setAttribute("aria-expanded", "false");
-          });
-          sub.classList.toggle("is-open", willOpen);
-          link.setAttribute("aria-expanded", willOpen ? "true" : "false");
+          if (willOpen) openSubmenu(group);
+          else {
+            sub.classList.remove("is-open");
+            link.setAttribute("aria-expanded", "false");
+          }
           if (willOpen) sub.scrollIntoView({ block: "nearest" });
         });
+      });
+
+      document.addEventListener("keydown", (event) => {
+        const key = event.key;
+        const arrows = key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight";
+        if (!arrows && key !== "Enter") return;
+        const target = event.target;
+        if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
+        const active = document.activeElement;
+        const inMenu = sidebar.contains(active) || sidebar.querySelector(".is-remote-focus");
+        const idle = !active || active === document.body || active === document.documentElement;
+        if (!inMenu && !idle) return;
+
+        event.preventDefault();
+        revealSidebar();
+        const links = visibleNavLinks();
+        if (!links.length) return;
+        const current = sidebar.querySelector(".is-remote-focus") || active;
+        let index = links.indexOf(current);
+        if (index < 0) index = links.findIndex((link) => link.classList.contains("is-active"));
+
+        function moveTo(link) {
+          if (!link) return;
+          const group = link.closest(".nav-group");
+          if (link.classList.contains("nav-link") && group && navSub(group)) openSubmenu(group);
+          focusNavLink(link);
+        }
+
+        if (key === "ArrowDown" || key === "ArrowUp") {
+          const step = key === "ArrowDown" ? 1 : -1;
+          const next = index < 0 ? links[0] : links[(index + step + links.length) % links.length];
+          moveTo(next);
+          return;
+        }
+        const link = index < 0 ? links[0] : links[index];
+        const group = link.closest(".nav-group");
+        const sub = group && navSub(group);
+        const isParent = link.classList.contains("nav-link") && sub;
+        if (key === "ArrowRight" || (key === "Enter" && isParent)) {
+          if (!isParent) return;
+          openSubmenu(group);
+          const firstFarm = visibleNavLinks().find((item) => item !== link && group.contains(item));
+          focusNavLink(firstFarm || link);
+          return;
+        }
+        if (key === "ArrowLeft") {
+          if (!link.classList.contains("nav-sub-link")) return;
+          const parent = group && navParent(group);
+          if (parent) focusNavLink(parent);
+          return;
+        }
+        if (key === "Enter" && link.href) window.location.assign(link.href);
       });
     }
 

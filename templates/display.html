@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Display · {{ app_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/favicon-32.png') }}" sizes="32x32" type="image/png">
+  <meta name="theme-color" content="#0c1912">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/display.css') }}">
+</head>
+<body>
+  <main class="room" id="room-display" data-api="{{ display_api }}" data-board-ms="20000" data-refresh-ms="60000">
+    <header class="room-head">
+      <p class="room-brand">Thomasson Farms</p>
+      <h1 class="room-title" id="room-title">Display</h1>
+      <div class="room-clock-block">
+        <p class="room-clock" id="room-clock"></p>
+        <p class="room-updated" id="room-updated"></p>
+      </div>
+      <p class="room-note" id="room-note"></p>
+    </header>
+    <div class="room-progress" aria-hidden="true"><span id="room-progress-bar"></span></div>
+    <div class="room-board" id="room-board">
+      <p class="room-clear">Loading figures</p>
+    </div>
+  </main>
+  <noscript>
+    <p class="room-clear">This display needs JavaScript to load the figures.</p>
+  </noscript>
+  <script src="{{ url_for('static', filename='js/display.js') }}"></script>
+</body>
+</html>

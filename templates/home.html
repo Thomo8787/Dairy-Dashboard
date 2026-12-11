@@ -35,8 +35,8 @@
 
   {% set can_production = current_user and current_user.perm_milk_quality %}
   {% set can_herd = current_user and current_user.perm_events %}
-  {% if can_production or can_herd %}
   <div class="home-screen-row">
+  {% if can_production or can_herd %}
   <div class="home-screen-switch" role="tablist" aria-label="Home screens">
     {% if can_production %}
     <button type="button" class="home-screen-btn is-selected" role="tab" data-home-screen="production" aria-selected="true" aria-pressed="true">Production</button>
@@ -62,8 +62,9 @@
   </div>
   {% endfor %}
   {% endif %}
-  </div>
   {% endif %}
+  <a class="home-display-link" href="{{ url_for('room_display') }}">Display</a>
+  </div>
 
   {% if can_production %}
   <section class="home-section home-production" id="home-production" aria-label="Production" aria-live="polite">

@@ -3986,6 +3986,64 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     return summary
 
 
+def youngstock_health_by_farm(db: Session) -> dict[str, dict[str, Any]]:
+    """Dairy calf, youngstock, and beef mortality and pneumonia on each farm.
+
+    These are the same counts as the Home youngstock tiles. The Home tiles
+    add dairy calves and youngstock across the herd. Here each farm keeps
+    its own. Beef recorded as BNK is on ALH, matching the beef tiles.
+    """
+    today = dt.date.today()
+    farms = list(HERD_FARM_OPTIONS)
+    health_30, health_prior, _episodes = _count_home_health(db, farms, today)
+    pages: dict[str, dict[str, Any]] = {}
+    for code in farms:
+        calves: dict[str, Any] = {}
+        _apply_lower_count(
+            calves,
+            "mortality",
+            health_30[code]["calf_mortality"],
+            health_prior[code]["calf_mortality"],
+        )
+        _apply_lower_count(
+            calves,
+            "pneumonia",
+            health_30[code]["calf_pneumonia"],
+            health_prior[code]["calf_pneumonia"],
+        )
+        young: dict[str, Any] = {}
+        _apply_lower_count(
+            young,
+            "mortality",
+            sum(health_30[code][band] for band in _YS_MORTALITY_BANDS),
+            sum(health_prior[code][band] for band in _YS_MORTALITY_BANDS),
+        )
+        _apply_lower_count(
+            young,
+            "pneumonia",
+            sum(health_30[code][band] for band in _YS_PNEU_BANDS),
+            sum(health_prior[code][band] for band in _YS_PNEU_BANDS),
+        )
+        page: dict[str, Any] = {"calves": calves, "youngstock": young}
+        if code in BEEF_CALF_FARMS:
+            beef: dict[str, Any] = {}
+            _apply_lower_count(
+                beef,
+                "mortality",
+                health_30[code]["beef_calf_mortality"],
+                health_prior[code]["beef_calf_mortality"],
+            )
+            _apply_lower_count(
+                beef,
+                "pneumonia",
+                health_30[code]["beef_calf_pneumonia"],
+                health_prior[code]["beef_calf_pneumonia"],
+            )
+            page["beef"] = beef
+        pages[code] = page
+    return pages
+
+
 def _shown_count(value: float) -> int:
     """Same whole number the Health tile shows."""
     return int(value + 0.5) if value >= 0 else int(value - 0.5)
