@@ -988,8 +988,7 @@ html.is-pwa .pwa-refresh {
 
 .home-production .home-widget,
 #home-fertility .home-widget,
-#home-health .home-widget,
-#home-health .home-beef-gap {
+.home-health-screen .home-widget {
   min-width: 6.75rem;
   flex: 1 1 6.75rem;
   max-width: 10rem;
@@ -997,7 +996,7 @@ html.is-pwa .pwa-refresh {
 
 .home-production .home-widget,
 #home-fertility .home-widget,
-#home-health .home-widget {
+.home-health-screen .home-widget {
   min-height: 7.15rem;
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
@@ -1038,14 +1037,14 @@ html.is-pwa .pwa-refresh {
 
 /* Both figures use the same type size as the count and the percent.
    The count sits on the left and the percentage on the right. */
-#home-health .home-widget.is-both .widget-title,
-#home-health .home-widget.is-both .widget-sub {
+.home-health-screen .home-widget.is-both .widget-title,
+.home-health-screen .home-widget.is-both .widget-sub {
   align-self: stretch;
   width: 100%;
   max-width: 100%;
 }
 
-#home-health .health-pair {
+.home-health-screen .health-pair {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -1055,37 +1054,8 @@ html.is-pwa .pwa-refresh {
   line-height: 1;
 }
 
-#home-health .home-widgets-beef {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-/* Eight tiles plus a one-tile blank, with the same gap and flex sizing as
-   the nine cow tiles, so the row fills the same width and resizes with it. */
-#home-health .home-beef-row {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  gap: 0.65rem;
-  min-width: 0;
-}
-
-#home-health .home-beef-farm {
-  display: contents;
-}
-
-/* Keep one row that fills the screen. Basis and max-width match the cow
-   tiles, so the sizes match once nine cows fit on a line. The blank uses
-   the same padding and border as a tile so it shrinks as one tile width. */
-#home-health .home-beef-row .home-widget,
-#home-health .home-beef-gap {
-  min-width: 0;
-}
-
-#home-health .home-beef-gap {
-  padding: 0.75rem 0.85rem;
-  border: 1px solid transparent;
+.home-farm-line {
+  margin-top: 0.85rem;
 }
 
 .home-widget .widget-icon {
@@ -1102,37 +1072,10 @@ html.is-pwa .pwa-refresh {
   height: 100%;
 }
 
-@media (max-width: 800px) {
-  #home-health .home-beef-row {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.65rem;
-  }
-
-  #home-health .home-beef-farm {
-    display: contents;
-  }
-
-  #home-health .home-beef-gap {
-    display: none;
-  }
-
-  #home-health .home-beef-row .home-widget {
-    min-width: 0;
-    max-width: none;
-  }
-}
-
-@media (max-width: 560px) {
-  #home-health .home-beef-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 560px) {
   .home-production .home-widget,
   #home-fertility .home-widget,
-  #home-health .home-widget {
+  .home-health-screen .home-widget {
     max-width: none;
   }
 }

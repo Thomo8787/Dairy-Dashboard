@@ -337,33 +337,42 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
-        health = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
+        cow = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
+        young = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
         self.assertIn(">COUNT<", row)
         self.assertIn(">%</button>", row)
         self.assertIn(">BOTH<", row)
         self.assertIn('data-health-display="both" aria-checked="true"', row)
         self.assertIn('class="home-screen-btn is-selected"', row)
+        self.assertIn('aria-label="Cow Health tile figures" hidden', row)
+        self.assertIn('healthDisplay.hidden = name !== "health"', html)
+        self.assertEqual(row.count('role="radiogroup"'), 1)
         self.assertNotIn("health-display-btn", html)
-        self.assertNotIn('role="radiogroup"', health)
-        self.assertIn('data-health-figures="1"', health)
+        self.assertNotIn('role="radiogroup"', cow)
+        self.assertNotIn('role="radiogroup"', young)
+        self.assertIn('data-health-figures="1"', cow)
+        self.assertNotIn(
+            'data-metric="scours" data-health-figures="1" aria-label="Dairy calves Scours"',
+            cow,
+        )
         self.assertIn(
             'data-metric="scours" data-health-figures="1" aria-label="Dairy calves Scours"',
-            health,
+            young,
         )
-        self.assertIn('data-metric="unweighed" data-health-figures="1"', health)
+        self.assertIn('data-metric="unweighed" data-health-figures="1"', young)
         self.assertIn(
             'data-metric="mortality" data-health-figures="1" aria-label="Beef ALH - Mortality"',
-            health,
+            young,
         )
         self.assertIn(
             'data-metric="pneumonia" data-health-figures="1" aria-label="Youngstock Pneumonia"',
-            health,
+            young,
         )
-        self.assertIn('data-metric="under_390" data-health-figures="1"', health)
-        self.assertIn('data-metric="growth" data-decimals="2" aria-label="Dairy calves DLWG"', health)
-        self.assertNotIn('data-health-figures="1" aria-label="Dairy calves DLWG"', health)
-        self.assertNotIn('data-health-figures="1" aria-label="Youngstock 5-8 month DLWG"', health)
-        self.assertNotIn('data-health-figures="1" aria-label="Youngstock 11 month DLWG"', health)
+        self.assertIn('data-metric="under_390" data-health-figures="1"', young)
+        self.assertIn('data-metric="growth" data-decimals="2" aria-label="Dairy calves DLWG"', young)
+        self.assertNotIn('data-health-figures="1" aria-label="Dairy calves DLWG"', young)
+        self.assertNotIn('data-health-figures="1" aria-label="Youngstock 5-8 month DLWG"', young)
+        self.assertNotIn('data-health-figures="1" aria-label="Youngstock 11 month DLWG"', young)
         self.assertEqual(client.get("/api/events/health-tile-display").get_json()["mode"], "both")
         self.assertEqual(other.get("/api/events/health-tile-display").get_json()["mode"], "percent")
 

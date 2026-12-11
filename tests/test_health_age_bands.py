@@ -697,7 +697,29 @@ class HealthPageTests(unittest.TestCase):
         page = client.get("/")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        health = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
+        nav = html.split('class="home-screen-switch"', 1)[1].split("</div>", 1)[0]
+        self.assertLess(nav.find(">Cow Health<"), nav.find(">Youngstock Health<"))
+        self.assertLess(nav.find(">Youngstock Health<"), nav.find(">Issues"))
+        self.assertNotIn(">Health<", nav)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        self.assertIn(">COUNT<", row)
+        self.assertIn(">%</button>", row)
+        self.assertIn(">BOTH<", row)
+        self.assertIn('aria-label="Cow Health tile figures" hidden', row)
+        self.assertIn('healthDisplay.hidden = name !== "health"', html)
+        cow = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
+        health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
+        self.assertNotIn(">Dairy calves<", cow)
+        self.assertNotIn('data-scope="calves"', cow)
+        self.assertNotIn('data-scope="youngstock"', cow)
+        self.assertNotIn('data-scope="beef-calves"', cow)
+        self.assertNotIn('role="radiogroup"', cow)
+        self.assertNotIn('role="radiogroup"', health)
+        self.assertIn(">Cows<", cow)
+        self.assertIn(">Mastitis<", cow)
+        self.assertIn(">Lameness<", cow)
+        self.assertIn(">Metritis<", cow)
+        self.assertIn(">Foot trim<", cow)
 
         self.assertIn(">Dairy calves<", health)
         self.assertNotIn(">Calves<", health)
@@ -744,33 +766,35 @@ class HealthPageTests(unittest.TestCase):
 
         self.assertIn("90 days before the last 30 ÷ 3 (average per 30 days)", health)
         self.assertNotIn("120-day count ÷ 4", health)
-        self.assertIn(">Mastitis<", health)
-        self.assertIn(">Lameness<", health)
-        self.assertIn(">Metritis<", health)
-        self.assertIn(">Foot trim<", health)
-        calves = health.split(">Dairy calves<", 1)[1].split(">Beef<", 1)[0]
-        beef = health.split(">Beef<", 1)[1].split(">Youngstock<", 1)[0]
+        self.assertLess(health.find(">Dairy calves<"), health.find(">Youngstock<"))
+        self.assertLess(health.find(">Youngstock<"), health.find(">Beef<"))
+        self.assertNotIn('class="home-beef-row"', health)
+        self.assertNotIn('class="home-beef-gap"', health)
+        self.assertNotIn("home-widgets-beef", health)
+        calves = health.split(">Dairy calves<", 1)[1].split(">Youngstock<", 1)[0]
+        young = health.split(">Youngstock<", 1)[1].split(">Beef<", 1)[0]
+        beef = health.split(">Beef<", 1)[1]
         beef_kickers = [
             part.split("<", 1)[0]
             for part in beef.split('class="widget-kicker">')[1:]
         ]
         self.assertEqual(beef_kickers, beef_labels)
-        beef_rows = beef.split('class="home-beef-row"')[1:]
-        self.assertEqual(len(beef_rows), 2)
-        self.assertNotIn('class="home-beef-row"', calves)
-        first_row, second_row = beef_rows
-        self.assertEqual(first_row.count('class="home-beef-gap"'), 1)
-        self.assertLess(first_row.find(">ALH - Pneumonia<"), first_row.find('class="home-beef-gap"'))
-        self.assertLess(first_row.find('class="home-beef-gap"'), first_row.find(">COF - Mortality<"))
-        self.assertNotIn(">SFR -", first_row)
-        self.assertNotIn(">PRK -", first_row)
-        self.assertEqual(second_row.count('class="home-beef-gap"'), 1)
-        self.assertLess(second_row.find(">SFR - Pneumonia<"), second_row.find('class="home-beef-gap"'))
-        self.assertLess(second_row.find('class="home-beef-gap"'), second_row.find(">PRK - Mortality<"))
-        self.assertNotIn(">ALH -", second_row)
-        self.assertNotIn(">COF -", second_row)
-        young = health.split(">Youngstock<", 1)[1]
-        cows = health.split(">Dairy calves<", 1)[0]
+        farm_codes = ("ALH", "COF", "SFR", "PRK")
+        for code in farm_codes:
+            title = beef.find(f'class="home-farm-label">{code}</h3>')
+            line = beef.rfind('class="home-farm-line"', 0, title)
+            self.assertGreater(line, -1, code)
+            next_line = beef.find('class="home-farm-line"', title)
+            block = beef[line: next_line if next_line != -1 else len(beef)]
+            self.assertEqual(block.count('class="home-farm-line"'), 1)
+            for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
+                self.assertEqual(block.count(f">{code} - {label}<"), 1)
+            for other in farm_codes:
+                if other == code:
+                    continue
+                self.assertNotIn(f">{other} -", block)
+                self.assertNotIn(f'class="home-farm-label">{other}</h3>', block)
+        cows = cow
         self.assertNotIn("Displaced abomasum", calves)
         self.assertNotIn("Milk fever", calves)
         self.assertNotIn("disease=DA", calves)
