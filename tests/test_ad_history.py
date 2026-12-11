@@ -48,6 +48,7 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(sample["readings"]["time"], "07:45")
         self.assertEqual(sample["readings"]["initials"], "Craig")
         self.assertEqual(sample["readings"]["ch4"], 57.29)
+        self.assertEqual(sample["readings"]["ch4_post"], 52.01)
         self.assertEqual(sample["readings"]["h2s"], 1570)
         self.assertEqual(sample["readings"]["h2s_post"], 283)
         self.assertEqual(sample["readings"]["o2"], 0.02)
@@ -128,9 +129,11 @@ class AdHistoryTests(unittest.TestCase):
         copied = by_date[date(2023, 1, 28)]
         self.assertEqual(copied["readings"]["h2s"], 23)
         self.assertEqual(copied["readings"]["o2"], 4.63)
+        self.assertNotIn("ch4_post", copied["readings"])
         self.assertNotIn("h2s_post", copied["readings"])
         self.assertNotIn("o2_post", copied["readings"])
         typed = by_date[date(2024, 12, 14)]
+        self.assertEqual(typed["readings"]["ch4_post"], 52.39)
         self.assertEqual(typed["readings"]["h2s_post"], 277)
         self.assertEqual(typed["readings"]["o2_post"], 1.14)
         self.assertEqual(earlier["readings"]["digestate_temp_2"], 40.85)
@@ -169,7 +172,7 @@ class AdHistoryTests(unittest.TestCase):
         readings["C7"] = "CH4 pre sulphur plant"
         readings["E7"] = 54.1
         readings["C8"] = "CH4 post sulphur plant"
-        readings["E8"] = 99
+        readings["E8"] = 52.4
         readings["C9"] = "H2S pre sulphur"
         readings["E9"] = 1570
         readings["C10"] = "H2S post sulphur"
@@ -256,7 +259,7 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(eighth["readings"]["weather"], "Dry 8°c")
         self.assertEqual(eighth["readings"]["time"], "07:40")
         self.assertEqual(eighth["readings"]["ch4"], 54.1)
-        self.assertNotEqual(eighth["readings"].get("ch4"), 99)
+        self.assertEqual(eighth["readings"]["ch4_post"], 52.4)
         self.assertEqual(eighth["readings"]["h2s"], 1570)
         self.assertEqual(eighth["readings"]["h2s_post"], 42)
         self.assertEqual(eighth["readings"]["o2"], 1.2)
@@ -350,6 +353,12 @@ class AdHistoryTests(unittest.TestCase):
         readings["B1"] = "Date"
         readings["E1"] = date(2024, 12, 13)
         readings["F1"] = date(2024, 12, 14)
+        readings["C7"] = "CH4 pre sulphur plant"
+        readings["E7"] = 52.73
+        readings["F7"] = 55.1
+        readings["C8"] = "CH4 post sulphur plant"
+        readings["E8"] = "=SUM(F7-E7)"
+        readings["F8"] = 52.39
         readings["C9"] = "H2S pre sulphur"
         readings["E9"] = 23
         readings["F9"] = 277
@@ -367,6 +376,7 @@ class AdHistoryTests(unittest.TestCase):
         _cache_formula_results(
             path,
             {
+                "<f>SUM(F7-E7)</f><v />": "<f>SUM(F7-E7)</f><v>2.37</v>",
                 "<f>SUM(E9)</f><v />": "<f>SUM(E9)</f><v>23</v>",
                 "<f>SUM(E11)</f><v />": "<f>SUM(E11)</f><v>4.63</v>",
             },
@@ -374,11 +384,15 @@ class AdHistoryTests(unittest.TestCase):
 
         days = {day["date"]: day for day in parse_ad_workbook(path)}
         copied = days[date(2024, 12, 13)]
+        self.assertEqual(copied["readings"]["ch4"], 52.73)
         self.assertEqual(copied["readings"]["h2s"], 23)
         self.assertEqual(copied["readings"]["o2"], 4.63)
+        self.assertNotIn("ch4_post", copied["readings"])
         self.assertNotIn("h2s_post", copied["readings"])
         self.assertNotIn("o2_post", copied["readings"])
         typed = days[date(2024, 12, 14)]
+        self.assertEqual(typed["readings"]["ch4"], 55.1)
+        self.assertEqual(typed["readings"]["ch4_post"], 52.39)
         self.assertEqual(typed["readings"]["h2s"], 277)
         self.assertEqual(typed["readings"]["h2s_post"], 40)
         self.assertEqual(typed["readings"]["o2"], 1.14)
@@ -414,15 +428,36 @@ class AdHistoryTests(unittest.TestCase):
         days = [
             {
                 "date": SAMPLE,
-                "readings": {"h2s": 9999, "h2s_post": 283, "o2": 9.9, "o2_post": 1.81},
+                "readings": {
+                    "ch4": 1,
+                    "ch4_post": 52.01,
+                    "h2s": 9999,
+                    "h2s_post": 283,
+                    "o2": 9.9,
+                    "o2_post": 1.81,
+                },
             },
             {
                 "date": PREVIOUS,
-                "readings": {"h2s": 1, "h2s_post": 209, "o2": 0, "o2_post": 1.93},
+                "readings": {
+                    "ch4": 9,
+                    "ch4_post": 40,
+                    "h2s": 1,
+                    "h2s_post": 209,
+                    "o2": 0,
+                    "o2_post": 1.93,
+                },
             },
             {
                 "date": gap,
-                "readings": {"h2s": 995, "h2s_post": 113, "o2": 0.42, "o2_post": 2.23},
+                "readings": {
+                    "ch4": 70,
+                    "ch4_post": 51.2,
+                    "h2s": 995,
+                    "h2s_post": 113,
+                    "o2": 0.42,
+                    "o2_post": 2.23,
+                },
             },
         ]
         with get_session() as db:
@@ -437,12 +472,14 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(kept["readings"]["h2s_post"], 283)
         self.assertEqual(kept["readings"]["o2_post"], 1.81)
         self.assertEqual(kept["readings"]["ch4"], 57.29)
+        self.assertEqual(kept["readings"]["ch4_post"], 52.01)
         self.assertEqual(person["readings"], {"h2s": 80, "o2": 1, "h2s_post": 10})
         self.assertEqual(filled["readings"]["h2s"], 995)
         self.assertEqual(filled["readings"]["o2"], 0.42)
         self.assertEqual(filled["readings"]["h2s_post"], 1)
         self.assertEqual(filled["readings"]["o2_post"], 2.23)
         self.assertEqual(filled["readings"]["ch4"], 50)
+        self.assertEqual(filled["readings"]["ch4_post"], 51.2)
         with get_session() as db:
             again = fill_imported_gas(db, days)
         self.assertEqual(again, 0)

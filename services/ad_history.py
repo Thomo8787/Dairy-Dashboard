@@ -4,7 +4,7 @@ Daily Readings is one column per day. Daily Feeds is one row per day.
 Drying floors, the CHP calculator, feed costs, and the calculated daily
 totals stay out. A day a person has saved is left as they saved it.
 Spreadsheet days gain post-sulphur gas, and a pre-sulphur reading that
-was never stored. H2S and O2 already saved stay as the pre readings.
+was never stored. CH4, H2S and O2 already saved stay as the pre readings.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ _MAX_YEAR = 2030
 # Descriptions on the historical sheet, matched to the daily page fields.
 _DESCRIPTION_FIELDS = {
     "ch4 pre sulphur plant": "ch4",
+    "ch4 post sulphur plant": "ch4_post",
     "h2s pre sulphur": "h2s",
     "h2s post sulphur": "h2s_post",
     "o2 pre sulphur plant": "o2",
@@ -142,11 +143,12 @@ METER_OUTPUT_KEYS = (
     "biogas_boiler_2_gas",
     "chp_gas_flow",
 )
-# Existing H2S and O2 are the pre-sulphur readings. Post is a later column.
-# Until 14 Dec 2024 the sheet's post cells are =SUM of the pre cell, a
-# second copy rather than the post meter, so those formulas are not stored.
-GAS_PRE_KEYS = ("h2s", "o2")
-GAS_POST_KEYS = ("h2s_post", "o2_post")
+# Existing CH4, H2S and O2 are the pre-sulphur readings. Post is a later column.
+# Until 14 Dec 2024 the sheet's post cells are formulas, a copy of the pre
+# cell or the change in it, rather than the post meter, so those formulas
+# are not stored.
+GAS_PRE_KEYS = ("ch4", "h2s", "o2")
+GAS_POST_KEYS = ("ch4_post", "h2s_post", "o2_post")
 # Digestate temperatures and the HMI feedrate, added after the first import.
 SHEET_ROUND_KEYS = (
     "digestate_temp_1",
@@ -675,7 +677,7 @@ def _stored_reading(readings: dict, key: str):
 def fill_imported_gas(session, days) -> int:
     """Add post-sulphur gas on spreadsheet days, and pre gas that is missing.
 
-    H2S and O2 already stored stay as the pre readings. A post reading
+    CH4, H2S and O2 already stored stay as the pre readings. A post reading
     already stored is left as it is. A day a person has saved is left as
     they saved it.
     """
