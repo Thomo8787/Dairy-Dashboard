@@ -2,8 +2,8 @@
 
 Field list follows the Daily Readings Blank sheet (one column of values per
 day) and the slurry and solid feeds still typed on Daily Feeds. The sheet
-view lays those same rows out across days. Drying floors, the CHP calculator,
-and feedstock cost assumptions are not part of this page.
+view lays those same rows out across days. Drying floors and the CHP calculator are not part of this page. Feed
+prices, each with the day it starts, are kept on Costs.
 """
 
 from __future__ import annotations
@@ -16,7 +16,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
-from services.database import AdDailyEntry, AdMeterPhoto, AdPhotoSchedule, AdReadingParameter
+from services.database import (
+    AdDailyEntry,
+    AdFeedPrice,
+    AdMeterPhoto,
+    AdPhotoSchedule,
+    AdReadingParameter,
+)
 
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
 
@@ -232,9 +238,49 @@ FEED_FIELDS: tuple[DailyField, ...] = (
 )
 
 SOLID_FEED_KEYS = tuple(field.key for field in FEED_FIELDS if field.group == "Solid feeds")
+
+# Prices from the Daily Feeds sheet. Tonne prices apply to kilograms
+# (quantity / 1000). Iron is the ferric chloride figure, priced on the
+# number recorded. Feeds with no price on the sheet are left out.
+# The sheet does not date these prices. They are stored from FEED_PRICE_OPENING
+# until a later start date is saved for that feed.
+FEED_PRICE_OPENING = date(2000, 1, 1)
+FEED_PRICE_SEEDS = (
+    ("left_over_tmr", "50", "tonne", "TMR"),
+    ("maize", "50", "tonne", "Maize"),
+    ("grass_silage", "40", "tonne", "Grass silage"),
+    ("wholecrop_rye", "40", "tonne", "WC Rye"),
+    ("bread", "170", "tonne", "Bread"),
+    ("crumb", "45", "tonne", "Crumb"),
+    ("milled_maize", "190", "tonne", "Milled maize"),
+    ("barley_wheat", "190", "tonne", "Barley/wheat milled"),
+    ("bedding", "5", "tonne", "Bedding"),
+    ("box_manure", "3", "tonne", "Box manure"),
+    ("whey", "40", "tonne", "Whey"),
+    ("limestone", "40", "tonne", "Limestone"),
+    ("trafford_gold", "100", "tonne", "Trafford Gold"),
+    ("ferric_chloride", "0.70", "each", "Iron"),
+)
+FEED_PRICE_BY_KEY = {key: (pounds, basis, label) for key, pounds, basis, label in FEED_PRICE_SEEDS}
 PHOTO_METERS = tuple(field for field in READING_FIELDS if field.photo)
 PHOTO_METER_KEYS = frozenset(field.key for field in PHOTO_METERS)
 READING_BY_KEY = {field.key: field for field in READING_FIELDS}
+
+# Daily Readings heat rows, in sheet order, matched to meter output readings.
+# Produced is the CHP row. Used adds the rows the sheet treats as uses.
+# On the worked day those are Boiler 1 0.00, dryer 9.40, digesters 0.00,
+# 1.26 and 1.27, which sum to Used 11.93. The pasteuriser meter is stored
+# (5.77 that day) and is not part of that sum. A row with no stored meter
+# is left unmapped rather than given an invented source.
+HEAT_BALANCE_ROWS = (
+    ("CHP", "chp_heat", "produced"),
+    ("BOILER 1", "boiler_heat", "use"),
+    ("DRYER", "drier_heat", "use"),
+    ("DIGESTOR 1", "digester_1_heat", "use"),
+    ("DIGESTOR 2", "digester_2_heat", "use"),
+    ("DIGESTOR 3", "digester_3_heat", "use"),
+    ("PASTURISER", "pasteurisation_heat", "aside"),
+)
 
 # Taken off the entry form, the readings table, and Parameters. A later save
 # of the day must not wipe numbers already stored under these keys.
@@ -798,6 +844,653 @@ def reading_dashboard(session) -> dict:
         "iso": day.isoformat(),
         "label": day.strftime("%A %-d %b %Y"),
         "tiles": tiles,
+    }
+
+
+def _meter_difference(today, yesterday, has_previous_day: bool) -> Decimal | None:
+    """Daily meter movement before it is rounded for display.
+
+    Blank or zero today is 0. A non-zero today with no previous calendar day
+    stays unknown. A missing yesterday counts as 0, the same rule as the
+    calculated Daily Readings row.
+    """
+    today_number = _as_decimal(today)
+    if today_number is None or today_number == 0:
+        return Decimal(0)
+    if not has_previous_day:
+        return None
+    yesterday_number = _as_decimal(yesterday)
+    if yesterday_number is None:
+        yesterday_number = Decimal(0)
+    return today_number - yesterday_number
+
+
+def _heat_text(value: Decimal | None) -> str | None:
+    """Two decimal places, halves away from zero, matching the sheet's 12.20."""
+    if value is None:
+        return None
+    rounded = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.2f}"
+
+
+def heat_balance_unmapped() -> list[str]:
+    """Sheet rows that are not an existing meter output reading."""
+    missing = []
+    for label, key, _role in HEAT_BALANCE_ROWS:
+        field = READING_BY_KEY.get(key)
+        if field is None or field.group != "Meter output readings":
+            missing.append(label)
+    return missing
+
+
+def _heat_balance_keys(role: str) -> tuple[str, ...]:
+    unmapped = set(heat_balance_unmapped())
+    return tuple(
+        key
+        for label, key, row_role in HEAT_BALANCE_ROWS
+        if row_role == role and label not in unmapped
+    )
+
+
+# The dashboard graph opens on this many days, ending today.
+HEAT_GRAPH_DAYS = 30
+
+# Biogas leaving the plant through the meters already stored. There is no
+# separate biogas-produced reading.
+GAS_YIELD_KEYS = ("chp_gas_flow", "biogas_boiler_1_gas", "biogas_boiler_2_gas")
+GAS_YIELD_NOTE = "CHP and boiler gas meters, today minus yesterday."
+PLANT_EFFICIENCY_NOTE = "Heat used divided by heat produced."
+FEED_COST_NOTE = "Feed quantities at the price in force that day."
+DIGESTER_TEMP_KEYS = ("tt1", "tt2", "tt3")
+GAS_HOLDER_KEYS = ("digestate_gas_holder", "lt8")
+LIMIT_LOW_COLOUR = "#0b3d91"
+LIMIT_HIGH_COLOUR = "#9d1420"
+
+
+def _parse_iso_day(raw) -> date | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if len(text) < 10 or text[4] != "-" or text[7] != "-":
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _first_heat_day(session) -> date | None:
+    """Earliest stored day that has one of the heat meters."""
+    watched = tuple(key for _label, key, _role in HEAT_BALANCE_ROWS if key in READING_BY_KEY)
+    rows = (
+        session.query(AdDailyEntry.entry_date, AdDailyEntry.readings_json)
+        .order_by(AdDailyEntry.entry_date.asc())
+        .all()
+    )
+    for entry_date, raw in rows:
+        readings = _loads(raw)
+        if any(key in readings and readings.get(key) not in (None, "") for key in watched):
+            return _as_date(entry_date)
+    return None
+
+
+def _heat_day_label(day: date, start: date, end: date) -> str:
+    if start.year != end.year:
+        return f"{day.day} {day.strftime('%b %Y')}"
+    return f"{day.day} {day.strftime('%b')}"
+
+
+def _summary_day_label(day: date) -> str:
+    return f"{day.day} {day.strftime('%b %Y')}"
+
+
+def _blank_tile(note: str, unit: str) -> dict:
+    return {"value": None, "unit": unit, "day": "", "iso": "", "note": note}
+
+
+def _blank_summary() -> dict:
+    return {
+        "gas_yield": _blank_tile(GAS_YIELD_NOTE, "m³/day"),
+        "plant_efficiency": _blank_tile(PLANT_EFFICIENCY_NOTE, "%"),
+        "feed_cost": _blank_tile(FEED_COST_NOTE, "£"),
+    }
+
+
+def _tile_from(point, key: str, unit: str, note: str, grouped: bool = False) -> dict:
+    if point is None:
+        return _blank_tile(note, unit)
+    raw = point.get(key)
+    if raw in (None, ""):
+        value = None
+    elif grouped:
+        value = f"{int(raw):,}"
+    else:
+        value = raw
+    return {
+        "value": value,
+        "unit": unit,
+        "day": point.get("day_label") or "",
+        "iso": point.get("iso") or "",
+        "note": note,
+    }
+
+
+def _rounded_text(key: str, readings: dict) -> str | None:
+    figure = calculated_figure(READING_BY_KEY[key], readings.get(key), None, False)
+    if figure is None:
+        return None
+    return str(figure)
+
+
+def _gas_meter_present(readings: dict) -> bool:
+    return any(key in readings and readings.get(key) not in (None, "") for key in GAS_YIELD_KEYS)
+
+
+def _gas_yield_text(readings: dict, previous: dict, has_previous: bool) -> str | None:
+    """Whole m³ for the day. Unknown when a non-zero meter has no previous day."""
+    parts = [
+        _meter_difference(readings.get(key), previous.get(key), has_previous) for key in GAS_YIELD_KEYS
+    ]
+    if any(part is None for part in parts):
+        return None
+    return str(round_half_away_from_zero(sum(parts, Decimal(0))))
+
+
+def _plain_limit(value):
+    if value is None:
+        return None
+    number = float(value)
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def _limit_lines(keys: tuple[str, ...], parameters: dict) -> list[dict]:
+    """One Low and one High when every series shares them. Otherwise name each."""
+    lines = []
+    for side, word, colour in (
+        ("low", "Low", LIMIT_LOW_COLOUR),
+        ("high", "High", LIMIT_HIGH_COLOUR),
+    ):
+        present = []
+        for key in keys:
+            value = _plain_limit((parameters.get(key) or {}).get(side))
+            if value is not None:
+                present.append((key, value))
+        if not present:
+            continue
+        unique = {value for _key, value in present}
+        if len(unique) == 1 and len(present) == len(keys):
+            lines.append({"label": word, "value": present[0][1], "color": colour})
+            continue
+        grouped: dict = {}
+        for key, value in present:
+            grouped.setdefault(value, []).append(key)
+        for value, group in grouped.items():
+            names = []
+            for key in group:
+                field = READING_BY_KEY[key]
+                names.append(field.code or field.label)
+            label = word if len(group) == len(keys) else f"{' and '.join(names)} {word.lower()}"
+            lines.append({"label": label, "value": value, "color": colour})
+    return lines
+
+
+def _plant_charts(parameters: dict, range_label: str) -> list[dict]:
+    return [
+        {
+            "id": "ad-temp-chart",
+            "title": "Digester temperature",
+            "y": "°C",
+            "aria": f"Digester temperature by date, with low and high limits, {range_label}",
+            "series": [
+                {"key": "tt1", "label": "TT1", "color": "#2f6b45"},
+                {"key": "tt2", "label": "TT2", "color": "#1d4f91"},
+                {"key": "tt3", "label": "TT3", "color": "#7a4ea3"},
+            ],
+            "limits": _limit_lines(DIGESTER_TEMP_KEYS, parameters),
+        },
+        {
+            "id": "ad-gas-holder-chart",
+            "title": "Gas holder level",
+            "y": "%",
+            "aria": f"Gas holder level by date, {range_label}",
+            "series": [
+                {"key": "digestate_gas_holder", "label": "Digestate", "color": "#2f6b45"},
+                {"key": "lt8", "label": "Combined", "color": "#1d4f91"},
+            ],
+            "limits": [],
+        },
+        {
+            "id": "ad-feedrate-chart",
+            "title": "Feedrate",
+            "y": "kg/day",
+            "aria": f"Feedrate by date, {range_label}",
+            "series": [{"key": "feedrate_hmi", "label": "Feedrate", "color": "#2f6b45"}],
+            "limits": [],
+        },
+    ]
+
+
+def _grouped_pounds(text: str | None) -> str | None:
+    if not text:
+        return None
+    whole, frac = text.split(".")
+    sign = ""
+    if whole.startswith("-"):
+        sign = "-"
+        whole = whole[1:]
+    return f"{sign}{int(whole):,}.{frac}"
+
+
+def _dashboard_summary(points: list[dict]) -> dict:
+    gas_point = next((point for point in reversed(points) if point.get("gas_present")), None)
+    efficiency_point = next(
+        (point for point in reversed(points) if point.get("percent_used") not in (None, "")),
+        None,
+    )
+    cost_point = next(
+        (point for point in reversed(points) if point.get("feed_cost") not in (None, "")),
+        None,
+    )
+    feed_cost = _tile_from(cost_point, "feed_cost", "£", FEED_COST_NOTE)
+    feed_cost["value"] = _grouped_pounds(feed_cost["value"])
+    return {
+        "gas_yield": _tile_from(gas_point, "gas_yield", "m³/day", GAS_YIELD_NOTE, grouped=True),
+        "plant_efficiency": _tile_from(efficiency_point, "percent_used", "%", PLANT_EFFICIENCY_NOTE),
+        "feed_cost": feed_cost,
+    }
+
+
+def _pence(pounds: Decimal) -> int:
+    return int((pounds * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _pounds_text(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    rounded = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.2f}"
+
+
+def _price_input(pence: int) -> str:
+    text = _pounds_text(Decimal(pence) / Decimal(100)) or "0.00"
+    if text.endswith(".00"):
+        return text[:-3]
+    return text
+
+
+def _feed_quantity(raw) -> Decimal | None:
+    if raw is None or raw == "":
+        return None
+    text = str(raw).strip().replace(",", "")
+    if text == "":
+        return None
+    try:
+        number = Decimal(text)
+    except Exception:
+        return None
+    if not number.is_finite():
+        return None
+    return number
+
+
+def _price_in_force(periods: list[tuple[date, Decimal]], day: date) -> Decimal | None:
+    chosen = None
+    for start, price in periods:
+        if start <= day:
+            chosen = price
+        else:
+            break
+    return chosen
+
+
+def feed_cost_pounds(feeds: dict, priced: dict[str, list[tuple[date, Decimal]]], day: date) -> Decimal | None:
+    """Cost recorded quantities with the price in force that day.
+
+    A blank cell is not a quantity. A feed with no price on or before the
+    day is left out. Milk, crisps, slurry, residue and ferric hydroxide have
+    no seeded price, so they never add to the total.
+    """
+    total = Decimal(0)
+    used = False
+    for key, _pounds, basis, _label in FEED_PRICE_SEEDS:
+        quantity = _feed_quantity((feeds or {}).get(key))
+        if quantity is None:
+            continue
+        price = _price_in_force(priced.get(key) or [], day)
+        if price is None:
+            continue
+        used = True
+        if basis == "tonne":
+            total += (quantity / Decimal(1000)) * price
+        else:
+            total += quantity * price
+    if not used:
+        return None
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def ensure_feed_prices(session) -> int:
+    """Insert sheet prices that are not stored yet. Saved rows stay as they are."""
+    existing = {row.feed_key for row in session.query(AdFeedPrice.feed_key).all()}
+    added = 0
+    for key, pounds, _basis, _label in FEED_PRICE_SEEDS:
+        if key in existing:
+            continue
+        session.add(
+            AdFeedPrice(
+                feed_key=key,
+                effective_date=FEED_PRICE_OPENING,
+                price_pence=_pence(Decimal(pounds)),
+                updated_by="",
+            )
+        )
+        added += 1
+    if added:
+        session.flush()
+    return added
+
+
+def load_feed_prices(session) -> dict[str, list[tuple[date, Decimal]]]:
+    """Prices for each feed, oldest start date first."""
+    ensure_feed_prices(session)
+    rows = (
+        session.query(AdFeedPrice)
+        .order_by(AdFeedPrice.effective_date.asc(), AdFeedPrice.id.asc())
+        .all()
+    )
+    found = {key: [] for key, _pounds, _basis, _label in FEED_PRICE_SEEDS}
+    for row in rows:
+        if row.feed_key not in found:
+            continue
+        found[row.feed_key].append((row.effective_date, Decimal(row.price_pence) / Decimal(100)))
+    return found
+
+
+def feed_price_editor_rows(session) -> list[dict]:
+    ensure_feed_prices(session)
+    rows = (
+        session.query(AdFeedPrice)
+        .order_by(AdFeedPrice.effective_date.asc(), AdFeedPrice.id.asc())
+        .all()
+    )
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row.feed_key, []).append(
+            {
+                "id": row.id,
+                "price": _price_input(row.price_pence),
+                "starts": row.effective_date.isoformat(),
+            }
+        )
+    editor = []
+    for key, _pounds, basis, label in FEED_PRICE_SEEDS:
+        editor.append(
+            {
+                "key": key,
+                "label": label,
+                "unit": "£/t" if basis == "tonne" else "£",
+                "periods": grouped.get(key) or [],
+                "new_price": "",
+                "new_starts": "",
+            }
+        )
+    return editor
+
+
+def _parse_price_fields(label: str, price_raw, date_raw, errors: list[str]):
+    price_text = "" if price_raw is None else str(price_raw).strip()
+    date_text = "" if date_raw is None else str(date_raw).strip()
+    if price_text == "" and date_text == "":
+        return None
+    start = _parse_iso_day(date_text) if date_text else None
+    if date_text and start is None:
+        errors.append(f"{label} needs a start date as YYYY-MM-DD.")
+    if price_text == "":
+        errors.append(f"{label} needs a price.")
+        return None
+    try:
+        pounds = Decimal(price_text.replace(",", ""))
+    except Exception:
+        errors.append(f"{label} needs a price.")
+        return None
+    if not pounds.is_finite() or pounds < 0:
+        errors.append(f"{label} needs a price of zero or more.")
+        return None
+    if start is None:
+        return None
+    return start, _pence(pounds)
+
+
+def feed_price_rows_from_form(source) -> list[dict]:
+    """Keep a rejected save on the form."""
+    rows = []
+    for key, _pounds, basis, label in FEED_PRICE_SEEDS:
+        ids = []
+        prefix = f"price_{key}_"
+        for form_key in source.keys():
+            if not str(form_key).startswith(prefix):
+                continue
+            id_text = str(form_key)[len(prefix):]
+            if id_text.isdigit():
+                ids.append(int(id_text))
+        periods = []
+        for row_id in sorted(ids):
+            periods.append(
+                {
+                    "id": row_id,
+                    "price": "" if source.get(f"price_{key}_{row_id}") is None else str(source.get(f"price_{key}_{row_id}")),
+                    "starts": "" if source.get(f"starts_{key}_{row_id}") is None else str(source.get(f"starts_{key}_{row_id}")),
+                }
+            )
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "unit": "£/t" if basis == "tonne" else "£",
+                "periods": periods,
+                "new_price": "" if source.get(f"price_{key}_new") is None else str(source.get(f"price_{key}_new")),
+                "new_starts": "" if source.get(f"starts_{key}_new") is None else str(source.get(f"starts_{key}_new")),
+            }
+        )
+    return rows
+
+
+def save_feed_prices(session, source, updated_by: str = "") -> None:
+    """Store price periods. A new start date does not change an earlier one.
+
+    The same start date updates that period's price. Clearing a stored price
+    is refused, so a save cannot drop a day onto no price by accident.
+    """
+    ensure_feed_prices(session)
+    errors: list[str] = []
+    submitted: dict[str, list[tuple[int | None, date, int]]] = {}
+    for key, _pounds, _basis, label in FEED_PRICE_SEEDS:
+        rows = []
+        prefix = f"price_{key}_"
+        ids = []
+        for form_key in source.keys():
+            if not str(form_key).startswith(prefix):
+                continue
+            id_text = str(form_key)[len(prefix):]
+            if id_text.isdigit():
+                ids.append(int(id_text))
+        for row_id in ids:
+            price_raw = source.get(f"price_{key}_{row_id}")
+            date_raw = source.get(f"starts_{key}_{row_id}")
+            if str(price_raw or "").strip() == "" and str(date_raw or "").strip() == "":
+                errors.append(f"{label} needs a price and the date it starts.")
+                continue
+            parsed = _parse_price_fields(label, price_raw, date_raw, errors)
+            if parsed is not None:
+                rows.append((row_id, parsed[0], parsed[1]))
+        new_price = source.get(f"price_{key}_new", "")
+        new_starts = source.get(f"starts_{key}_new", "")
+        if str(new_price or "").strip() or str(new_starts or "").strip():
+            parsed = _parse_price_fields(label, new_price, new_starts, errors)
+            if parsed is not None:
+                rows.append((None, parsed[0], parsed[1]))
+        submitted[key] = rows
+    if errors:
+        raise AdDailyError(" ".join(errors))
+
+    existing = {row.id: row for row in session.query(AdFeedPrice).all()}
+    now = datetime.now(timezone.utc)
+    who = (updated_by or "")[:255]
+    for key, rows in submitted.items():
+        label = FEED_PRICE_BY_KEY[key][2]
+        by_date: dict[date, tuple[int | None, int]] = {}
+        for row_id, start, pence in rows:
+            if row_id is not None:
+                stored = existing.get(row_id)
+                if stored is None or stored.feed_key != key:
+                    raise AdDailyError(f"{label} could not be saved.")
+            previous = by_date.get(start)
+            if previous is not None and previous[0] is not None and row_id is not None:
+                raise AdDailyError(
+                    f"{label} already has a price starting on {start.strftime('%-d %b %Y')}."
+                )
+            if previous is not None and previous[0] is None and row_id is not None:
+                by_date[start] = (row_id, pence)
+                continue
+            if previous is not None and row_id is None and previous[0] is not None:
+                by_date[start] = (previous[0], pence)
+                continue
+            if previous is not None:
+                raise AdDailyError(
+                    f"{label} already has a price starting on {start.strftime('%-d %b %Y')}."
+                )
+            by_date[start] = (row_id, pence)
+        for start, (row_id, pence) in by_date.items():
+            if row_id is None:
+                session.add(
+                    AdFeedPrice(
+                        feed_key=key,
+                        effective_date=start,
+                        price_pence=pence,
+                        updated_at=now,
+                        updated_by=who,
+                    )
+                )
+                continue
+            stored = existing[row_id]
+            stored.effective_date = start
+            stored.price_pence = pence
+            stored.updated_at = now
+            stored.updated_by = who
+    session.flush()
+
+
+def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None = None) -> dict:
+    """Produced, Used and % Used for each day in the selected range.
+
+    The graph opens on the last 30 days. From and To can move between the
+    first stored heat reading and today. Produced is today's CHP heat meter
+    minus yesterday's. Used is the same daily movement for Boiler 1, the
+    dryer and the three digesters, added together. % Used is that Used
+    divided by Produced. A blank meter today counts as no movement. The
+    pasteuriser meter is not added.
+
+    The same days carry digester temperature, both gas holder levels and
+    feedrate. Gas Yield is the CHP gas flow meter plus the two biogas boiler
+    gas flows. Plant Efficiency is % Used. Feed cost uses the price in force
+    on that day.
+    """
+    today = _as_date(today) if today is not None else date.today()
+    earliest = _first_heat_day(session)
+    if earliest is None:
+        return {
+            "range_label": "",
+            "unmapped": heat_balance_unmapped(),
+            "points": [],
+            "slider": None,
+            "summary": _blank_summary(),
+            "charts": [],
+        }
+    latest = today if earliest <= today else earliest
+    default_end = today if earliest <= today else earliest
+    default_start = default_end - timedelta(days=HEAT_GRAPH_DAYS - 1)
+    start = _parse_iso_day(raw_from) or default_start
+    end = _parse_iso_day(raw_to) or default_end
+    start = min(max(start, earliest), latest)
+    end = min(max(end, earliest), latest)
+    if start > end:
+        start, end = end, start
+    produced_key = _heat_balance_keys("produced")
+    use_keys = _heat_balance_keys("use")
+    unmapped = set(heat_balance_unmapped())
+    uses_incomplete = any(label in unmapped for label, _key, role in HEAT_BALANCE_ROWS if role == "use")
+    rows = (
+        session.query(AdDailyEntry)
+        .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))
+        .filter(AdDailyEntry.entry_date <= end)
+        .all()
+    )
+    by_date = {}
+    for row in rows:
+        by_date[row.entry_date] = (_loads(row.readings_json), _loads(row.feeds_json))
+    priced = load_feed_prices(session)
+    points = []
+    if produced_key:
+        day = start
+        while day <= end:
+            stored = by_date.get(day)
+            readings, feeds = stored if stored is not None else ({}, {})
+            previous = by_date.get(day - timedelta(days=1))
+            previous_readings = previous[0] if previous is not None else {}
+            has_previous = previous is not None
+            produced_raw = _meter_difference(
+                readings.get(produced_key[0]),
+                previous_readings.get(produced_key[0]),
+                has_previous,
+            )
+            use_parts = [
+                _meter_difference(readings.get(key), previous_readings.get(key), has_previous)
+                for key in use_keys
+            ]
+            if uses_incomplete or any(part is None for part in use_parts):
+                used_raw = None
+            else:
+                used_raw = sum(use_parts, Decimal(0))
+            produced = _heat_text(produced_raw)
+            used = _heat_text(used_raw)
+            percent = None
+            if produced is not None and used is not None and Decimal(produced) != 0:
+                percent = _heat_text((Decimal(used) / Decimal(produced)) * Decimal(100))
+            points.append(
+                {
+                    "iso": day.isoformat(),
+                    "label": _heat_day_label(day, start, end),
+                    "day_label": _summary_day_label(day),
+                    "produced": produced,
+                    "used": used,
+                    "percent_used": percent,
+                    "tt1": _rounded_text("tt1", readings),
+                    "tt2": _rounded_text("tt2", readings),
+                    "tt3": _rounded_text("tt3", readings),
+                    "digestate_gas_holder": _rounded_text("digestate_gas_holder", readings),
+                    "lt8": _rounded_text("lt8", readings),
+                    "feedrate_hmi": _rounded_text("feedrate_hmi", readings),
+                    "gas_present": _gas_meter_present(readings),
+                    "gas_yield": _gas_yield_text(readings, previous_readings, has_previous),
+                    "feed_cost": _pounds_text(feed_cost_pounds(feeds, priced, day)),
+                }
+            )
+            day += timedelta(days=1)
+    range_label = _sheet_range_label(start, end)
+    return {
+        "range_label": range_label,
+        "unmapped": heat_balance_unmapped(),
+        "points": points,
+        "slider": {
+            "earliest": earliest.isoformat(),
+            "latest": latest.isoformat(),
+            "from": start.isoformat(),
+            "to": end.isoformat(),
+        },
+        "summary": _dashboard_summary(points),
+        "charts": _plant_charts(load_reading_parameters(session), range_label),
     }
 
 

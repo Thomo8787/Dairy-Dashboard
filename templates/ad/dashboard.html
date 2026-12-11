@@ -9,6 +9,124 @@
 
 {% block content %}
 <div class="ad-page">
+  {% if ad_heat.points %}
+    <section class="ad-sheet-block" aria-label="Summary">
+      <ul class="ad-summary-tiles">
+        <li class="ad-summary-tile" data-ad-summary="gas-yield">
+          <p class="ad-summary-kicker">Gas Yield</p>
+          <p class="ad-summary-figure">
+            {% if ad_heat.summary.gas_yield.value %}
+              {{ ad_heat.summary.gas_yield.value }}<span class="ad-unit">m³/day</span>
+            {% else %}
+              —
+            {% endif %}
+          </p>
+          <p class="ad-summary-note">
+            {% if ad_heat.summary.gas_yield.day %}{{ ad_heat.summary.gas_yield.day }}. {% endif %}{{ ad_heat.summary.gas_yield.note }}
+          </p>
+        </li>
+        <li class="ad-summary-tile" data-ad-summary="plant-efficiency">
+          <p class="ad-summary-kicker">Plant Efficiency</p>
+          <p class="ad-summary-figure">
+            {% if ad_heat.summary.plant_efficiency.value %}
+              {{ ad_heat.summary.plant_efficiency.value }}<span class="ad-unit">%</span>
+            {% else %}
+              —
+            {% endif %}
+          </p>
+          <p class="ad-summary-note">
+            {% if ad_heat.summary.plant_efficiency.day %}{{ ad_heat.summary.plant_efficiency.day }}. {% endif %}{{ ad_heat.summary.plant_efficiency.note }}
+          </p>
+        </li>
+        <li class="ad-summary-tile" data-ad-summary="feed-cost">
+          <p class="ad-summary-kicker">Cost Analysis</p>
+          <p class="ad-summary-figure">
+            {% if ad_heat.summary.feed_cost.value %}
+              £{{ ad_heat.summary.feed_cost.value }}
+            {% else %}
+              —
+            {% endif %}
+          </p>
+          <p class="ad-summary-note">
+            {% if ad_heat.summary.feed_cost.day %}{{ ad_heat.summary.feed_cost.day }}. {% endif %}{{ ad_heat.summary.feed_cost.note }}
+          </p>
+        </li>
+      </ul>
+    </section>
+  {% endif %}
+  <section class="ad-sheet-block" aria-labelledby="ad-heat-heading">
+    {% if ad_heat.slider %}
+      <form id="heat-range" class="ad-month-range ad-heat-range" method="get" action="{{ url_for('ad_dashboard') }}">
+        <input type="hidden" name="from" id="heat-from-value" value="{{ ad_heat.slider['from'] }}">
+        <input type="hidden" name="to" id="heat-to-value" value="{{ ad_heat.slider['to'] }}">
+        <label>
+          From
+          <input type="range" id="heat-from-slider" min="0" max="0" value="0" aria-label="From date">
+          <span class="ad-month-label" id="heat-from-label"></span>
+        </label>
+        <label>
+          To
+          <input type="range" id="heat-to-slider" min="0" max="0" value="0" aria-label="To date">
+          <span class="ad-month-label" id="heat-to-label"></span>
+        </label>
+      </form>
+    {% endif %}
+    {% if ad_heat.range_label %}
+      <p class="ad-quiet">{{ ad_heat.range_label }}. From and To set the dates on every graph.</p>
+    {% endif %}
+    {% if ad_heat.unmapped %}
+      <p class="ad-alert-clear">No stored meter for {{ ad_heat.unmapped | join(', ') }}.</p>
+    {% endif %}
+    {% if ad_heat.points %}
+      <h2 id="ad-heat-heading" class="ad-sheet-title">Produced and Used</h2>
+      <p class="ad-quiet">Produced is the CHP heat meter, today minus yesterday. Used adds Boiler 1, the dryer and the three digesters. % Used is Used divided by Produced.</p>
+      <div class="ad-heat-chart-wrap">
+        <canvas id="ad-heat-chart" aria-label="Produced and Used by date, with percent Used on the right axis, {{ ad_heat.range_label }}"></canvas>
+      </div>
+      {% for chart in ad_heat.charts %}
+        <h2 class="ad-sheet-title ad-graph-title">{{ chart.title }}</h2>
+        <div class="ad-heat-chart-wrap">
+          <canvas id="{{ chart.id }}" aria-label="{{ chart.aria }}"></canvas>
+        </div>
+      {% endfor %}
+      <div class="ad-heat-data">
+      <table>
+        <caption>Produced, Used and percent Used by date, {{ ad_heat.range_label }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Produced</th>
+            <th scope="col">Used</th>
+            <th scope="col">% Used</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for point in ad_heat.points %}
+            <tr
+              data-ad-heat-day="{{ point.iso }}"
+              data-ad-tt1="{{ point.tt1 or '' }}"
+              data-ad-tt2="{{ point.tt2 or '' }}"
+              data-ad-tt3="{{ point.tt3 or '' }}"
+              data-ad-digestate-gas-holder="{{ point.digestate_gas_holder or '' }}"
+              data-ad-combined-gas-holder="{{ point.lt8 or '' }}"
+              data-ad-feedrate="{{ point.feedrate_hmi or '' }}"
+              data-ad-gas-yield="{{ point.gas_yield or '' }}"
+              data-ad-feed-cost="{{ point.feed_cost or '' }}"
+            >
+              <th scope="row">{{ point.label }}</th>
+              <td>{{ point.produced if point.produced is not none else "" }}</td>
+              <td>{{ point.used if point.used is not none else "" }}</td>
+              <td>{{ point.percent_used if point.percent_used is not none else "" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    {% else %}
+      <h2 id="ad-heat-heading" class="ad-sheet-title">Produced and Used</h2>
+      <p class="ad-alert-clear">No heat meter readings in this period.</p>
+    {% endif %}
+  </section>
   <section class="ad-sheet-block" aria-labelledby="ad-dashboard-heading">
     <h2 id="ad-dashboard-heading" class="ad-sheet-title">Outside limits</h2>
     {% if ad_dashboard.date %}
@@ -33,4 +151,258 @@
     {% endif %}
   </section>
 </div>
+{% endblock %}
+
+{% block scripts %}
+{% if ad_heat.slider %}
+<script>
+(() => {
+  const earliest = {{ ad_heat.slider.earliest | tojson }};
+  const latest = {{ ad_heat.slider.latest | tojson }};
+  const selectedFrom = {{ ad_heat.slider["from"] | tojson }};
+  const selectedTo = {{ ad_heat.slider["to"] | tojson }};
+  const fromSlider = document.getElementById("heat-from-slider");
+  const toSlider = document.getElementById("heat-to-slider");
+  const fromLabel = document.getElementById("heat-from-label");
+  const toLabel = document.getElementById("heat-to-label");
+  const fromValue = document.getElementById("heat-from-value");
+  const toValue = document.getElementById("heat-to-value");
+  const form = document.getElementById("heat-range");
+
+  function dayNumber(iso) {
+    const [year, month, day] = iso.split("-").map(Number);
+    return Math.round(Date.UTC(year, month - 1, day) / 86400000);
+  }
+
+  function isoFromNumber(number) {
+    const date = new Date(number * 86400000);
+    const year = date.getUTCFullYear();
+    const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(date.getUTCDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
+  function label(iso) {
+    const [year, month, day] = iso.split("-").map(Number);
+    return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  }
+
+  const first = dayNumber(earliest);
+  const last = Math.max(dayNumber(latest) - first, 0);
+  fromSlider.max = String(last);
+  toSlider.max = String(last);
+  fromSlider.value = String(Math.min(Math.max(dayNumber(selectedFrom) - first, 0), last));
+  toSlider.value = String(Math.min(Math.max(dayNumber(selectedTo) - first, 0), last));
+
+  function show() {
+    let from = Number(fromSlider.value);
+    let to = Number(toSlider.value);
+    if (from > to) {
+      if (document.activeElement === fromSlider) to = from;
+      else from = to;
+      fromSlider.value = String(from);
+      toSlider.value = String(to);
+    }
+    const fromIso = isoFromNumber(first + from);
+    const toIso = isoFromNumber(first + to);
+    fromLabel.textContent = label(fromIso);
+    toLabel.textContent = label(toIso);
+    fromValue.value = fromIso;
+    toValue.value = toIso;
+  }
+
+  show();
+  fromSlider.addEventListener("input", show);
+  toSlider.addEventListener("input", show);
+  function commit() {
+    show();
+    if (fromValue.value === selectedFrom && toValue.value === selectedTo) return;
+    form.submit();
+  }
+  fromSlider.addEventListener("change", commit);
+  toSlider.addEventListener("change", commit);
+})();
+</script>
+{% endif %}
+{% if ad_heat.points %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById("ad-heat-chart");
+  if (!canvas || typeof Chart === "undefined") return;
+  const points = {{ ad_heat.points | tojson }};
+  const number = (value) => (value === null || value === undefined || value === "" ? null : Number(value));
+  const produced = points.map((point) => number(point.produced));
+  const used = points.map((point) => number(point.used));
+  const percent = points.map((point) => number(point.percent_used));
+
+  const figure = (value) => (value === null || Number.isNaN(value) ? "—" : Number(value).toFixed(2));
+
+  new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: points.map((point) => point.label),
+      datasets: [
+        {
+          label: "Produced",
+          data: produced,
+          yAxisID: "y",
+          borderColor: "#2f6b45",
+          backgroundColor: "#2f6b45",
+          borderWidth: 2,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          tension: 0.15,
+          spanGaps: false,
+        },
+        {
+          label: "Used",
+          data: used,
+          yAxisID: "y",
+          borderColor: "#1d4f91",
+          backgroundColor: "#1d4f91",
+          borderWidth: 2,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          tension: 0.15,
+          spanGaps: false,
+        },
+        {
+          label: "% Used",
+          data: percent,
+          yAxisID: "y1",
+          borderColor: "#b86e00",
+          backgroundColor: "#b86e00",
+          borderWidth: 2,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          tension: 0.15,
+          spanGaps: false,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { color: "#1a2a1f", boxWidth: 18, font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
+        },
+        tooltip: {
+          callbacks: {
+            label(item) {
+              const text = figure(item.parsed.y);
+              return item.dataset.yAxisID === "y1" ? `${item.dataset.label}: ${text}%` : `${item.dataset.label}: ${text}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          title: { display: true, text: "Date", color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
+          ticks: { color: "#1a2a1f", maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { family: "Outfit, Segoe UI, sans-serif", size: 12 } },
+          grid: { color: "#e4ebe6" },
+        },
+        y: {
+          type: "linear",
+          position: "left",
+          title: { display: true, text: "Produced and Used", color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
+          ticks: { color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 12 } },
+          grid: { color: "#e4ebe6" },
+        },
+        y1: {
+          type: "linear",
+          position: "right",
+          title: { display: true, text: "% Used", color: "#1a2a1f", font: { family: "Outfit, Segoe UI, sans-serif", size: 14, weight: 700 } },
+          ticks: {
+            color: "#1a2a1f",
+            callback: (value) => `${Number(value).toFixed(0)}%`,
+            font: { family: "Outfit, Segoe UI, sans-serif", size: 12 },
+          },
+          grid: { drawOnChartArea: false },
+        },
+      },
+    },
+  });
+
+  const fontFamily = "Outfit, Segoe UI, sans-serif";
+  const charts = {{ ad_heat.charts | tojson }};
+  const labels = points.map((point) => point.label);
+  for (const spec of charts) {
+    const node = document.getElementById(spec.id);
+    if (!node) continue;
+    const datasets = spec.series.map((series) => ({
+      label: series.label,
+      data: points.map((point) => number(point[series.key])),
+      borderColor: series.color,
+      backgroundColor: series.color,
+      borderWidth: 2,
+      pointRadius: 2,
+      pointHoverRadius: 4,
+      tension: 0.15,
+      spanGaps: false,
+    }));
+    for (const limit of spec.limits || []) {
+      datasets.push({
+        label: limit.label,
+        data: labels.map(() => limit.value),
+        borderColor: limit.color,
+        backgroundColor: limit.color,
+        borderWidth: 2,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        pointHoverRadius: 0,
+        tension: 0,
+        spanGaps: true,
+      });
+    }
+    new Chart(node, {
+      type: "line",
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: {
+            position: "bottom",
+            labels: { color: "#1a2a1f", boxWidth: 18, font: { family: fontFamily, size: 14, weight: 700 } },
+          },
+          tooltip: {
+            callbacks: {
+              label(item) {
+                const value = item.parsed.y;
+                const text = value === null || Number.isNaN(value) ? "—" : Number(value).toFixed(0);
+                return `${item.dataset.label}: ${text}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            title: { display: true, text: "Date", color: "#1a2a1f", font: { family: fontFamily, size: 14, weight: 700 } },
+            ticks: { color: "#1a2a1f", maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { family: fontFamily, size: 12 } },
+            grid: { color: "#e4ebe6" },
+          },
+          y: {
+            title: { display: true, text: spec.y, color: "#1a2a1f", font: { family: fontFamily, size: 14, weight: 700 } },
+            ticks: { color: "#1a2a1f", font: { family: fontFamily, size: 12 } },
+            grid: { color: "#e4ebe6" },
+          },
+        },
+      },
+    });
+  }
+})();
+</script>
+{% endif %}
 {% endblock %}

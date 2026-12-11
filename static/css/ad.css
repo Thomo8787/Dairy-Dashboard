@@ -1040,6 +1040,106 @@ html:has(.ad-page) {
    limit is blue. Every other reading outside its limits is red, the same as
    calculated Daily Readings. The unit sits beside the figure. */
 
+.ad-heat-range .ad-month-label {
+  min-width: 8.75rem;
+}
+
+@media (max-width: 700px) {
+  .ad-heat-range label {
+    grid-template-columns: 3.25rem minmax(0, 1fr);
+  }
+
+  .ad-heat-range input[type="range"] {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .ad-heat-range .ad-month-label {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    text-align: left;
+  }
+}
+
+.ad-heat-data {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.ad-summary-tiles {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ad-summary-tile {
+  margin: 0;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.9rem 1rem 1rem;
+}
+
+.ad-summary-kicker {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.ad-summary-figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  margin: 0.25rem 0;
+  font-size: 1.85rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.ad-summary-note {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.ad-graph-title {
+  margin-top: 1.25rem;
+}
+
+.ad-cost-date {
+  width: 10.5rem;
+}
+
+@media (min-width: 800px) {
+  .ad-summary-tiles {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
+
+.ad-heat-chart-wrap {
+  position: relative;
+  height: 22rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.5rem 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
 .ad-alert-day {
   margin: -0.35rem 0 1rem;
   font-size: 1.35rem;
