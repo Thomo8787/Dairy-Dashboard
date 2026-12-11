@@ -1003,7 +1003,20 @@ html.is-pwa .pwa-refresh {
 }
 
 /* Both figures use the same type size as the count and the percent.
-   The count sits on the left and the percentage on the right. */
+   The count is centered in the left half of the tile and the percentage
+   in the right half. The comparison figure in each half sits on the
+   same center as the figure above it. The label keeps the tile's side
+   padding so those halves are the tile. */
+.home-health-screen .home-widget.is-both {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.home-health-screen .home-widget.is-both .widget-kicker {
+  padding-left: 0.85rem;
+  padding-right: 0.85rem;
+}
+
 .home-health-screen .home-widget.is-both .widget-title,
 .home-health-screen .home-widget.is-both .widget-sub {
   align-self: stretch;
@@ -1014,11 +1027,16 @@ html.is-pwa .pwa-refresh {
 .home-health-screen .health-pair {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   width: 100%;
-  gap: 0.45rem;
-  white-space: nowrap;
   line-height: 1;
+}
+
+.home-health-screen .health-pair-count,
+.home-health-screen .health-pair-pct {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .home-farm-line {
