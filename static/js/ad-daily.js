@@ -49,6 +49,25 @@
     page.classList.toggle("is-photos", view === "photos");
     if (viewInput) viewInput.value = view;
     pinSheets();
+    wireKeyboardOrder(view);
+  }
+
+  function wireKeyboardOrder(view) {
+    if (!form) return;
+    Array.prototype.forEach.call(form.querySelectorAll("input, select, textarea, button, a"), function (control) {
+      if (control.type === "hidden") return;
+      control.tabIndex = -1;
+    });
+    var rootId = view === "feeds" ? "ad-entry-feeds" : "ad-entry-readings";
+    var root = document.getElementById(rootId);
+    if (!root || view === "photos") return;
+    var inputs = root.querySelectorAll(view === "feeds" ? ".field-input" : ".ad-today-slot .field-input");
+    Array.prototype.forEach.call(inputs, function (input, index) {
+      input.tabIndex = index + 1;
+      input.enterKeyHint = index === inputs.length - 1 ? "done" : "next";
+    });
+    var save = root.querySelector(".ad-save");
+    if (save) save.tabIndex = inputs.length + 1;
   }
 
   tabs.forEach(function (tab) {
@@ -58,6 +77,8 @@
   });
 
   pinSheets();
+  var activeTab = document.querySelector(".ad-page [data-ad-tab].is-active");
+  wireKeyboardOrder(activeTab ? activeTab.getAttribute("data-ad-tab") : "readings");
   window.addEventListener("resize", function () {
     Array.prototype.forEach.call(document.querySelectorAll("[data-ad-sheet-end], [data-ad-sheet-bottom]"), function (box) {
       box.removeAttribute("data-ad-pinned");

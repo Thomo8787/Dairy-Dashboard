@@ -123,17 +123,23 @@
                     <a class="ad-photo-flag" href="#photo-{{ field.key }}">Photo needed</a>
                   {% endif %}
                 </div>
-                <div class="ad-yesterday">
-                  <span class="ad-yesterday-caption">Yesterday</span>
-                  <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>
+                <div class="ad-reading-pair">
+                  <div class="ad-yesterday-slot">
+                    <span class="ad-yesterday-caption">Yesterday</span>
+                    <div class="ad-yesterday" aria-readonly="true">
+                      <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>
+                    </div>
+                  </div>
+                  <div class="ad-today-slot">
+                    {% if field.kind == 'time' %}
+                      <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="time" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
+                    {% elif field.kind == 'text' %}
+                      <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" autocapitalize="words" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
+                    {% else %}
+                      <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
+                    {% endif %}
+                  </div>
                 </div>
-                {% if field.kind == 'time' %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="time" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
-                {% elif field.kind == 'text' %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" autocapitalize="words" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
-                {% else %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
-                {% endif %}
               </div>
             {% endfor %}
           </div>

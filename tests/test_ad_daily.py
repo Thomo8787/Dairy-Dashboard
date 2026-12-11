@@ -269,7 +269,6 @@ class AdDailyTests(unittest.TestCase):
                 "m101",
                 "m102",
                 "m103",
-                "m105",
                 "m107",
                 "m146",
                 "m147",
@@ -307,7 +306,6 @@ class AdDailyTests(unittest.TestCase):
                 "m341",
                 "m351",
                 "m352",
-                "m251",
                 "m401",
                 "m402",
                 "m451",
@@ -327,7 +325,8 @@ class AdDailyTests(unittest.TestCase):
             if row["kind"] == "field"
         }
         self.assertEqual(labels["m202"], "Discharge Macerator")
-        self.assertEqual(labels["m251"], "Spare")
+        self.assertNotIn("m105", labels)
+        self.assertNotIn("m251", labels)
         self.assertEqual(labels["m322"], "Rotary Valve 12")
         self.assertEqual(labels["m401"], "Digester Discharge Pump")
         self.assertEqual(labels["m402"], "Separator 1")
@@ -568,14 +567,19 @@ class AdDailyTests(unittest.TestCase):
         self.assertNotIn("Hydraulic Pack", html)
         self.assertNotIn("Solids Feeder", html)
         self.assertLess(html.index('data-ad-field="m102"'), html.index('data-ad-field="m103"'))
-        self.assertLess(html.index('data-ad-field="m103"'), html.index('data-ad-field="m105"'))
+        self.assertLess(html.index('data-ad-field="m103"'), html.index('data-ad-field="m107"'))
+        self.assertNotIn('data-ad-field="m105"', html)
+        self.assertNotIn('data-ad-field="m251"', html)
+        self.assertNotIn('name="m105"', entry_html)
+        self.assertNotIn('name="m251"', entry_html)
         self.assertLess(html.index('data-ad-field="m148"'), html.index('data-ad-field="m149"'))
         self.assertLess(html.index('data-ad-field="m149"'), html.index('data-ad-field="m151"'))
         self.assertIn("Pre Treatment Discharge Pump", html)
         self.assertIn("Discharge Macerator", html)
         self.assertIn("Rotary Valve 12", html)
         self.assertIn("Pasteuriser Heating Recirculation Pump", html)
-        self.assertIn(">Spare<", html)
+        self.assertNotIn(">Spare<", html)
+        self.assertNotIn("Digestate Recirculation Pump", html)
         self.assertIn("Separator 1", html)
         self.assertIn("CHP 1 Hot Water Pump", html)
         self.assertIn("Digester Heating Pump 3", html)
@@ -856,9 +860,11 @@ class AdDailyTests(unittest.TestCase):
         high_only = [key for key, low, high in PARAMETER_SEEDS if low is None and high is not None]
         low_only = [key for key, low, high in PARAMETER_SEEDS if low is not None and high is None]
         self.assertEqual(len(both), 20)
-        self.assertEqual(len(high_only), 62)
+        self.assertEqual(len(high_only), 60)
         self.assertEqual(low_only, [])
         seeds = {key: (low, high) for key, low, high in PARAMETER_SEEDS}
+        self.assertNotIn("m105", seeds)
+        self.assertNotIn("m251", seeds)
         self.assertEqual(seeds["tt1"], (35, 40))
         self.assertEqual(seeds["tt5"], (45, 80))
         self.assertEqual(seeds["tt6"], (40, 75))
@@ -1040,6 +1046,27 @@ class AdDailyTests(unittest.TestCase):
             stored = load_reading_parameters(db)
         self.assertEqual(stored["tt1"]["low"], 36)
         self.assertEqual(stored["tt1"]["high"], 42)
+
+    def test_removed_meters_stay_in_stored_history(self):
+        with get_session() as db:
+            db.add(
+                AdDailyEntry(
+                    entry_date=THU,
+                    readings_json='{"ch4": 50, "m105": 1200, "m251": 40}',
+                    feeds_json="{}",
+                    updated_by="",
+                )
+            )
+        with get_session() as db:
+            save_day(db, THU, readings={"ch4": "51", "m101": "8"})
+        with get_session() as db:
+            loaded = load_day(db, THU)
+        self.assertEqual(loaded["readings"]["ch4"], 51)
+        self.assertEqual(loaded["readings"]["m101"], 8)
+        self.assertEqual(loaded["readings"]["m105"], 1200)
+        self.assertEqual(loaded["readings"]["m251"], 40)
+        self.assertNotIn("m105", [field.key for field in READING_FIELDS])
+        self.assertNotIn("m251", [field.key for field in READING_FIELDS])
 
     def test_failed_save_is_queued_then_posted(self):
         script = os.path.join(os.path.dirname(__file__), "ad_queue_client.js")
