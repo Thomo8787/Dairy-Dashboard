@@ -737,6 +737,34 @@ html.is-pwa .pwa-refresh {
   color: #fff;
 }
 
+.health-display {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 0.75rem;
+}
+
+.health-display-btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: #1e3a5f;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.health-display-btn.is-selected {
+  background: #1e3a5f;
+  border-color: #1e3a5f;
+  color: #fff;
+}
+
 .home-issues-count {
   display: inline-block;
   margin-left: 0.35rem;
@@ -983,6 +1011,38 @@ html.is-pwa .pwa-refresh {
   min-height: 7.15rem;
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
+}
+
+/* Both figures share the existing tile. The box size stays put. */
+#home-health .home-widget.is-both {
+  container-type: inline-size;
+}
+
+#home-health .health-pair {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.28rem;
+  max-width: 100%;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+#home-health .home-widget.is-both .widget-title {
+  font-size: clamp(0.72rem, 13cqi, 1.05rem);
+  letter-spacing: 0;
+  max-width: 100%;
+}
+
+#home-health .home-widget.is-both .health-pair-pct {
+  font-size: 0.78em;
+  font-weight: 700;
+}
+
+#home-health .home-widget.is-both .widget-sub {
+  font-size: clamp(0.62rem, 10cqi, 0.75rem);
+  letter-spacing: 0;
+  max-width: 100%;
 }
 
 #home-health .home-widgets-beef {

@@ -283,6 +283,11 @@
     </div>
   </section>
   <section class="home-section" id="home-health" aria-label="Health" hidden>
+    <div class="health-display" role="radiogroup" aria-label="Health tile figures">
+      {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
+      <button type="button" class="health-display-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
     {% for farm in farms %}
     <div class="home-farm-block">
       {% set file_status = herd_file_status.get(farm.code) if herd_file_status else none %}
@@ -304,7 +309,7 @@
           ('milk_fever', 'Milk fever', health_disease_href('MF', farms=[farm.code], stock='cows')),
           ('foot_trim', 'Foot trim', url_for('events_hooftrimming') ~ '?farm=' ~ farm.code),
         ] %}
-        <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" aria-label="{{ farm.code }} cow {{ label }}">
+        <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="{{ farm.code }} cow {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
@@ -485,6 +490,15 @@
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
+  const displayButtons = [...document.querySelectorAll(".health-display-btn")];
+  const displayModes = new Set(["count", "percent", "both"]);
+  let healthMode = "count";
+  let herdData = null;
+  displayButtons.forEach((btn) => {
+    if (btn.classList.contains("is-selected") && displayModes.has(btn.dataset.healthDisplay)) {
+      healthMode = btn.dataset.healthDisplay;
+    }
+  });
 
   function formatRate(value, suffix) {
     if (value === null || value === undefined || value === "") return "—";
@@ -506,7 +520,49 @@
     return Math.round(n).toLocaleString("en-GB") + (suffix || "");
   }
 
+  function formatHealthPct(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "—";
+    return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + "%";
+  }
+
+  function healthFigure(countText, pctText, mode) {
+    if (mode === "percent") return pctText;
+    if (mode !== "both") return countText;
+    if (countText === "—" && pctText === "—") return "—";
+    const pair = document.createElement("span");
+    pair.className = "health-pair";
+    const count = document.createElement("span");
+    count.className = "health-pair-count";
+    count.textContent = countText;
+    const pct = document.createElement("span");
+    pct.className = "health-pair-pct";
+    pct.textContent = pctText;
+    pair.append(count, pct);
+    return pair;
+  }
+
+  function setFigure(el, figure) {
+    if (!el) return;
+    if (typeof figure === "string") {
+      el.textContent = figure;
+      return;
+    }
+    el.replaceChildren(figure);
+  }
+
+  function selectMode(mode) {
+    healthMode = mode;
+    displayButtons.forEach((btn) => {
+      const on = btn.dataset.healthDisplay === mode;
+      btn.classList.toggle("is-selected", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+
   function leaveDash() {
+    herdData = null;
     tiles.forEach((tile) => {
       tile.className = "home-widget";
       const title = tile.querySelector(".widget-title");
@@ -519,6 +575,77 @@
     });
   }
 
+  function renderHerd(data) {
+    if (!data) return;
+    const byFarm = {};
+    for (const row of data.farms || []) {
+      if (row && row.farm) byFarm[row.farm] = row;
+    }
+    const beefByFarm = {};
+    for (const row of data.beef_calves || []) {
+      if (row && row.farm) beefByFarm[row.farm] = row;
+    }
+    tiles.forEach((tile) => {
+      const row = tile.dataset.scope === "youngstock"
+        ? (data.youngstock || null)
+        : tile.dataset.scope === "calves"
+          ? (data.calves || null)
+          : tile.dataset.scope === "beef-calves"
+            ? (beefByFarm[tile.dataset.farm] || null)
+            : byFarm[tile.dataset.farm];
+      const metric = tile.dataset.metric;
+      const value = row ? row[metric] : null;
+      const title = tile.querySelector(".widget-title");
+      const subKey = comparisonMetrics[metric];
+      const status = subKey && row ? (row[`${metric}_status`] || "unknown") : "unknown";
+      const suffix = tile.dataset.suffix || "";
+      const decimals = tile.dataset.decimals || "";
+      const format = rateMetrics.has(metric) ? formatRate : formatWhole;
+      const healthTile = tile.dataset.healthFigures === "1";
+      const mode = healthTile ? healthMode : "count";
+      tile.className = subKey ? `home-widget status-${status}` : "home-widget status-unknown";
+      if (mode === "both") tile.classList.add("is-both");
+      const countText = format(value, suffix, decimals);
+      const pctText = formatHealthPct(row ? row[`${metric}_pct`] : null);
+      if (title) {
+        setFigure(title, healthFigure(countText, pctText, mode));
+        const topTip = row && row[`${metric}_title`];
+        if (topTip) title.title = topTip;
+      }
+      if (!subKey) return;
+      const sub = tile.querySelector(".widget-sub");
+      if (!sub) return;
+      const avgText = format(row ? row[subKey] : null, suffix, decimals);
+      const avgPct = formatHealthPct(row ? row[`${metric}_avg_30d_120_pct`] : null);
+      setFigure(sub, healthFigure(avgText, avgPct, mode));
+      sub.className = `widget-sub tone-${status}`;
+      const subTip = row && (row[`${subKey}_title`] || row[`${metric}_avg_title`]);
+      if (subTip) sub.title = subTip;
+    });
+  }
+
+  async function chooseMode(mode) {
+    if (!displayModes.has(mode) || mode === healthMode) return;
+    const previous = healthMode;
+    selectMode(mode);
+    renderHerd(herdData);
+    try {
+      const res = await fetch("/api/events/health-tile-display", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      if (!res.ok) throw new Error("save failed");
+    } catch (_err) {
+      selectMode(previous);
+      renderHerd(herdData);
+    }
+  }
+
+  displayButtons.forEach((btn) => {
+    btn.addEventListener("click", () => chooseMode(btn.dataset.healthDisplay));
+  });
+
   async function loadHerdSummary() {
     try {
       const res = await fetch("/api/events/home-herd-summary");
@@ -527,44 +654,8 @@
         leaveDash();
         return;
       }
-      const byFarm = {};
-      for (const row of data.farms || []) {
-        if (row && row.farm) byFarm[row.farm] = row;
-      }
-      const beefByFarm = {};
-      for (const row of data.beef_calves || []) {
-        if (row && row.farm) beefByFarm[row.farm] = row;
-      }
-      tiles.forEach((tile) => {
-        const row = tile.dataset.scope === "youngstock"
-          ? (data.youngstock || null)
-          : tile.dataset.scope === "calves"
-            ? (data.calves || null)
-            : tile.dataset.scope === "beef-calves"
-              ? (beefByFarm[tile.dataset.farm] || null)
-              : byFarm[tile.dataset.farm];
-        const metric = tile.dataset.metric;
-        const value = row ? row[metric] : null;
-        const title = tile.querySelector(".widget-title");
-        const subKey = comparisonMetrics[metric];
-        const status = subKey && row ? (row[`${metric}_status`] || "unknown") : "unknown";
-        const suffix = tile.dataset.suffix || "";
-        const decimals = tile.dataset.decimals || "";
-        const format = rateMetrics.has(metric) ? formatRate : formatWhole;
-        tile.className = subKey ? `home-widget status-${status}` : "home-widget status-unknown";
-        if (title) {
-          title.textContent = format(value, suffix, decimals);
-          const topTip = row && row[`${metric}_title`];
-          if (topTip) title.title = topTip;
-        }
-        if (!subKey) return;
-        const sub = tile.querySelector(".widget-sub");
-        if (!sub) return;
-        sub.textContent = format(row ? row[subKey] : null, suffix, decimals);
-        sub.className = `widget-sub tone-${status}`;
-        const subTip = row && (row[`${subKey}_title`] || row[`${metric}_avg_title`]);
-        if (subTip) sub.title = subTip;
-      });
+      herdData = data;
+      renderHerd(data);
     } catch (_err) {
       leaveDash();
     }
