@@ -43,6 +43,7 @@ from services.ad_plant import (
     save_photo,
     save_reading_parameters,
     yesterday_reading_state,
+    yesterday_total_dry,
 )
 from services.ad_weather import opening_reading_inputs
 from services.auth import current_user, permission_required
@@ -249,6 +250,7 @@ def register_ad_routes(app, page_context_fn):
     def _render_enter_feeds(entry_date, *, feed_inputs=None):
         with get_session() as db:
             loaded = load_day(db, entry_date)
+            yesterday_total = yesterday_total_dry(db, entry_date)
         return render_template(
             "ad/enter_feeds.html",
             **page_context_fn(
@@ -263,6 +265,7 @@ def register_ad_routes(app, page_context_fn):
                 feed_inputs=feed_inputs if feed_inputs is not None else loaded["feed_inputs"],
                 cattle_slurry_display=loaded["cattle_slurry_display"],
                 total_dry_display=loaded["total_dry_display"],
+                yesterday_total_dry=yesterday_total,
                 previous_slurry_display=loaded["previous_slurry_display"],
                 has_previous_slurry=loaded["has_previous_slurry"],
                 updated_by=loaded["updated_by"],

@@ -644,21 +644,38 @@ def queued_copy_is_older(session, entry_date, base_updated_at, queued_at=None) -
     return queued_at < server_at
 
 
+def _previous_entry(session, entry_date):
+    """The row for the previous calendar day, or None when that day was not saved."""
+    entry_date = _as_date(entry_date)
+    return (
+        session.query(AdDailyEntry)
+        .filter_by(entry_date=entry_date - timedelta(days=1))
+        .one_or_none()
+    )
+
+
 def yesterday_reading_state(session, entry_date) -> tuple[dict[str, str], bool]:
     """Yesterday's typed readings, already loaded with the form.
 
     The second value is whether a row exists for the previous calendar day.
     A missing number stays blank; it is not filled with zero.
     """
-    entry_date = _as_date(entry_date)
-    previous = (
-        session.query(AdDailyEntry)
-        .filter_by(entry_date=entry_date - timedelta(days=1))
-        .one_or_none()
-    )
+    previous = _previous_entry(session, entry_date)
     if previous is None:
         return input_values(READING_FIELDS, {}), False
     return input_values(READING_FIELDS, _loads(previous.readings_json)), True
+
+
+def yesterday_total_dry(session, entry_date) -> str:
+    """Yesterday's total dry feed, loaded with the form the same way as a reading.
+
+    The previous calendar day's solid feeds are summed. A missing day, or a
+    day with no solid feeds, stays blank. It is not filled with zero.
+    """
+    previous = _previous_entry(session, entry_date)
+    if previous is None:
+        return ""
+    return format_quantity(total_dry_feed(_loads(previous.feeds_json)))
 
 
 def reading_limit_labels(parameters: dict) -> dict[str, dict[str, str]]:

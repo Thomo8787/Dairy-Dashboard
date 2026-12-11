@@ -284,7 +284,8 @@ html:has(.ad-page) {
   box-sizing: border-box;
 }
 
-.ad-reading .field-input.is-out-of-range {
+.ad-reading .field-input.is-out-of-range,
+#input-slurry_m3.is-out-of-range {
   border-color: #b42318;
   background: #fdeceb;
   box-shadow: inset 0 0 0 1px #b42318;
@@ -492,6 +493,21 @@ html:has(.ad-page) {
   margin: 0.2rem 0;
   font-size: 1.8rem;
   font-weight: 700;
+}
+
+#total-dry-calc.ad-reading .ad-today-slot,
+#total-dry-calc.ad-reading .ad-yesterday {
+  height: auto;
+  min-height: 2.75rem;
+  max-height: none;
+}
+
+#total-dry-calc .ad-today-slot {
+  align-items: center;
+}
+
+#total-dry-calc .ad-calc-value {
+  margin: 0;
 }
 
 .ad-calc-note {

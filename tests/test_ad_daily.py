@@ -45,6 +45,7 @@ from services.ad_plant import (  # noqa: E402
     save_day,
     save_photo,
     save_reading_parameters,
+    yesterday_total_dry,
 )
 from services.database import (  # noqa: E402
     AdDailyEntry,
@@ -264,6 +265,12 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(loaded["total_dry_feed_kg"], 34360)
         self.assertEqual(loaded["cattle_slurry_display"], "229")
         self.assertEqual(loaded["total_dry_display"], "34360")
+        with get_session() as db:
+            self.assertEqual(yesterday_total_dry(db, WED), "")
+            self.assertEqual(yesterday_total_dry(db, THU), "34360")
+            self.assertEqual(yesterday_total_dry(db, TUE), "")
+            save_day(db, THU, feeds={"maize": "0", "bread": "0"})
+            self.assertEqual(yesterday_total_dry(db, THU + timedelta(days=1)), "0")
 
     def test_photo_prompt_uses_the_reading_weekday(self):
         schedule = {
@@ -815,6 +822,16 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Calculated", slurry)
         self.assertIn('id="cattle-slurry-value" aria-labelledby="cattle-slurry-label">229 m³</p>', slurry)
         self.assertIn('id="total-dry-value" aria-labelledby="total-dry-label">34360 kg</p>', html)
+        total = html[html.index('id="total-dry-calc"'):html.index('id="field-slurry_m3"')]
+        self.assertIn('<span class="ad-yesterday-caption">Yesterday</span>', total)
+        self.assertIn('id="yesterday-total_dry"></span>', total)
+        self.assertNotIn('id="yesterday-total_dry"></span><span class="ad-yesterday-unit">', total)
+        self.assertIn('class="ad-yesterday" aria-readonly="true"', total)
+        self.assertRegex(
+            html,
+            r'id="input-slurry_m3"[^>]*data-calc="delta"[^>]*data-yesterday="26823"[^>]*data-has-previous="1"',
+        )
+        self.assertIn("/static/js/ad-queue.js", html)
         for field in FEED_FIELDS:
             self.assertIn(f'name="{field.key}"', html)
             self.assertIn(field.label, html)
@@ -828,11 +845,24 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Calculated", missing_html)
         self.assertIn("Enter today's slurry meter and yesterday's.", missing_html)
         self.assertNotIn('name="cattle_slurry"', missing_html)
+        self.assertIn('id="yesterday-total_dry"></span>', missing_html)
+        self.assertRegex(
+            missing_html,
+            r'id="input-slurry_m3"[^>]*data-yesterday=""[^>]*data-has-previous="0"',
+        )
 
         waiting = client.get("/ad/enter-feeds?date=2026-12-10")
         waiting_html = waiting.get_data(as_text=True)
         self.assertIn('id="cattle-slurry-value" aria-labelledby="cattle-slurry-label"></p>', waiting_html)
         self.assertIn("Enter today's slurry meter.", waiting_html)
+        self.assertIn(
+            'id="yesterday-total_dry">34360</span><span class="ad-yesterday-unit">kg</span>',
+            waiting_html,
+        )
+        self.assertRegex(
+            waiting_html,
+            r'id="input-slurry_m3"[^>]*data-yesterday="27052"[^>]*data-has-previous="1"',
+        )
         self.assertNotIn('name="cattle_slurry"', waiting_html)
 
         form = {field.key: "" for field in FEED_FIELDS}

@@ -51,9 +51,17 @@
             {% if cattle_slurry_display %}Today's slurry meter minus yesterday's.{% elif has_previous_slurry %}Enter today's slurry meter.{% else %}Enter today's slurry meter and yesterday's.{% endif %}
           </p>
         </div>
-        <div class="ad-calc" id="total-dry-calc">
+        <div class="ad-calc ad-reading" id="total-dry-calc">
           <p class="ad-calc-label" id="total-dry-label">Total dry feed <span class="ad-calc-tag">Calculated</span></p>
-          <p class="ad-calc-value" id="total-dry-value" aria-labelledby="total-dry-label">{% if total_dry_display %}{{ total_dry_display }} kg{% endif %}</p>
+          <div class="ad-reading-pair">
+            <span class="ad-yesterday-caption">Yesterday</span>
+            <div class="ad-yesterday" aria-readonly="true">
+              <span class="ad-yesterday-value" id="yesterday-total_dry">{{ yesterday_total_dry }}</span>{% if yesterday_total_dry %}<span class="ad-yesterday-unit">kg</span>{% endif %}
+            </div>
+            <div class="ad-today-slot">
+              <p class="ad-calc-value" id="total-dry-value" aria-labelledby="total-dry-label">{% if total_dry_display %}{{ total_dry_display }} kg{% endif %}</p>
+            </div>
+          </div>
           <p class="ad-calc-note">Sum of the solid feeds.</p>
         </div>
       </div>
@@ -73,7 +81,7 @@
                 {% if field.kind == 'text' %}
                   <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" value="{{ feed_inputs[field.key] }}">
                 {% else %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" {% if field.group == 'Solid feeds' %}data-dry="1"{% endif %} value="{{ feed_inputs[field.key] }}">
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" {% if field.group == 'Solid feeds' %}data-dry="1"{% endif %} {% if field.key == 'slurry_m3' %}data-calc="delta" data-yesterday="{{ previous_slurry_display }}" data-has-previous="{{ '1' if has_previous_slurry else '0' }}" data-low="" data-high=""{% endif %} value="{{ feed_inputs[field.key] }}">
                 {% endif %}
               </div>
             {% endfor %}
@@ -89,6 +97,7 @@
     </div>
   </form>
 </div>
+<script src="{{ url_for('static', filename='js/ad-queue.js') }}"></script>
 <script>
 (function () {
   var form = document.getElementById("adFeedForm");
@@ -169,6 +178,23 @@
     note.textContent = "Today's slurry meter minus yesterday's.";
   }
 
+  function paintSlurryRange() {
+    if (!meter) return;
+    var queue = window.AdReadingsQueue;
+    var out = false;
+    if (queue && meter.hasAttribute("data-calc")) {
+      out = queue.readingIsOutOfRange({
+        value: meter.value,
+        yesterday: meter.getAttribute("data-yesterday") || "",
+        hasPrevious: meter.getAttribute("data-has-previous") === "1",
+        calc: meter.getAttribute("data-calc") || "",
+        low: meter.getAttribute("data-low") || "",
+        high: meter.getAttribute("data-high") || "",
+      });
+    }
+    meter.classList.toggle("is-out-of-range", out);
+  }
+
   function paintDry() {
     if (!dryFigure || !form) return;
     var total = 0;
@@ -182,13 +208,19 @@
     dryFigure.textContent = any ? formatMeter(total) + " kg" : "";
   }
 
-  if (meter) meter.addEventListener("input", paintSlurry);
+  if (meter) {
+    meter.addEventListener("input", function () {
+      paintSlurry();
+      paintSlurryRange();
+    });
+  }
   if (form) {
     form.addEventListener("input", function (event) {
       if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-dry")) paintDry();
     });
   }
   paintSlurry();
+  paintSlurryRange();
   paintDry();
 })();
 </script>
