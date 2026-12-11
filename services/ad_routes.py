@@ -30,6 +30,7 @@ from services.ad_plant import (
     photo_schedule,
     queued_copy_is_older,
     raw_inputs,
+    heat_balance_chart,
     reading_dashboard,
     reading_limit_labels,
     reading_sheet_rows,
@@ -274,9 +275,10 @@ def register_ad_routes(app, page_context_fn):
     def ad_dashboard():
         with get_session() as db:
             board = reading_dashboard(db)
+            heat = heat_balance_chart(db)
         return render_template(
             "ad/dashboard.html",
-            **page_context_fn("ad_dashboard", ad_dashboard=board),
+            **page_context_fn("ad_dashboard", ad_dashboard=board, ad_heat=heat),
         )
 
     def _render_parameters(values):

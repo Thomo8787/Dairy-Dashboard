@@ -1040,6 +1040,16 @@ html:has(.ad-page) {
    limit is blue. Every other reading outside its limits is red, the same as
    calculated Daily Readings. The unit sits beside the figure. */
 
+.ad-heat-chart-wrap {
+  position: relative;
+  height: 22rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.5rem 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
 .ad-alert-day {
   margin: -0.35rem 0 1rem;
   font-size: 1.35rem;

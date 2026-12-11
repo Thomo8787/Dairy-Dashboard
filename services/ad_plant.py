@@ -236,6 +236,22 @@ PHOTO_METERS = tuple(field for field in READING_FIELDS if field.photo)
 PHOTO_METER_KEYS = frozenset(field.key for field in PHOTO_METERS)
 READING_BY_KEY = {field.key: field for field in READING_FIELDS}
 
+# Daily Readings heat rows, in sheet order, matched to meter output readings.
+# Produced is the CHP row. Used adds the rows the sheet treats as uses.
+# On the worked day those are Boiler 1 0.00, dryer 9.40, digesters 0.00,
+# 1.26 and 1.27, which sum to Used 11.93. The pasteuriser meter is stored
+# (5.77 that day) and is not part of that sum. A row with no stored meter
+# is left unmapped rather than given an invented source.
+HEAT_BALANCE_ROWS = (
+    ("CHP", "chp_heat", "produced"),
+    ("BOILER 1", "boiler_heat", "use"),
+    ("DRYER", "drier_heat", "use"),
+    ("DIGESTOR 1", "digester_1_heat", "use"),
+    ("DIGESTOR 2", "digester_2_heat", "use"),
+    ("DIGESTOR 3", "digester_3_heat", "use"),
+    ("PASTURISER", "pasteurisation_heat", "aside"),
+)
+
 # Taken off the entry form, the readings table, and Parameters. A later save
 # of the day must not wipe numbers already stored under these keys.
 RETAINED_READING_KEYS = frozenset({"m105", "m251"})
@@ -798,6 +814,123 @@ def reading_dashboard(session) -> dict:
         "iso": day.isoformat(),
         "label": day.strftime("%A %-d %b %Y"),
         "tiles": tiles,
+    }
+
+
+def _meter_difference(today, yesterday, has_previous_day: bool) -> Decimal | None:
+    """Daily meter movement before it is rounded for display.
+
+    Blank or zero today is 0. A non-zero today with no previous calendar day
+    stays unknown. A missing yesterday counts as 0, the same rule as the
+    calculated Daily Readings row.
+    """
+    today_number = _as_decimal(today)
+    if today_number is None or today_number == 0:
+        return Decimal(0)
+    if not has_previous_day:
+        return None
+    yesterday_number = _as_decimal(yesterday)
+    if yesterday_number is None:
+        yesterday_number = Decimal(0)
+    return today_number - yesterday_number
+
+
+def _heat_text(value: Decimal | None) -> str | None:
+    """Two decimal places, halves away from zero, matching the sheet's 12.20."""
+    if value is None:
+        return None
+    rounded = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.2f}"
+
+
+def heat_balance_unmapped() -> list[str]:
+    """Sheet rows that are not an existing meter output reading."""
+    missing = []
+    for label, key, _role in HEAT_BALANCE_ROWS:
+        field = READING_BY_KEY.get(key)
+        if field is None or field.group != "Meter output readings":
+            missing.append(label)
+    return missing
+
+
+def _heat_balance_keys(role: str) -> tuple[str, ...]:
+    unmapped = set(heat_balance_unmapped())
+    return tuple(
+        key
+        for label, key, row_role in HEAT_BALANCE_ROWS
+        if row_role == role and label not in unmapped
+    )
+
+
+def heat_balance_chart(session, today: date | None = None) -> dict:
+    """Produced, Used and % Used for each day in the Daily Readings window.
+
+    Produced is today's CHP heat meter minus yesterday's. Used is the same
+    daily movement for Boiler 1, the dryer and the three digesters, added
+    together. % Used is that Used divided by Produced. A blank meter today
+    counts as no movement. The pasteuriser meter is not added.
+    """
+    window = resolve_sheet_window(session, None, None, today)
+    start = window["start"]
+    end = window["end"]
+    produced_key = _heat_balance_keys("produced")
+    use_keys = _heat_balance_keys("use")
+    unmapped = set(heat_balance_unmapped())
+    uses_incomplete = any(label in unmapped for label, _key, role in HEAT_BALANCE_ROWS if role == "use")
+    watched = tuple(key for _label, key, _role in HEAT_BALANCE_ROWS if key in READING_BY_KEY)
+    rows = (
+        session.query(AdDailyEntry)
+        .filter(AdDailyEntry.entry_date >= start - timedelta(days=1))
+        .filter(AdDailyEntry.entry_date <= end)
+        .all()
+    )
+    by_date = {}
+    has_heat = False
+    for row in rows:
+        readings = _loads(row.readings_json)
+        by_date[row.entry_date] = readings
+        if any(key in readings and readings.get(key) not in (None, "") for key in watched):
+            has_heat = True
+    points = []
+    if has_heat and produced_key:
+        day = start
+        while day <= end:
+            readings = by_date.get(day) or {}
+            previous = by_date.get(day - timedelta(days=1))
+            previous_readings = previous or {}
+            has_previous = previous is not None
+            produced_raw = _meter_difference(
+                readings.get(produced_key[0]),
+                previous_readings.get(produced_key[0]),
+                has_previous,
+            )
+            use_parts = [
+                _meter_difference(readings.get(key), previous_readings.get(key), has_previous)
+                for key in use_keys
+            ]
+            if uses_incomplete or any(part is None for part in use_parts):
+                used_raw = None
+            else:
+                used_raw = sum(use_parts, Decimal(0))
+            produced = _heat_text(produced_raw)
+            used = _heat_text(used_raw)
+            percent = None
+            if produced is not None and used is not None and Decimal(produced) != 0:
+                percent = _heat_text((Decimal(used) / Decimal(produced)) * Decimal(100))
+            points.append(
+                {
+                    "iso": day.isoformat(),
+                    "label": f"{day.day} {day.strftime('%b')}",
+                    "produced": produced,
+                    "used": used,
+                    "percent_used": percent,
+                }
+            )
+            day += timedelta(days=1)
+    return {
+        "range_label": _sheet_range_label(start, end),
+        "unmapped": heat_balance_unmapped(),
+        "points": points,
     }
 
 
