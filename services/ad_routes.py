@@ -246,6 +246,64 @@ def register_ad_routes(app, page_context_fn):
             flash(f"Saved {entry_date.strftime('%-d %b %Y')}.", "success")
         return _back(entry_date, view)
 
+    def _render_enter_feeds(entry_date, *, feed_inputs=None):
+        with get_session() as db:
+            loaded = load_day(db, entry_date)
+        return render_template(
+            "ad/enter_feeds.html",
+            **page_context_fn(
+                "ad_enter_feeds",
+                entry_date=entry_date,
+                entry_label=entry_date.strftime("%A %-d %b %Y"),
+                prev_date=(entry_date - timedelta(days=1)).isoformat(),
+                next_date=(entry_date + timedelta(days=1)).isoformat(),
+                today=date.today().isoformat(),
+                is_today=entry_date == date.today(),
+                feed_groups=group_fields(FEED_FIELDS),
+                feed_inputs=feed_inputs if feed_inputs is not None else loaded["feed_inputs"],
+                cattle_slurry_display=loaded["cattle_slurry_display"],
+                total_dry_display=loaded["total_dry_display"],
+                previous_slurry_display=loaded["previous_slurry_display"],
+                has_previous_slurry=loaded["has_previous_slurry"],
+                updated_by=loaded["updated_by"],
+                has_feeds=bool(loaded["feeds"]),
+            ),
+        )
+
+    @app.route("/ad/enter-feeds", methods=["GET", "POST"])
+    @permission_required("perm_ad")
+    def ad_enter_feeds():
+        if request.method == "GET":
+            try:
+                entry_date = _entry_date_from(request.args.get("date"), date.today())
+            except AdDailyError as exc:
+                flash(str(exc), "error")
+                entry_date = date.today()
+            return _render_enter_feeds(entry_date)
+
+        user = current_user()
+        email = user.email if user else ""
+        try:
+            entry_date = _entry_date_from(request.form.get("entry_date") or request.args.get("date"))
+        except AdDailyError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("ad_enter_feeds"))
+
+        try:
+            with get_session() as db:
+                # Feeds only. Meter readings on this day stay as they are.
+                # Cattle slurry is not an input; it is today's meter minus yesterday's.
+                save_day(db, entry_date, feeds=request.form, updated_by=email)
+        except AdDailyError as exc:
+            flash(str(exc), "error")
+            return _render_enter_feeds(
+                entry_date,
+                feed_inputs=raw_inputs(FEED_FIELDS, request.form),
+            )
+
+        flash(f"Saved {entry_date.strftime('%-d %b %Y')}.", "success")
+        return redirect(url_for("ad_enter_feeds", date=entry_date.isoformat()))
+
     def _readings_mode():
         return "actual" if request.args.get("mode") == "actual" else "calculated"
 

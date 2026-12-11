@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+
+{% block title %}Enter Daily Feeds · {{ app_name }}{% endblock %}
+{% block page_title %}Enter Daily Feeds{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ad.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="ad-page" data-entry-date="{{ entry_date.isoformat() }}">
+  <div class="ad-daybar">
+    <a class="btn ghost ad-date-link" href="{{ url_for('ad_enter_feeds', date=prev_date) }}">Previous</a>
+    <label class="ad-date-label" for="adDate">
+      <span class="sr-only">Date</span>
+      <input
+        class="field-input ad-date-input"
+        id="adDate"
+        type="date"
+        value="{{ entry_date.isoformat() }}"
+        data-current="{{ entry_date.isoformat() }}"
+      >
+    </label>
+    <a class="btn ghost ad-date-link" href="{{ url_for('ad_enter_feeds', date=next_date) }}">Next</a>
+    {% if not is_today %}
+      <a class="btn secondary ad-date-link ad-today" href="{{ url_for('ad_enter_feeds', date=today) }}">Today</a>
+    {% endif %}
+  </div>
+  <p class="ad-day-label">{{ entry_label }}</p>
+  <p id="adSaveStatus" class="ad-save-status {% if has_feeds %}is-saved{% else %}is-pending{% endif %}" role="status">{% if has_feeds %}These feeds are saved.{% else %}These feeds are not saved yet.{% endif %}</p>
+  <p class="ad-save-detail">{% if has_feeds and updated_by %}Last saved by {{ updated_by }}.{% endif %}</p>
+
+  <form
+    id="adFeedForm"
+    class="ad-form"
+    method="post"
+    action="{{ url_for('ad_enter_feeds', date=entry_date.isoformat()) }}"
+    autocomplete="off"
+  >
+    <input type="hidden" name="entry_date" value="{{ entry_date.isoformat() }}">
+
+    <div class="ad-entry" id="ad-enter-daily-feeds">
+      <h2 class="ad-entry-title">Enter {{ entry_label }}</h2>
+      <p class="ad-quiet">Type the slurry meter and the feeds for this day. Cattle slurry is calculated from the slurry meter, today's reading minus yesterday's. It is not typed in.</p>
+
+      <div class="ad-calcs">
+        <div class="ad-calc" id="cattle-slurry-calc" data-yesterday="{{ previous_slurry_display }}">
+          <p class="ad-calc-label" id="cattle-slurry-label">Cattle slurry <span class="ad-calc-tag">Calculated</span></p>
+          <p class="ad-calc-value" id="cattle-slurry-value" aria-labelledby="cattle-slurry-label">{% if cattle_slurry_display %}{{ cattle_slurry_display }} m³{% endif %}</p>
+          <p class="ad-calc-note" id="cattle-slurry-note">
+            {% if cattle_slurry_display %}Today's slurry meter minus yesterday's.{% elif has_previous_slurry %}Enter today's slurry meter.{% else %}Enter today's slurry meter and yesterday's.{% endif %}
+          </p>
+        </div>
+        <div class="ad-calc" id="total-dry-calc">
+          <p class="ad-calc-label" id="total-dry-label">Total dry feed <span class="ad-calc-tag">Calculated</span></p>
+          <p class="ad-calc-value" id="total-dry-value" aria-labelledby="total-dry-label">{% if total_dry_display %}{{ total_dry_display }} kg{% endif %}</p>
+          <p class="ad-calc-note">Sum of the solid feeds.</p>
+        </div>
+      </div>
+
+      {% for group in feed_groups %}
+        <section class="ad-group">
+          <h2>{{ group.name }}</h2>
+          <div class="ad-fields">
+            {% for field in group.fields %}
+              <div class="ad-field" id="field-{{ field.key }}">
+                <label for="input-{{ field.key }}">
+                  <span class="ad-label">
+                    {{ field.label }}
+                    {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                  </span>
+                </label>
+                {% if field.kind == 'text' %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" value="{{ feed_inputs[field.key] }}">
+                {% else %}
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" {% if field.group == 'Solid feeds' %}data-dry="1"{% endif %} value="{{ feed_inputs[field.key] }}">
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
+
+      <div class="ad-savebar">
+        <p class="ad-save-status {% if has_feeds %}is-saved{% else %}is-pending{% endif %}">{% if has_feeds %}These feeds are saved.{% else %}These feeds are not saved yet.{% endif %}</p>
+        <p class="ad-save-detail"></p>
+        <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
+      </div>
+    </div>
+  </form>
+</div>
+<script>
+(function () {
+  var form = document.getElementById("adFeedForm");
+  var dateInput = document.getElementById("adDate");
+  var meter = document.getElementById("input-slurry_m3");
+  var figure = document.getElementById("cattle-slurry-value");
+  var note = document.getElementById("cattle-slurry-note");
+  var box = document.getElementById("cattle-slurry-calc");
+  var dryFigure = document.getElementById("total-dry-value");
+
+  function formIsDirty() {
+    return Boolean(form) && form.dataset.dirty === "1";
+  }
+
+  function confirmLeave(event) {
+    if (formIsDirty() && !window.confirm("This day has unsaved changes. Leave without saving?")) {
+      event.preventDefault();
+    }
+  }
+
+  if (form) {
+    form.addEventListener("input", function () {
+      form.dataset.dirty = "1";
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll("a.ad-date-link"), function (link) {
+    link.addEventListener("click", confirmLeave);
+  });
+
+  if (dateInput) {
+    dateInput.addEventListener("change", function () {
+      if (!dateInput.value) return;
+      if (formIsDirty() && !window.confirm("This day has unsaved changes. Leave without saving?")) {
+        dateInput.value = dateInput.getAttribute("data-current") || dateInput.value;
+        return;
+      }
+      var url = new URL(window.location.href);
+      url.searchParams.set("date", dateInput.value);
+      window.location = url.toString();
+    });
+  }
+
+  function parseMeter(raw) {
+    if (raw == null) return null;
+    var text = String(raw).trim().replace(/ /g, "");
+    if (!text) return null;
+    if (text.indexOf(",") !== -1 && text.indexOf(".") !== -1) text = text.replace(/,/g, "");
+    else if (text.split(",").length === 2) text = text.replace(",", ".");
+    else if (text.indexOf(",") !== -1) text = text.replace(/,/g, "");
+    var value = Number(text);
+    if (!isFinite(value)) return null;
+    return value;
+  }
+
+  function formatMeter(value) {
+    if (Math.abs(value - Math.round(value)) < 1e-9 && Math.abs(value) < 1e12) {
+      return String(Math.round(value));
+    }
+    return value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  }
+
+  function paintSlurry() {
+    if (!figure || !note || !box) return;
+    var yesterday = parseMeter(box.getAttribute("data-yesterday"));
+    var today = meter ? parseMeter(meter.value) : null;
+    if (yesterday === null) {
+      figure.textContent = "";
+      note.textContent = "Enter today's slurry meter and yesterday's.";
+      return;
+    }
+    if (today === null) {
+      figure.textContent = "";
+      note.textContent = "Enter today's slurry meter.";
+      return;
+    }
+    figure.textContent = formatMeter(today - yesterday) + " m³";
+    note.textContent = "Today's slurry meter minus yesterday's.";
+  }
+
+  function paintDry() {
+    if (!dryFigure || !form) return;
+    var total = 0;
+    var any = false;
+    Array.prototype.forEach.call(form.querySelectorAll("[data-dry]"), function (input) {
+      var value = parseMeter(input.value);
+      if (value === null) return;
+      any = true;
+      total += value;
+    });
+    dryFigure.textContent = any ? formatMeter(total) + " kg" : "";
+  }
+
+  if (meter) meter.addEventListener("input", paintSlurry);
+  if (form) {
+    form.addEventListener("input", function (event) {
+      if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-dry")) paintDry();
+    });
+  }
+  paintSlurry();
+  paintDry();
+})();
+</script>
+{% endblock %}
