@@ -51,11 +51,16 @@
     {% endif %}
   </div>
   {% if can_herd %}
-  <div class="health-display" role="radiogroup" aria-label="Cow Health tile figures" hidden>
+  {% for screen, figures_label in [
+    ('health', 'Cow Health tile figures'),
+    ('youngstock-health', 'Youngstock Health tile figures'),
+  ] %}
+  <div class="health-display" role="radiogroup" aria-label="{{ figures_label }}" data-health-screen="{{ screen }}" hidden>
     {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
     <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
     {% endfor %}
   </div>
+  {% endfor %}
   {% endif %}
   </div>
   {% endif %}
@@ -989,7 +994,7 @@
 <script>
 (() => {
   const buttons = [...document.querySelectorAll(".home-screen-switch .home-screen-btn")];
-  const healthDisplay = document.querySelector(".home-screen-row .health-display");
+  const healthDisplays = [...document.querySelectorAll(".home-screen-row .health-display")];
   if (!buttons.length) return;
   const panels = {
     production: document.getElementById("home-production"),
@@ -1026,7 +1031,9 @@
     Object.entries(panels).forEach(([key, panel]) => {
       if (panel) panel.hidden = key !== name;
     });
-    if (healthDisplay) healthDisplay.hidden = name !== "health";
+    healthDisplays.forEach((group) => {
+      group.hidden = (group.dataset.healthScreen || "health") !== name;
+    });
     writeScreen(name);
   }
 

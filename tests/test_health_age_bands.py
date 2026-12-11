@@ -705,8 +705,16 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">COUNT<", row)
         self.assertIn(">%</button>", row)
         self.assertIn(">BOTH<", row)
-        self.assertIn('aria-label="Cow Health tile figures" hidden', row)
-        self.assertIn('healthDisplay.hidden = name !== "health"', html)
+        self.assertIn('aria-label="Cow Health tile figures" data-health-screen="health" hidden', row)
+        self.assertIn(
+            'aria-label="Youngstock Health tile figures" data-health-screen="youngstock-health" hidden',
+            row,
+        )
+        self.assertIn(
+            'group.hidden = (group.dataset.healthScreen || "health") !== name',
+            html,
+        )
+        self.assertEqual(row.count('role="radiogroup"'), 2)
         cow = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
         health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
         self.assertNotIn(">Dairy calves<", cow)

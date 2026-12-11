@@ -344,9 +344,18 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertIn(">BOTH<", row)
         self.assertIn('data-health-display="both" aria-checked="true"', row)
         self.assertIn('class="home-screen-btn is-selected"', row)
-        self.assertIn('aria-label="Cow Health tile figures" hidden', row)
-        self.assertIn('healthDisplay.hidden = name !== "health"', html)
-        self.assertEqual(row.count('role="radiogroup"'), 1)
+        self.assertIn('aria-label="Cow Health tile figures" data-health-screen="health" hidden', row)
+        self.assertIn(
+            'aria-label="Youngstock Health tile figures" data-health-screen="youngstock-health" hidden',
+            row,
+        )
+        self.assertIn(
+            'group.hidden = (group.dataset.healthScreen || "health") !== name',
+            html,
+        )
+        self.assertEqual(row.count('role="radiogroup"'), 2)
+        self.assertEqual(row.count(">COUNT<"), 2)
+        self.assertEqual(row.count(">BOTH<"), 2)
         self.assertNotIn("health-display-btn", html)
         self.assertNotIn('role="radiogroup"', cow)
         self.assertNotIn('role="radiogroup"', young)
