@@ -177,6 +177,9 @@ html:has(.ad-page) {
 
 #ad-entry-readings .ad-fields {
   gap: 0.4rem;
+  /* One reading across until the row can hold two equal boxes and an 8-digit
+     meter reading at the normal number size. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
 }
 
 .ad-reading .ad-field-name {
@@ -191,14 +194,16 @@ html:has(.ad-page) {
 }
 
 .ad-reading-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
+  align-items: flex-end;
   gap: 0.45rem;
-  align-items: end;
+  width: 100%;
 }
 
 .ad-yesterday-slot,
 .ad-today-slot {
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
 }
 
@@ -210,10 +215,10 @@ html:has(.ad-page) {
 
 .ad-reading .ad-yesterday-caption {
   display: block;
-  margin: 0 0 0.2rem;
+  margin: 0 0 0.15rem;
   color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.65rem;
+  font-weight: 650;
   line-height: 1.1;
 }
 
@@ -237,15 +242,18 @@ html:has(.ad-page) {
 
 .ad-reading .ad-yesterday-value {
   display: block;
-  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 1.05rem;
+  font-weight: 650;
 }
 
 .ad-reading .field-input {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 2.75rem;
   min-height: 2.75rem;
   margin: 0;
