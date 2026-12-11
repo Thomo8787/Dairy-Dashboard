@@ -13,10 +13,11 @@ still gets a figure, and a missed second load does not.
 from __future__ import annotations
 
 import datetime as dt
+from collections import defaultdict
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from services.cows_in_milk import cows_in_milk_for_dates
+from services.cows_in_milk import average_days_in_milk_for_dates, cows_in_milk_for_dates
 from services.database import get_session
 from services.farms import HERD_FARM_OPTIONS
 from services.nml_results import list_nml_results
@@ -285,6 +286,52 @@ def _build_quality_chart(
     }
 
 
+def _mean_calendar_days(
+    daily: dict[dt.date, int | None],
+    *,
+    days: int,
+    window_end: dt.date,
+) -> int | None:
+    """Plain calendar mean of daily averages, skipping days with no figure."""
+    start = window_end - dt.timedelta(days=days - 1)
+    values = [
+        value
+        for offset in range(days)
+        if (day := start + dt.timedelta(days=offset)) <= window_end
+        and (value := daily.get(day)) is not None
+    ]
+    if not values:
+        return None
+    return round(sum(values) / len(values))
+
+
+def _ave_days_in_milk_by_farm(
+    completed_through: dt.date,
+    *,
+    long_days: int = _LONG_WINDOW_DAYS,
+) -> dict[str, dict[str, int | None]]:
+    """7- and 30-day average DIM means ending on ``completed_through``."""
+    start = completed_through - dt.timedelta(days=long_days - 1)
+    dates = [start + dt.timedelta(days=offset) for offset in range(long_days)]
+    with get_session() as session:
+        raw = average_days_in_milk_for_dates(session, HERD_FARM_OPTIONS, dates)
+    by_farm: dict[str, dict[dt.date, int | None]] = defaultdict(dict)
+    for (farm, day), value in raw.items():
+        by_farm[farm][day] = value
+    out: dict[str, dict[str, int | None]] = {}
+    for farm in HERD_FARM_OPTIONS:
+        daily = by_farm.get(farm, {})
+        out[farm] = {
+            "d7": _mean_calendar_days(
+                daily, days=_SHORT_WINDOW_DAYS, window_end=completed_through
+            ),
+            "d30": _mean_calendar_days(
+                daily, days=_LONG_WINDOW_DAYS, window_end=completed_through
+            ),
+        }
+    return out
+
+
 def _cows_in_milk_by_farm(today: dt.date) -> dict[str, dict[str, int | None]]:
     """Today's cows in milk, plus the average of today and the previous 29 days."""
     dates = [
@@ -358,12 +405,16 @@ def get_production_summary(*, as_of: dt.date | None = None) -> dict[str, Any]:
     )
     trend = payload.get("trend") or {}
     _annotate_volume_and_cows(trend)
+    ave_days_in_milk = _ave_days_in_milk_by_farm(completed_through)
 
     farms_out: list[dict[str, Any]] = []
     for farm in HERD_FARM_OPTIONS:
         points = list(trend.get(farm) or [])
         d7 = _bundle_for_days(points, _SHORT_WINDOW_DAYS, window_end=completed_through)
         d30 = _bundle_for_days(points, _LONG_WINDOW_DAYS, window_end=completed_through)
+        dim_windows = ave_days_in_milk.get(farm, {})
+        d7["ave_days_in_milk"] = dim_windows.get("d7")
+        d30["ave_days_in_milk"] = dim_windows.get("d30")
         if farm in _TWO_COLLECTION_FARMS:
             daily_average = d7["milk_per_day"]
             _apply_two_collection_milk_per_cow(

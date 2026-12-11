@@ -60,7 +60,7 @@
         <h3 class="home-farm-label">{{ farm.code }}</h3>
         <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else farm.code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
       </div>
-      <div class="home-widgets">
+      <div class="home-widgets home-production-row">
         <a href="{{ url_for('milk_quality_collections') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="milk_per_cow" aria-label="{{ farm.code }} milk per cow">
           <span class="widget-icon" aria-hidden="true">
             <svg viewBox="0 0 32 32" fill="currentColor">
@@ -171,6 +171,21 @@
             </svg>
           </span>
           <p class="widget-kicker">Milk temp</p>
+          <p class="widget-title">—</p>
+          <p class="widget-sub">—</p>
+        </a>
+        <a href="{{ url_for('milk_quality_collections') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="ave_days_in_milk" aria-label="{{ farm.code }} average days in milk">
+          <span class="widget-icon" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+              <rect x="5" y="7" width="22" height="20" rx="2.5"/>
+              <path d="M5 12.5 h22"/>
+              <path d="M11 5 v4.5"/>
+              <path d="M21 5 v4.5"/>
+              <path d="M16 17.5 v-4"/>
+              <circle cx="16" cy="20.5" r="1.35" fill="currentColor" stroke="none"/>
+            </svg>
+          </span>
+          <p class="widget-kicker">Ave Days In Milk</p>
           <p class="widget-title">—</p>
           <p class="widget-sub">—</p>
         </a>
@@ -694,7 +709,13 @@
 
   function formatMetric(metric, value) {
     if (value === null || value === undefined || value === "") return "—";
-    if (metric === "milk_per_day" || metric === "bactoscan" || metric === "scc" || metric === "cows_in_milk") {
+    if (
+      metric === "milk_per_day"
+      || metric === "bactoscan"
+      || metric === "scc"
+      || metric === "cows_in_milk"
+      || metric === "ave_days_in_milk"
+    ) {
       return fmtInt(value);
     }
     if (metric === "milk_per_cow" || metric === "milk_temp") return fmtFixed(value, 1);

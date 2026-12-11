@@ -992,6 +992,39 @@ html.is-pwa .pwa-refresh {
   padding-bottom: 0.75rem;
 }
 
+/* Nine production tiles stay on one row; shrink instead of wrapping. */
+.home-production .home-production-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.home-production .home-production-row .home-widget {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.home-production .home-production-row .widget-kicker {
+  font-size: clamp(0.5rem, 7.5cqi, 0.68rem);
+  line-height: 1.15;
+  text-align: center;
+}
+
+.home-production .home-production-row .widget-title {
+  font-size: clamp(0.85rem, 12cqi, 1.05rem);
+}
+
+.home-production .home-production-row .widget-sub {
+  font-size: clamp(0.62rem, 9cqi, 0.75rem);
+}
+
+.home-production .home-production-row .widget-icon {
+  width: clamp(1.35rem, 14cqi, 1.75rem);
+  height: clamp(1.35rem, 14cqi, 1.75rem);
+}
+
 /* Both figures share the existing tile. The box size stays put.
    The count sits on the left and the percentage on the right. */
 #home-health .home-widget.is-both {
