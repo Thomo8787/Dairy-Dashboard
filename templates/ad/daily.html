@@ -54,53 +54,6 @@
     <input type="hidden" name="view" id="adView" value="{{ view }}">
 
     <div class="ad-panel {% if view == 'readings' %}is-active{% endif %}" data-ad-panel="readings" role="tabpanel">
-      {% if due_fields %}
-        <section class="ad-photo-banner" aria-label="Photos needed today">
-          <h2>Photos needed this {{ weekday_name }}</h2>
-          <p>These meters are on the photo list for {{ weekday_name }}. Take the photo, then save the day.</p>
-          {% for field in due_fields %}
-            {% set shots = photos.get(field.key, []) %}
-            <article class="ad-photo-card {% if shots %}is-done{% else %}is-missing{% endif %}" id="photo-{{ field.key }}">
-              <header>
-                <h3>
-                  {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
-                  {{ field.label }}
-                </h3>
-                <a href="#field-{{ field.key }}">Go to the reading</a>
-              </header>
-              {% if shots %}
-                <div class="ad-thumbs">
-                  {% for shot in shots %}
-                    <figure>
-                      <a href="{{ shot.url }}" target="_blank" rel="noopener">
-                        <img src="{{ shot.url }}" alt="Photo of {{ field.label }} on {{ entry_label }}">
-                      </a>
-                      <button class="btn ghost ad-remove" type="submit" form="photo-delete-{{ shot.id }}">Remove</button>
-                    </figure>
-                  {% endfor %}
-                </div>
-              {% else %}
-                <p class="ad-photo-missing">Photo still needed.</p>
-              {% endif %}
-              <label class="ad-camera">
-                <span>{% if shots %}Take another photo{% else %}Take photo{% endif %}</span>
-                <span class="ad-photo-chosen"></span>
-                <input
-                  class="ad-photo-input"
-                  id="photo-input-{{ field.key }}"
-                  name="photo_{{ field.key }}"
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                >
-              </label>
-            </article>
-          {% endfor %}
-        </section>
-      {% else %}
-        <p class="ad-quiet">No meter photos are needed this {{ weekday_name }}.</p>
-      {% endif %}
-
       <div class="ad-entry" id="ad-entry-readings">
       <h2 class="ad-entry-title">Enter {{ entry_label }}</h2>
       {% for group in reading_groups %}
@@ -110,7 +63,8 @@
             {% for field in group.fields %}
               {% set limits = reading_limits.get(field.key) %}
               {% set yesterday = yesterday_inputs.get(field.key, '') %}
-              <div class="ad-field ad-reading" id="field-{{ field.key }}">
+              {% set needs_photo = field.key in due_keys and not photos.get(field.key) %}
+              <div class="ad-field ad-reading" id="field-{{ field.key }}"{% if needs_photo %} data-photo-required="1"{% endif %}>
                 <div class="ad-field-name">
                   <label for="input-{{ field.key }}">
                     <span class="ad-label">
@@ -119,9 +73,6 @@
                       {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
                     </span>
                   </label>
-                  {% if field.key in due_keys %}
-                    <a class="ad-photo-flag" href="#photo-{{ field.key }}">Photo needed</a>
-                  {% endif %}
                 </div>
                 <div class="ad-reading-pair">
                   <span class="ad-yesterday-caption">Yesterday</span>
@@ -138,6 +89,20 @@
                     {% endif %}
                   </div>
                 </div>
+                {% if needs_photo %}
+                  <p class="ad-photo-warn" data-photo-warn role="alert" hidden>Photo required today</p>
+                  <label class="ad-camera ad-reading-photo" data-photo-prompt>
+                    <span>Take Photo</span>
+                    <input
+                      class="ad-photo-input"
+                      id="photo-input-{{ field.key }}"
+                      name="photo_{{ field.key }}"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                    >
+                  </label>
+                {% endif %}
               </div>
             {% endfor %}
           </div>

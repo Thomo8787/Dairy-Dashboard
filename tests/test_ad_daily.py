@@ -187,6 +187,63 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(meters_due_for_photo(stored, WED), ["fit_meter"])
         self.assertEqual(meters_due_for_photo(stored, TUE), [])
 
+    def test_photo_prompt_sits_on_the_reading_until_the_photo_is_saved(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-photo-tile@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        with get_session() as db:
+            replace_photo_schedule(db, {"ch4": [WED.weekday()], "m101": [WED.weekday()]})
+            save_photo(db, WED, "m101", JPEG, content_type="image/jpeg", filename="m101.jpg")
+
+        page = client.get("/ad?date=2026-12-09&view=readings")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertNotIn('aria-label="Photos needed today"', html)
+        self.assertNotIn("ad-photo-card", html)
+        self.assertNotIn("ad-photo-chosen", html)
+        self.assertNotIn(">Photo needed<", html)
+        self.assertIn("Take them on Readings.", html)
+
+        def field_html(key, following):
+            start = html.index(f'id="field-{key}"')
+            end = html.index(f'id="field-{following}"')
+            return html[start:end]
+
+        ch4 = field_html("ch4", "h2s")
+        self.assertIn('data-photo-required="1"', ch4)
+        self.assertIn(">Take Photo<", ch4)
+        self.assertIn('id="photo-input-ch4"', ch4)
+        self.assertIn('name="photo_ch4"', ch4)
+        self.assertIn('data-photo-prompt', ch4)
+        self.assertRegex(ch4, r'data-photo-warn[^>]*hidden[^>]*>Photo required today<')
+        self.assertNotIn("ad-photo-chosen", ch4)
+
+        h2s = field_html("h2s", "o2")
+        self.assertNotIn("data-photo-required", h2s)
+        self.assertNotIn("Take Photo", h2s)
+        self.assertNotIn('name="photo_h2s"', h2s)
+
+        m101 = field_html("m101", "m102")
+        self.assertNotIn("data-photo-required", m101)
+        self.assertNotIn("Take Photo", m101)
+        self.assertNotIn('name="photo_m101"', m101)
+
+        save_at = html.index('id="ad-entry-readings"')
+        save_html = html[save_at:html.index('id="ad-entry-feeds"')]
+        self.assertIn(">Save Wednesday 9 Dec 2026<", save_html)
+        self.assertNotIn("disabled", save_html[save_html.index("ad-save"):])
+
     def test_export_day_and_meter_zips_contain_only_the_requested_photos(self):
         with get_session() as db:
             save_photo(db, MON, "ch4", JPEG, content_type="application/octet-stream", filename="ch4.jpg")
