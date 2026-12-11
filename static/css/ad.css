@@ -177,9 +177,9 @@ html:has(.ad-page) {
 
 #ad-entry-readings .ad-fields {
   gap: 0.4rem;
-  /* One reading across until the row can hold two equal boxes and an 8-digit
-     meter reading at the normal number size. */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  /* auto-fill leaves the empty tracks in place, so a group with one meter,
+     such as Feedrate, stays one card wide instead of spanning the row. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
 }
 
 .ad-reading .ad-field-name {
