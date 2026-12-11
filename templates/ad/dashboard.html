@@ -64,6 +64,29 @@
       </ul>
     </section>
   {% endif %}
+  <section class="ad-sheet-block" aria-labelledby="ad-dashboard-heading">
+    <h2 id="ad-dashboard-heading" class="ad-sheet-title">Outside limits</h2>
+    {% if ad_dashboard.date %}
+      <p class="ad-quiet">Latest day with readings</p>
+      <p class="ad-alert-day">{{ ad_dashboard.label }}</p>
+    {% endif %}
+    {% if ad_dashboard.tiles %}
+      <ul class="ad-alert-tiles">
+        {% for tile in ad_dashboard.tiles %}
+          <li class="ad-alert-tile is-{{ tile.colour }}" data-ad-alert="{{ tile.key }}">
+            <p class="ad-alert-name">
+              {% if tile.code %}<span class="ad-code">{{ tile.code }}</span>{% endif %}
+              <span class="ad-sheet-name">{{ tile.label }}</span>
+            </p>
+            <p class="ad-alert-figure">{{ tile.figure }}{% if tile.unit %}<span class="ad-unit">{{ tile.unit }}</span>{% endif %}</p>
+            <p class="ad-alert-note">{{ tile.note }}</p>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="ad-alert-clear">Nothing is outside its limits.</p>
+    {% endif %}
+  </section>
   <section class="ad-sheet-block" aria-labelledby="ad-heat-heading">
     {% if ad_heat.slider %}
       <form id="heat-range" class="ad-month-range ad-heat-range" method="get" action="{{ url_for('ad_dashboard') }}">
@@ -141,29 +164,6 @@
     {% else %}
       <h2 id="ad-heat-heading" class="ad-sheet-title">Produced and Used</h2>
       <p class="ad-alert-clear">No heat meter readings in this period.</p>
-    {% endif %}
-  </section>
-  <section class="ad-sheet-block" aria-labelledby="ad-dashboard-heading">
-    <h2 id="ad-dashboard-heading" class="ad-sheet-title">Outside limits</h2>
-    {% if ad_dashboard.date %}
-      <p class="ad-quiet">Latest day with readings</p>
-      <p class="ad-alert-day">{{ ad_dashboard.label }}</p>
-    {% endif %}
-    {% if ad_dashboard.tiles %}
-      <ul class="ad-alert-tiles">
-        {% for tile in ad_dashboard.tiles %}
-          <li class="ad-alert-tile is-{{ tile.colour }}" data-ad-alert="{{ tile.key }}">
-            <p class="ad-alert-name">
-              {% if tile.code %}<span class="ad-code">{{ tile.code }}</span>{% endif %}
-              <span class="ad-sheet-name">{{ tile.label }}</span>
-            </p>
-            <p class="ad-alert-figure">{{ tile.figure }}{% if tile.unit %}<span class="ad-unit">{{ tile.unit }}</span>{% endif %}</p>
-            <p class="ad-alert-note">{{ tile.note }}</p>
-          </li>
-        {% endfor %}
-      </ul>
-    {% else %}
-      <p class="ad-alert-clear">Nothing is outside its limits.</p>
     {% endif %}
   </section>
 </div>
