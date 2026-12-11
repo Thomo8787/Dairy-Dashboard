@@ -1,4 +1,6 @@
-/* Queue a failed Enter Meter Readings save in localStorage and post it later.
+/* Queue a failed Enter Meter Readings save on this phone and post it later.
+   Readings stay in localStorage. A camera photo does not fit there, so the
+   photo bytes stay in IndexedDB and go out with the readings on a later post.
    Yesterday's limits are not fetched here: the page already has them. */
 (function (root) {
   var STORAGE_KEY = "dairyDashboard.adQueue";
@@ -26,34 +28,136 @@
     return error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED" || error.code === 22;
   }
 
+  function photoMeta(photo) {
+    if (!photo || !photo.name) return null;
+    return {
+      name: photo.name,
+      filename: photo.filename || "photo",
+      type: photo.type || "application/octet-stream",
+    };
+  }
+
+  function photoHasBytes(photo) {
+    return Boolean(photo && (photo.blob || photo.buffer || photo.data));
+  }
+
+  function photoRow(entryDate, photo) {
+    return {
+      id: entryDate + ":" + photo.name,
+      entryDate: entryDate,
+      name: photo.name,
+      filename: photo.filename || "photo",
+      type: photo.type || "application/octet-stream",
+      blob: photo.blob || null,
+      buffer: photo.buffer || null,
+      data: photo.blob || photo.buffer ? "" : (photo.data || ""),
+    };
+  }
+
+  function keepPhotos(photoStore, entryDate, photos) {
+    if (!photos || !photos.length) return Promise.resolve(true);
+    if (!photoStore || !photoStore.putAll || !entryDate) return Promise.resolve(false);
+    var rows = [];
+    var index;
+    for (index = 0; index < photos.length; index += 1) {
+      var photo = photos[index];
+      if (!photo || !photo.name || !photoHasBytes(photo)) return Promise.resolve(false);
+      rows.push(photoRow(entryDate, photo));
+    }
+    return photoStore.putAll(entryDate, rows).then(function () {
+      return true;
+    }, function () {
+      return false;
+    });
+  }
+
+  function keepPhoto(photoStore, entryDate, photo) {
+    return keepPhotos(photoStore, entryDate, photo ? [photo] : []);
+  }
+
+  function storedPhotosFor(photoStore, entryDate, record) {
+    var inline = {};
+    (record.photos || []).forEach(function (photo) {
+      if (photo && photo.name && photoHasBytes(photo)) inline[photo.name] = photo;
+    });
+    function listed(rows) {
+      var byName = {};
+      (rows || []).forEach(function (photo) {
+        if (photo && photo.name && photoHasBytes(photo)) byName[photo.name] = photo;
+      });
+      Object.keys(inline).forEach(function (name) {
+        if (!byName[name]) byName[name] = inline[name];
+      });
+      return Object.keys(byName).map(function (name) { return byName[name]; });
+    }
+    if (!photoStore || !photoStore.list) return Promise.resolve(listed([]));
+    return photoStore.list(entryDate).then(listed);
+  }
+
+  function listPhotos(photoStore, entryDate) {
+    return storedPhotosFor(photoStore, entryDate, { photos: [] }).then(function (photos) {
+      return photos;
+    }, function () {
+      return [];
+    });
+  }
+
+  function forgetPhotos(photoStore, entryDate) {
+    if (!photoStore || !photoStore.removeDay) return Promise.resolve();
+    try {
+      var pending = photoStore.removeDay(entryDate);
+      if (pending && typeof pending.then === "function") {
+        return pending.then(function () { return undefined; }, function () { return undefined; });
+      }
+    } catch (_error) {
+      return Promise.resolve();
+    }
+    return Promise.resolve();
+  }
+
   function enqueue(storage, entryDate, record) {
     var all = readAll(storage);
-    var withPhotos = {
+    var photos = [];
+    (record.photos || []).forEach(function (photo) {
+      var meta = photoMeta(photo);
+      if (meta) photos.push(meta);
+    });
+    var stored = {
       queuedAt: record.queuedAt,
       baseUpdatedAt: record.baseUpdatedAt || "",
       fields: record.fields || {},
-      photos: record.photos || [],
+      photos: photos,
       photoNote: record.photoNote || "",
       blocked: false,
     };
-    all[entryDate] = withPhotos;
+    all[entryDate] = stored;
     try {
       writeAll(storage, all);
-      return { photosKept: true, record: withPhotos };
     } catch (error) {
       if (!isQuotaError(error)) throw error;
-      var withoutPhotos = {
-        queuedAt: withPhotos.queuedAt,
-        baseUpdatedAt: withPhotos.baseUpdatedAt,
-        fields: withPhotos.fields,
+      stored = {
+        queuedAt: stored.queuedAt,
+        baseUpdatedAt: stored.baseUpdatedAt,
+        fields: stored.fields,
         photos: [],
         photoNote: PHOTO_DETAIL,
         blocked: false,
       };
-      all[entryDate] = withoutPhotos;
+      all[entryDate] = stored;
       writeAll(storage, all);
-      return { photosKept: false, record: withoutPhotos };
     }
+    var kept = !stored.photoNote;
+    return {
+      photosKept: kept,
+      record: {
+        queuedAt: stored.queuedAt,
+        baseUpdatedAt: stored.baseUpdatedAt,
+        fields: stored.fields,
+        photos: kept ? (record.photos || []) : [],
+        photoNote: stored.photoNote,
+        blocked: false,
+      },
+    };
   }
 
   function removeDay(storage, entryDate) {
@@ -151,6 +255,24 @@
     return new Blob([bytes], { type: photo.type || "application/octet-stream" });
   }
 
+  function fileFromPhoto(photo) {
+    if (!photo) return null;
+    if (photo.blob) return photo.blob;
+    if (photo.buffer) {
+      try {
+        return new Blob([photo.buffer], { type: photo.type || "application/octet-stream" });
+      } catch (_error) {
+        return null;
+      }
+    }
+    if (!photo.data) return null;
+    try {
+      return photoBlob(photo);
+    } catch (_error) {
+      return null;
+    }
+  }
+
   function buildFormData(record) {
     var body = new FormData();
     var fields = record.fields || {};
@@ -161,7 +283,10 @@
     body.append("queued_at", record.queuedAt || "");
     body.append("base_updated_at", record.baseUpdatedAt || "");
     (record.photos || []).forEach(function (photo) {
-      body.append(photo.name, photoBlob(photo), photo.filename || "photo");
+      if (!photo || !photo.name) return;
+      var file = fileFromPhoto(photo);
+      if (!file) return;
+      body.append(photo.name, file, photo.filename || "photo");
     });
     return body;
   }
@@ -198,22 +323,26 @@
     });
   }
 
-  function applyResult(storage, entryDate, queuedAt, result) {
+  function applyResult(storage, entryDate, queuedAt, result, photoStore, postedPhotos) {
     var current = readAll(storage)[entryDate];
     var same = current && current.queuedAt === queuedAt;
     if (result.status === "saved") {
       if (same) removeDay(storage, entryDate);
-      return { state: "saved", updatedAt: result.updatedAt || "", photoError: result.photoError || "" };
+      var sent = postedPhotos && postedPhotos.length;
+      var cleanup = sent || result.photoError ? forgetPhotos(photoStore, entryDate) : Promise.resolve();
+      return cleanup.then(function () {
+        return { state: "saved", updatedAt: result.updatedAt || "", photoError: result.photoError || "" };
+      });
     }
     if (result.status === "stale") {
       if (same) removeDay(storage, entryDate);
-      return { state: "stale" };
+      return Promise.resolve({ state: "stale" });
     }
     if (result.status === "rejected") {
       if (same) markBlocked(storage, entryDate, queuedAt);
-      return { state: "rejected", message: result.message || "" };
+      return Promise.resolve({ state: "rejected", message: result.message || "" });
     }
-    return { state: result.status === "auth" ? "auth" : "pending" };
+    return Promise.resolve({ state: result.status === "auth" ? "auth" : "pending" });
   }
 
   function detailFor(record, state, extra) {
@@ -227,38 +356,57 @@
 
   function saveAttempt(options) {
     var queuedAt = options.queuedAt || new Date().toISOString();
-    var record = {
-      queuedAt: queuedAt,
-      baseUpdatedAt: options.baseUpdatedAt || "",
-      fields: options.fields || {},
-      photos: options.photos || [],
-      photoNote: options.photoNote || "",
-    };
-    var stored;
-    try {
-      stored = enqueue(options.storage, options.entryDate, record);
-    } catch (_error) {
-      return Promise.resolve({
-        state: "pending",
-        detail: "This phone could not keep the readings.",
+    var photos = options.photos || [];
+    return keepPhotos(options.photoStore, options.entryDate, photos).then(function (kept) {
+      var record = {
         queuedAt: queuedAt,
-      });
-    }
-    return postRecord(options.fetch, options.action, stored.record).then(function (result) {
-      var applied = applyResult(options.storage, options.entryDate, stored.record.queuedAt, result);
-      if (applied.state === "saved" && stored.record.photoNote && !applied.photoError) {
-        applied.photoError = stored.record.photoNote;
-      }
-      applied.detail = detailFor(stored.record, applied.state, applied.photoError || applied.message || "");
-      applied.queuedAt = stored.record.queuedAt;
-      applied.posted = result.posted;
-      return applied;
-    }, function () {
-      return {
-        state: "pending",
-        detail: detailFor(stored.record, "pending"),
-        queuedAt: stored.record.queuedAt,
+        baseUpdatedAt: options.baseUpdatedAt || "",
+        fields: options.fields || {},
+        photos: kept ? photos : [],
+        photoNote: kept ? (options.photoNote || "") : PHOTO_DETAIL,
       };
+      var stored;
+      try {
+        stored = enqueue(options.storage, options.entryDate, record);
+      } catch (_error) {
+        return {
+          state: "pending",
+          detail: "This phone could not keep the readings.",
+          queuedAt: queuedAt,
+        };
+      }
+      var posting = {
+        queuedAt: stored.record.queuedAt,
+        baseUpdatedAt: stored.record.baseUpdatedAt,
+        fields: stored.record.fields,
+        photos: stored.photosKept ? photos : [],
+        photoNote: stored.record.photoNote,
+        blocked: false,
+      };
+      return postRecord(options.fetch, options.action, posting).then(function (result) {
+        return applyResult(
+          options.storage,
+          options.entryDate,
+          posting.queuedAt,
+          result,
+          options.photoStore,
+          posting.photos
+        ).then(function (applied) {
+          if (applied.state === "saved" && posting.photoNote && !applied.photoError) {
+            applied.photoError = posting.photoNote;
+          }
+          applied.detail = detailFor(posting, applied.state, applied.photoError || applied.message || "");
+          applied.queuedAt = posting.queuedAt;
+          applied.posted = result.posted;
+          return applied;
+        });
+      }, function () {
+        return {
+          state: "pending",
+          detail: detailFor(posting, "pending"),
+          queuedAt: posting.queuedAt,
+        };
+      });
     });
   }
 
@@ -270,13 +418,38 @@
         var record = readAll(options.storage)[entryDate];
         if (!record || record.blocked) return results;
         if (options.skip && options.skip[entryDate]) return results;
-        return postRecord(options.fetch, options.action, record).then(function (result) {
-          var applied = applyResult(options.storage, entryDate, record.queuedAt, result);
-          applied.entryDate = entryDate;
-          applied.detail = detailFor(record, applied.state, applied.photoError || applied.message || "");
-          applied.posted = result.posted;
-          results.push(applied);
-          return results;
+        return storedPhotosFor(options.photoStore, entryDate, record).then(function (dayPhotos) {
+          var full = {
+            queuedAt: record.queuedAt,
+            baseUpdatedAt: record.baseUpdatedAt,
+            fields: record.fields,
+            photos: dayPhotos,
+            photoNote: record.photoNote,
+            blocked: record.blocked,
+          };
+          return postRecord(options.fetch, options.action, full).then(function (result) {
+            return applyResult(
+              options.storage,
+              entryDate,
+              record.queuedAt,
+              result,
+              options.photoStore,
+              dayPhotos
+            ).then(function (applied) {
+              applied.entryDate = entryDate;
+              applied.detail = detailFor(record, applied.state, applied.photoError || applied.message || "");
+              applied.posted = result.posted;
+              results.push(applied);
+              return results;
+            });
+          }, function () {
+            results.push({
+              entryDate: entryDate,
+              state: "pending",
+              detail: detailFor(record, "pending"),
+            });
+            return results;
+          });
         }, function () {
           results.push({
             entryDate: entryDate,
@@ -288,6 +461,95 @@
       });
     });
     return chain;
+  }
+
+  var PHOTO_DB = "dairyDashboard.adPhotos";
+  var PHOTO_OS = "photos";
+  var photoDatabase = null;
+
+  function openPhotoDatabase() {
+    if (photoDatabase) return photoDatabase;
+    photoDatabase = new Promise(function (resolve, reject) {
+      var request;
+      try {
+        request = indexedDB.open(PHOTO_DB, 1);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      request.onupgradeneeded = function () {
+        var database = request.result;
+        if (!database.objectStoreNames.contains(PHOTO_OS)) {
+          database.createObjectStore(PHOTO_OS, { keyPath: "id" });
+        }
+      };
+      request.onsuccess = function () { resolve(request.result); };
+      request.onerror = function () { reject(request.error || new Error("photo store")); };
+    });
+    photoDatabase.catch(function () { photoDatabase = null; });
+    return photoDatabase;
+  }
+
+  function withPhotoDatabase(mode, work) {
+    return openPhotoDatabase().then(function (database) {
+      return new Promise(function (resolve, reject) {
+        var tx;
+        try {
+          tx = database.transaction(PHOTO_OS, mode);
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        var request;
+        try {
+          request = work(tx.objectStore(PHOTO_OS));
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        var rows = null;
+        if (request) {
+          request.onsuccess = function () { rows = request.result; };
+          request.onerror = function () { reject(request.error || new Error("photo store")); };
+        }
+        tx.oncomplete = function () { resolve(rows); };
+        tx.onerror = function () { reject(tx.error || new Error("photo store")); };
+        tx.onabort = function () { reject(tx.error || new Error("photo store")); };
+      });
+    });
+  }
+
+  function openPhotoStore() {
+    if (typeof indexedDB === "undefined" || !indexedDB) return null;
+    return {
+      putAll: function (_entryDate, photos) {
+        return withPhotoDatabase("readwrite", function (store) {
+          (photos || []).forEach(function (photo) { store.put(photo); });
+          return null;
+        });
+      },
+      list: function (entryDate) {
+        return withPhotoDatabase("readonly", function (store) {
+          return store.getAll();
+        }).then(function (rows) {
+          return (rows || []).filter(function (row) { return row && row.entryDate === entryDate; });
+        });
+      },
+      removeDay: function (entryDate) {
+        return withPhotoDatabase("readonly", function (store) {
+          return store.getAll();
+        }).then(function (rows) {
+          var ids = (rows || []).filter(function (row) {
+            return row && row.entryDate === entryDate;
+          }).map(function (row) { return row.id; });
+          if (!ids.length) return undefined;
+          return withPhotoDatabase("readwrite", function (store) {
+            ids.forEach(function (id) { store.delete(id); });
+            return null;
+          });
+        });
+      },
+    };
   }
 
   var api = {
@@ -304,6 +566,9 @@
     buildFormData: buildFormData,
     saveAttempt: saveAttempt,
     flush: flush,
+    keepPhoto: keepPhoto,
+    listPhotos: listPhotos,
+    openPhotoStore: openPhotoStore,
   };
 
   if (typeof module !== "undefined" && module.exports) {

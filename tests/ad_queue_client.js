@@ -3,6 +3,29 @@
 const assert = require("assert");
 const queue = require("../static/js/ad-queue.js");
 
+function memoryPhotoStore() {
+  const rows = [];
+  return {
+    putAll(_entryDate, photos) {
+      (photos || []).forEach((photo) => {
+        const index = rows.findIndex((row) => row.id === photo.id);
+        if (index >= 0) rows[index] = photo;
+        else rows.push(photo);
+      });
+      return Promise.resolve();
+    },
+    list(entryDate) {
+      return Promise.resolve(rows.filter((row) => row.entryDate === entryDate));
+    },
+    removeDay(entryDate) {
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        if (rows[index].entryDate === entryDate) rows.splice(index, 1);
+      }
+      return Promise.resolve();
+    },
+  };
+}
+
 function memoryStorage(limit) {
   const data = {};
   return {
@@ -324,24 +347,124 @@ queue
       false,
     );
 
+    const payload = "A".repeat(2000);
+    const photo = { name: "photo_ch4", filename: "ch4.jpg", type: "image/jpeg", data: payload };
     const tight = memoryStorage(800);
-    const storedPhotos = queue.enqueue(tight, "2026-12-10", {
-      queuedAt: "2026-12-11T10:00:00.000Z",
-      baseUpdatedAt: "",
-      fields,
-      photos: [{ name: "photo_ch4", filename: "ch4.jpg", type: "image/jpeg", data: "A".repeat(2000) }],
-    });
-    assert.strictEqual(storedPhotos.photosKept, false);
-    assert.strictEqual(storedPhotos.record.photos.length, 0);
-    assert.strictEqual(storedPhotos.record.fields.ch4, "54.1");
-    assert.strictEqual(storedPhotos.record.photoNote, queue.PHOTO_DETAIL);
-    assert.ok(queue.PHOTO_DETAIL.indexOf("photo") !== -1);
-    assert.ok(queue.PENDING_TEXT.indexOf("not saved yet") !== -1);
-    assert.strictEqual(queue.SAVED_TEXT, "These readings are saved.");
+    const store = memoryPhotoStore();
+    assert.strictEqual(queue.openPhotoStore(), null);
+    return queue.keepPhoto(store, "2026-12-10", photo).then((keptOnPhone) => {
+      assert.strictEqual(keptOnPhone, true);
+      const storedPhotos = queue.enqueue(tight, "2026-12-10", {
+        queuedAt: "2026-12-11T10:00:00.000Z",
+        baseUpdatedAt: "",
+        fields,
+        photos: [photo],
+      });
+      assert.strictEqual(storedPhotos.photosKept, true);
+      assert.strictEqual(storedPhotos.record.fields.ch4, "54.1");
+      assert.strictEqual(storedPhotos.record.photoNote, "");
+      const savedOnPhone = queue.readAll(tight)["2026-12-10"];
+      assert.strictEqual(savedOnPhone.photos.length, 1);
+      assert.strictEqual(savedOnPhone.photos[0].name, "photo_ch4");
+      assert.strictEqual(savedOnPhone.photos[0].data, undefined);
+      assert.strictEqual(JSON.stringify(savedOnPhone).includes(payload), false);
+      assert.ok(queue.PHOTO_DETAIL.indexOf("photo") !== -1);
+      assert.ok(queue.PENDING_TEXT.indexOf("not saved yet") !== -1);
+      assert.strictEqual(queue.SAVED_TEXT, "These readings are saved.");
+      assert.strictEqual(queue.serverReplacedQueue(savedOnPhone, "2026-12-11T12:00:00.000000Z"), true);
+      assert.strictEqual(queue.serverReplacedQueue(savedOnPhone, ""), false);
+      return queue.listPhotos(store, "2026-12-10");
+    }).then((listed) => {
+      assert.strictEqual(listed.length, 1);
+      assert.strictEqual(listed[0].data, payload);
 
-    const replaced = queue.readAll(tight)["2026-12-10"];
-    assert.strictEqual(queue.serverReplacedQueue(replaced, "2026-12-11T12:00:00.000000Z"), true);
-    assert.strictEqual(queue.serverReplacedQueue(replaced, ""), false);
+      const offlineStore = memoryPhotoStore();
+      const offlineBox = memoryStorage();
+      const offlinePhoto = {
+        name: "photo_ch4",
+        filename: "ch4.jpg",
+        type: "image/jpeg",
+        data: btoa("meter-photo"),
+      };
+      return queue.keepPhoto(offlineStore, "2026-12-10", offlinePhoto).then((keptOffline) => {
+        assert.strictEqual(keptOffline, true);
+        return queue.saveAttempt({
+          storage: offlineBox,
+          photoStore: offlineStore,
+          fetch: () => Promise.reject(new TypeError("Failed to fetch")),
+          action: "/ad",
+          entryDate: "2026-12-10",
+          fields,
+          photos: [offlinePhoto],
+          baseUpdatedAt: "",
+          queuedAt: "2026-12-11T10:00:00.000Z",
+        });
+      }).then((offline) => {
+        assert.strictEqual(offline.state, "pending");
+        assert.strictEqual(offline.detail, queue.QUEUED_DETAIL);
+        assert.notStrictEqual(offline.detail, queue.PHOTO_DETAIL);
+        assert.strictEqual(JSON.stringify(queue.readAll(offlineBox)).includes(offlinePhoto.data), false);
+        return queue.listPhotos(offlineStore, "2026-12-10");
+      }).then((stillThere) => {
+        assert.strictEqual(stillThere.length, 1);
+        assert.strictEqual(stillThere[0].data, offlinePhoto.data);
+        return queue.flush({
+          storage: offlineBox,
+          photoStore: offlineStore,
+          fetch: (_url, init) => savedResponse().then((response) => {
+            response.postedBody = init.body;
+            return response;
+          }),
+          action: "/ad",
+        });
+      }).then((results) => {
+        assert.strictEqual(results.length, 1);
+        assert.strictEqual(results[0].state, "saved");
+        assert.strictEqual(results[0].detail, "");
+        const posted = results[0].posted.get("photo_ch4");
+        assert.ok(posted);
+        return posted.arrayBuffer().then((buf) => {
+          assert.strictEqual(Buffer.from(buf).toString(), "meter-photo");
+          assert.strictEqual(queue.readAll(offlineBox)["2026-12-10"], undefined);
+          return queue.listPhotos(offlineStore, "2026-12-10");
+        });
+      }).then((gone) => {
+        assert.strictEqual(gone.length, 0);
+        const failing = {
+          putAll() {
+            return Promise.reject(new Error("QuotaExceededError"));
+          },
+          list() {
+            return Promise.resolve([]);
+          },
+          removeDay() {
+            return Promise.resolve();
+          },
+        };
+        const broken = memoryStorage();
+        return queue.keepPhoto(failing, "2026-12-10", offlinePhoto).then((notKept) => {
+          assert.strictEqual(notKept, false);
+          return queue.saveAttempt({
+            storage: broken,
+            photoStore: failing,
+            fetch: () => Promise.reject(new TypeError("Failed to fetch")),
+            action: "/ad",
+            entryDate: "2026-12-10",
+            fields,
+            photos: [offlinePhoto],
+            baseUpdatedAt: "",
+            queuedAt: "2026-12-11T10:00:00.000Z",
+          });
+        }).then((failedKeep) => {
+          assert.strictEqual(failedKeep.state, "pending");
+          assert.strictEqual(failedKeep.detail, queue.PHOTO_DETAIL);
+          const queued = queue.readAll(broken)["2026-12-10"];
+          assert.strictEqual(queued.fields.ch4, "54.1");
+          assert.strictEqual(queued.photos.length, 0);
+          assert.strictEqual(queued.photoNote, queue.PHOTO_DETAIL);
+        });
+      });
+    });
   })
   .catch((error) => {
     console.error(error);
