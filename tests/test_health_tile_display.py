@@ -335,13 +335,16 @@ class HealthTileChoiceTests(unittest.TestCase):
         )
         page = client.get("/")
         self.assertEqual(page.status_code, 200)
-        health = page.get_data(as_text=True).split('id="home-health"', 1)[1].split("</section>", 1)[0]
-        self.assertIn(">COUNT<", health)
-        self.assertIn(">%</button>", health)
-        self.assertIn(">BOTH<", health)
-        self.assertIn('data-health-display="both" aria-checked="true"', health)
-        self.assertIn('class="home-screen-btn is-selected"', health)
-        self.assertNotIn("health-display-btn", health)
+        html = page.get_data(as_text=True)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        health = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
+        self.assertIn(">COUNT<", row)
+        self.assertIn(">%</button>", row)
+        self.assertIn(">BOTH<", row)
+        self.assertIn('data-health-display="both" aria-checked="true"', row)
+        self.assertIn('class="home-screen-btn is-selected"', row)
+        self.assertNotIn("health-display-btn", html)
+        self.assertNotIn('role="radiogroup"', health)
         self.assertIn('data-health-figures="1"', health)
         self.assertIn(
             'data-metric="scours" data-health-figures="1" aria-label="Dairy calves Scours"',
