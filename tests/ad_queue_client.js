@@ -213,6 +213,116 @@ queue
       }),
       false,
     );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "5115",
+        calc: "delta",
+        low: "",
+        high: "5",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "5",
+        calc: "delta",
+        low: "",
+        high: "25",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "5116",
+        calc: "delta",
+        low: "",
+        high: "25",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "5120",
+        calc: "delta",
+        low: "",
+        high: "5",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "5122",
+        calc: "delta",
+        low: "",
+        high: "5",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "",
+        calc: "delta",
+        low: "",
+        high: "5",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "0",
+        calc: "delta",
+        low: "",
+        high: "25",
+        hasPrevious: true,
+        yesterday: "5116",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "249999",
+        calc: "delta",
+        low: "",
+        high: "12000",
+        hasPrevious: true,
+        yesterday: "250000",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "91",
+        calc: "delta",
+        low: "5",
+        high: "20",
+        hasPrevious: true,
+        yesterday: "90",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      queue.readingIsOutOfRange({
+        value: "4",
+        calc: "delta",
+        low: "",
+        high: "5",
+        hasPrevious: true,
+        yesterday: "",
+      }),
+      false,
+    );
 
     const tight = memoryStorage(800);
     const storedPhotos = queue.enqueue(tight, "2026-12-10", {

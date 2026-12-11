@@ -117,8 +117,24 @@
     return roundHalfAwayFromZero(today - yesterday);
   }
 
+  function cumulativeBelowYesterday(spec) {
+    // Hours, kWh, and the other running totals. Compared with the yesterday
+    // value already on the page, so the box can turn red while typing offline.
+    // A blank box stays plain. Other readings are left to the high and low check.
+    if ((spec.calc || "") !== "delta") return false;
+    var raw = spec.value == null ? "" : String(spec.value);
+    if (!raw.trim()) return false;
+    var today = parseNumber(raw);
+    if (today === null) return true;
+    var yesterday = parseNumber(spec.yesterday);
+    if (yesterday === null) return false;
+    return today < yesterday;
+  }
+
   function readingIsOutOfRange(spec) {
-    var figure = figureFor(spec || {});
+    spec = spec || {};
+    if (cumulativeBelowYesterday(spec)) return true;
+    var figure = figureFor(spec);
     if (figure === null) return false;
     var high = parseNumber(spec.high);
     var low = parseNumber(spec.low);
