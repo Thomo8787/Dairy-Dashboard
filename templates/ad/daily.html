@@ -8,7 +8,12 @@
 {% endblock %}
 
 {% block content %}
-<div class="ad-page {% if view == 'photos' %}is-photos{% endif %}">
+<div
+  class="ad-page {% if view == 'photos' %}is-photos{% endif %}"
+  data-entry-date="{{ entry_date.isoformat() }}"
+  data-server-updated-at="{{ server_updated_at }}"
+  data-has-entry="{{ '1' if has_entry else '0' }}"
+>
   <div class="ad-daybar">
     <a class="btn ghost ad-date-link" href="{{ url_for('ad_daily', date=prev_date, view=view) }}">Previous</a>
     <label class="ad-date-label" for="adDate">
@@ -26,7 +31,9 @@
       <a class="btn secondary ad-date-link ad-today" href="{{ url_for('ad_daily', date=today, view=view) }}">Today</a>
     {% endif %}
   </div>
-  <p class="ad-day-label">{{ entry_label }}{% if has_entry and updated_by %} · last saved by {{ updated_by }}{% elif has_entry %} · saved{% endif %}</p>
+  <p class="ad-day-label">{{ entry_label }}</p>
+  <p id="adSaveStatus" class="ad-save-status {% if has_entry %}is-saved{% else %}is-pending{% endif %}" data-ad-save-status role="status" aria-live="polite">{% if has_entry %}These readings are saved.{% else %}These readings are not saved yet.{% endif %}</p>
+  <p id="adSaveDetail" class="ad-save-detail" data-ad-save-detail>{% if has_entry and updated_by %}Last saved by {{ updated_by }}.{% endif %}</p>
 
   <div class="ad-tabs" role="tablist" aria-label="Daily entry">
     <button class="ad-tab {% if view == 'readings' %}is-active{% endif %}" type="button" role="tab" data-ad-tab="readings" aria-selected="{{ 'true' if view == 'readings' else 'false' }}">Readings</button>
@@ -101,23 +108,31 @@
           <h2>{{ group.name }}</h2>
           <div class="ad-fields">
             {% for field in group.fields %}
-              <div class="ad-field" id="field-{{ field.key }}">
-                <label for="input-{{ field.key }}">
-                  <span class="ad-label">
-                    {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
-                    {{ field.label }}
-                    {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
-                  </span>
-                </label>
-                {% if field.key in due_keys %}
-                  <a class="ad-photo-flag" href="#photo-{{ field.key }}">Photo needed</a>
-                {% endif %}
+              {% set limits = reading_limits.get(field.key) %}
+              {% set yesterday = yesterday_inputs.get(field.key, '') %}
+              <div class="ad-field ad-reading" id="field-{{ field.key }}">
+                <div class="ad-field-name">
+                  <label for="input-{{ field.key }}">
+                    <span class="ad-label">
+                      {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                      {{ field.label }}
+                      {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                    </span>
+                  </label>
+                  {% if field.key in due_keys %}
+                    <a class="ad-photo-flag" href="#photo-{{ field.key }}">Photo needed</a>
+                  {% endif %}
+                </div>
+                <div class="ad-yesterday">
+                  <span class="ad-yesterday-caption">Yesterday</span>
+                  <span class="ad-yesterday-value" id="yesterday-{{ field.key }}">{{ yesterday }}</span>
+                </div>
                 {% if field.kind == 'time' %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="time" value="{{ reading_inputs[field.key] }}">
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="time" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
                 {% elif field.kind == 'text' %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" value="{{ reading_inputs[field.key] }}" autocapitalize="words">
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" maxlength="{{ field.max_length }}" placeholder="{{ field.placeholder }}" autocapitalize="words" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
                 {% else %}
-                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" value="{{ reading_inputs[field.key] }}">
+                  <input class="field-input" id="input-{{ field.key }}" name="{{ field.key }}" type="text" inputmode="decimal" autocomplete="off" placeholder="{{ field.placeholder }}" data-calc="{{ calc_kind(field) }}" data-yesterday="{{ yesterday }}" data-has-previous="{{ '1' if has_previous_day else '0' }}" data-low="{{ limits.low if limits else '' }}" data-high="{{ limits.high if limits else '' }}" value="{{ reading_inputs[field.key] }}">
                 {% endif %}
               </div>
             {% endfor %}
@@ -125,6 +140,8 @@
         </section>
       {% endfor %}
       <div class="ad-savebar">
+        <p class="ad-save-status {% if has_entry %}is-saved{% else %}is-pending{% endif %}" data-ad-save-status>{% if has_entry %}These readings are saved.{% else %}These readings are not saved yet.{% endif %}</p>
+        <p class="ad-save-detail" data-ad-save-detail></p>
         <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
       </div>
       </div>
@@ -174,6 +191,8 @@
         </section>
       {% endfor %}
       <div class="ad-savebar">
+        <p class="ad-save-status {% if has_entry %}is-saved{% else %}is-pending{% endif %}" data-ad-save-status>{% if has_entry %}These readings are saved.{% else %}These readings are not saved yet.{% endif %}</p>
+        <p class="ad-save-detail" data-ad-save-detail></p>
         <button class="btn ad-save" type="submit">Save {{ entry_label }}</button>
       </div>
       </div>
@@ -285,5 +304,6 @@
     .ad-savebar { display: flex !important; }
   </style>
 </noscript>
+<script src="{{ url_for('static', filename='js/ad-queue.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ad-daily.js') }}"></script>
 {% endblock %}

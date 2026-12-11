@@ -168,6 +168,102 @@ html:has(.ad-page) {
   border-width: 2px;
 }
 
+.ad-reading {
+  display: grid;
+  grid-template-columns: minmax(5.75rem, 0.42fr) minmax(0, 1fr);
+  column-gap: 0.5rem;
+  row-gap: 0.2rem;
+  align-items: center;
+  padding: 0.35rem 0.55rem;
+}
+
+#ad-entry-readings .ad-fields {
+  gap: 0.4rem;
+}
+
+.ad-reading .ad-field-name {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.55rem;
+}
+
+.ad-reading .ad-field-name label {
+  font-size: 0.98rem;
+}
+
+.ad-reading .ad-yesterday {
+  min-height: 2.4rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 8px;
+  background: #eef2ec;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.ad-reading .ad-yesterday-caption {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.ad-reading .ad-yesterday-value {
+  font-size: 1rem;
+}
+
+.ad-reading .field-input {
+  margin-top: 0;
+  min-height: 2.4rem;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+  font-size: 1.05rem;
+}
+
+.ad-reading .field-input.is-out-of-range {
+  border-color: #b42318;
+  background: #fdeceb;
+  box-shadow: inset 0 0 0 1px #b42318;
+}
+
+.ad-reading .ad-photo-flag {
+  margin-top: 0;
+}
+
+.ad-save-status {
+  margin: 0.55rem 0 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.ad-save-status.is-pending {
+  color: #6b3a06;
+}
+
+.ad-save-status.is-saved {
+  color: #0d5c32;
+}
+
+.ad-save-detail {
+  margin: 0.2rem 0 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.ad-save-detail:empty {
+  display: none;
+}
+
+.ad-page.is-photos .ad-save-status,
+.ad-page.is-photos .ad-save-detail {
+  display: none;
+}
+
 .ad-photo-flag {
   display: inline-flex;
   align-items: center;
@@ -336,10 +432,17 @@ html:has(.ad-page) {
   bottom: 0;
   z-index: 5;
   display: flex;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
   margin-top: 0.5rem;
   padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom));
   background: linear-gradient(180deg, rgba(238, 242, 236, 0), var(--bg) 28%);
+}
+
+.ad-savebar .ad-save-status,
+.ad-savebar .ad-save-detail {
+  flex: 1 1 100%;
+  margin: 0;
 }
 
 .ad-save {
