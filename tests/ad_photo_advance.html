@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Photo advance</title>
+</head>
+<body>
+  <div class="ad-page" data-entry-date="2026-12-11" data-server-updated-at="" data-has-entry="0">
+    <p data-ad-save-status></p>
+    <p data-ad-save-detail></p>
+    <form id="adDayForm" action="/ad" method="post">
+      <input type="hidden" name="action" value="save-day">
+      <input type="hidden" name="entry_date" value="2026-12-11">
+      <input type="hidden" id="adView" name="view" value="readings">
+      <div id="ad-entry-readings">
+        <div class="ad-field ad-reading" id="field-early">
+          <div class="ad-today-slot">
+            <input class="field-input" id="input-early" name="early" value="">
+          </div>
+        </div>
+        <div class="ad-field ad-reading" id="field-ch4" data-photo-required="1">
+          <div class="ad-today-slot">
+            <input class="field-input" id="input-ch4" name="ch4" value="54.1">
+          </div>
+          <p class="ad-photo-warn" data-photo-warn hidden>Photo required today</p>
+          <label class="ad-camera ad-reading-photo" data-photo-prompt>
+            <span>Take Photo</span>
+            <input class="ad-photo-input" id="photo-input-ch4" name="photo_ch4" type="file" accept="image/*">
+          </label>
+        </div>
+        <div class="ad-field ad-reading" id="field-h2s">
+          <div class="ad-today-slot">
+            <input class="field-input" id="input-h2s" name="h2s" value="12">
+          </div>
+        </div>
+        <div class="ad-field ad-reading" id="field-o2">
+          <div class="ad-today-slot">
+            <input class="field-input" id="input-o2" name="o2" value="">
+          </div>
+        </div>
+        <div class="ad-field ad-reading" id="field-tail" data-photo-required="1">
+          <div class="ad-today-slot">
+            <input class="field-input" id="input-tail" name="tail" value="9">
+          </div>
+          <p class="ad-photo-warn" data-photo-warn hidden>Photo required today</p>
+          <label class="ad-camera ad-reading-photo" data-photo-prompt>
+            <span>Take Photo</span>
+            <input class="ad-photo-input" id="photo-input-tail" name="photo_tail" type="file" accept="image/*">
+          </label>
+        </div>
+        <button class="btn ad-save" type="submit">Save</button>
+      </div>
+    </form>
+  </div>
+  <pre id="result"></pre>
+  <script src="/static/js/ad-queue.js"></script>
+  <script src="/static/js/ad-daily.js"></script>
+  <script>
+    function finish(payload) {
+      document.getElementById("result").textContent = JSON.stringify(payload);
+    }
+
+    function photoFile(name) {
+      return new File(["meter-photo-" + name + "-" + Date.now()], name + ".jpg", { type: "image/jpeg" });
+    }
+
+    function pressOk(input) {
+      var transfer = new DataTransfer();
+      transfer.items.add(photoFile(input.name));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    function waitFor(label, predicate) {
+      return new Promise(function (resolve, reject) {
+        var started = Date.now();
+        (function tick() {
+          var value;
+          try {
+            value = predicate();
+          } catch (error) {
+            reject(error);
+            return;
+          }
+          if (value) {
+            resolve(value);
+            return;
+          }
+          if (Date.now() - started > 4000) {
+            reject(new Error(
+              "timed out waiting for " + label +
+              " active=" + activeId() +
+              " ch4have=" + document.getElementById("field-ch4").getAttribute("data-photo-have") +
+              " tailhave=" + document.getElementById("field-tail").getAttribute("data-photo-have") +
+              " detail=" + document.querySelector("[data-ad-save-detail]").textContent
+            ));
+            return;
+          }
+          setTimeout(tick, 20);
+        })();
+      });
+    }
+
+    function activeId() {
+      return document.activeElement ? document.activeElement.id : "";
+    }
+
+    function saveButton() {
+      return document.querySelector("#ad-entry-readings .ad-save");
+    }
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    async function storedPhoto(name) {
+      var queue = window.AdReadingsQueue;
+      var photos = await queue.listPhotos(queue.openPhotoStore(), "2026-12-11");
+      return (photos || []).find(function (photo) { return photo && photo.name === name; });
+    }
+
+    async function run() {
+      var queue = window.AdReadingsQueue;
+      var realKeep = queue.keepPhoto.bind(queue);
+      var ch4 = document.getElementById("input-ch4");
+      var ch4Photo = document.getElementById("photo-input-ch4");
+      var ch4Tile = document.getElementById("field-ch4");
+      var tail = document.getElementById("input-tail");
+      var tailPhoto = document.getElementById("photo-input-tail");
+      var tailTile = document.getElementById("field-tail");
+      var detail = document.querySelector("[data-ad-save-detail]");
+
+      assert(saveButton().disabled, "Save starts locked while a photo is still required");
+
+      ch4.focus();
+      queue.keepPhoto = function () { return Promise.resolve(false); };
+      pressOk(ch4Photo);
+      await waitFor("photo failure", function () {
+        return detail.textContent.indexOf("could not be kept") !== -1;
+      });
+      assert(activeId() === "input-ch4", "a photo that is not stored does not leave the reading, got " + activeId());
+      assert(ch4Tile.getAttribute("data-photo-have") !== "1", "Save still treats the photo as missing");
+      assert(saveButton().disabled, "Save stays locked when the photo is not stored");
+      queue.keepPhoto = realKeep;
+      detail.textContent = "";
+
+      queue.keepPhoto = function () {
+        var args = arguments;
+        return new Promise(function (resolve) {
+          setTimeout(function () { resolve(realKeep.apply(queue, args)); }, 80);
+        });
+      };
+      pressOk(ch4Photo);
+      tail.focus();
+      await waitFor("stored ch4 photo", function () {
+        return ch4Tile.getAttribute("data-photo-have") === "1";
+      });
+      assert(activeId() === "input-tail", "typing in another reading is not interrupted, got " + activeId());
+      assert(ch4Tile.querySelector("[data-photo-prompt]").hidden, "the photo prompt clears once the photo is stored");
+      assert(saveButton().disabled, "Save stays locked while another meter still needs a photo");
+      var kept = await storedPhoto("photo_ch4");
+      assert(kept && (kept.blob || kept.buffer || kept.data), "the photo stays stored on this phone");
+      queue.keepPhoto = realKeep;
+
+      ch4.focus();
+      pressOk(ch4Photo);
+      await waitFor("next empty reading", function () { return activeId() === "input-o2"; });
+      assert(activeId() !== "input-ch4", "OK does not stay on the reading that just got its photo");
+      assert(activeId() !== "input-h2s", "a reading that already has a figure is skipped");
+      assert(activeId() !== "input-early", "an earlier empty reading is not the next one");
+
+      ch4.value = "";
+      document.getElementById("input-o2").value = "";
+      ch4.focus();
+      pressOk(ch4Photo);
+      await waitFor("leave the empty photographed reading", function () { return activeId() === "input-o2"; });
+      assert(activeId() === "input-o2", "OK leaves the photographed reading even when its own figure is empty");
+
+      ch4.value = "54.1";
+      document.getElementById("input-o2").value = "1";
+      document.getElementById("input-h2s").value = "   ";
+      ch4.focus();
+      pressOk(ch4Photo);
+      await waitFor("whitespace figure", function () { return activeId() === "input-h2s"; });
+
+      document.getElementById("input-h2s").value = "12";
+      document.getElementById("input-early").value = "";
+      tail.focus();
+      pressOk(tailPhoto);
+      await waitFor("stay when nothing further is empty", function () {
+        return tailTile.getAttribute("data-photo-have") === "1" && activeId() === "input-tail";
+      });
+      assert(activeId() === "input-tail", "when no later reading needs a figure, stay put, got " + activeId());
+      assert(activeId() !== "input-early", "an earlier blank does not pull focus back up");
+      assert(!saveButton().disabled, "Save unlocks once every required photo is stored");
+      var tailKept = await storedPhoto("photo_tail");
+      assert(tailKept && (tailKept.blob || tailKept.buffer || tailKept.data), "the later photo stays stored on this phone");
+
+      finish({ ok: true, summary: "photo OK moves to the next empty reading and leaves Save rules unchanged" });
+    }
+
+    run().catch(function (error) {
+      finish({ ok: false, error: String(error && error.stack || error) });
+    });
+  </script>
+</body>
+</html>
