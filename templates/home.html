@@ -548,15 +548,38 @@
     return Math.round(n).toLocaleString("en-GB") + (suffix || "");
   }
 
-  function formatHealthPct(value) {
+  function formatHealthNumber(value) {
     if (value === null || value === undefined || value === "") return "—";
     const n = Number(value);
     if (!Number.isFinite(n)) return "—";
-    return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + "%";
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
   }
 
-  function healthFigure(countText, pctText, mode) {
-    if (mode === "percent") return pctText;
+  function formatHealthPct(value) {
+    const text = formatHealthNumber(value);
+    return text === "—" ? text : text + "%";
+  }
+
+  function mastitisRate(text) {
+    const wrap = document.createElement("span");
+    wrap.className = "health-rate";
+    const value = document.createElement("span");
+    value.className = "health-rate-value";
+    value.textContent = text;
+    const unit = document.createElement("span");
+    unit.className = "health-rate-unit";
+    unit.textContent = "cases per 100 cows";
+    wrap.append(value, unit);
+    wrap.setAttribute(
+      "aria-label",
+      text === "—" ? "Cases per 100 cows unavailable" : `${text} cases per 100 cows`,
+    );
+    return wrap;
+  }
+
+  function healthFigure(countText, pctText, mode, per100) {
+    const rate = per100 ? mastitisRate(pctText) : pctText;
+    if (mode === "percent") return rate;
     if (mode !== "both") return countText;
     if (countText === "—" && pctText === "—") return "—";
     const pair = document.createElement("span");
@@ -566,7 +589,8 @@
     count.textContent = countText;
     const pct = document.createElement("span");
     pct.className = "health-pair-pct";
-    pct.textContent = pctText;
+    if (per100) pct.append(rate);
+    else pct.textContent = pctText;
     pair.append(count, pct);
     return pair;
   }
@@ -633,19 +657,37 @@
       const mode = healthTile ? healthMode : "count";
       tile.className = subKey ? `home-widget status-${status}` : "home-widget status-unknown";
       if (mode === "both") tile.classList.add("is-both");
+      const per100 = metric === "mastitis";
       const countText = format(value, suffix, decimals);
-      const pctText = formatHealthPct(row ? row[`${metric}_pct`] : null);
+      const pctText = per100
+        ? formatHealthNumber(row ? row.mastitis_per_100 : null)
+        : formatHealthPct(row ? row[`${metric}_pct`] : null);
+      const rateTip = per100 ? (row && row.mastitis_per_100_title) || "Cases per 100 cows" : "";
       if (title) {
-        setFigure(title, healthFigure(countText, pctText, mode));
-        const topTip = row && row[`${metric}_title`];
-        if (topTip) title.title = topTip;
+        if (per100 && mode === "percent") {
+          setFigure(title, pctText);
+          title.title = rateTip;
+        } else {
+          setFigure(title, healthFigure(countText, pctText, mode, per100 && mode === "both"));
+          const topTip = row && row[`${metric}_title`];
+          if (per100 && mode === "both" && rateTip) title.title = rateTip;
+          else if (topTip) title.title = topTip;
+        }
       }
       if (!subKey) return;
       const sub = tile.querySelector(".widget-sub");
       if (!sub) return;
+      if (per100 && mode === "percent") {
+        sub.textContent = "cases per 100 cows";
+        sub.className = "widget-sub is-rate-unit";
+        sub.title = rateTip;
+        return;
+      }
       const avgText = format(row ? row[subKey] : null, suffix, decimals);
-      const avgPct = formatHealthPct(row ? row[`${metric}_avg_30d_120_pct`] : null);
-      setFigure(sub, healthFigure(avgText, avgPct, mode));
+      const avgPct = per100
+        ? "—"
+        : formatHealthPct(row ? row[`${metric}_avg_30d_120_pct`] : null);
+      setFigure(sub, healthFigure(avgText, avgPct, mode, false));
       sub.className = `widget-sub tone-${status}`;
       const subTip = row && (row[`${subKey}_title`] || row[`${metric}_avg_title`]);
       if (subTip) sub.title = subTip;

@@ -256,6 +256,35 @@ html, body {
   white-space: nowrap;
 }
 
+.room-metric-pair:has(.room-metric-rate) {
+  align-items: center;
+}
+
+.room-metric-rate {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3vh;
+  min-width: 0;
+}
+
+.room-metric-rate .room-metric-pct {
+  flex: none;
+}
+
+.room-metric-unit {
+  color: var(--room-muted);
+  font-size: clamp(0.7rem, 1.6vh, 1.05rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: normal;
+}
+
 .room-charts {
   height: 100%;
   min-height: 0;

@@ -1073,6 +1073,38 @@ a.home-display-link:focus-visible {
   white-space: nowrap;
 }
 
+.home-health-screen .health-pair:has(.health-rate) {
+  align-items: flex-start;
+}
+
+.home-health-screen .health-pair-pct:has(.health-rate) {
+  white-space: normal;
+}
+
+.home-health-screen .health-rate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12rem;
+  width: 100%;
+}
+
+.home-health-screen .health-rate-value {
+  line-height: 1;
+}
+
+.home-health-screen .health-rate-unit,
+.home-health-screen .widget-sub.is-rate-unit {
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  white-space: normal;
+  max-width: 6.5rem;
+}
+
 .home-farm-line {
   margin-top: 0.85rem;
 }

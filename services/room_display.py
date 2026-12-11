@@ -5,8 +5,10 @@ tiles, the cow health tiles, a 3-month milk graph, a 12-month fertility
 graph, youngstock, then a 6-month cow health graph. ALH skips youngstock.
 The other farms keep it, using the same counts as the Home tiles, kept on
 the farm. Beef recorded as BNK stays on ALH. Cow health shows the count and
-the percentage, with the usual average underneath. The 6-month health page
-is bars. The AD display is shared and cycles its own pages.
+the percentage, with the usual average underneath. Mastitis replaces that
+percentage with cases per 100 cows: clinical cases over 12 months divided
+by the average number of milking cows, times 100. The 6-month health page
+is bars of case counts. The AD display is shared and cycles its own pages.
 """
 
 from __future__ import annotations
@@ -333,8 +335,9 @@ def _health_metrics(row: dict | None, tiles: tuple, *, percents: bool = False) -
     """Count, with the usual average underneath.
 
     Cow health also shows the percentage of the current herd beside the
-    count, and the usual average as a count and a percentage. Youngstock
-    stays a count.
+    count, and the usual average as a count and a percentage. Mastitis
+    keeps the case count and shows cases per 100 cows instead of that
+    percentage. Youngstock stays a count.
     """
     source = row or {}
     metrics = []
@@ -345,7 +348,10 @@ def _health_metrics(row: dict | None, tiles: tuple, *, percents: bool = False) -
             _fmt_int(source.get(f"{key}_avg_30d_120")),
             _status(source.get(f"{key}_status")),
         )
-        if percents:
+        if percents and key == "mastitis":
+            metric["percent"] = _fmt_cases_per_100(source.get("mastitis_per_100"))
+            metric["percent_unit"] = "cases per 100 cows"
+        elif percents:
             metric["percent"] = _fmt_health_pct(source.get(f"{key}_pct"))
             metric["compare_percent"] = _fmt_health_pct(source.get(f"{key}_avg_30d_120_pct"))
         metrics.append(metric)
@@ -622,15 +628,31 @@ def _number(value: Any) -> float | None:
     return number
 
 
-def _fmt_health_pct(value: Any) -> str:
-    """One decimal, matching the Home BOTH percentage. A whole number drops the decimal."""
+def _fmt_health_number(value: Any) -> str | None:
+    """One decimal. A whole number drops the decimal. Missing stays unset."""
     number = _number(value)
     if number is None:
-        return _DASH
+        return None
     quant = Decimal(str(number)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     if quant == quant.to_integral_value():
-        return f"{int(quant)}%"
-    return f"{quant}%"
+        return str(int(quant))
+    return str(quant)
+
+
+def _fmt_health_pct(value: Any) -> str:
+    """One decimal, matching the Home BOTH percentage. A whole number drops the decimal."""
+    text = _fmt_health_number(value)
+    if text is None:
+        return _DASH
+    return f"{text}%"
+
+
+def _fmt_cases_per_100(value: Any) -> str:
+    """Cases per 100 cows. Same rounding as the percentage, with no % sign."""
+    text = _fmt_health_number(value)
+    if text is None:
+        return _DASH
+    return text
 
 
 def _fmt_int(value: Any) -> str:

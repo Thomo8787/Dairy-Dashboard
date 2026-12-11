@@ -32,7 +32,7 @@
     return "status-" + (STATUSES.has(status) ? status : "unknown");
   }
 
-  function pairFigure(node, primary, secondary) {
+  function pairFigure(node, primary, secondary, unit) {
     const main = primary || "—";
     const other = secondary || "—";
     if (secondary == null || secondary === "" || (main === "—" && other === "—")) {
@@ -40,7 +40,18 @@
       return;
     }
     const pair = el("span", "room-metric-pair");
-    pair.append(el("span", "room-metric-count", main), el("span", "room-metric-pct", other));
+    pair.append(el("span", "room-metric-count", main));
+    if (unit) {
+      const rate = el("span", "room-metric-rate");
+      rate.setAttribute(
+        "aria-label",
+        other === "—" ? "Cases per 100 cows unavailable" : other + " cases per 100 cows",
+      );
+      rate.append(el("span", "room-metric-pct", other), el("span", "room-metric-unit", unit));
+      pair.append(rate);
+    } else {
+      pair.append(el("span", "room-metric-pct", other));
+    }
     node.append(pair);
   }
 
@@ -48,7 +59,7 @@
     const card = el("div", "room-metric " + statusClass(metric && metric.status));
     const value = el("p", "room-metric-value");
     const compare = el("p", "room-metric-compare");
-    pairFigure(value, metric && metric.value, metric && metric.percent);
+    pairFigure(value, metric && metric.value, metric && metric.percent, metric && metric.percent_unit);
     pairFigure(compare, metric && metric.compare, metric && metric.compare_percent);
     card.append(el("p", "room-metric-label", (metric && metric.label) || ""), value, compare);
     return card;

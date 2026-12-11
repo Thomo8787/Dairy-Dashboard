@@ -321,9 +321,11 @@ class RoomDisplayTests(unittest.TestCase):
             self.assertEqual(mortality["compare_percent"], "2.8%")
             mastitis = payload["cows"]["metrics"][2]
             self.assertEqual(mastitis["value"], "9")
-            self.assertEqual(mastitis["percent"], "18%")
+            self.assertEqual(mastitis["percent"], "0")
+            self.assertNotIn("%", mastitis["percent"])
+            self.assertEqual(mastitis["percent_unit"], "cases per 100 cows")
             self.assertEqual(mastitis["compare"], "—")
-            self.assertEqual(mastitis["compare_percent"], "—")
+            self.assertNotIn("compare_percent", mastitis)
             self.assertNotIn("youngstock", payload)
         finally:
             with get_session() as db:
