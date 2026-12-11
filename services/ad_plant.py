@@ -691,7 +691,7 @@ def calculated_figure(field: DailyField, today, yesterday, has_previous_day: boo
 
 
 def limit_tone(figure: int | None, low, high) -> str:
-    """Blue above the high, red below the low. Equal to a limit is neither."""
+    """Which side of the limits a figure is on. Equal to a limit is neither."""
     if figure is None:
         return ""
     if high is not None and figure > float(high):
@@ -699,6 +699,19 @@ def limit_tone(figure: int | None, low, high) -> str:
     if low is not None and figure < float(low):
         return "below"
     return ""
+
+
+def is_temperature_field(field: DailyField) -> bool:
+    return field.group == "Temperatures"
+
+
+def limit_colour(field: DailyField, tone: str) -> str:
+    """Blue when a temperature is under its low limit. Red for every other breach."""
+    if not tone:
+        return ""
+    if tone == "below" and is_temperature_field(field):
+        return "blue"
+    return "red"
 
 
 def _stored_reading_present(raw) -> bool:
@@ -776,6 +789,7 @@ def reading_dashboard(session) -> dict:
                 "unit": field.unit,
                 "figure": str(figure),
                 "tone": tone,
+                "colour": limit_colour(field, tone),
                 "note": note,
             }
         )
@@ -1142,10 +1156,12 @@ def load_sheet(
                 feed_cells[key] = _cell(feed_by_key[key], feeds)
         calculated_cells = {}
         calculated_tones = {}
+        calculated_colours = {}
         for field in READING_FIELDS:
             if calc_kind(field) == "":
                 calculated_cells[field.key] = _cell(field, readings)
                 calculated_tones[field.key] = ""
+                calculated_colours[field.key] = ""
                 continue
             figure = calculated_figure(
                 field,
@@ -1156,10 +1172,13 @@ def load_sheet(
             if figure is None:
                 calculated_cells[field.key] = ""
                 calculated_tones[field.key] = ""
+                calculated_colours[field.key] = ""
                 continue
             calculated_cells[field.key] = str(figure)
             bound = parameters.get(field.key) or {}
-            calculated_tones[field.key] = limit_tone(figure, bound.get("low"), bound.get("high"))
+            tone = limit_tone(figure, bound.get("low"), bound.get("high"))
+            calculated_tones[field.key] = tone
+            calculated_colours[field.key] = limit_colour(field, tone)
         columns.append(
             {
                 "date": day,
@@ -1169,6 +1188,7 @@ def load_sheet(
                 "reading_cells": {field.key: _cell(field, readings) for field in READING_FIELDS},
                 "calculated_cells": calculated_cells,
                 "calculated_tones": calculated_tones,
+                "calculated_colours": calculated_colours,
                 "feed_cells": feed_cells,
                 "has_entry": row is not None,
                 "is_selected": day == end,

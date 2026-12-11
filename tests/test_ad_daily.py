@@ -23,6 +23,7 @@ from services.ad_plant import (  # noqa: E402
     calculated_figure,
     export_photos_zip,
     feed_sheet_columns,
+    limit_colour,
     limit_tone,
     load_day,
     load_reading_parameters,
@@ -783,6 +784,8 @@ class AdDailyTests(unittest.TestCase):
         self.assertIsNone(calculated_figure(fit, 12.4, None, False))
 
     def test_colour_uses_saved_limits_and_ignores_equals(self):
+        tt1 = next(field for field in READING_FIELDS if field.key == "tt1")
+        m101 = next(field for field in READING_FIELDS if field.key == "m101")
         self.assertEqual(limit_tone(41, 35, 40), "above")
         self.assertEqual(limit_tone(40, 35, 40), "")
         self.assertEqual(limit_tone(34, 35, 40), "below")
@@ -790,6 +793,11 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(limit_tone(0, None, 5), "")
         self.assertEqual(limit_tone(6, None, 5), "above")
         self.assertEqual(limit_tone(None, 35, 40), "")
+        self.assertEqual(limit_colour(tt1, "below"), "blue")
+        self.assertEqual(limit_colour(tt1, "above"), "red")
+        self.assertEqual(limit_colour(tt1, ""), "")
+        self.assertEqual(limit_colour(m101, "below"), "red")
+        self.assertEqual(limit_colour(m101, "above"), "red")
 
         with get_session() as db:
             save_day(db, WED, readings={"tt1": "49.08", "m101": "100", "fit_meter": "250"})
@@ -828,7 +836,10 @@ class AdDailyTests(unittest.TestCase):
             )
             coloured = load_sheet(db, WED, days=1, today=THU)
         self.assertEqual(coloured["columns"][0]["calculated_tones"]["tt1"], "above")
+        self.assertEqual(coloured["columns"][0]["calculated_colours"]["tt1"], "red")
         self.assertEqual(coloured["columns"][0]["calculated_tones"]["m101"], "below")
+        self.assertEqual(coloured["columns"][0]["calculated_colours"]["m101"], "red")
+        self.assertEqual(coloured["columns"][0]["calculated_colours"]["fit_meter"], "")
         self.assertEqual(coloured["parameters"]["tt1"]["high_label"], "40")
         self.assertEqual(coloured["parameters"]["tt1"]["low_label"], "35")
 
@@ -844,7 +855,9 @@ class AdDailyTests(unittest.TestCase):
                 readings={
                     "digestate_temp_1": "46.6",
                     "digestate_temp_2": "48.5",
+                    "digestate_temp_3": "34.2",
                     "feedrate_hmi": "11999.4",
+                    "lt2": "29.2",
                 },
             )
             extra = load_sheet(db, WED, days=1, today=THU)
@@ -852,10 +865,19 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(column["reading_cells"]["digestate_temp_1"], "46.6")
         self.assertEqual(column["calculated_cells"]["digestate_temp_1"], "47")
         self.assertEqual(column["calculated_tones"]["digestate_temp_1"], "")
+        self.assertEqual(column["calculated_colours"]["digestate_temp_1"], "")
         self.assertEqual(column["calculated_cells"]["digestate_temp_2"], "49")
         self.assertEqual(column["calculated_tones"]["digestate_temp_2"], "above")
+        self.assertEqual(column["calculated_colours"]["digestate_temp_2"], "red")
+        self.assertEqual(column["calculated_cells"]["digestate_temp_3"], "34")
+        self.assertEqual(column["calculated_tones"]["digestate_temp_3"], "below")
+        self.assertEqual(column["calculated_colours"]["digestate_temp_3"], "blue")
         self.assertEqual(column["calculated_cells"]["feedrate_hmi"], "11999")
         self.assertEqual(column["calculated_tones"]["feedrate_hmi"], "below")
+        self.assertEqual(column["calculated_colours"]["feedrate_hmi"], "red")
+        self.assertEqual(column["calculated_cells"]["lt2"], "29")
+        self.assertEqual(column["calculated_tones"]["lt2"], "below")
+        self.assertEqual(column["calculated_colours"]["lt2"], "red")
 
     def test_sheet_parameters_match_the_spreadsheet_and_a_save_does_not_touch_readings(self):
         both = [key for key, low, high in PARAMETER_SEEDS if low is not None and high is not None]
@@ -959,7 +981,11 @@ class AdDailyTests(unittest.TestCase):
         init_db()
         with get_session() as db:
             save_day(db, TUE, readings={"m101": "1000", "tt1": "40"})
-            save_day(db, WED, readings={"m101": "1008", "tt1": "49.08", "ch4": "57.29"})
+            save_day(
+                db,
+                WED,
+                readings={"m101": "1008", "tt1": "49.08", "tt2": "34.2", "lt2": "20", "ch4": "57.29"},
+            )
 
         client = dashboard.app.test_client()
         login = client.post(
@@ -1020,21 +1046,35 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("High 6", calculated_html)
         self.assertRegex(
             calculated_html,
-            r'data-ad-field="tt1"[\s\S]*?class="[^"]*is-above[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*49\s*<',
+            r'data-ad-field="tt1"[\s\S]*?class="[^"]*is-red[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*49\s*<',
         )
         self.assertRegex(
             calculated_html,
-            r'data-ad-field="m101"[\s\S]*?class="[^"]*is-above[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*8\s*<',
+            r'data-ad-field="tt2"[\s\S]*?class="[^"]*is-blue[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*34\s*<',
+        )
+        self.assertRegex(
+            calculated_html,
+            r'data-ad-field="lt2"[\s\S]*?class="[^"]*is-red[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*20\s*<',
+        )
+        self.assertRegex(
+            calculated_html,
+            r'data-ad-field="m101"[\s\S]*?class="[^"]*is-red[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*8\s*<',
+        )
+        self.assertRegex(
+            calculated_html,
+            r'data-ad-field="tt1"[\s\S]*?class="(?![^"]*\bis-(?:red|blue)\b)[^"]*"[^>]*data-ad-day="2026-12-08"[^>]*>\s*40\s*<',
         )
         self.assertIn("57.29", calculated_html)
-        self.assertNotIn("is-above", calculated_html[calculated_html.index('data-ad-field="ch4"'):calculated_html.index('data-ad-field="h2s"')])
+        gas = calculated_html[calculated_html.index('data-ad-field="ch4"'):calculated_html.index('data-ad-field="h2s"')]
+        self.assertNotIn("is-red", gas)
+        self.assertNotIn("is-blue", gas)
 
         actual = client.get("/ad/readings?from=2026-12&to=2026-12&mode=actual")
         actual_html = actual.get_data(as_text=True)
         self.assertIn('data-readings-mode="actual"', actual_html)
         self.assertIn("49.08", actual_html)
-        self.assertNotIn("is-above", actual_html)
-        self.assertNotIn("is-below", actual_html)
+        self.assertNotIn("is-red", actual_html)
+        self.assertNotIn("is-blue", actual_html)
         self.assertNotIn("Low 36", actual_html)
         self.assertIn('name="mode" value="actual"', actual_html)
 
@@ -1270,17 +1310,17 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Sump Pump", html)
         self.assertRegex(
             html,
-            r'class="ad-alert-tile is-below"[^>]*data-ad-alert="tt2"[\s\S]*?'
+            r'class="ad-alert-tile is-blue"[^>]*data-ad-alert="tt2"[\s\S]*?'
             r'class="ad-alert-figure">34</p>[\s\S]*?Below the low of 35',
         )
         self.assertRegex(
             html,
-            r'data-ad-alert="feedrate_hmi"[\s\S]*?class="ad-alert-figure">11999</p>[\s\S]*?'
-            r'Below the low of 12000',
+            r'class="ad-alert-tile is-red"[^>]*data-ad-alert="feedrate_hmi"[\s\S]*?'
+            r'class="ad-alert-figure">11999</p>[\s\S]*?Below the low of 12000',
         )
         self.assertRegex(
             html,
-            r'class="ad-alert-tile is-above"[^>]*data-ad-alert="m101"[\s\S]*?'
+            r'class="ad-alert-tile is-red"[^>]*data-ad-alert="m101"[\s\S]*?'
             r'class="ad-alert-figure">12</p>[\s\S]*?Above the high of 5',
         )
         self.assertIn("Wednesday 9 Dec 2026", html)
@@ -1299,7 +1339,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Tuesday 15 Dec 2026", gap_html)
         self.assertRegex(
             gap_html,
-            r'class="ad-alert-tile is-above"[^>]*data-ad-alert="tt1"[\s\S]*?'
+            r'class="ad-alert-tile is-red"[^>]*data-ad-alert="tt1"[\s\S]*?'
             r'class="ad-alert-figure">41</p>[\s\S]*?Above the high of 40',
         )
         self.assertNotIn("Wednesday 9 Dec 2026", gap_html)

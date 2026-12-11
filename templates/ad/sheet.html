@@ -43,7 +43,7 @@
           {% if readings_mode == 'actual' %}aria-current="page"{% endif %}
         >Actual readings</a>
       </div>
-      <p class="ad-quiet">One column per day. The latest day sits beside the names. Scroll right for older days. Calculated rounds temperatures and tank levels, and shows each meter as today minus yesterday. Blue is above the high limit, red is below the low limit.</p>
+      <p class="ad-quiet">One column per day. The latest day sits beside the names. Scroll right for older days. Calculated rounds temperatures and tank levels, and shows each meter as today minus yesterday. A temperature below its low limit is blue. Every other reading outside its limits is red.</p>
       <div class="ad-sheet-scroll" id="ad-readings-sheet" tabindex="0">
         <table class="ad-sheet">
           <caption class="sr-only">Daily Readings, {{ ad_sheet.range_label }}. The newest day is the first column.</caption>
@@ -84,7 +84,7 @@
                   </th>
                   {% for day in ad_sheet.columns|reverse %}
                     {% if readings_mode == 'calculated' %}
-                      <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %} {% if day.calculated_tones[field.key] == 'above' %}is-above{% elif day.calculated_tones[field.key] == 'below' %}is-below{% endif %}" data-ad-day="{{ day.iso }}">{{ day.calculated_cells[field.key] }}</td>
+                      <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %} {% if day.calculated_colours[field.key] == 'blue' %}is-blue{% elif day.calculated_colours[field.key] == 'red' %}is-red{% endif %}" data-ad-day="{{ day.iso }}">{{ day.calculated_cells[field.key] }}</td>
                     {% else %}
                       <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %}" data-ad-day="{{ day.iso }}">{{ day.reading_cells[field.key] }}</td>
                     {% endif %}
