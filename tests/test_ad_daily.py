@@ -133,7 +133,8 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(
             [(field.key, field.label, field.unit) for field in gas],
             [
-                ("ch4", "CH4", "%"),
+                ("ch4", "CH4 pre sulphur plant", "%"),
+                ("ch4_post", "CH4 post sulphur plant", "%"),
                 ("h2s", "H2S pre sulphur", "ppm"),
                 ("h2s_post", "H2S post sulphur", "ppm"),
                 ("o2", "O2 pre sulphur plant", "%"),
@@ -166,6 +167,16 @@ class AdDailyTests(unittest.TestCase):
             end = html.index(f'id="field-{following}"')
             return html[start:end]
 
+        ch4 = field_html("ch4", "ch4_post")
+        ch4_post = field_html("ch4_post", "h2s")
+        self.assertIn("CH4 pre sulphur plant", ch4)
+        self.assertIn('class="ad-unit">%</span>', ch4)
+        self.assertIn('name="ch4"', ch4)
+        self.assertIn('value="57.29"', ch4)
+        self.assertIn("CH4 post sulphur plant", ch4_post)
+        self.assertIn('class="ad-unit">%</span>', ch4_post)
+        self.assertIn('name="ch4_post"', ch4_post)
+        self.assertIn('value=""', ch4_post)
         h2s = field_html("h2s", "h2s_post")
         h2s_post = field_html("h2s_post", "o2")
         o2 = field_html("o2", "o2_post")
@@ -193,6 +204,7 @@ class AdDailyTests(unittest.TestCase):
                 "entry_date": THU.isoformat(),
                 "view": "readings",
                 "ch4": "57.29",
+                "ch4_post": "52.01",
                 "h2s": "1570",
                 "h2s_post": "40",
                 "o2": "1.2",
@@ -203,16 +215,21 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 200)
         saved_html = saved.get_data(as_text=True)
         self.assertIn("Saved 10 Dec 2026.", saved_html)
+        self.assertLess(saved_html.index('name="ch4"'), saved_html.index('name="ch4_post"'))
+        self.assertLess(saved_html.index('name="ch4_post"'), saved_html.index('name="h2s"'))
         self.assertLess(saved_html.index('name="h2s"'), saved_html.index('name="h2s_post"'))
         self.assertLess(saved_html.index('name="h2s_post"'), saved_html.index('name="o2"'))
         self.assertLess(saved_html.index('name="o2"'), saved_html.index('name="o2_post"'))
         with get_session() as db:
             loaded = load_day(db, THU)
         self.assertEqual(loaded["readings"]["ch4"], 57.29)
+        self.assertEqual(loaded["readings"]["ch4_post"], 52.01)
         self.assertEqual(loaded["readings"]["h2s"], 1570)
         self.assertEqual(loaded["readings"]["h2s_post"], 40)
         self.assertEqual(loaded["readings"]["o2"], 1.2)
         self.assertEqual(loaded["readings"]["o2_post"], 0.8)
+        self.assertEqual(loaded["reading_inputs"]["ch4"], "57.29")
+        self.assertEqual(loaded["reading_inputs"]["ch4_post"], "52.01")
         self.assertEqual(loaded["reading_inputs"]["h2s"], "1570")
         self.assertEqual(loaded["reading_inputs"]["h2s_post"], "40")
         self.assertEqual(loaded["reading_inputs"]["o2"], "1.2")
@@ -310,7 +327,7 @@ class AdDailyTests(unittest.TestCase):
             end = html.index(f'id="field-{following}"')
             return html[start:end]
 
-        ch4 = field_html("ch4", "h2s")
+        ch4 = field_html("ch4", "ch4_post")
         self.assertIn('data-photo-required="1"', ch4)
         self.assertIn(">Take Photo<", ch4)
         self.assertIn('id="photo-input-ch4"', ch4)
@@ -318,6 +335,11 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn('data-photo-prompt', ch4)
         self.assertRegex(ch4, r'data-photo-warn[^>]*hidden[^>]*>Photo required today<')
         self.assertNotIn("ad-photo-chosen", ch4)
+
+        ch4_post = field_html("ch4_post", "h2s")
+        self.assertNotIn("data-photo-required", ch4_post)
+        self.assertNotIn("Take Photo", ch4_post)
+        self.assertNotIn('name="photo_ch4_post"', ch4_post)
 
         h2s = field_html("h2s", "o2")
         self.assertNotIn("data-photo-required", h2s)
@@ -411,8 +433,8 @@ class AdDailyTests(unittest.TestCase):
         fields = [row["field"].key for row in reading_sheet_rows() if row["kind"] == "field"]
         groups = [row["name"] for row in reading_sheet_rows() if row["kind"] == "group"]
         self.assertEqual(
-            fields[:8],
-            ["weather", "time", "initials", "ch4", "h2s", "h2s_post", "o2", "o2_post"],
+            fields[:9],
+            ["weather", "time", "initials", "ch4", "ch4_post", "h2s", "h2s_post", "o2", "o2_post"],
         )
         self.assertEqual(
             groups[:5],
@@ -1181,6 +1203,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(seeds["dryer_use"], (None, 750))
         self.assertEqual(seeds["chp_heat"], (None, 12))
         self.assertNotIn("ch4", seeds)
+        self.assertNotIn("ch4_post", seeds)
         self.assertNotIn("h2s", seeds)
         self.assertNotIn("h2s_post", seeds)
         self.assertNotIn("o2", seeds)
