@@ -992,14 +992,14 @@ html:has(.ad-page) {
   line-height: 1.2;
 }
 
-.ad-sheet tbody tr:nth-child(n) > td.is-above {
+.ad-sheet tbody tr:nth-child(n) > td.is-blue {
   --row-keep: #d7e6ff;
   background: #d7e6ff;
   color: #0b3d91;
   font-weight: 700;
 }
 
-.ad-sheet tbody tr:nth-child(n) > td.is-below {
+.ad-sheet tbody tr:nth-child(n) > td.is-red {
   --row-keep: #ffd6d6;
   background: #ffd6d6;
   color: #9d1420;
@@ -1036,8 +1036,9 @@ html:has(.ad-page) {
 }
 
 /* Dashboard tiles. One column on a phone, more once the screen is wide enough
-   for two or three readings side by side. Blue is above the high, red is below
-   the low, the same colours as the calculated Daily Readings. */
+   for two or three readings side by side. A temperature below its low limit is
+   blue. Every other reading outside its limits is red, the same as calculated
+   Daily Readings. */
 
 .ad-alert-day {
   margin: -0.35rem 0 1rem;
@@ -1063,13 +1064,13 @@ html:has(.ad-page) {
   border: 2px solid transparent;
 }
 
-.ad-alert-tile.is-above {
+.ad-alert-tile.is-blue {
   background: #d7e6ff;
   border-color: #0b3d91;
   color: #0b3d91;
 }
 
-.ad-alert-tile.is-below {
+.ad-alert-tile.is-red {
   background: #ffd6d6;
   border-color: #9d1420;
   color: #9d1420;

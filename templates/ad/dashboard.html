@@ -18,7 +18,7 @@
     {% if ad_dashboard.tiles %}
       <ul class="ad-alert-tiles">
         {% for tile in ad_dashboard.tiles %}
-          <li class="ad-alert-tile is-{{ tile.tone }}" data-ad-alert="{{ tile.key }}">
+          <li class="ad-alert-tile is-{{ tile.colour }}" data-ad-alert="{{ tile.key }}">
             <p class="ad-alert-name">
               {% if tile.code %}<span class="ad-code">{{ tile.code }}</span>{% endif %}
               <span class="ad-sheet-name">{{ tile.label }}</span>
