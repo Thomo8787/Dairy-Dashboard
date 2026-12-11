@@ -322,7 +322,6 @@
         <h3 class="home-farm-label">{{ farm.code }}</h3>
         <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else farm.code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
       </div>
-      <p class="home-row-label">Cows</p>
       <div class="home-widgets">
         {% for metric, label, href in [
           ('mortality', 'Mortality', url_for('events_deaths') ~ '?farm=' ~ farm.code ~ '&stock=dairy'),
