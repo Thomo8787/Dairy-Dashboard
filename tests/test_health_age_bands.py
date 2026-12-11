@@ -723,7 +723,7 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn('data-scope="beef-calves"', cow)
         self.assertNotIn('role="radiogroup"', cow)
         self.assertNotIn('role="radiogroup"', health)
-        self.assertIn(">Cows<", cow)
+        self.assertNotIn(">Cows<", cow)
         self.assertIn(">Mastitis<", cow)
         self.assertIn(">Lameness<", cow)
         self.assertIn(">Metritis<", cow)
