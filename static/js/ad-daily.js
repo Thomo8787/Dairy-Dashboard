@@ -264,6 +264,40 @@
     updateSaveLock();
   }
 
+  function readingFigureMissing(input) {
+    return Boolean(input) && String(input.value || "").trim() === "";
+  }
+
+  function focusReading(input) {
+    if (!input || !input.focus) return;
+    input.focus();
+    var tile = readingTile(input);
+    var target = tile || input;
+    if (target.scrollIntoView) target.scrollIntoView({ block: "nearest" });
+  }
+
+  // After the camera's OK, leave this reading for the next one further down
+  // that still needs a figure. Filled readings in between are skipped. When
+  // nothing further down needs a figure, stay on this reading.
+  function advanceAfterPhoto(tile) {
+    if (!tile) return;
+    var active = document.activeElement;
+    if (active && active !== document.body && readingTile(active) !== tile) return;
+    var root = document.getElementById("ad-entry-readings");
+    if (!root) return;
+    var current = tile.querySelector(".ad-today-slot .field-input");
+    var inputs = Array.prototype.slice.call(root.querySelectorAll(".ad-today-slot .field-input"));
+    var start = current ? inputs.indexOf(current) : -1;
+    var index;
+    for (index = start + 1; index < inputs.length; index += 1) {
+      if (readingFigureMissing(inputs[index])) {
+        focusReading(inputs[index]);
+        return;
+      }
+    }
+    if (current && active !== current) focusReading(current);
+  }
+
   function confirmPhoto(input) {
     var file = input.files && input.files[0];
     if (!file) return;
@@ -281,12 +315,15 @@
       return queue.keepPhoto(photoStore, entryDate, photo).then(function (kept) {
         if (kept) {
           markPhotoKept(tile);
+          advanceAfterPhoto(tile);
           return;
         }
         return queue.listPhotos(photoStore, entryDate).then(function (rows) {
           var still = (rows || []).some(function (row) { return row && row.name === input.name; });
-          if (still) markPhotoKept(tile);
-          else showStatus("pending", queue.PHOTO_DETAIL);
+          if (still) {
+            markPhotoKept(tile);
+            advanceAfterPhoto(tile);
+          } else showStatus("pending", queue.PHOTO_DETAIL);
         });
       });
     });

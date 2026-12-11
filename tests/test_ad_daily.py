@@ -1417,6 +1417,16 @@ class AdDailyTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
+    def test_photo_ok_moves_to_the_next_empty_reading(self):
+        script = os.path.join(os.path.dirname(__file__), "ad_photo_advance_client.js")
+        completed = subprocess.run(
+            ["node", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
     def test_queued_post_saves_and_an_older_copy_does_not_overwrite(self):
         import app as dashboard
         from services.auth import create_user, get_user_by_email
