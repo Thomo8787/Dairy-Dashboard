@@ -285,7 +285,7 @@
   <section class="home-section" id="home-health" aria-label="Health" hidden>
     <div class="health-display" role="radiogroup" aria-label="Health tile figures">
       {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
-      <button type="button" class="health-display-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
+      <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
       {% endfor %}
     </div>
     {% for farm in farms %}
@@ -328,7 +328,7 @@
           ('scours', 'Scours', health_disease_href('SCOURS', stock='calves')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='calves')),
         ] %}
-        <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" aria-label="Dairy calves {{ label }}">
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" data-health-figures="1" aria-label="Dairy calves {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
@@ -339,7 +339,7 @@
           <p class="widget-title" title="Average daily gain (kg/day) from birth weight to the latest weight by 110 days of age, weighed in the last 30 days">—</p>
           <p class="widget-sub" title="Average daily gain from birth weight to the latest weight by 110 days of age, weighed in the 90 days before that">—</p>
         </a>
-        <a href="#home-health" class="home-widget status-loading" data-scope="calves" data-metric="unweighed" aria-label="Dairy calves Not weighed">
+        <a href="#home-health" class="home-widget status-loading" data-scope="calves" data-metric="unweighed" data-health-figures="1" aria-label="Dairy calves Not weighed">
           <p class="widget-kicker">Not weighed</p>
           <p class="widget-title" title="Dairy calves who reached 100 days in the last 30 days with no weight in the 30 days up to that day">—</p>
           <p class="widget-sub" title="Same count over the 90 days before that ÷ 3">—</p>
@@ -363,7 +363,7 @@
               ('scours', 'Scours', 'scours'),
               ('pneumonia', 'Pneumonia', 'pneumonia'),
             ] %}
-            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" aria-label="Beef {{ code }} - {{ label }}">
+            <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="Beef {{ code }} - {{ label }}">
               <p class="widget-kicker">{{ code }} - {{ label }}</p>
               <p class="widget-title">—</p>
               <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
@@ -386,7 +386,7 @@
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='youngstock')),
           ('da', 'Displaced abomasum', health_disease_href('DA', stock='youngstock')),
         ] %}
-        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" aria-label="Youngstock {{ label }}">
+        <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" data-health-figures="1" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
           <p class="widget-title">—</p>
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
@@ -402,7 +402,7 @@
           <p class="widget-title" title="Average daily gain to the weight nearest 335 days (within 30 days of that age), weighed in the last 30 days">—</p>
           <p class="widget-sub" title="Average daily gain to the weight nearest 335 days (within 30 days of that age), weighed in the 90 days before that">—</p>
         </a>
-        <a href="#home-health" class="home-widget status-loading" data-scope="youngstock" data-metric="under_390" aria-label="Youngstock Under 390 kg">
+        <a href="#home-health" class="home-widget status-loading" data-scope="youngstock" data-metric="under_390" data-health-figures="1" aria-label="Youngstock Under 390 kg">
           <p class="widget-kicker">Under 390 kg</p>
           <p class="widget-title" title="Youngstock under 390 kg at the weight nearest 335 days (within 30 days of that age) in the last 30 days">—</p>
           <p class="widget-sub" title="Same count over the 90 days before that ÷ 3">—</p>
@@ -490,7 +490,9 @@
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
-  const displayButtons = [...document.querySelectorAll(".health-display-btn")];
+  // Daily gain stays the kg/day figure in count, percent, and both.
+  const gainMetrics = new Set(["growth", "dlwg_6", "dlwg_11"]);
+  const displayButtons = [...document.querySelectorAll(".health-display [data-health-display]")];
   const displayModes = new Set(["count", "percent", "both"]);
   let healthMode = "count";
   let herdData = null;
@@ -601,7 +603,7 @@
       const suffix = tile.dataset.suffix || "";
       const decimals = tile.dataset.decimals || "";
       const format = rateMetrics.has(metric) ? formatRate : formatWhole;
-      const healthTile = tile.dataset.healthFigures === "1";
+      const healthTile = tile.dataset.healthFigures === "1" && !gainMetrics.has(metric);
       const mode = healthTile ? healthMode : "count";
       tile.className = subKey ? `home-widget status-${status}` : "home-widget status-unknown";
       if (mode === "both") tile.classList.add("is-both");
@@ -959,7 +961,7 @@
 {% endif %}
 <script>
 (() => {
-  const buttons = [...document.querySelectorAll(".home-screen-btn")];
+  const buttons = [...document.querySelectorAll(".home-screen-switch .home-screen-btn")];
   if (!buttons.length) return;
   const panels = {
     production: document.getElementById("home-production"),

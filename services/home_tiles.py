@@ -24,7 +24,7 @@ from services.conception_report import conception_issues
 from services.database import AppSetting
 from services.issue_archive import present_sire_issues
 from services.events_common import (
-    attach_farm_health_percents,
+    attach_health_tile_percents,
     build_dairy_semen_30d,
     build_home_herd_summary,
     health_issues,
@@ -156,9 +156,9 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     public.setdefault("youngstock", {})
     public.setdefault("calves", {})
     public.setdefault("beef_calves", [])
-    # Old snapshots have the counts and not the percentages. The herd is
-    # the cows on the farm now, the same lactation-1-and-above group.
-    attach_farm_health_percents(db, public.get("farms") or [])
+    # Old snapshots have the counts and not the percentages. Each group
+    # uses the animals in that tile's herd now.
+    attach_health_tile_percents(db, public)
     return public
 
 
