@@ -1115,6 +1115,18 @@ html:has(.ad-page) {
   border-top-color: #b86e00;
 }
 
+.ad-summary-icon {
+  display: block;
+  width: 2.85rem;
+  height: 2.85rem;
+  margin: 0 0 0.4rem;
+  flex: none;
+}
+
+.ad-summary-icon-hole {
+  fill: var(--panel);
+}
+
 .ad-summary-kicker {
   margin: 0;
   font-size: 0.98rem;
