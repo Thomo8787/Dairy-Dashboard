@@ -15,21 +15,35 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
 from services.ad_plant import (  # noqa: E402
     FEED_FIELDS,
+    PARAMETER_SEEDS,
     READING_FIELDS,
     AdDailyError,
+    calc_kind,
+    calculated_figure,
     export_photos_zip,
     feed_sheet_columns,
+    limit_tone,
     load_day,
+    load_reading_parameters,
     load_sheet,
     meters_due_for_photo,
     photo_schedule,
     reading_sheet_rows,
     replace_photo_schedule,
     resolve_sheet_window,
+    round_half_away_from_zero,
     save_day,
     save_photo,
+    save_reading_parameters,
 )
-from services.database import AdDailyEntry, AdMeterPhoto, AdPhotoSchedule, get_session, init_db  # noqa: E402
+from services.database import (  # noqa: E402
+    AdDailyEntry,
+    AdMeterPhoto,
+    AdPhotoSchedule,
+    AdReadingParameter,
+    get_session,
+    init_db,
+)
 
 MON = date(2026, 12, 7)  # Monday
 TUE = date(2026, 12, 8)
@@ -242,8 +256,8 @@ class AdDailyTests(unittest.TestCase):
         groups = [row["name"] for row in reading_sheet_rows() if row["kind"] == "group"]
         self.assertEqual(fields[:6], ["weather", "time", "initials", "ch4", "h2s", "o2"])
         self.assertEqual(
-            groups[:4],
-            ["Gas quality", "Temperatures", "Tank levels", "A2 meter hours"],
+            groups[:5],
+            ["Gas quality", "Temperatures", "Tank levels", "Feedrate", "A2 meter hours"],
         )
         self.assertIn("m101", fields)
         self.assertIn("m574", fields)
@@ -352,6 +366,9 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(
             fields[fields.index("pre_treatment_3") + 1 : fields.index("m101")],
             [
+                "digestate_temp_1",
+                "digestate_temp_2",
+                "digestate_temp_3",
                 "lt2",
                 "pt6",
                 "lt10",
@@ -360,6 +377,7 @@ class AdDailyTests(unittest.TestCase):
                 "digestate_level",
                 "digestate_gas_holder",
                 "lt8",
+                "feedrate_hmi",
             ],
         )
 
@@ -463,7 +481,7 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(march["months"][0]["iso"], "2026-03")
         self.assertEqual(march["months"][-1]["iso"], "2026-12")
 
-    def test_ad_menu_has_the_three_submenus(self):
+    def test_ad_menu_has_the_readings_feeds_and_parameters(self):
         from services.navigation import NAV_ITEMS
 
         ad = next(item for item in NAV_ITEMS if item["id"] == "ad")
@@ -473,6 +491,7 @@ class AdDailyTests(unittest.TestCase):
                 ("Enter Meter Readings", "ad_daily"),
                 ("Daily Readings", "ad_readings"),
                 ("Daily Feeds", "ad_feeds"),
+                ("Parameters", "ad_parameters"),
             ],
         )
 
@@ -611,7 +630,17 @@ class AdDailyTests(unittest.TestCase):
         self.assertLess(html.index('data-ad-field="pre_treatment_tank"'), html.index('data-ad-field="digestate_level"'))
         self.assertLess(html.index('data-ad-field="digestate_level"'), html.index('data-ad-field="digestate_gas_holder"'))
         self.assertLess(html.index('data-ad-field="digestate_gas_holder"'), html.index('data-ad-field="lt8"'))
-        self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="m101"'))
+        self.assertLess(html.index('data-ad-field="pre_treatment_3"'), html.index('data-ad-field="digestate_temp_1"'))
+        self.assertLess(html.index('data-ad-field="digestate_temp_1"'), html.index('data-ad-field="digestate_temp_2"'))
+        self.assertLess(html.index('data-ad-field="digestate_temp_3"'), html.index('data-ad-field="lt2"'))
+        self.assertIn("Digestate temp 1", html)
+        self.assertIn("Digestate temp 2", html)
+        self.assertIn("Digestate temp 3", html)
+        self.assertIn("Feedrate from HMI", html)
+        self.assertIn('name="digestate_temp_1"', entry_html)
+        self.assertIn('name="feedrate_hmi"', entry_html)
+        self.assertLess(html.index('data-ad-field="lt8"'), html.index('data-ad-field="feedrate_hmi"'))
+        self.assertLess(html.index('data-ad-field="feedrate_hmi"'), html.index('data-ad-field="m101"'))
         self.assertIn("Meter output readings", html)
         self.assertIn("CHP 1 Export (733) Meter", html)
         self.assertIn("CHP 2 Export KW", html)
@@ -719,6 +748,297 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("Which meters need a photo", photos_html)
         self.assertIn('name="days_m101"', photos_html)
         self.assertIn("Download photos", photos_html)
+
+    def test_rounding_matches_excel_integer_format(self):
+        self.assertEqual(round_half_away_from_zero("49.08"), 49)
+        self.assertEqual(round_half_away_from_zero(49.5), 50)
+        self.assertEqual(round_half_away_from_zero(48.5), 49)
+        self.assertEqual(round_half_away_from_zero(2.5), 3)
+        self.assertEqual(round_half_away_from_zero(-1.5), -2)
+        self.assertEqual(round_half_away_from_zero(-2.5), -3)
+        tt1 = next(field for field in READING_FIELDS if field.key == "tt1")
+        self.assertIsNone(calculated_figure(tt1, None, None, False))
+        self.assertIsNone(calculated_figure(tt1, "", None, True))
+        self.assertEqual(calculated_figure(tt1, 40.51, None, False), 41)
+        self.assertEqual(calculated_figure(tt1, 40.49, None, False), 40)
+
+    def test_meter_difference_uses_yesterday_and_treats_zero_today_as_zero(self):
+        m101 = next(field for field in READING_FIELDS if field.key == "m101")
+        fit = next(field for field in READING_FIELDS if field.key == "fit_meter")
+        self.assertEqual(calculated_figure(m101, 5116, 5112, True), 4)
+        self.assertEqual(calculated_figure(fit, 100.6, 90.1, True), 11)
+        self.assertEqual(calculated_figure(m101, 80, None, True), 80)
+        self.assertEqual(calculated_figure(m101, 0, 5112, True), 0)
+        self.assertEqual(calculated_figure(m101, 0, 5112, False), 0)
+        self.assertEqual(calculated_figure(m101, None, 5112, True), 0)
+        self.assertEqual(calculated_figure(m101, "", None, False), 0)
+        self.assertIsNone(calculated_figure(m101, 5116, None, False))
+        self.assertIsNone(calculated_figure(fit, 12.4, None, False))
+
+    def test_colour_uses_saved_limits_and_ignores_equals(self):
+        self.assertEqual(limit_tone(41, 35, 40), "above")
+        self.assertEqual(limit_tone(40, 35, 40), "")
+        self.assertEqual(limit_tone(34, 35, 40), "below")
+        self.assertEqual(limit_tone(35, 35, 40), "")
+        self.assertEqual(limit_tone(0, None, 5), "")
+        self.assertEqual(limit_tone(6, None, 5), "above")
+        self.assertEqual(limit_tone(None, 35, 40), "")
+
+        with get_session() as db:
+            save_day(db, WED, readings={"tt1": "49.08", "m101": "100", "fit_meter": "250"})
+            sheet = load_sheet(db, WED, days=2, today=THU)
+        tuesday, wednesday = sheet["columns"]
+        self.assertEqual(tuesday["iso"], "2026-12-08")
+        self.assertFalse(tuesday["has_entry"])
+        self.assertEqual(wednesday["reading_cells"]["tt1"], "49.08")
+        self.assertEqual(wednesday["calculated_cells"]["tt1"], "49")
+        self.assertEqual(wednesday["calculated_cells"]["m101"], "")
+        self.assertEqual(wednesday["calculated_tones"]["m101"], "")
+        self.assertEqual(wednesday["calculated_cells"]["fit_meter"], "")
+        self.assertEqual(tuesday["calculated_cells"]["m101"], "0")
+        self.assertEqual(tuesday["calculated_cells"]["fit_meter"], "0")
+        self.assertEqual(tuesday["calculated_tones"]["m101"], "")
+
+        with get_session() as db:
+            save_day(db, TUE, readings={"m101": "90"})
+            save_day(db, WED, readings={"tt1": "49.08", "m101": "0", "fit_meter": "250"})
+            zero_today = load_sheet(db, WED, days=1, today=THU)
+        self.assertEqual(zero_today["columns"][0]["calculated_cells"]["m101"], "0")
+
+        with get_session() as db:
+            save_day(db, WED, readings={"tt1": "49.08", "m101": "100", "fit_meter": "250"})
+            save_reading_parameters(db, {"high_tt1": "49", "low_tt1": "35"})
+            equal = load_sheet(db, WED, days=1, today=THU)
+        self.assertEqual(equal["columns"][0]["calculated_cells"]["tt1"], "49")
+        self.assertEqual(equal["columns"][0]["calculated_tones"]["tt1"], "")
+        self.assertEqual(equal["columns"][0]["calculated_cells"]["m101"], "10")
+        self.assertEqual(equal["columns"][0]["reading_cells"]["tt1"], "49.08")
+
+        with get_session() as db:
+            save_reading_parameters(
+                db,
+                {"high_tt1": "40", "low_tt1": "35", "low_m101": "12", "high_m101": "20"},
+            )
+            coloured = load_sheet(db, WED, days=1, today=THU)
+        self.assertEqual(coloured["columns"][0]["calculated_tones"]["tt1"], "above")
+        self.assertEqual(coloured["columns"][0]["calculated_tones"]["m101"], "below")
+        self.assertEqual(coloured["parameters"]["tt1"]["high_label"], "40")
+        self.assertEqual(coloured["parameters"]["tt1"]["low_label"], "35")
+
+        digestate = next(field for field in READING_FIELDS if field.key == "digestate_temp_1")
+        feedrate = next(field for field in READING_FIELDS if field.key == "feedrate_hmi")
+        self.assertEqual(calc_kind(digestate), "round")
+        self.assertEqual(calc_kind(feedrate), "round")
+        self.assertIsNone(calculated_figure(digestate, "", None, True))
+        with get_session() as db:
+            save_day(
+                db,
+                WED,
+                readings={
+                    "digestate_temp_1": "46.6",
+                    "digestate_temp_2": "48.5",
+                    "feedrate_hmi": "11999.4",
+                },
+            )
+            extra = load_sheet(db, WED, days=1, today=THU)
+        column = extra["columns"][0]
+        self.assertEqual(column["reading_cells"]["digestate_temp_1"], "46.6")
+        self.assertEqual(column["calculated_cells"]["digestate_temp_1"], "47")
+        self.assertEqual(column["calculated_tones"]["digestate_temp_1"], "")
+        self.assertEqual(column["calculated_cells"]["digestate_temp_2"], "49")
+        self.assertEqual(column["calculated_tones"]["digestate_temp_2"], "above")
+        self.assertEqual(column["calculated_cells"]["feedrate_hmi"], "11999")
+        self.assertEqual(column["calculated_tones"]["feedrate_hmi"], "below")
+
+    def test_sheet_parameters_match_the_spreadsheet_and_a_save_does_not_touch_readings(self):
+        both = [key for key, low, high in PARAMETER_SEEDS if low is not None and high is not None]
+        high_only = [key for key, low, high in PARAMETER_SEEDS if low is None and high is not None]
+        low_only = [key for key, low, high in PARAMETER_SEEDS if low is not None and high is None]
+        self.assertEqual(len(both), 20)
+        self.assertEqual(len(high_only), 62)
+        self.assertEqual(low_only, [])
+        seeds = {key: (low, high) for key, low, high in PARAMETER_SEEDS}
+        self.assertEqual(seeds["tt1"], (35, 40))
+        self.assertEqual(seeds["tt5"], (45, 80))
+        self.assertEqual(seeds["tt6"], (40, 75))
+        self.assertEqual(seeds["separated_digestate"], (6, 85))
+        self.assertEqual(seeds["digestate_level"], (80, 112))
+        self.assertEqual(seeds["digestate_temp_1"], (35, 47))
+        self.assertEqual(seeds["digestate_temp_2"], (35, 48))
+        self.assertEqual(seeds["digestate_temp_3"], (35, 48))
+        self.assertEqual(seeds["lt8"], (85, 120))
+        self.assertEqual(seeds["feedrate_hmi"], (12000, 25000))
+        self.assertEqual(seeds["m101"], (None, 5))
+        self.assertEqual(seeds["m102"], (None, 12))
+        self.assertEqual(seeds["m301"], (None, 10))
+        self.assertEqual(seeds["m574"], (None, 25))
+        self.assertEqual(seeds["fit_meter"], (None, 12000))
+        self.assertEqual(seeds["import_mpan"], (None, 1))
+        self.assertEqual(seeds["ad_site"], (None, 2000))
+        self.assertEqual(seeds["dryer_use"], (None, 750))
+        self.assertEqual(seeds["chp_heat"], (None, 12))
+        self.assertNotIn("ch4", seeds)
+        self.assertNotIn("h2s", seeds)
+        self.assertNotIn("o2", seeds)
+        self.assertNotIn("chp_2_export", seeds)
+        self.assertNotIn("alh_farm_use_1", seeds)
+        self.assertNotIn("alh_farm_use_2", seeds)
+        self.assertNotIn("m104", seeds)
+        self.assertNotIn("m106", seeds)
+        self.assertNotIn("m203", seeds)
+
+        with get_session() as db:
+            db.query(AdReadingParameter).delete(synchronize_session=False)
+        init_db()
+        with get_session() as db:
+            stored = load_reading_parameters(db)
+        self.assertEqual(stored["tt1"]["low"], 35)
+        self.assertEqual(stored["tt1"]["high"], 40)
+        self.assertEqual(stored["digestate_temp_1"]["low"], 35)
+        self.assertEqual(stored["digestate_temp_1"]["high"], 47)
+        self.assertEqual(stored["feedrate_hmi"]["low"], 12000)
+        self.assertEqual(stored["feedrate_hmi"]["high"], 25000)
+        self.assertIsNone(stored["m101"]["low"])
+        self.assertEqual(stored["m101"]["high"], 5)
+        self.assertEqual(stored["import_mpan"]["high"], 1)
+
+        with get_session() as db:
+            save_day(db, WED, readings={"ch4": "57.29", "tt1": "39.34", "m101": "5112"})
+            before = db.query(AdDailyEntry).filter_by(entry_date=WED).one()
+            readings_json = before.readings_json
+            feeds_json = before.feeds_json
+            save_reading_parameters(
+                db,
+                {"low_tt1": "30", "high_tt1": "48", "low_m101": "", "high_m101": "8"},
+                updated_by="tester@example.com",
+            )
+            after = db.query(AdDailyEntry).filter_by(entry_date=WED).one()
+        self.assertEqual(after.readings_json, readings_json)
+        self.assertEqual(after.feeds_json, feeds_json)
+        with get_session() as db:
+            stored = load_reading_parameters(db)
+        self.assertEqual(stored["tt1"]["low"], 30)
+        self.assertEqual(stored["tt1"]["high"], 48)
+        self.assertIsNone(stored["m101"]["low"])
+        self.assertEqual(stored["m101"]["high"], 8)
+
+        init_db()
+        with get_session() as db:
+            stored = load_reading_parameters(db)
+            loaded = load_day(db, WED)
+        self.assertEqual(stored["tt1"]["high"], 48)
+        self.assertEqual(loaded["readings"]["ch4"], 57.29)
+        self.assertEqual(loaded["readings"]["tt1"], 39.34)
+        self.assertEqual(loaded["readings"]["m101"], 5112)
+
+        with self.assertRaises(AdDailyError):
+            with get_session() as db:
+                save_reading_parameters(db, {"high_tt1": "hot", "low_tt1": "30"})
+        with get_session() as db:
+            stored = load_reading_parameters(db)
+        self.assertEqual(stored["tt1"]["high"], 48)
+
+    def test_parameters_page_saves_for_an_ad_user_and_colours_the_calculated_table(self):
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        email = "ad-params@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        with get_session() as db:
+            db.query(AdReadingParameter).delete(synchronize_session=False)
+        init_db()
+        with get_session() as db:
+            save_day(db, TUE, readings={"m101": "1000", "tt1": "40"})
+            save_day(db, WED, readings={"m101": "1008", "tt1": "49.08", "ch4": "57.29"})
+
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+
+        page = client.get("/ad/parameters")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertRegex(
+            html,
+            r'class="nav-sub-link is-active"\s+href="/ad/parameters"\s*>\s*Parameters',
+        )
+        self.assertIn('name="low_tt1"', html)
+        self.assertIn('name="high_tt1"', html)
+        self.assertIn('value="35"', html)
+        self.assertIn('value="40"', html)
+        self.assertIn('name="high_m101"', html)
+        self.assertIn('name="low_m101"', html)
+        self.assertNotIn('name="low_ch4"', html)
+        self.assertNotIn('name="high_chp_2_export"', html)
+        self.assertNotIn("Hydraulic Pack", html)
+        self.assertNotIn("M104", html)
+        self.assertNotIn("M203", html)
+        self.assertIn("Digester Temperature No.1", html)
+        self.assertIn("Sump Pump", html)
+
+        saved = client.post(
+            "/ad/parameters",
+            data={"low_tt1": "36", "high_tt1": "42", "high_m101": "6", "low_m101": ""},
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+        saved_html = saved.get_data(as_text=True)
+        self.assertIn("Parameters saved.", saved_html)
+        self.assertRegex(saved_html, r'name="low_tt1"[^>]*value="36"')
+        self.assertRegex(saved_html, r'name="high_tt1"[^>]*value="42"')
+        self.assertRegex(saved_html, r'name="high_m101"[^>]*value="6"')
+        self.assertRegex(saved_html, r'name="low_m101"[^>]*value=""')
+
+        with get_session() as db:
+            loaded = load_day(db, WED)
+        self.assertEqual(loaded["readings"]["tt1"], 49.08)
+        self.assertEqual(loaded["readings"]["m101"], 1008)
+        self.assertEqual(loaded["readings"]["ch4"], 57.29)
+
+        calculated = client.get("/ad/readings?from=2026-12&to=2026-12")
+        self.assertEqual(calculated.status_code, 200)
+        calculated_html = calculated.get_data(as_text=True)
+        self.assertIn('data-readings-mode="calculated"', calculated_html)
+        self.assertIn(">Calculated<", calculated_html)
+        self.assertIn("Actual readings", calculated_html)
+        self.assertIn("Low 36", calculated_html)
+        self.assertIn("High 42", calculated_html)
+        self.assertIn("High 6", calculated_html)
+        self.assertRegex(
+            calculated_html,
+            r'data-ad-field="tt1"[\s\S]*?class="[^"]*is-above[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*49\s*<',
+        )
+        self.assertRegex(
+            calculated_html,
+            r'data-ad-field="m101"[\s\S]*?class="[^"]*is-above[^"]*"[^>]*data-ad-day="2026-12-09"[^>]*>\s*8\s*<',
+        )
+        self.assertIn("57.29", calculated_html)
+        self.assertNotIn("is-above", calculated_html[calculated_html.index('data-ad-field="ch4"'):calculated_html.index('data-ad-field="h2s"')])
+
+        actual = client.get("/ad/readings?from=2026-12&to=2026-12&mode=actual")
+        actual_html = actual.get_data(as_text=True)
+        self.assertIn('data-readings-mode="actual"', actual_html)
+        self.assertIn("49.08", actual_html)
+        self.assertNotIn("is-above", actual_html)
+        self.assertNotIn("is-below", actual_html)
+        self.assertNotIn("Low 36", actual_html)
+        self.assertIn('name="mode" value="actual"', actual_html)
+
+        rejected = client.post(
+            "/ad/parameters",
+            data={"low_tt1": "nope", "high_tt1": "42"},
+            follow_redirects=True,
+        )
+        self.assertIn("needs a number", rejected.get_data(as_text=True))
+        with get_session() as db:
+            stored = load_reading_parameters(db)
+        self.assertEqual(stored["tt1"]["low"], 36)
+        self.assertEqual(stored["tt1"]["high"], 42)
 
 
 def _zip_contents(payload: bytes):

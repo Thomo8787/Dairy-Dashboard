@@ -52,6 +52,10 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(sample["readings"]["pre_treatment_1"], 37.4)
         self.assertEqual(sample["readings"]["pre_treatment_2"], 41.5)
         self.assertEqual(sample["readings"]["pre_treatment_3"], 37.89)
+        self.assertNotIn("digestate_temp_1", sample["readings"])
+        self.assertNotIn("digestate_temp_2", sample["readings"])
+        self.assertNotIn("digestate_temp_3", sample["readings"])
+        self.assertEqual(sample["readings"]["feedrate_hmi"], 32100)
         self.assertEqual(sample["readings"]["lt2"], 88.81)
         self.assertEqual(sample["readings"]["pt6"], 97)
         self.assertEqual(sample["readings"]["lt10"], 92.02)
@@ -112,6 +116,11 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(loaded["cattle_slurry_m3"], 229)
         self.assertEqual(loaded["total_dry_feed_kg"], 34360)
         self.assertEqual(loaded["updated_by"], "spreadsheet")
+        self.assertEqual(loaded["readings"]["feedrate_hmi"], 32100)
+        earlier = by_date[date(2026, 11, 12)]
+        self.assertEqual(earlier["readings"]["digestate_temp_1"], 40.88)
+        self.assertEqual(earlier["readings"]["digestate_temp_2"], 40.85)
+        self.assertEqual(earlier["readings"]["digestate_temp_3"], 40.79)
 
     def test_a_saved_day_is_not_replaced(self):
         with get_session() as db:
@@ -164,6 +173,16 @@ class AdHistoryTests(unittest.TestCase):
         readings["E27"] = 38.2
         readings["C29"] = "Pre-Treatment No.3 Temperature"
         readings["E29"] = 38.8
+        readings["C32"] = "Digestate temp 1"
+        readings["E32"] = 38.4
+        readings["C33"] = "HIGH PARMETER ="
+        readings["E33"] = 99
+        readings["C34"] = "Digestate temp 2"
+        readings["E34"] = 42.3
+        readings["C36"] = "Digestate temp 3"
+        readings["E36"] = 38.1
+        readings["C56"] = "Feedrate from HMI"
+        readings["E56"] = 18000
         readings["B59"] = "M101"
         readings["C59"] = "Sump Pump"
         readings["E59"] = 1200
@@ -222,6 +241,11 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(eighth["readings"]["pre_treatment_1"], 37.4)
         self.assertEqual(eighth["readings"]["pre_treatment_2"], 38.2)
         self.assertEqual(eighth["readings"]["pre_treatment_3"], 38.8)
+        self.assertEqual(eighth["readings"]["digestate_temp_1"], 38.4)
+        self.assertEqual(eighth["readings"]["digestate_temp_2"], 42.3)
+        self.assertEqual(eighth["readings"]["digestate_temp_3"], 38.1)
+        self.assertEqual(eighth["readings"]["feedrate_hmi"], 18000)
+        self.assertNotIn(99, eighth["readings"].values())
         self.assertEqual(eighth["readings"]["m101"], 1200)
         self.assertEqual(eighth["readings"]["fit_meter"], 44453217)
         self.assertEqual(eighth["readings"]["chp_2_export"], 9069979)
@@ -265,6 +289,8 @@ class AdHistoryTests(unittest.TestCase):
                 "pre_treatment_1": 37.4,
                 "pre_treatment_2": 41.5,
                 "separated_digestate": 12.5,
+                "digestate_temp_1": 38.4,
+                "feedrate_hmi": 18000,
                 "ch4": 57.29,
             },
         }
@@ -280,6 +306,8 @@ class AdHistoryTests(unittest.TestCase):
         self.assertEqual(loaded["readings"]["pre_treatment_1"], 37.4)
         self.assertEqual(loaded["readings"]["pre_treatment_2"], 41.5)
         self.assertEqual(loaded["readings"]["separated_digestate"], 12.5)
+        self.assertEqual(loaded["readings"]["digestate_temp_1"], 38.4)
+        self.assertEqual(loaded["readings"]["feedrate_hmi"], 18000)
         self.assertNotIn("pre_treatment_3", loaded["readings"])
         self.assertEqual(loaded["readings"]["ch4"], 57.29)
         self.assertEqual(kept["readings"], {"tt1": 1, "ch4": 2})

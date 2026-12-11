@@ -18,9 +18,13 @@ from services.ad_plant import (
     group_fields,
     list_photos,
     load_day,
+    load_reading_parameters,
     load_sheet,
     meters_due_for_photo,
     normalize_view,
+    parameter_editor_rows,
+    parameter_inputs_from_form,
+    parameter_inputs_from_store,
     photo_schedule,
     raw_inputs,
     reading_sheet_rows,
@@ -28,6 +32,7 @@ from services.ad_plant import (
     resolve_sheet_window,
     save_day,
     save_photo,
+    save_reading_parameters,
 )
 from services.ad_weather import opening_reading_inputs
 from services.auth import current_user, permission_required
@@ -178,6 +183,9 @@ def register_ad_routes(app, page_context_fn):
             flash(f"Saved {entry_date.strftime('%-d %b %Y')}.", "success")
         return _back(entry_date, view)
 
+    def _readings_mode():
+        return "actual" if request.args.get("mode") == "actual" else "calculated"
+
     def _render_sheet(kind):
         endpoint = "ad_readings" if kind == "readings" else "ad_feeds"
         title = "Daily Readings" if kind == "readings" else "Daily Feeds"
@@ -198,8 +206,36 @@ def register_ad_routes(app, page_context_fn):
                 ad_sheet=ad_sheet,
                 reading_rows=reading_sheet_rows(),
                 slider=window,
+                readings_mode=_readings_mode() if kind == "readings" else "",
             ),
         )
+
+    def _render_parameters(values):
+        return render_template(
+            "ad/parameters.html",
+            **page_context_fn(
+                "ad_parameters",
+                parameter_rows=parameter_editor_rows(values),
+            ),
+        )
+
+    @app.route("/ad/parameters", methods=["GET", "POST"])
+    @permission_required("perm_ad")
+    def ad_parameters():
+        if request.method == "POST":
+            user = current_user()
+            email = user.email if user else ""
+            try:
+                with get_session() as db:
+                    save_reading_parameters(db, request.form, updated_by=email)
+            except AdDailyError as exc:
+                flash(str(exc), "error")
+                return _render_parameters(parameter_inputs_from_form(request.form))
+            flash("Parameters saved.", "success")
+            return redirect(url_for("ad_parameters"))
+        with get_session() as db:
+            stored = load_reading_parameters(db)
+        return _render_parameters(parameter_inputs_from_store(stored))
 
     def _sheet_page(kind):
         return _render_sheet(kind)

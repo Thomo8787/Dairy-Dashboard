@@ -22,13 +22,28 @@
       <input type="range" id="to-slider" min="0" max="0" value="0" aria-label="To month">
       <span class="ad-month-label" id="to-label"></span>
     </label>
+    {% if sheet_kind == 'readings' %}
+      <input type="hidden" name="mode" value="{{ readings_mode }}">
+    {% endif %}
   </form>
   <p class="ad-sheet-range">{{ ad_sheet.range_label }}</p>
 
   {% if sheet_kind == 'readings' %}
-    <section class="ad-sheet-block" aria-labelledby="ad-readings-heading">
+    <section class="ad-sheet-block" aria-labelledby="ad-readings-heading" data-readings-mode="{{ readings_mode }}">
       <h2 id="ad-readings-heading" class="ad-sheet-title">Daily Readings</h2>
-      <p class="ad-quiet">One column per day. The latest day sits beside the names. Scroll right for older days.</p>
+      <div class="ad-mode" role="group" aria-label="Show calculated or actual readings">
+        <a
+          class="ad-tab {% if readings_mode == 'calculated' %}is-active{% endif %}"
+          href="{{ url_for(sheet_endpoint, **{'from': slider['from'], 'to': slider['to'], 'mode': 'calculated'}) }}"
+          {% if readings_mode == 'calculated' %}aria-current="page"{% endif %}
+        >Calculated</a>
+        <a
+          class="ad-tab {% if readings_mode == 'actual' %}is-active{% endif %}"
+          href="{{ url_for(sheet_endpoint, **{'from': slider['from'], 'to': slider['to'], 'mode': 'actual'}) }}"
+          {% if readings_mode == 'actual' %}aria-current="page"{% endif %}
+        >Actual readings</a>
+      </div>
+      <p class="ad-quiet">One column per day. The latest day sits beside the names. Scroll right for older days. Calculated rounds temperatures and tank levels, and shows each meter as today minus yesterday. Blue is above the high limit, red is below the low limit.</p>
       <div class="ad-sheet-scroll" id="ad-readings-sheet" tabindex="0">
         <table class="ad-sheet">
           <caption class="sr-only">Daily Readings, {{ ad_sheet.range_label }}. The newest day is the first column.</caption>
@@ -59,9 +74,20 @@
                     {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
                     <span class="ad-sheet-name">{{ field.label }}</span>
                     {% if field.unit %}<span class="ad-unit">{{ field.unit }}</span>{% endif %}
+                    {% if readings_mode == 'calculated' and ad_sheet.parameters.get(field.key) and (ad_sheet.parameters[field.key].low_label or ad_sheet.parameters[field.key].high_label) %}
+                      <span class="ad-limits">
+                        {% if ad_sheet.parameters[field.key].low_label %}Low {{ ad_sheet.parameters[field.key].low_label }}{% endif %}
+                        {% if ad_sheet.parameters[field.key].low_label and ad_sheet.parameters[field.key].high_label %} · {% endif %}
+                        {% if ad_sheet.parameters[field.key].high_label %}High {{ ad_sheet.parameters[field.key].high_label }}{% endif %}
+                      </span>
+                    {% endif %}
                   </th>
                   {% for day in ad_sheet.columns|reverse %}
-                    <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %}" data-ad-day="{{ day.iso }}">{{ day.reading_cells[field.key] }}</td>
+                    {% if readings_mode == 'calculated' %}
+                      <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %} {% if day.calculated_tones[field.key] == 'above' %}is-above{% elif day.calculated_tones[field.key] == 'below' %}is-below{% endif %}" data-ad-day="{{ day.iso }}">{{ day.calculated_cells[field.key] }}</td>
+                    {% else %}
+                      <td class="{% if field.kind != 'number' %}is-text{% endif %} {% if day.is_selected %}is-selected{% endif %}" data-ad-day="{{ day.iso }}">{{ day.reading_cells[field.key] }}</td>
+                    {% endif %}
                   {% endfor %}
                 </tr>
               {% endif %}
