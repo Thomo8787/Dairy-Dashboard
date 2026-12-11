@@ -33,7 +33,9 @@ _MAX_YEAR = 2030
 _DESCRIPTION_FIELDS = {
     "ch4 pre sulphur plant": "ch4",
     "h2s pre sulphur": "h2s",
+    "h2s post sulphur": "h2s_post",
     "o2 pre sulphur plant": "o2",
+    "o2 post sulphur plant": "o2_post",
     "digester temperature no.1": "tt1",
     "digester temperature no.2": "tt2",
     "digester temperature no.3": "tt3",
