@@ -414,6 +414,11 @@
           <p class="widget-title" title="Dairy heifers in the current herd file who are do not breed and over 500 days of age: lactation 0, female, dairy sire">—</p>
           <p class="widget-sub" title="The herd file keeps only the current animals, so this is not a 3-month average.">Current herd</p>
         </a>
+        <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="youngstock" data-metric="calved_in" data-always-percent="1" data-suffix="%" data-decimals="1" aria-label="Youngstock calved into the herd">
+          <p class="widget-kicker">Calved in</p>
+          <p class="widget-title" title="Of dairy heifer calves born 24 to 27 months ago, the percent who have calved or are in calf">—</p>
+          <p class="widget-sub" title="The same percent for dairy heifer calves born 24 to 36 months ago">—</p>
+        </a>
       </div>
     </div>
     <div class="home-farm-block">
@@ -523,6 +528,7 @@
     dlwg_6: "dlwg_6_avg_30d_120",
     dlwg_11: "dlwg_11_avg_30d_120",
     under_390: "under_390_avg_30d_120",
+    calved_in: "calved_in_24_36",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
@@ -663,9 +669,14 @@
       const suffix = tile.dataset.suffix || "";
       const decimals = tile.dataset.decimals || "";
       const format = rateMetrics.has(metric) ? formatRate : formatWhole;
-      const healthTile = tile.dataset.healthFigures === "1" && !gainMetrics.has(metric);
+      const alwaysPercent = tile.dataset.alwaysPercent === "1";
+      const healthTile = tile.dataset.healthFigures === "1" && !gainMetrics.has(metric) && !alwaysPercent;
       const mode = healthTile ? healthMode : "count";
-      tile.className = subKey ? `home-widget status-${status}` : "home-widget status-unknown";
+      // Calved in is already a percent. Count and Both do not change it,
+      // and it has no red, yellow, or green band.
+      tile.className = alwaysPercent
+        ? "home-widget"
+        : (subKey ? `home-widget status-${status}` : "home-widget status-unknown");
       if (mode === "both") tile.classList.add("is-both");
       const per100 = metric === "mastitis";
       const countText = format(value, suffix, decimals);
@@ -697,8 +708,8 @@
       const avgPct = per100
         ? "—"
         : formatHealthPct(row ? row[`${metric}_avg_30d_120_pct`] : null);
-      setFigure(sub, healthFigure(avgText, avgPct, mode, false));
-      sub.className = `widget-sub tone-${status}`;
+      setFigure(sub, healthFigure(avgText, avgPct, alwaysPercent ? "count" : mode, false));
+      sub.className = alwaysPercent ? "widget-sub" : `widget-sub tone-${status}`;
       const subTip = row && (row[`${subKey}_title`] || row[`${metric}_avg_title`]);
       if (subTip) sub.title = subTip;
     });

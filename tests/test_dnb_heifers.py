@@ -152,7 +152,12 @@ class DnbCountTests(unittest.TestCase):
         }
         rebuilt = {
             **old,
-            "youngstock": {**old["youngstock"], "embryo_conception_rate": 48},
+            "youngstock": {
+                **old["youngstock"],
+                "embryo_conception_rate": 48,
+                "calved_in": 80,
+                "calved_in_24_36": 75,
+            },
             "dnb_heifers": [{"farm": "ALH", "dnb": 22, "animals": 40}],
         }
         with get_session() as db:
@@ -211,6 +216,8 @@ class DnbCountTests(unittest.TestCase):
                     "Dairy heifers in the current herd file who are do not breed "
                     "and over 500 days of age."
                 ),
+                "calved_in": 80,
+                "calved_in_24_36": 75,
             },
         }
         with get_session() as db:
