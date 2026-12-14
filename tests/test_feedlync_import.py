@@ -1554,6 +1554,97 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertEqual(report["selected_farm"], "ALH")
         self.assertEqual(report["selected_group"], "milkers")
 
+    def test_two_feeds_for_one_pen_become_one_output(self):
+        init_db()
+        db = SessionLocal()
+        when = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+        day = dt.date(2026, 12, 14)
+        rows = (
+            ("ALH HIGH 1", "Milkers", 40, 86.0, 860, 400, 10, 30),
+            ("alh high 1", "Milking cows", 40, 20.0, 200, 80, 2, 8),
+            ("ALH HIGH 2", "Milkers", 30, 70.0, 300, 150, 5, 12),
+            ("ALH HIGH 2", "Milkers", 30, 30.0, 100, 60, 2, 4),
+            ("ALH SHED 10", "Milkers", 22, 55.0, 220, 110, 5, 9),
+            ("ALH SHED 10", "Milkers", 22, 45.0, 180, 90, 4, 7),
+            ("ALH SHED 9", "Milkers", 18, 60.0, 180, 90, 5, 6),
+            ("ALH SHED 9", "Milkers", 18, 40.0, 120, 60, 3, 4),
+            ("ALH LOW 1", "Milkers", 15, 99.0, 150, 75, 5, 5),
+            ("ALH Premix", "Mix", 100, 60.0, 500, 200, 2, 20),
+            ("ALH Premix", "Mix", 100, 40.0, 300, 100, 1, 10),
+        )
+        try:
+            db.query(FeedRateRecord).delete()
+            for pen_name, ration_name, cows, percent, fresh, dm, dm_cow, cost in rows:
+                db.add(
+                    FeedRateRecord(
+                        farm_id="alh-header",
+                        farm_name="ALH Farm",
+                        ration_name=ration_name,
+                        group_name=pen_name,
+                        cow_count=cows,
+                        feed_percent=percent,
+                        total_fresh=fresh,
+                        total_dm=dm,
+                        dm_kg_per_cow=dm_cow,
+                        cost=cost,
+                        scraped_date=day,
+                        import_timestamp=when,
+                    )
+                )
+            db.commit()
+            report = feed_rations_report(db, selected_group="milkers", selected_farm="ALH")
+        finally:
+            db.close()
+
+        herd = {group["id"]: group for group in report["groups"]}
+        milkers = herd["milkers"]
+        by_name = {pen["name"]: pen for pen in milkers["pens"]}
+        self.assertEqual(
+            list(by_name),
+            ["ALH HIGH 1", "ALH HIGH 2", "ALH LOW 1", "ALH SHED 10", "ALH SHED 9"],
+        )
+        self.assertEqual(milkers["pen_count"], 5)
+        self.assertEqual(milkers["cow_count"], 40 + 30 + 22 + 18 + 15)
+        high = by_name["ALH HIGH 1"]
+        self.assertAlmostEqual(high["feed_percent"], 106.0)
+        self.assertEqual(high["tone"], "orange")
+        self.assertEqual(high["fill"], 100.0)
+        self.assertEqual(high["cow_count"], 40)
+        self.assertEqual(high["total_fresh"], 1060)
+        self.assertEqual(high["total_dm"], 480)
+        self.assertAlmostEqual(high["dm_kg_per_cow"], 12)
+        self.assertEqual(high["cost"], 38)
+        self.assertEqual(high["ration_name"], "Milkers · Milking cows")
+        self.assertAlmostEqual(by_name["ALH HIGH 2"]["feed_percent"], 100.0)
+        self.assertEqual(by_name["ALH HIGH 2"]["cow_count"], 30)
+        self.assertEqual(by_name["ALH HIGH 2"]["ration_name"], "Milkers")
+        self.assertAlmostEqual(by_name["ALH SHED 10"]["feed_percent"], 100.0)
+        self.assertAlmostEqual(by_name["ALH SHED 9"]["feed_percent"], 100.0)
+        self.assertEqual(by_name["ALH LOW 1"]["feed_percent"], 99.0)
+        self.assertEqual(by_name["ALH LOW 1"]["cow_count"], 15)
+        self.assertEqual(by_name["ALH LOW 1"]["total_fresh"], 150)
+        self.assertAlmostEqual(
+            milkers["feed_percent"],
+            (106 * 40 + 100 * 30 + 100 * 22 + 100 * 18 + 99 * 15) / (40 + 30 + 22 + 18 + 15),
+        )
+
+        premix = herd["pre-mixes"]
+        self.assertEqual(premix["pen_count"], 1)
+        self.assertEqual(premix["cow_count"], 0)
+        self.assertEqual(len(premix["pens"]), 1)
+        self.assertEqual(premix["pens"][0]["name"], "ALH Premix")
+        self.assertEqual(premix["pens"][0]["cow_count"], 100)
+        self.assertAlmostEqual(premix["pens"][0]["feed_percent"], 100.0)
+        self.assertAlmostEqual(premix["feed_percent"], 100.0)
+
+        alh = {group["id"]: group for group in report["farms"][0]["groups"]}
+        self.assertEqual(alh["milkers"]["pen_count"], 5)
+        self.assertEqual(alh["milkers"]["cow_count"], milkers["cow_count"])
+        self.assertEqual(
+            [pen["name"] for pen in alh["milkers"]["pens"]],
+            list(by_name),
+        )
+
 
 class DryMatterIntakeTests(unittest.TestCase):
     def setUp(self):
