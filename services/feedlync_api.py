@@ -1,18 +1,19 @@
-"""Fetch the current Feedlync recipe, monthly Loaded Mixes usage, and operator accuracy.
+"""Fetch the current Feedlync recipe, monthly Loaded Mixes usage, intake, and operator accuracy.
 
 Feed rate comes from /rations and /rations/{id}. Monthly usage comes from
 Loads/IngredientSpends, with hand-added ingredients that endpoint omits filled
-from Loads/FeedPlanLoadIngredientSpendsByDate. Operator load accuracy comes from
-Loads/OperatorAccuracy, with names filled from Operators. The farm is whichever
-farm the login can see whose name contains Thomasson. Ration lists from other
-farms are not used.
+from Loads/FeedPlanLoadIngredientSpendsByDate. Dry matter intake is the Intake
+DMI figure, drymatterQuantityPerAnimal, from Loads/SummaryLoadsByPen. Operator
+load accuracy comes from Loads/OperatorAccuracy, with names filled from
+Operators. The farm is whichever farm the login can see whose name contains
+Thomasson. Ration lists from other farms are not used.
 """
-
 from __future__ import annotations
 
 import calendar
 import datetime as dt
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy.orm import Session
@@ -44,6 +45,9 @@ _FEEDPLAN_SPEND_PATHS = (
     "Loads/FeedPlanLoadIngredientSpendsByDate",
     "loads/FeedPlanLoadIngredientSpendsByDate",
 )
+_SUMMARY_BY_PEN_PATHS = ("Loads/SummaryLoadsByPen",)
+_DMI_FIELD = "drymatterQuantityPerAnimal"
+_LONDON = ZoneInfo("Europe/London")
 _OPERATOR_PATHS = ("Operators", "operators")
 _OPERATOR_ACCURACY_PATHS = ("Loads/OperatorAccuracy", "loads/operatoraccuracy")
 
@@ -57,6 +61,23 @@ def previous_calendar_month(today: dt.date | None = None) -> dt.date:
     current = today or dt.date.today()
     previous = current.replace(day=1) - dt.timedelta(days=1)
     return previous.replace(day=1)
+
+
+def inclusive_london_range(period_start: dt.date, period_end: dt.date) -> tuple[str, str]:
+    """Feedlync Intake window: London midnight through 1ms before the next midnight."""
+    start = dt.datetime(
+        period_start.year, period_start.month, period_start.day, tzinfo=_LONDON
+    )
+    end_exclusive = dt.datetime(
+        period_end.year, period_end.month, period_end.day, tzinfo=_LONDON
+    ) + dt.timedelta(days=1)
+    end = end_exclusive - dt.timedelta(milliseconds=1)
+    return _utc_stamp(start), _utc_stamp(end)
+
+
+def _utc_stamp(value: dt.datetime) -> str:
+    utc = value.astimezone(dt.timezone.utc)
+    return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
 
 def farm_local_range(period_start: dt.date, period_end: dt.date) -> tuple[str, str]:
@@ -539,6 +560,220 @@ def fetch_usage_rows(
             str(row["farm_name"]).casefold(),
             -float(row["as_fed_kg"]),
             str(row["ingredient_name"]).casefold(),
+        )
+    )
+    return rows
+
+
+def _pen_id(item: dict[str, Any]) -> str:
+    for key in ("penId", "pen_id"):
+        value = item.get(key)
+        if value:
+            return str(value).strip()
+    pen = item.get("pen")
+    if isinstance(pen, dict) and pen.get("id"):
+        return str(pen["id"]).strip()
+    return ""
+
+
+def _pen_label(item: dict[str, Any], pen_names: dict[str, str]) -> str:
+    for key in ("penName",):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    pen = item.get("pen")
+    if isinstance(pen, dict):
+        name = pen.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    pen_id = _pen_id(item)
+    if pen_id and pen_names.get(pen_id):
+        return pen_names[pen_id]
+    return pen_id
+
+
+def _intake_date(value: Any) -> dt.date | None:
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    if not isinstance(value, str) or len(value) < 10:
+        return None
+    try:
+        return dt.date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def _dmi_value(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _expand_summary_item(item: dict[str, Any]):
+    nested = item.get("data")
+    if isinstance(nested, list) and any(isinstance(point, dict) for point in nested):
+        parent = {key: value for key, value in item.items() if key != "data"}
+        for point in nested:
+            if isinstance(point, dict):
+                yield {**parent, **point}
+        return
+    yield item
+
+
+def _iter_summary_items(payload: Any):
+    if isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, dict):
+                yield from _expand_summary_item(item)
+        return
+    if not isinstance(payload, dict):
+        return
+    for key in ("summaryLoads", "loads", "items", "data", "results", "rows"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            yield from _iter_summary_items(value)
+            return
+    yielded = False
+    for value in payload.values():
+        if isinstance(value, list):
+            yielded = True
+            yield from _iter_summary_items(value)
+        elif isinstance(value, dict) and (
+            "penId" in value or _DMI_FIELD in value or "data" in value
+        ):
+            yielded = True
+            yield from _expand_summary_item(value)
+    if not yielded and payload:
+        yield from _expand_summary_item(payload)
+
+
+def pen_name_map(payload: Any) -> dict[str, str]:
+    rows: Any = payload
+    if isinstance(payload, dict):
+        rows = None
+        for key in ("pens", "items", "data", "results"):
+            if isinstance(payload.get(key), list):
+                rows = payload[key]
+                break
+        if rows is None:
+            return {}
+    names: dict[str, str] = {}
+    if not isinstance(rows, list):
+        return names
+    for pen in rows:
+        if not isinstance(pen, dict) or not pen.get("id"):
+            continue
+        name = pen.get("name") or pen.get("penName")
+        if isinstance(name, str) and name.strip():
+            names[str(pen["id"])] = name.strip()
+    return names
+
+
+def summary_to_dmi_rows(
+    payload: Any,
+    *,
+    farm_id: str,
+    farm_name: str,
+    period_start: dt.date,
+    period_end: dt.date,
+    pen_names: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Daily kg of dry matter consumed per cow from SummaryLoadsByPen.
+
+    The Intake page reads drymatterQuantityPerAnimal. A row without that field
+    is left out. Other dry-matter quantities are not turned into a per-cow figure.
+    """
+    names = pen_names or {}
+    merged: dict[tuple[str, dt.date], dict[str, Any]] = {}
+    saw_row = False
+    saw_field = False
+    for item in _iter_summary_items(payload):
+        saw_row = True
+        if _DMI_FIELD not in item or item.get(_DMI_FIELD) is None:
+            continue
+        saw_field = True
+        dmi = _dmi_value(item.get(_DMI_FIELD))
+        on_date = _intake_date(item.get("date") or item.get("intakeDate"))
+        if dmi is None or on_date is None or on_date < period_start or on_date > period_end:
+            continue
+        pen_id = _pen_id(item)
+        label = _pen_label(item, names)
+        if not label:
+            continue
+        merged[(pen_id or label, on_date)] = {
+            "farm_id": farm_id,
+            "farm_name": farm_name,
+            "pen_id": pen_id,
+            "pen_name": label,
+            "intake_date": on_date,
+            "dmi_kg_per_cow": dmi,
+        }
+    if saw_row and not saw_field:
+        raise ValueError("Feedlync pen summary did not include dry matter intake.")
+    rows = list(merged.values())
+    rows.sort(key=lambda row: (str(row["pen_name"]).casefold(), row["intake_date"]))
+    return rows
+
+
+def _pen_names_for_farm(client: httpx.Client, headers: dict[str, str]) -> dict[str, str]:
+    response = client.get(f"{FEEDLYNC_API_BASE}/Pens", headers=headers)
+    if response.status_code in (401, 403):
+        raise FeedlyncAuthError("Feedlync session expired.")
+    if response.status_code != 200:
+        return {}
+    return pen_name_map(response.json())
+
+
+def fetch_dmi_rows(
+    db: Session,
+    *,
+    period_start: dt.date,
+    period_end: dt.date,
+    client: httpx.Client | None = None,
+) -> list[dict[str, Any]]:
+    """Dry matter consumed per cow for each pen and day in the range."""
+    from_utc, to_utc = inclusive_london_range(period_start, period_end)
+    params = {"from": from_utc, "to": to_utc, "rollingAverage": "1"}
+    http, owns = _open_client(client, 120.0)
+    rows: list[dict[str, Any]] = []
+    try:
+        access_token, farms = _farms_for_login(db, http)
+        for farm in farms:
+            headers = _api_headers(access_token, farm["id"])
+            summary = _get_first_ok(
+                http,
+                _SUMMARY_BY_PEN_PATHS,
+                headers=headers,
+                param_sets=(params,),
+                label="dry matter intake",
+            )
+            rows.extend(
+                summary_to_dmi_rows(
+                    summary,
+                    farm_id=farm["id"],
+                    farm_name=farm["name"],
+                    period_start=period_start,
+                    period_end=period_end,
+                    pen_names=_pen_names_for_farm(http, headers),
+                )
+            )
+    finally:
+        if owns:
+            http.close()
+    rows.sort(
+        key=lambda row: (
+            str(row["farm_name"]).casefold(),
+            str(row["pen_name"]).casefold(),
+            row["intake_date"],
         )
     )
     return rows
