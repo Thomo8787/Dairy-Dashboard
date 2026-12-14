@@ -1,0 +1,318 @@
+"""Youngstock Health SenseHub tile: 7-day and 90-day calf counts.
+
+The count is the animals on Young Stock Health. Sample history is one count
+per day, the latest sample that day. A report snapshot with no samples is
+stored on the day it was pulled. Days that were never stored stay empty.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+_fd, _DB_PATH = tempfile.mkstemp(prefix="sensehub-calves-", suffix=".sqlite")
+os.close(_fd)
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+os.environ["FLASK_USE_RELOADER"] = "true"
+os.environ.pop("WERKZEUG_RUN_MAIN", None)
+
+from services.auth import create_user  # noqa: E402
+from services.database import (  # noqa: E402
+    AppSetting,
+    SenseHubCalfDailyCount,
+    SenseHubReportSnapshot,
+    SenseHubYoungstockHealth,
+    get_session,
+    init_db,
+)
+from services.home_tiles import stored_herd_summary  # noqa: E402
+from services.sensehub_calf_counts import (  # noqa: E402
+    remember_snapshot_count,
+    sample_daily_counts,
+    sensehub_calf_tile,
+)
+
+import app as dashboard  # noqa: E402
+
+_TODAY = dt.date(2026, 12, 14)
+
+
+def _complete_youngstock(**extra):
+    row = {
+        "mortality": 1,
+        "certs": 0,
+        "scours": 0,
+        "pneumonia": 0,
+        "da": 0,
+        "dlwg_6": 0.8,
+        "dlwg_11": 0.7,
+        "under_390": 0,
+        "embryo_conception_rate": 40,
+        "calved_in": 80,
+        "calved_in_24_36": 75,
+    }
+    row.update(extra)
+    return row
+
+
+class SenseHubCalfCountTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(SenseHubYoungstockHealth).delete()
+            db.query(SenseHubCalfDailyCount).delete()
+            db.query(SenseHubReportSnapshot).delete()
+            db.query(AppSetting).filter(
+                AppSetting.key == "home.tiles.herd_summary"
+            ).delete(synchronize_session=False)
+
+    def _sample(self, day: dt.date, animal_ids: list[str], *, hour: int = 12) -> None:
+        sampled = dt.datetime(day.year, day.month, day.day, hour)
+        with get_session() as db:
+            for animal_id in animal_ids:
+                db.add(
+                    SenseHubYoungstockHealth(
+                        animal_id=animal_id,
+                        raw_animal_id=animal_id,
+                        sampled_at=sampled,
+                        slot="midday",
+                        health_index=90,
+                    )
+                )
+
+    def _snapshot(self, fetched: dt.datetime, rows: list[dict]) -> None:
+        with get_session() as db:
+            db.add(
+                SenseHubReportSnapshot(
+                    report_key=36,
+                    report_name="Young Stock Health by Age All",
+                    title="Young Stock Health by Age All",
+                    row_count=len(rows),
+                    payload={"rows": rows},
+                    fetched_at=fetched,
+                )
+            )
+
+    def test_no_stored_count_leaves_both_figures_empty(self):
+        with get_session() as db:
+            tile = sensehub_calf_tile(db, today=_TODAY)
+            stored = db.query(SenseHubCalfDailyCount).count()
+        self.assertIsNone(tile["sensehub"])
+        self.assertIsNone(tile["sensehub_avg_90"])
+        self.assertEqual(tile["sensehub_days_7"], 0)
+        self.assertEqual(tile["sensehub_days_90"], 0)
+        self.assertEqual(stored, 0)
+        self.assertIn("7 days are stored", tile["sensehub_title"])
+
+    def test_a_snapshot_is_stored_on_its_pull_day_and_not_on_the_days_between(self):
+        self._snapshot(
+            dt.datetime(2026, 12, 11, 9, 0),
+            [
+                {"AnimalID": "111111"},
+                {"AnimalID": "222222"},
+                {"AnimalID": "111111 - PT"},
+                {"AnimalID": "333333"},
+            ],
+        )
+        with get_session() as db:
+            first = sensehub_calf_tile(db, today=_TODAY)
+            second = sensehub_calf_tile(db, today=_TODAY)
+            days = {
+                row.day: row.calf_count
+                for row in db.query(SenseHubCalfDailyCount).all()
+            }
+        self.assertEqual(days, {dt.date(2026, 12, 11): 3})
+        self.assertEqual(first["sensehub"], 3)
+        self.assertEqual(first["sensehub_avg_90"], 3.0)
+        self.assertEqual(first["sensehub_days_7"], 1)
+        self.assertEqual(first["sensehub_days_90"], 1)
+        self.assertEqual(second["sensehub"], 3)
+        self.assertIn("Current SenseHub calf count", first["sensehub_title"])
+        self.assertIn("1 stored day", first["sensehub_avg_90_title"])
+
+    def test_the_latest_sample_that_day_is_the_count(self):
+        self._sample(dt.date(2026, 12, 14), ["1", "2", "3", "4", "5"], hour=6)
+        self._sample(dt.date(2026, 12, 14), ["1", "2"], hour=18)
+        with get_session() as db:
+            self.assertEqual(sample_daily_counts(db), {dt.date(2026, 12, 14): 2})
+            tile = sensehub_calf_tile(db, today=_TODAY)
+        self.assertEqual(tile["sensehub"], 2)
+        self.assertEqual(tile["sensehub_days_7"], 1)
+
+    def test_six_stored_days_keep_the_current_count_on_top(self):
+        for offset, count in enumerate((4, 6, 8, 10, 12, 14), start=1):
+            day = _TODAY - dt.timedelta(days=7 - offset)
+            self._sample(day, [str(index) for index in range(count)])
+        with get_session() as db:
+            tile = sensehub_calf_tile(db, today=_TODAY)
+        self.assertEqual(tile["sensehub_days_7"], 6)
+        self.assertEqual(tile["sensehub"], 14)
+        self.assertIn("Current SenseHub calf count", tile["sensehub_title"])
+
+    def test_seven_stored_days_average_the_week_and_not_the_latest_day(self):
+        counts = [10, 11, 10, 11, 10, 11, 10]
+        for offset, count in enumerate(counts):
+            day = _TODAY - dt.timedelta(days=6 - offset)
+            self._sample(day, [str(index) for index in range(count)])
+        with get_session() as db:
+            tile = sensehub_calf_tile(db, today=_TODAY)
+        self.assertEqual(tile["sensehub_days_7"], 7)
+        self.assertEqual(tile["sensehub"], 10.4)
+        self.assertNotEqual(tile["sensehub"], 10)
+        self.assertIn("last 7 days", tile["sensehub_title"])
+        self.assertIn("10.4", tile["sensehub_title"])
+
+    def test_the_90_day_average_skips_days_with_no_count_and_days_older_than_90(self):
+        self._sample(_TODAY - dt.timedelta(days=89), [str(index) for index in range(10)])
+        self._sample(_TODAY - dt.timedelta(days=87), [str(index) for index in range(20)])
+        self._sample(_TODAY - dt.timedelta(days=90), [str(index) for index in range(100)])
+        with get_session() as db:
+            tile = sensehub_calf_tile(db, today=_TODAY)
+        self.assertEqual(tile["sensehub_days_90"], 2)
+        self.assertEqual(tile["sensehub_avg_90"], 15.0)
+        self.assertEqual(tile["sensehub"], 20)
+        self.assertIn("2 stored days", tile["sensehub_avg_90_title"])
+
+    def test_a_health_sample_is_kept_when_a_daily_row_disagrees(self):
+        self._sample(_TODAY, ["1", "2", "3", "4", "5", "6", "7", "8"])
+        with get_session() as db:
+            db.add(
+                SenseHubCalfDailyCount(
+                    day=_TODAY,
+                    calf_count=99,
+                    recorded_at=dt.datetime(2026, 12, 14, 8, 0),
+                )
+            )
+        with get_session() as db:
+            tile = sensehub_calf_tile(db, today=_TODAY)
+            stored = db.query(SenseHubCalfDailyCount).one()
+        self.assertEqual(tile["sensehub"], 8)
+        self.assertEqual(stored.calf_count, 99)
+
+    def test_a_later_pull_the_same_day_updates_the_stored_snapshot_count(self):
+        self._snapshot(
+            dt.datetime(2026, 12, 14, 8, 0),
+            [{"AnimalID": "111111"}, {"AnimalID": "222222"}],
+        )
+        with get_session() as db:
+            remember_snapshot_count(db)
+        with get_session() as db:
+            db.query(SenseHubReportSnapshot).update(
+                {
+                    "row_count": 1,
+                    "payload": {"rows": [{"AnimalID": "111111"}]},
+                }
+            )
+            remember_snapshot_count(db)
+            stored = db.query(SenseHubCalfDailyCount).one()
+        self.assertEqual(stored.day, _TODAY)
+        self.assertEqual(stored.calf_count, 1)
+
+    def test_a_saved_home_snapshot_without_the_count_is_rebuilt_once(self):
+        from zoneinfo import ZoneInfo
+
+        today = dt.datetime.now(ZoneInfo("Europe/London")).date()
+        old = {
+            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "youngstock": _complete_youngstock(),
+            "calves": {"growth": 0.9, "unweighed": 0},
+            "beef_calves": [],
+            "dnb_heifers": [],
+        }
+        rebuilt = {
+            **old,
+            "youngstock": _complete_youngstock(sensehub=None),
+        }
+        for offset in range(7):
+            self._sample(
+                today - dt.timedelta(days=offset),
+                [str(index) for index in range(4)],
+            )
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(old),
+                    updated_at=dt.datetime.now(dt.timezone.utc),
+                )
+            )
+        mock = Mock(return_value=rebuilt)
+        with patch("services.home_tiles.build_home_herd_summary", mock):
+            with get_session() as db:
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
+        self.assertEqual(mock.call_count, 1)
+        self.assertEqual(first["youngstock"]["sensehub"], 4.0)
+        self.assertEqual(first["youngstock"]["sensehub_avg_90"], 4.0)
+        self.assertEqual(first["youngstock"]["sensehub_days_7"], 7)
+        self.assertEqual(second["youngstock"]["sensehub"], 4.0)
+
+
+class SenseHubCalfTileTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        cls.keeper = create_user(
+            email="sensehub-calf-keeper@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+        cls.sensehub_user = create_user(
+            email="sensehub-calf-reader@example.com",
+            password="test-pass-123",
+            permissions={
+                "perm_home": True,
+                "perm_events": True,
+                "perm_sensehub": True,
+            },
+        )
+
+    def _page(self, email: str) -> str:
+        client = dashboard.app.test_client()
+        self.assertEqual(
+            client.post(
+                "/login",
+                data={"email": email, "password": "test-pass-123"},
+            ).status_code,
+            302,
+        )
+        page = client.get("/")
+        self.assertEqual(page.status_code, 200)
+        return page.get_data(as_text=True)
+
+    def test_the_tile_is_in_the_youngstock_section(self):
+        html = self._page(self.keeper.email)
+        health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
+        calves = health.split(">Dairy calves<", 1)[1].split(">Youngstock<", 1)[0]
+        young = health.split(">Youngstock<", 1)[1].split(">Beef<", 1)[0]
+        self.assertEqual(health.count('data-metric="sensehub"'), 1)
+        self.assertNotIn('data-metric="sensehub"', calves)
+        self.assertIn(
+            'data-scope="youngstock" data-metric="sensehub" aria-label="Youngstock SenseHub calves"',
+            young,
+        )
+        self.assertNotIn('data-metric="sensehub" data-health-figures', young)
+        anchor = young.rsplit("<a ", 1)[-1]
+        self.assertIn('data-metric="sensehub"', anchor)
+        self.assertTrue(anchor.startswith('href="#home-youngstock-health"'))
+        block = anchor.split("</a>", 1)[0]
+        self.assertIn(">SenseHub<", block)
+        self.assertIn("<svg", block)
+        self.assertIn('class="widget-icon"', block)
+        self.assertIn('sensehub: "sensehub_avg_90"', html)
+
+    def test_a_sensehub_user_opens_the_youngstock_health_report(self):
+        html = self._page(self.sensehub_user.email)
+        health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
+        young = health.split(">Youngstock<", 1)[1].split(">Beef<", 1)[0]
+        anchor = young.rsplit("<a ", 1)[-1]
+        self.assertIn('data-metric="sensehub"', anchor)
+        self.assertTrue(anchor.startswith('href="/sensehub"'))
+
+
+if __name__ == "__main__":
+    unittest.main()

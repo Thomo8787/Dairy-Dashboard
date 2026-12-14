@@ -309,7 +309,12 @@ class CalvedInSnapshotTests(unittest.TestCase):
         }
         rebuilt = {
             **old,
-            "youngstock": {**old["youngstock"], "calved_in": 70.0, "calved_in_24_36": 66.7},
+            "youngstock": {
+                **old["youngstock"],
+                "calved_in": 70.0,
+                "calved_in_24_36": 66.7,
+                "sensehub": None,
+            },
         }
         with get_session() as db:
             db.add(

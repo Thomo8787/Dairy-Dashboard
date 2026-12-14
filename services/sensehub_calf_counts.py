@@ -1,0 +1,216 @@
+"""SenseHub calf counts for the Youngstock Health tile.
+
+The count is the number of animals on the Young Stock Health by Age All
+report. That is the list this app already saves.
+
+Each row in sensehub_youngstock_health is one animal at one sample time.
+A day with samples uses the latest sample that day. Those days are the
+history. A day with no sample is left out.
+
+The report snapshot keeps only the latest pull. When that pull's day has
+no sample, the count is stored on that day in sensehub_calf_daily_counts
+and later pulls add their own day. Earlier days are not filled in.
+
+The main figure is the average of the last 7 calendar days once all 7
+are stored. Until then it is the current count. The line underneath is
+the average of the stored days in the last 90.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from services.database import (
+    SenseHubCalfDailyCount,
+    SenseHubReportSnapshot,
+    SenseHubYoungstockHealth,
+)
+from services.sensehub_api import DEFAULT_REPORT, compact_report_name
+from services.sensehub_youngstock import normalize_animal_id
+
+_UK = ZoneInfo("Europe/London")
+_WEEK_DAYS = 7
+_QUARTER_DAYS = 90
+
+
+def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
+    """True when a saved Home snapshot has no SenseHub calf count."""
+    if not isinstance(summary, dict):
+        return True
+    young = summary.get("youngstock")
+    return not (isinstance(young, dict) and "sensehub" in young)
+
+
+def apply_sensehub_calf_tile(
+    db: Session,
+    youngstock: dict[str, Any],
+    *,
+    today: dt.date | None = None,
+) -> None:
+    """Put the calf count and the 90-day average on the youngstock tile."""
+    youngstock.update(sensehub_calf_tile(db, today=today))
+
+
+def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
+    """Main count, 90-day average, and the titles the tile shows on hover."""
+    today = today or dt.datetime.now(_UK).date()
+    remember_snapshot_count(db)
+    counts = merged_daily_counts(db)
+    current = counts[max(counts)] if counts else None
+    start_7 = today - dt.timedelta(days=_WEEK_DAYS - 1)
+    start_90 = today - dt.timedelta(days=_QUARTER_DAYS - 1)
+    days_7 = [counts[day] for day in sorted(counts) if start_7 <= day <= today]
+    days_90 = [counts[day] for day in sorted(counts) if start_90 <= day <= today]
+    if len(days_7) >= _WEEK_DAYS:
+        main: int | float | None = _average(days_7)
+        title = (
+            "Average number of calves on SenseHub over the last 7 days "
+            f"({_average(days_7):g}). "
+            "Each day is the number of animals on the latest stored "
+            "Young Stock Health sample that day."
+        )
+    else:
+        main = current
+        title = (
+            "Current SenseHub calf count. "
+            "The 7-day average starts once 7 days are stored. "
+            "Days with no stored count are left out."
+        )
+    if days_90:
+        average_90: float | None = _average(days_90)
+        title_90 = (
+            f"Average of {len(days_90)} stored days in the last 90 "
+            f"({average_90:g}). "
+            "Days with no stored count are left out."
+        )
+    else:
+        average_90 = None
+        title_90 = "No stored daily SenseHub calf counts in the last 90 days."
+    return {
+        "sensehub": main,
+        "sensehub_title": title,
+        "sensehub_avg_90": average_90,
+        "sensehub_avg_90_title": title_90,
+        "sensehub_days_7": len(days_7),
+        "sensehub_days_90": len(days_90),
+    }
+
+
+def remember_snapshot_count(db: Session) -> None:
+    """Store the latest Young Stock Health snapshot on the day it was pulled.
+
+    A day that already has a health sample is left to that sample. A day
+    that was never pulled is not created.
+    """
+    snapshot = _youngstock_snapshot(db)
+    if snapshot is None:
+        return
+    count = _snapshot_count(snapshot)
+    day = _uk_day(snapshot.fetched_at)
+    if count is None or day is None:
+        return
+    if day in sample_daily_counts(db):
+        return
+    existing = db.scalar(
+        select(SenseHubCalfDailyCount).where(SenseHubCalfDailyCount.day == day)
+    )
+    recorded_at = dt.datetime.now(_UK).replace(tzinfo=None)
+    if existing is None:
+        db.add(
+            SenseHubCalfDailyCount(
+                day=day,
+                calf_count=count,
+                recorded_at=recorded_at,
+            )
+        )
+    elif existing.calf_count != count:
+        existing.calf_count = count
+        existing.recorded_at = recorded_at
+    db.flush()
+
+
+def merged_daily_counts(db: Session) -> dict[dt.date, int]:
+    """Sample days, with a stored snapshot day only where no sample exists."""
+    counts = sample_daily_counts(db)
+    rows = db.scalars(select(SenseHubCalfDailyCount)).all()
+    for row in rows:
+        if row.day is None or row.calf_count is None:
+            continue
+        counts.setdefault(row.day, int(row.calf_count))
+    return counts
+
+
+def sample_daily_counts(db: Session) -> dict[dt.date, int]:
+    """Animals on the latest Young Stock Health sample of each stored day."""
+    grouped = db.execute(
+        select(
+            SenseHubYoungstockHealth.sampled_at,
+            func.count(),
+        ).group_by(SenseHubYoungstockHealth.sampled_at)
+    ).all()
+    latest: dict[dt.date, tuple[dt.datetime, int]] = {}
+    for sampled_at, count in grouped:
+        if sampled_at is None:
+            continue
+        day = sampled_at.date()
+        previous = latest.get(day)
+        if previous is None or sampled_at > previous[0]:
+            latest[day] = (sampled_at, int(count or 0))
+    return {day: count for day, (_sampled_at, count) in latest.items()}
+
+
+def _average(values: list[int]) -> float:
+    return round(sum(values) / len(values), 1)
+
+
+def _uk_day(when: dt.datetime | None) -> dt.date | None:
+    """Calendar day in Europe/London. Naive times are already UK wall clock."""
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        return when.date()
+    return when.astimezone(_UK).date()
+
+
+def _youngstock_snapshot(db: Session) -> SenseHubReportSnapshot | None:
+    expected = compact_report_name(DEFAULT_REPORT)
+    for item in db.scalars(select(SenseHubReportSnapshot)).all():
+        if compact_report_name(item.report_name) == expected:
+            return item
+        if compact_report_name(item.title) == expected:
+            return item
+    return None
+
+
+def _snapshot_count(snapshot: SenseHubReportSnapshot) -> int | None:
+    payload = snapshot.payload if isinstance(snapshot.payload, dict) else {}
+    rows = payload.get("rows")
+    if isinstance(rows, list):
+        counted = _count_animal_rows(rows)
+        if counted or not rows:
+            return counted
+        if snapshot.row_count:
+            return int(snapshot.row_count)
+        return 0
+    if snapshot.row_count is None:
+        return None
+    return int(snapshot.row_count)
+
+
+def _count_animal_rows(rows: list[Any]) -> int:
+    """Distinct calf ids, using the same id rule as a saved health sample."""
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        animal_id = normalize_animal_id(
+            row.get("AnimalID") or row.get("animal_id") or row.get("raw_animal_id")
+        )
+        if animal_id:
+            seen.add(animal_id)
+    return len(seen)

@@ -792,6 +792,9 @@ def refresh_tags_to_remove_data(db: Session) -> dict[str, Any]:
         auto_culled = int(auto.get("culled") or 0)
     except Exception:
         auto_culled = 0
+    from services.sensehub_calf_counts import remember_snapshot_count
+
+    remember_snapshot_count(db)
     db.commit()
     return {
         "herd_saved": int(lists.get("herd_saved") or 0),
@@ -826,6 +829,9 @@ def _import_current_slot(db: Session) -> dict[str, Any]:
         software_version=payload.get("software_version"),
     )
     sampled, slot, saved = save_current_reading(db, rows)
+    from services.sensehub_calf_counts import remember_snapshot_count
+
+    remember_snapshot_count(db)
     db.commit()
     return {
         "saved": saved,

@@ -36,6 +36,10 @@ from services.dnb_heifers import (
     herd_summary_missing_dnb_heifers,
 )
 from services.heifer_calving_in import herd_summary_missing_calved_in
+from services.sensehub_calf_counts import (
+    apply_sensehub_calf_tile,
+    herd_summary_missing_sensehub_calves,
+)
 from services.health_weight_tiles import herd_summary_missing_weight_tiles
 from services.production_summary import get_home_cows_in_milk, get_production_summary
 
@@ -166,11 +170,13 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     had their own tiles, from when youngstock still had a tile per age
     band, from before the weight tiles, from before the DNB heifer
     count, from before that count used the over-500-days rule, from
-    before the youngstock embryo conception rate, or from before the
-    calved-in percent, is rebuilt once so the tiles have figures. A
-    snapshot that still has one DNB row per farm
-    keeps those rows; they are added into the single Youngstock tile when
-    the page is read.
+    before the youngstock embryo conception rate, from before the
+    calved-in percent, or from before the SenseHub calf count, is rebuilt
+    once so the tiles have figures. A snapshot that still has one DNB row
+    per farm keeps those rows; they are added into the single Youngstock
+    tile when the page is read. The SenseHub count is read again from the
+    stored samples each time, so a later SenseHub pull shows without
+    another herd import.
     """
     found = _read(db, "herd_summary")
     if found is None:
@@ -190,6 +196,7 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
         or herd_summary_dnb_heifers_need_age_rule(found)
         or herd_summary_missing_embryo_conception(found)
         or herd_summary_missing_calved_in(found)
+        or herd_summary_missing_sensehub_calves(found)
     ):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")
@@ -209,6 +216,9 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     # Old snapshots have the counts and not the percentages. Each group
     # uses the animals in that tile's herd now.
     attach_health_tile_percents(db, public)
+    young = public.get("youngstock")
+    if isinstance(young, dict):
+        apply_sensehub_calf_tile(db, young)
     return public
 
 

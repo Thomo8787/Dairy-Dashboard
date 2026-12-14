@@ -274,6 +274,7 @@ class HealthTilePercentTests(unittest.TestCase):
                 "embryo_conception_rate": 48,
                 "calved_in": 80,
                 "calved_in_24_36": 75,
+                "sensehub": None,
             },
             "calves": {
                 "mortality": 1,
@@ -370,6 +371,7 @@ class HealthTilePercentTests(unittest.TestCase):
                 "embryo_conception_rate": 48,
                 "calved_in": 80,
                 "calved_in_24_36": 75,
+                "sensehub": None,
             },
             "calves": {"growth": 0, "unweighed": 0},
             "beef_calves": [],

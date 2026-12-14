@@ -860,6 +860,25 @@ class SenseHubCalfAssignment(Base):
     updated_at = Column(DateTime)
 
 
+class SenseHubCalfDailyCount(Base):
+    """One day's SenseHub calf count, stored when sample history is missing.
+
+    Young Stock Health samples already keep a calf list at each saved time.
+    This table is only the days we have seen a report snapshot and no sample
+    for that day. A day that was never pulled is not filled in.
+    """
+
+    __tablename__ = "sensehub_calf_daily_counts"
+    __table_args__ = (
+        UniqueConstraint("day", name="uq_sensehub_calf_daily_count_day"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    day = Column(Date, nullable=False, index=True)
+    calf_count = Column(Integer, nullable=False)
+    recorded_at = Column(DateTime)
+
+
 class GenomicResult(Base):
     """Female genomic evaluation, keyed by the last 12 eartag digits."""
 
