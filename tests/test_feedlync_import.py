@@ -1365,6 +1365,7 @@ class FeedRationGroupingTests(unittest.TestCase):
             ("ALH Far Dome", "Dry", 10, 100.0),
             ("ALH Close Drys", "Dry", 8, 98.0),
             ("ALH Premix", "Mix", 4, 100.0),
+            ("ALH Pre-mix", "Mix", 1000, 50.0),
             ("ALH FRESH", "Fresh pen", 20, 97.0),
             ("ALH straw yard", "Yard", 3, 90.0),
             ("ALH Low milkers", "Milkers", 50, 80.0),
@@ -1403,8 +1404,18 @@ class FeedRationGroupingTests(unittest.TestCase):
         )
         self.assertEqual(herd["dry-cows"]["pen_count"], 2)
         self.assertEqual(herd["dry-cows"]["cow_count"], 18)
-        self.assertEqual([pen["name"] for pen in herd["pre-mixes"]["pens"]], ["ALH Premix"])
+        self.assertEqual(
+            [pen["name"] for pen in herd["pre-mixes"]["pens"]],
+            ["ALH Pre-mix", "ALH Premix"],
+        )
         self.assertEqual(herd["pre-mixes"]["label"], "PRE-MIXES")
+        self.assertEqual(herd["pre-mixes"]["pen_count"], 2)
+        self.assertEqual(herd["pre-mixes"]["cow_count"], 0)
+        self.assertAlmostEqual(herd["pre-mixes"]["feed_percent"], (4 * 100.0 + 1000 * 50.0) / 1004)
+        self.assertEqual(
+            sum(group["cow_count"] for group in report["groups"]),
+            70 + 18 + 8,
+        )
         self.assertEqual(
             [pen["name"] for pen in herd["milkers"]["pens"]],
             ["ALH FRESH", "ALH Low milkers"],
@@ -1423,7 +1434,12 @@ class FeedRationGroupingTests(unittest.TestCase):
             [pen["name"] for pen in alh["dry-cows"]["pens"]],
             ["ALH Close Drys", "ALH Far Dome"],
         )
-        self.assertEqual([pen["name"] for pen in alh["pre-mixes"]["pens"]], ["ALH Premix"])
+        self.assertEqual(
+            [pen["name"] for pen in alh["pre-mixes"]["pens"]],
+            ["ALH Pre-mix", "ALH Premix"],
+        )
+        self.assertEqual(alh["pre-mixes"]["cow_count"], 0)
+        self.assertAlmostEqual(alh["pre-mixes"]["feed_percent"], (4 * 100.0 + 1000 * 50.0) / 1004)
         self.assertEqual(
             [pen["name"] for pen in alh["milkers"]["pens"]],
             ["ALH FRESH", "ALH Low milkers"],

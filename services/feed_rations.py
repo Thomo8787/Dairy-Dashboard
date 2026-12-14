@@ -219,6 +219,12 @@ def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
     percent = combined_feed_percent(rows)
     pens = [_pen_view(row) for row in rows]
     pens.sort(key=lambda pen: ((pen["name"] or "").casefold(), (pen["ration_name"] or "").casefold()))
+    # A premix is mixed for a ration that already counts its cows. Adding
+    # numberOfAnimals again inflates the group and the herd.
+    if group_id == "pre-mixes":
+        cows = 0.0
+    else:
+        cows = sum(float(row.cow_count or 0) for row in rows)
     return {
         "id": group_id,
         "label": _GROUP_LABELS[group_id],
@@ -226,7 +232,7 @@ def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
         "fill": gauge_fill(percent),
         "tone": gauge_tone(percent),
         "pen_count": len(pens),
-        "cow_count": sum(float(row.cow_count or 0) for row in rows),
+        "cow_count": cows,
         "pens": pens,
     }
 
@@ -249,6 +255,7 @@ def feed_rations_report(
 
     Herd gauges use every pen. Each farm set uses only pens whose names name
     that farm. A pen list opens only for a farm and group pair that exists.
+    Pre-Mixes keeps its feed percentage and does not add cows.
     """
     records = list(
         db.scalars(
