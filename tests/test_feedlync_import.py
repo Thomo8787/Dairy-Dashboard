@@ -254,6 +254,10 @@ class SelectionAndParsingTests(unittest.TestCase):
             ("2026-08-01T00:00:00", "2026-08-31T23:59:59.999"),
         )
         self.assertEqual(
+            inclusive_london_range(start, end),
+            ("2026-07-31T23:00:00.000Z", "2026-08-31T22:59:59.999Z"),
+        )
+        self.assertEqual(
             resolve_operator_month(None, today=dt.date(2026, 12, 14)),
             dt.date(2026, 12, 1),
         )
@@ -506,6 +510,7 @@ class ImportStorageTests(unittest.TestCase):
                     request.headers.get("farm"),
                     request.url.params.get("from"),
                     request.url.params.get("to"),
+                    request.url.params.get("operators"),
                 )
             )
             if request.method == "POST":
@@ -539,6 +544,8 @@ class ImportStorageTests(unittest.TestCase):
                         }
                     ],
                 )
+            if request.url.path.endswith("/LoadsWithPagination"):
+                return httpx.Response(200, json={"items": [], "totalCount": 6, "pageIndex": 0})
             return httpx.Response(404)
 
         db = SessionLocal()
@@ -573,8 +580,16 @@ class ImportStorageTests(unittest.TestCase):
             self.assertNotIn("other-id", [call[1] for call in accuracy_calls + operator_calls])
             self.assertEqual(accuracy_calls[0][2], "2026-12-01T00:00:00")
             self.assertEqual(accuracy_calls[0][3], "2026-12-31T23:59:59.999")
+            load_calls = [call for call in calls if call[0].endswith("/LoadsWithPagination")]
+            self.assertEqual(len(load_calls), 1)
+            self.assertEqual(load_calls[0][1], "thom-id")
+            self.assertEqual(load_calls[0][2], "2026-12-01T00:00:00.000Z")
+            self.assertEqual(load_calls[0][3], "2026-12-31T23:59:59.999Z")
+            self.assertEqual(load_calls[0][4], "sam")
+            self.assertNotIn("other-id", [call[1] for call in load_calls])
             self.assertEqual(fetched[0]["operator_name"], "Sam Jones")
             self.assertEqual(fetched[0]["accuracy_percent"], 97.5)
+            self.assertEqual(fetched[0]["load_count"], 6)
             self.assertNotIn("Hidden Hand", {row["operator_name"] for row in fetched})
             with patch(
                 "services.feed_import.fetch_operator_accuracy_rows",
@@ -585,6 +600,8 @@ class ImportStorageTests(unittest.TestCase):
             report = feed_operator_report(db, month=dt.date(2026, 12, 1))
             self.assertEqual(report["operators"][0]["load_accuracy"], 97.5)
             self.assertEqual(report["operators"][0]["load_error"], 2.5)
+            self.assertEqual(report["operators"][0]["load_count"], 6)
+            self.assertEqual(report["operators"][0]["fill"], 97.5)
             self.assertEqual(report["operators"][0]["tone"], "green")
             self.assertEqual(report["source"], "Feedlync mixes")
             kept = db.query(FeedOperatorRecord).filter_by(operator_name="Keep Me").one()
@@ -854,6 +871,7 @@ class FeedPageTests(unittest.TestCase):
                         accuracy_date=dt.date(2026, 12, 10),
                         error_percent=20,
                         accuracy_percent=80,
+                        load_count=4,
                         import_timestamp=imported,
                     ),
                     FeedOperatorRecord(
@@ -878,6 +896,20 @@ class FeedPageTests(unittest.TestCase):
                         accuracy_date=dt.date(2026, 12, 5),
                         error_percent=12,
                         accuracy_percent=88,
+                        load_count=1,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="zero",
+                        operator_name="Zero Loads",
+                        accuracy_date=dt.date(2026, 12, 8),
+                        error_percent=1,
+                        accuracy_percent=99,
+                        load_count=0,
                         import_timestamp=imported,
                     ),
                     FeedOperatorRecord(
@@ -890,6 +922,7 @@ class FeedPageTests(unittest.TestCase):
                         accuracy_date=dt.date(2026, 12, 1),
                         error_percent=2,
                         accuracy_percent=98,
+                        load_count=6,
                         import_timestamp=imported,
                     ),
                     FeedOperatorRecord(
@@ -902,6 +935,7 @@ class FeedPageTests(unittest.TestCase):
                         accuracy_date=dt.date(2026, 12, 2),
                         error_percent=-4,
                         accuracy_percent=96,
+                        load_count=6,
                         import_timestamp=imported,
                     ),
                 ]
@@ -918,21 +952,32 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("Thomasson Farms", page)
         self.assertIn("December 2026", page)
         self.assertIn("Import from Feedlync", page)
-        for name in ("Alex Stone", "Quiet Lane", "Relief Cover", "Sam Jones"):
+        self.assertIn('type="range"', page)
+        self.assertIn('id="month-slider"', page)
+        self.assertNotIn("<select", page)
+        for name in ("Alex Stone", "Relief Cover", "Sam Jones"):
             self.assertIn(name, page)
-        self.assertLess(page.index("Alex Stone"), page.index("Quiet Lane"))
-        self.assertLess(page.index("Quiet Lane"), page.index("Relief Cover"))
+        self.assertNotIn("Quiet Lane", page)
+        self.assertNotIn("Zero Loads", page)
+        self.assertLess(page.index("Alex Stone"), page.index("Relief Cover"))
         self.assertLess(page.index("Relief Cover"), page.index("Sam Jones"))
         self.assertIn('data-tone="red"', page)
-        self.assertIn('data-tone="unknown"', page)
+        self.assertNotIn('data-tone="unknown"', page)
         self.assertIn('data-tone="orange"', page)
         self.assertIn('data-tone="green"', page)
         self.assertIn("80.0%", page)
         self.assertIn("88.0%", page)
         self.assertIn("97.0%", page)
-        self.assertIn("3.0%", page)
-        self.assertIn("No loads", page)
-        self.assertIn("2 Dec", page)
+        self.assertIn("4 loads", page)
+        self.assertIn("1 load", page)
+        self.assertIn("6 loads", page)
+        self.assertNotIn("3.0%", page)
+        self.assertNotIn("12.0%", page)
+        self.assertNotIn("20.0%", page)
+        self.assertNotIn("96.0%", page)
+        self.assertNotIn("No loads", page)
+        self.assertNotIn("2 Dec", page)
+        self.assertNotIn("Load error", page)
         self.assertNotIn(_SENTINEL_PASSWORD, page)
         self.assertNotIn("sentinel-user@example.com", page)
         self.assertNotIn("Hidden Hand", page)
@@ -947,6 +992,11 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("month=2026-12", response.headers["Location"])
         started.assert_called_once()
         self.assertEqual(started.call_args.args[0], dt.date(2026, 12, 1))
+
+        empty = client.get("/feed/operators?month=2026-10").get_data(as_text=True)
+        self.assertIn("No operator load accuracy imported for October 2026.", empty)
+        self.assertIn('type="range"', empty)
+        self.assertNotIn("Alex Stone", empty)
 
     def test_refresh_from_feedlync_reuses_the_feed_rate_import(self):
         client = dashboard.app.test_client()

@@ -285,6 +285,7 @@ def import_operator_accuracy(db: Session, *, month: dt.date) -> dict[str, Any]:
                     accuracy_date=row.get("accuracy_date"),
                     error_percent=row.get("error_percent"),
                     accuracy_percent=row.get("accuracy_percent"),
+                    load_count=row.get("load_count"),
                     import_timestamp=imported_at,
                 )
             )
@@ -792,12 +793,23 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
             latest_date = (
                 f"{latest.accuracy_date.day} {latest.accuracy_date.strftime('%b')}"
             )
+        if not measured or load_accuracy is None:
+            continue
+        stored_counts = [
+            int(row.load_count) for row in rows if row.load_count is not None
+        ]
+        load_count = max(stored_counts) if stored_counts else None
+        if load_count == 0:
+            continue
+        shown_accuracy = _shown_percent(load_accuracy)
         operators.append(
             {
                 "farm_name": rows[0].farm_name,
                 "operator_name": rows[0].operator_name,
-                "load_accuracy": _shown_percent(load_accuracy),
+                "load_accuracy": shown_accuracy,
                 "load_error": _shown_percent(load_error),
+                "fill": 0.0 if shown_accuracy is None else max(0.0, min(shown_accuracy, 100.0)),
+                "load_count": load_count,
                 "latest_accuracy": _shown_percent(
                     float(latest.accuracy_percent) if latest is not None else None
                 ),
@@ -813,6 +825,14 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
             str(row["operator_name"] or "").casefold(),
         )
     )
+    farms: list[dict[str, Any]] = []
+    farm_index: dict[str, int] = {}
+    for operator in operators:
+        name = operator["farm_name"] or ""
+        if name not in farm_index:
+            farm_index[name] = len(farms)
+            farms.append({"name": name, "operators": []})
+        farms[farm_index[name]]["operators"].append(operator)
     latest_import = None
     if records:
         stamps = [record.import_timestamp for record in records if record.import_timestamp]
@@ -822,9 +842,10 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "month_label": period_start.strftime("%B %Y"),
         "period_start": period_start.isoformat(),
         "period_end": period_end.isoformat(),
-        "farm_label": _farm_label([record.farm_name for record in records]),
-        "show_farm": len({(record.farm_name or "") for record in records}) > 1,
+        "farm_label": _farm_label([operator["farm_name"] for operator in operators]),
+        "show_farm": len({operator["farm_name"] or "" for operator in operators}) > 1,
         "operators": operators,
+        "farms": farms,
         "row_count": len(operators),
         "latest_import": _fmt_when(latest_import),
         "source": "Feedlync mixes",

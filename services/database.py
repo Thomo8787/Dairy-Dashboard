@@ -1319,6 +1319,7 @@ class FeedOperatorRecord(Base):
     accuracy_date = Column(Date, index=True)
     error_percent = Column(Float)
     accuracy_percent = Column(Float)
+    load_count = Column(Integer)
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
@@ -1727,9 +1728,22 @@ def _ensure_stock_purchase_columns(engine) -> None:
             conn.execute(text(ddl))
 
 
+def _ensure_feed_operator_columns(engine) -> None:
+    """create_all will not add load_count to an existing operator table."""
+    inspector = inspect(engine)
+    if "feed_operator_records" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("feed_operator_records")}
+    if "load_count" in existing:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE feed_operator_records ADD COLUMN load_count INTEGER"))
+
+
 def init_db():
     engine = get_engine()
     Base.metadata.create_all(engine)
+    _ensure_feed_operator_columns(engine)
     _ensure_stock_accrual_columns(engine)
     _ensure_stock_purchase_columns(engine)
     _ensure_user_permission_columns(engine)
