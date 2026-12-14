@@ -4,145 +4,240 @@
 
 {% block extra_styles %}
     main { max-width: none; }
-    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-bottom: 0.75rem; }
-    .feed-toolbar label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
-    .feed-toolbar select {
-      min-height: 2.75rem;
-      min-width: 12rem;
-      padding: 0.55rem 0.75rem;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      font-family: inherit;
-      font-size: 1rem;
-      background: #fff;
-      color: var(--ink);
-    }
+    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
     .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
     .feed-status { margin: 0 0 1rem; }
-    .table-wrap { overflow-x: auto; }
-    .dmi-farm { display: block; color: var(--muted); font-size: 0.75rem; font-weight: 600; }
-    td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .dmi-table { min-width: 720px; border-collapse: separate; border-spacing: 0; }
-    .dmi-table thead th {
-      background: #1f3b5a;
-      color: #fff;
-      font-weight: 600;
-      border-bottom: none;
+    .ration-groups {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
+      gap: 0.85rem;
+      margin: 0 0 1.25rem;
+    }
+    .ration-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.35rem;
+      text-align: center;
+      text-decoration: none;
+      color: inherit;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 0.9rem 0.6rem 0.85rem;
+    }
+    a.ration-group:hover { border-color: #9eb5a6; }
+    a.ration-group:focus-visible { outline: 3px solid #f6e27a; outline-offset: 2px; }
+    .ration-group.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47, 107, 69, 0.25); }
+    .ration-farm { margin: 0 0 1.35rem; }
+    .ration-farm-name {
+      margin: 0 0 0.65rem;
+      font-size: 1.05rem;
+      letter-spacing: 0.04em;
+    }
+    .ration-group-name {
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .ration-group-meta { color: var(--muted); font-size: 0.78rem; }
+    .ration-group .btn {
+      align-self: stretch;
+      justify-content: center;
+      box-sizing: border-box;
+      margin-top: 0.2rem;
+    }
+    .ration-gauge { display: flex; flex-direction: column; align-items: center; }
+    .ration-gauge-ring {
+      width: 8.4rem;
+      height: 8.4rem;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: conic-gradient(var(--gauge) calc(var(--fill) * 1%), #e3ebe5 0);
+    }
+    .ration-gauge-hole {
+      width: 6.5rem;
+      height: 6.5rem;
+      border-radius: 50%;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.05;
+      overflow: hidden;
+    }
+    .ration-gauge-value {
+      font-size: 1.28rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--gauge);
+    }
+    .ration-gauge-target {
+      color: var(--muted);
+      font-size: 0.62rem;
+      margin-top: 0.12rem;
       white-space: nowrap;
     }
-    .dmi-table tbody td { background: #fff; white-space: nowrap; }
-    .dmi-table tbody tr:nth-child(even) td { background: #f3f5f7; }
-    .dmi-table th.sticky,
-    .dmi-table td.sticky {
-      position: sticky;
-      left: 0;
-      z-index: 1;
-      text-align: left;
-      min-width: 9rem;
-      box-shadow: 4px 0 6px -4px rgba(26, 42, 31, 0.45);
+    .tone-unknown { --gauge: #5d6f63; }
+    .ration-pens-panel {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 1rem 1rem 1.1rem;
     }
-    .dmi-table thead th.sticky { z-index: 2; background: #1f3b5a; }
-    .feed-scroll-hint {
-      display: none;
-      margin: 0 0 0.35rem;
-      color: var(--muted);
-      font-size: 0.8rem;
+    .ration-pens-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 0.85rem;
     }
+    .ration-pens-head h2 { margin: 0; font-size: 1.05rem; letter-spacing: 0.03em; }
+    .ration-pens-head a.btn { color: white; }
+    .ration-pens {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+      gap: 0.85rem;
+    }
+    .ration-pen {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 0.85rem;
+      display: flex;
+      gap: 0.85rem;
+      align-items: center;
+    }
+    .ration-pen h3 { margin: 0 0 0.15rem; font-size: 1rem; }
+    .ration-pen-recipe { margin: 0; color: var(--muted); font-size: 0.82rem; }
     @media (max-width: 700px) {
-      .feed-scroll-hint { display: block; }
+      .ration-pen { flex-direction: column; align-items: stretch; }
+      .ration-gauge { align-self: center; }
     }
 {% endblock %}
 
 {% block content %}
-  <form class="feed-toolbar" method="get" action="{{ url_for('feed_dmi') }}">
-    <label>
-      Month
-      <select name="month" onchange="this.form.submit()">
-        {% for month in months %}
-          <option value="{{ month.value }}" {% if month.value == report.month %}selected{% endif %}>{{ month.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    {% if report.show_farm_filter %}
-      <label>
-        Farm
-        <select name="farm" onchange="this.form.submit()">
-          <option value="" {% if not report.selected_farm %}selected{% endif %}>All farms</option>
-          {% for farm in report.farms %}
-            <option value="{{ farm.id }}" {% if farm.id == report.selected_farm %}selected{% endif %}>{{ farm.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-    {% endif %}
-  </form>
   <form class="feed-toolbar" method="post" action="{{ url_for('feed_dmi_import') }}" id="import-form">
-    <input type="hidden" name="month" value="{{ report.month }}">
-    <input type="hidden" name="farm" value="{{ report.selected_farm }}">
+    {% if report.selected_group %}
+      <input type="hidden" name="group" value="{{ report.selected_group }}">
+    {% endif %}
+    {% if report.selected_farm %}
+      <input type="hidden" name="farm" value="{{ report.selected_farm }}">
+    {% endif %}
     <button class="btn" type="submit">Import from Feedlync</button>
   </form>
   <p class="feed-status" id="import-status" role="status"></p>
   {% if report.row_count %}
     <p class="feed-meta">
-      {{ report.month_label }}{% if report.farm_label %} · {{ report.farm_label }}{% endif %}.
-      {{ report.source }}. Dry matter consumed, kg per cow.
+      {% if report.farm_label %}{{ report.farm_label }}. {% endif %}
+      Kg dry matter consumed per cow.
+      {% if report.through_label %}Latest day {{ report.through_label }}. {% endif %}
+      The centre is that day. Under it is the average of the last 30 days with a figure.
       {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     </p>
-    <p class="feed-scroll-hint">Swipe sideways for each day.</p>
-    <div class="table-wrap">
-      <table class="dmi-table">
-        <thead>
-          <tr>
-            <th class="sticky">Pen</th>
-            {% for day in report.days %}
-              <th class="num" title="{{ day.iso }}">{{ day.label }}</th>
-            {% endfor %}
-            <th class="num">Average</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in report.rows %}
-            <tr>
-              <td class="sticky">
-                {% if report.show_farm %}<span class="dmi-farm">{{ row.farm_name }}</span>{% endif %}
-                {{ row.pen_name }}
-              </td>
-              {% for value in row.daily %}
-                <td class="num">{% if value is none %}—{% else %}{{ "{:,.2f}".format(value) }}{% endif %}</td>
-              {% endfor %}
-              <td class="num">{% if row.average is none %}—{% else %}{{ "{:,.2f}".format(row.average) }}{% endif %}</td>
-            </tr>
+    {% macro dmi_gauge(group) %}
+      <div class="ration-gauge tone-{{ group.tone }}" style="--fill: {{ '%.1f'|format(group.fill) }};">
+        <div class="ration-gauge-ring">
+          <div class="ration-gauge-hole">
+            <span class="ration-gauge-value">{{ "{:,.2f}".format(group.latest) if group.latest is not none else "—" }}</span>
+            <span class="ration-gauge-target">{% if group.average is not none %}30-day {{ "{:,.2f}".format(group.average) }}{% else %}—{% endif %}</span>
+          </div>
+        </div>
+      </div>
+      <span class="ration-group-name">{{ group.label }}</span>
+      <span class="ration-group-meta">{{ group.pen_count }} pen{{ 's' if group.pen_count != 1 else '' }}{% if group.latest_label %} · {{ group.latest_label }}{% endif %}</span>
+    {% endmacro %}
+    {% macro dmi_pens(group, farm) %}
+      <section class="ration-pens-panel" id="pens" aria-label="{{ farm.name }} {{ group.label }} pens">
+        <div class="ration-pens-head">
+          <h2>{{ farm.name }} · {{ group.label }} pens</h2>
+          <a class="btn" href="{{ url_for('feed_dmi') }}">Hide pens</a>
+        </div>
+        <div class="ration-pens">
+          {% for pen in group.pens %}
+            <article class="ration-pen" data-pen="{{ pen.name }}" data-farm="{{ farm.id }}">
+              <div class="ration-gauge tone-{{ pen.tone }}" style="--fill: {{ '%.1f'|format(pen.fill) }};">
+                <div class="ration-gauge-ring">
+                  <div class="ration-gauge-hole">
+                    <span class="ration-gauge-value">{{ "{:,.2f}".format(pen.latest) if pen.latest is not none else "—" }}</span>
+                    <span class="ration-gauge-target">{% if pen.average is not none %}30-day {{ "{:,.2f}".format(pen.average) }}{% else %}—{% endif %}</span>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <h3>{{ pen.name or "Pen" }}</h3>
+                {% if pen.latest_label %}
+                  <p class="ration-pen-recipe">{{ pen.latest_label }}</p>
+                {% endif %}
+              </div>
+            </article>
           {% endfor %}
-        </tbody>
-      </table>
+        </div>
+      </section>
+    {% endmacro %}
+    <div class="ration-groups ration-herd">
+      {% for group in report.groups %}
+        <div class="ration-group" data-group="{{ group.id }}" data-scope="herd" data-tone="{{ group.tone }}">
+          {{ dmi_gauge(group) }}
+        </div>
+      {% endfor %}
     </div>
+    {% for farm in report.farms %}
+      <section class="ration-farm" data-farm="{{ farm.id }}">
+        <h2 class="ration-farm-name">{{ farm.name }}</h2>
+        <div class="ration-groups">
+          {% for group in farm.groups %}
+            {% set is_open = farm.id == report.selected_farm and group.id == report.selected_group %}
+            <a
+              class="ration-group {% if is_open %}is-selected{% endif %}"
+              data-group="{{ group.id }}"
+              data-farm="{{ farm.id }}"
+              data-scope="farm"
+              data-tone="{{ group.tone }}"
+              href="{% if is_open %}{{ url_for('feed_dmi') }}{% else %}{{ url_for('feed_dmi', farm=farm.id, group=group.id) }}#pens{% endif %}"
+              aria-expanded="{{ 'true' if is_open else 'false' }}"
+            >
+              {{ dmi_gauge(group) }}
+              <span class="btn ration-group-action">{% if is_open %}Hide pens{% else %}Show pens{% endif %}</span>
+            </a>
+          {% endfor %}
+        </div>
+        {% for group in farm.groups if farm.id == report.selected_farm and group.id == report.selected_group %}
+          {{ dmi_pens(group, farm) }}
+        {% endfor %}
+      </section>
+    {% endfor %}
   {% else %}
-    <p class="feed-meta">No dry matter intake imported for {{ report.month_label }}.</p>
+    <p class="feed-meta">No dry matter intake imported yet.</p>
   {% endif %}
   <script>
     (function () {
       const statusUrl = {{ url_for('feed_dmi_status') | tojson }};
+      const pageUrl = {{ url_for('feed_dmi', group=report.selected_group, farm=report.selected_farm) | tojson }};
       const shouldPoll = {{ importing | tojson }};
       const statusEl = document.getElementById("import-status");
       const form = document.getElementById("import-form");
       form.addEventListener("submit", function () {
         sessionStorage.setItem("feed-dmi-import", "1");
       });
+      function show(data) {
+        statusEl.textContent = data.message || "";
+      }
       async function poll() {
         const response = await fetch(statusUrl, { headers: { "Accept": "application/json" } });
         if (!response.ok) return;
         const data = await response.json();
-        statusEl.textContent = data.message || "";
+        show(data);
         if (data.status === "running") {
           window.setTimeout(poll, 3000);
           return;
         }
         if (sessionStorage.getItem("feed-dmi-import") === "1" && data.status === "complete") {
           sessionStorage.removeItem("feed-dmi-import");
-          const month = {{ report.month | tojson }};
-          const farm = {{ report.selected_farm | tojson }};
-          const params = new URLSearchParams({ month: month });
-          if (farm) params.set("farm", farm);
-          window.location.href = {{ url_for('feed_dmi') | tojson }} + "?" + params.toString();
+          window.location.href = pageUrl;
         }
       }
       if (shouldPoll || sessionStorage.getItem("feed-dmi-import") === "1") poll();
