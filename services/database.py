@@ -96,6 +96,7 @@ class User(Base):
     perm_sensehub = Column(Boolean, nullable=False, default=False)
     perm_bcms = Column(Boolean, nullable=False, default=False)
     perm_ad = Column(Boolean, nullable=False, default=False)
+    perm_feed = Column(Boolean, nullable=False, default=False)
     perm_sync_outlook = Column(Boolean, nullable=False, default=False)
     perm_sync_onedrive = Column(Boolean, nullable=False, default=False)
     perm_sync_dataflow = Column(Boolean, nullable=False, default=False)
@@ -1221,6 +1222,54 @@ class BreedingSireClassification(Base):
         }
 
 
+class FeedlyncAuth(Base):
+    """Stored Feedlync refresh token. Singleton row id=1."""
+
+    __tablename__ = "feedlync_auth"
+
+    id = Column(Integer, primary_key=True)
+    refresh_token = Column(Text, nullable=False)
+    connected_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class FeedRateRecord(Base):
+    """Current Feedlync recipe snapshot: one row per ration and pen."""
+
+    __tablename__ = "feed_rate_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    farm_name = Column(String(255), nullable=False, default="")
+    ration_name = Column(String(255), nullable=False, index=True)
+    group_name = Column(String(255), nullable=False, index=True)
+    cow_count = Column(Float)
+    feed_percent = Column(Float)
+    total_fresh = Column(Float)
+    total_dm = Column(Float)
+    dm_kg_per_cow = Column(Float)
+    cost = Column(Float)
+    scraped_date = Column(Date, nullable=False, index=True)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class FeedUsageRecord(Base):
+    """Monthly Loaded Mixes ingredient totals from Feedlync."""
+
+    __tablename__ = "feed_usage_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    farm_name = Column(String(255), nullable=False, default="")
+    period_start = Column(Date, nullable=False, index=True)
+    period_end = Column(Date, nullable=False)
+    ingredient_name = Column(String(255), nullable=False, index=True)
+    as_fed_kg = Column(Float, nullable=False, default=0)
+    dm_kg = Column(Float, nullable=False, default=0)
+    cost = Column(Float, nullable=False, default=0)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 def _normalize_database_url(url: str) -> str:
     """Normalize DB URLs for SQLAlchemy. Add SSL for remote Postgres only."""
     if url.startswith("sqlite:"):
@@ -1279,6 +1328,7 @@ def _ensure_user_permission_columns(engine) -> None:
         "perm_sensehub": "ALTER TABLE users ADD COLUMN perm_sensehub BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_bcms": "ALTER TABLE users ADD COLUMN perm_bcms BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_ad": "ALTER TABLE users ADD COLUMN perm_ad BOOLEAN NOT NULL DEFAULT FALSE",
+        "perm_feed": "ALTER TABLE users ADD COLUMN perm_feed BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sync_sensehub": "ALTER TABLE users ADD COLUMN perm_sync_sensehub BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sync_sensehub_cull": "ALTER TABLE users ADD COLUMN perm_sync_sensehub_cull BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_sync_cts": "ALTER TABLE users ADD COLUMN perm_sync_cts BOOLEAN NOT NULL DEFAULT FALSE",

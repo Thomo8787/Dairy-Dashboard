@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block page_heading %}{{ page_heading }}{% endblock %}
+
+{% block extra_styles %}
+    main { max-width: none; }
+    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-bottom: 0.75rem; }
+    .feed-toolbar label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+    .feed-toolbar select {
+      min-height: 2.75rem;
+      min-width: 12rem;
+      padding: 0.55rem 0.75rem;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      font-family: inherit;
+      font-size: 1rem;
+      background: #fff;
+      color: var(--ink);
+    }
+    .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
+    .feed-status { margin: 0 0 1rem; }
+    .table-wrap { overflow-x: auto; }
+    td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    tr.total td { font-weight: 700; }
+{% endblock %}
+
+{% block content %}
+  <form class="feed-toolbar" method="get" action="{{ url_for('feed_usage') }}">
+    <label>
+      Month
+      <select name="month" onchange="this.form.submit()">
+        {% for month in months %}
+          <option value="{{ month.value }}" {% if month.value == report.month %}selected{% endif %}>{{ month.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+  <form class="feed-toolbar" method="post" action="{{ url_for('feed_usage_import') }}" id="import-form">
+    <input type="hidden" name="month" value="{{ report.month }}">
+    <button class="btn" type="submit">Import from Feedlync</button>
+  </form>
+  <p class="feed-status" id="import-status" role="status"></p>
+  {% if report.row_count %}
+    <p class="feed-meta">
+      {{ report.month_label }}{% if report.farm_label %} · {{ report.farm_label }}{% endif %}.
+      {{ report.source }}.
+      {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {% if report.show_farm %}<th>Farm</th>{% endif %}
+            <th>Ingredient</th>
+            <th class="num">As-fed kg</th>
+            <th class="num">DM kg</th>
+            <th class="num">Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.ingredients %}
+            <tr>
+              {% if report.show_farm %}<td>{{ row.farm_name }}</td>{% endif %}
+              <td>{{ row.ingredient_name }}</td>
+              <td class="num">{{ "{:,.0f}".format(row.as_fed_kg or 0) }}</td>
+              <td class="num">{{ "{:,.0f}".format(row.dm_kg or 0) }}</td>
+              <td class="num">{{ "£{:,.2f}".format(row.cost or 0) }}</td>
+            </tr>
+          {% endfor %}
+          <tr class="total">
+            {% if report.show_farm %}<td></td>{% endif %}
+            <td>Total</td>
+            <td class="num">{{ "{:,.0f}".format(report.totals.as_fed_kg) }}</td>
+            <td class="num">{{ "{:,.0f}".format(report.totals.dm_kg) }}</td>
+            <td class="num">{{ "£{:,.2f}".format(report.totals.cost) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="feed-meta">No feed usage imported for {{ report.month_label }}.</p>
+  {% endif %}
+  <script>
+    (function () {
+      const statusUrl = {{ url_for('feed_usage_status') | tojson }};
+      const shouldPoll = {{ importing | tojson }};
+      const statusEl = document.getElementById("import-status");
+      const form = document.getElementById("import-form");
+      form.addEventListener("submit", function () {
+        sessionStorage.setItem("feed-usage-import", "1");
+      });
+      async function poll() {
+        const response = await fetch(statusUrl, { headers: { "Accept": "application/json" } });
+        if (!response.ok) return;
+        const data = await response.json();
+        statusEl.textContent = data.message || "";
+        if (data.status === "running") {
+          window.setTimeout(poll, 3000);
+          return;
+        }
+        if (sessionStorage.getItem("feed-usage-import") === "1" && data.status === "complete") {
+          sessionStorage.removeItem("feed-usage-import");
+          const month = {{ report.month | tojson }};
+          window.location.href = {{ url_for('feed_usage') | tojson }} + "?month=" + encodeURIComponent(month);
+        }
+      }
+      if (shouldPoll || sessionStorage.getItem("feed-usage-import") === "1") poll();
+    })();
+  </script>
+{% endblock %}

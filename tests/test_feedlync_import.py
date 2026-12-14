@@ -1,0 +1,542 @@
+"""Feedlync feed rate and monthly usage import."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+_fd, _DB_PATH = tempfile.mkstemp(prefix="feedlync-", suffix=".sqlite")
+os.close(_fd)
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+os.environ["FEEDLYNC_PASSWORD"] = "sentinel-secret-value"
+os.environ["FEEDLYNC_USERNAME"] = "sentinel-user@example.com"
+
+from services.auth import create_user  # noqa: E402
+from services.database import (  # noqa: E402
+    FeedRateRecord,
+    FeedUsageRecord,
+    SessionLocal,
+    init_db,
+)
+from services.feed_import import (  # noqa: E402
+    _rate_status,
+    _usage_status,
+    feed_rate_report,
+    feed_usage_report,
+    import_feed_rate,
+    import_feed_usage,
+    import_previous_month_usage_if_due,
+    previous_month_usage_import_month,
+    resolve_usage_month,
+    run_scheduled_import,
+)
+from services.feedlync_api import (  # noqa: E402
+    fetch_feed_rate_rows,
+    fetch_usage_rows,
+    merge_usage_ingredients,
+    month_bounds,
+    previous_calendar_month,
+    ration_to_rows,
+    select_thomasson_farms,
+    utc_month_range,
+)
+from services.feedlync_auth import (  # noqa: E402
+    _extract_code,
+    public_error,
+    save_refresh_token,
+)
+
+import app as dashboard  # noqa: E402
+
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SENTINEL_PASSWORD = "sentinel-secret-value"
+
+
+def _ration_detail() -> dict:
+    return {
+        "name": "Milkers",
+        "isHidden": False,
+        "rationIngredients": [
+            {
+                "amountField": 10,
+                "ingredient": {"drymatter": 40, "price": 200},
+            }
+        ],
+        "feedPlans": [
+            {
+                "isHidden": False,
+                "feedPlanPens": [
+                    {
+                        "rationsfactor": 1,
+                        "pen": {"name": "High group", "numberOfAnimals": 50},
+                    },
+                    {
+                        "rationsfactor": 0,
+                        "pen": {"name": "Empty", "numberOfAnimals": 10},
+                    },
+                    {
+                        "rationsfactor": 1,
+                        "pen": {"name": "N/A", "numberOfAnimals": 4},
+                    },
+                ],
+            }
+        ],
+    }
+
+
+class SelectionAndParsingTests(unittest.TestCase):
+    def test_thomasson_farm_is_chosen_and_other_farms_are_left_out(self):
+        chosen = select_thomasson_farms(
+            [
+                {"id": "cwrt-id", "name": "Cwrt Malle"},
+                {"id": "gad-id", "name": "Green Acre"},
+                {"id": "thom-id", "name": "THOMASSON Farms"},
+            ]
+        )
+        self.assertEqual(chosen, [{"id": "thom-id", "name": "THOMASSON Farms"}])
+
+    def test_only_visible_farm_is_used_when_the_name_omits_thomasson(self):
+        chosen = select_thomasson_farms([{"id": "only", "name": "Home farm"}])
+        self.assertEqual(chosen[0]["id"], "only")
+
+    def test_several_unnamed_farms_need_a_thomasson_match(self):
+        with self.assertRaises(ValueError):
+            select_thomasson_farms(
+                [
+                    {"id": "a", "name": "Cwrt Malle"},
+                    {"id": "b", "name": "Green Acre"},
+                ]
+            )
+
+    def test_recipe_row_uses_pen_count_fresh_dm_and_cost(self):
+        rows = ration_to_rows(
+            _ration_detail(),
+            scraped_date=dt.date(2026, 12, 14),
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+        )
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["ration_name"], "Milkers")
+        self.assertEqual(row["group_name"], "High group")
+        self.assertEqual(row["cow_count"], 50)
+        self.assertEqual(row["feed_percent"], 100)
+        self.assertEqual(row["total_fresh"], 500)
+        self.assertEqual(row["total_dm"], 200)
+        self.assertEqual(row["dm_kg_per_cow"], 4)
+        self.assertEqual(row["cost"], 100)
+
+    def test_hidden_ration_is_skipped(self):
+        detail = _ration_detail()
+        detail["isHidden"] = True
+        self.assertEqual(
+            ration_to_rows(
+                detail,
+                scraped_date=dt.date(2026, 12, 14),
+                farm_id="thom-id",
+                farm_name="Thomasson",
+            ),
+            [],
+        )
+
+    def test_usage_keeps_mixer_totals_and_adds_hand_added_ingredients(self):
+        rows = merge_usage_ingredients(
+            [
+                {
+                    "ingredientName": "Rape Meal",
+                    "quantity": 200,
+                    "drymatterQuantity": 180,
+                    "cost": 50,
+                },
+                {
+                    "ingredientName": "Rape Meal",
+                    "quantity": 100,
+                    "drymatterQuantity": 90,
+                    "cost": 25,
+                },
+                {
+                    "ingredientName": "Grass Silage",
+                    "quantity": 10,
+                    "drymatterQuantity": 3,
+                    "cost": 1,
+                },
+            ],
+            {
+                "2026-08-01": [
+                    {
+                        "ingredientName": "Rape Meal",
+                        "quantity": 999,
+                        "drymatterQuantity": 1,
+                        "cost": 1,
+                    },
+                    {
+                        "ingredientName": "Ammonium Chloride",
+                        "quantity": 4,
+                        "drymatterQuantity": 4,
+                        "cost": 2,
+                    },
+                ],
+                "2026-08-02": [
+                    {
+                        "ingredientName": "Ammonium Chloride",
+                        "quantity": 6,
+                        "drymatterQuantity": 6,
+                        "cost": 3,
+                    }
+                ],
+            },
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+        )
+        by_name = {row["ingredient_name"]: row for row in rows}
+        self.assertEqual(by_name["Rape Meal"]["as_fed_kg"], 300)
+        self.assertEqual(by_name["Rape Meal"]["dm_kg"], 270)
+        self.assertEqual(by_name["Rape Meal"]["cost"], 75)
+        self.assertEqual(by_name["Grass Silage"]["as_fed_kg"], 10)
+        self.assertEqual(by_name["Ammonium Chloride"]["as_fed_kg"], 10)
+        self.assertEqual(by_name["Ammonium Chloride"]["dm_kg"], 10)
+        self.assertEqual(by_name["Ammonium Chloride"]["cost"], 5)
+
+    def test_previous_month_usage_runs_only_on_the_second(self):
+        self.assertIsNone(previous_month_usage_import_month(dt.date(2026, 9, 1)))
+        self.assertEqual(
+            previous_month_usage_import_month(dt.date(2026, 9, 2)),
+            dt.date(2026, 8, 1),
+        )
+        self.assertIsNone(previous_month_usage_import_month(dt.date(2026, 9, 3)))
+        self.assertEqual(
+            previous_month_usage_import_month(dt.date(2026, 1, 2)),
+            dt.date(2025, 12, 1),
+        )
+
+    def test_month_window_matches_feedlync_last_month_encoding(self):
+        start, end = month_bounds(2026, 8)
+        self.assertEqual((start, end), (dt.date(2026, 8, 1), dt.date(2026, 8, 31)))
+        self.assertEqual(previous_calendar_month(dt.date(2026, 9, 7)), start)
+        encoded_start, encoded_end = utc_month_range(start, end)
+        self.assertEqual(encoded_start, "2026-08-01T00:00:00.000Z")
+        self.assertEqual(encoded_end, "2026-09-01T00:00:00.000Z")
+        self.assertEqual(resolve_usage_month("2026-08", today=dt.date(2026, 9, 7)), start)
+
+    def test_public_errors_do_not_repeat_the_login(self):
+        text = public_error(
+            f"Login failed for sentinel-user@example.com / {_SENTINEL_PASSWORD}"
+        )
+        self.assertNotIn(_SENTINEL_PASSWORD, text)
+        self.assertNotIn("sentinel-user@example.com", text)
+        self.assertIn("[redacted]", text)
+
+    def test_authorization_code_can_come_from_the_redirect(self):
+        self.assertEqual(
+            _extract_code("https://app.feedlync.com/redirect.html?code=abc123&state=1"),
+            "abc123",
+        )
+
+    def test_import_code_does_not_list_other_farms_rations(self):
+        for name in (
+            "services/feedlync_api.py",
+            "services/feedlync_auth.py",
+            "services/feed_import.py",
+            "services/feed_routes.py",
+            "scripts/import_feed_data.py",
+        ):
+            text = (_ROOT / name).read_text(encoding="utf-8")
+            for banned in ("Cwrt", "Coomb", "GAD"):
+                self.assertNotIn(banned, text, name)
+
+
+class ImportStorageTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        db = SessionLocal()
+        try:
+            db.query(FeedRateRecord).delete()
+            db.query(FeedUsageRecord).delete()
+            db.commit()
+        finally:
+            db.close()
+        _rate_status.update(status="idle", message="", rows_imported=0, latest_import=None)
+        _usage_status.update(
+            status="idle", message="", rows_imported=0, latest_import=None, month=None
+        )
+
+    def test_feed_rate_import_replaces_the_snapshot(self):
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append((request.method, request.url.path, request.headers.get("farm")))
+            if request.method == "POST":
+                return httpx.Response(
+                    200, json={"access_token": "access-token", "refresh_token": "next-token"}
+                )
+            if request.url.path.endswith("/farms/summary"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {"id": "cwrt-id", "name": "Cwrt Malle"},
+                        {"id": "thom-id", "name": "Thomasson Farms"},
+                    ],
+                )
+            if request.url.path.endswith("/rations"):
+                return httpx.Response(200, json=[{"id": "r1", "name": "Milkers"}])
+            if request.url.path.endswith("/rations/r1"):
+                return httpx.Response(200, json=_ration_detail())
+            return httpx.Response(404)
+
+        db = SessionLocal()
+        try:
+            save_refresh_token(db, "stored-token")
+            with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+                rows = fetch_feed_rate_rows(
+                    db, client=client, scraped_date=dt.date(2026, 12, 14)
+                )
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["farm_id"], "thom-id")
+            farm_headers = [farm for _method, path, farm in calls if path.endswith("/rations")]
+            self.assertEqual(farm_headers, ["thom-id"])
+            self.assertNotIn("cwrt-id", farm_headers)
+
+            with patch(
+                "services.feed_import.fetch_feed_rate_rows",
+                return_value=rows,
+            ):
+                result = import_feed_rate(db)
+            self.assertEqual(result["rows_imported"], 1)
+            report = feed_rate_report(db)
+            self.assertEqual(report["farm_label"], "Thomasson Farms")
+            self.assertEqual(report["rations"][0]["ration_name"], "Milkers")
+            total = report["rations"][0]["rows"][-1]
+            self.assertTrue(total["is_total"])
+            self.assertEqual(total["cow_count"], 50)
+            self.assertEqual(total["total_fresh"], 500)
+            self.assertEqual(total["total_dm"], 200)
+            self.assertEqual(total["cost"], 100)
+        finally:
+            db.close()
+
+    def test_usage_import_replaces_only_the_selected_month(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"access_token": "access-token"})
+            if request.url.path.endswith("/farms/summary"):
+                return httpx.Response(200, json=[{"id": "thom-id", "name": "Thomasson Farms"}])
+            if request.url.path.endswith("/IngredientSpends") or request.url.path.endswith(
+                "/ingredientspends"
+            ):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "ingredientName": "Rape Meal",
+                            "quantity": 522593,
+                            "drymatterQuantity": 470000,
+                            "cost": 150000,
+                        }
+                    ],
+                )
+            if "FeedPlanLoadIngredientSpendsByDate" in request.url.path:
+                return httpx.Response(
+                    200,
+                    json={
+                        "2026-08-01": [
+                            {
+                                "ingredientName": "Ammonium Chloride",
+                                "quantity": 12,
+                                "drymatterQuantity": 12,
+                                "cost": 8,
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(404)
+
+        db = SessionLocal()
+        try:
+            save_refresh_token(db, "stored-token")
+            db.add(
+                FeedUsageRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    period_start=dt.date(2026, 7, 1),
+                    period_end=dt.date(2026, 7, 31),
+                    ingredient_name="Keep Me",
+                    as_fed_kg=1,
+                    dm_kg=1,
+                    cost=1,
+                    import_timestamp=dt.datetime.now(dt.timezone.utc),
+                )
+            )
+            db.commit()
+            with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+                fetched = fetch_usage_rows(
+                    db,
+                    period_start=dt.date(2026, 8, 1),
+                    period_end=dt.date(2026, 8, 31),
+                    client=client,
+                )
+            self.assertEqual(
+                {row["ingredient_name"] for row in fetched},
+                {"Rape Meal", "Ammonium Chloride"},
+            )
+            with patch("services.feed_import.fetch_usage_rows", return_value=fetched):
+                imported = import_feed_usage(db, month=dt.date(2026, 8, 1))
+            self.assertEqual(imported["rows_imported"], 2)
+            report = feed_usage_report(db, month=dt.date(2026, 8, 1))
+            self.assertEqual(report["totals"]["as_fed_kg"], 522593 + 12)
+            self.assertEqual(report["totals"]["dm_kg"], 470000 + 12)
+            self.assertEqual(report["totals"]["cost"], 150008)
+            kept = db.query(FeedUsageRecord).filter_by(ingredient_name="Keep Me").one()
+            self.assertEqual(kept.period_start, dt.date(2026, 7, 1))
+        finally:
+            db.close()
+
+    def test_scheduled_run_refreshes_rate_and_usage_only_on_the_second(self):
+        db = SessionLocal()
+        try:
+            with (
+                patch(
+                    "services.feed_import.import_feed_rate",
+                    return_value={"rows_imported": 3, "ration_names": ["Milkers"]},
+                ) as rate,
+                patch(
+                    "services.feed_import.import_feed_usage",
+                    return_value={"rows_imported": 4, "month": "2026-08"},
+                ) as usage,
+            ):
+                skipped = run_scheduled_import(db, today=dt.date(2026, 9, 1))
+                due = run_scheduled_import(db, today=dt.date(2026, 9, 2))
+            self.assertEqual(rate.call_count, 2)
+            usage.assert_called_once()
+            self.assertIsNone(skipped["usage"])
+            self.assertEqual(due["usage"]["month"], "2026-08")
+            self.assertIsNone(
+                import_previous_month_usage_if_due(db, today=dt.date(2026, 9, 1))
+            )
+        finally:
+            db.close()
+
+
+class FeedPageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        cls.keeper = create_user(
+            email="feed-keeper@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_feed": True},
+        )
+        cls.other = create_user(
+            email="feed-other@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True},
+        )
+
+    def setUp(self):
+        init_db()
+        db = SessionLocal()
+        try:
+            db.query(FeedRateRecord).delete()
+            db.query(FeedUsageRecord).delete()
+            imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+            db.add(
+                FeedRateRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    ration_name="Milkers",
+                    group_name="High group",
+                    cow_count=120,
+                    feed_percent=100,
+                    total_fresh=5000,
+                    total_dm=2000,
+                    dm_kg_per_cow=16.67,
+                    cost=1234.5,
+                    scraped_date=dt.date(2026, 12, 14),
+                    import_timestamp=imported,
+                )
+            )
+            db.add(
+                FeedUsageRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    period_start=dt.date(2026, 11, 1),
+                    period_end=dt.date(2026, 11, 30),
+                    ingredient_name="Rape Meal",
+                    as_fed_kg=522593,
+                    dm_kg=470000,
+                    cost=150000,
+                    import_timestamp=imported,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+    def _login(self, client, email):
+        response = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+        )
+        self.assertEqual(response.status_code, 302)
+
+    def test_feed_pages_show_the_snapshot_and_import_action(self):
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        rate = client.get("/feed/rate").get_data(as_text=True)
+        self.assertIn("Milkers", rate)
+        self.assertIn("High group", rate)
+        self.assertIn("120", rate)
+        self.assertIn("100.0", rate)
+        self.assertIn("5,000", rate)
+        self.assertIn("2,000", rate)
+        self.assertIn("16.67", rate)
+        self.assertIn("£1,234.50", rate)
+        self.assertIn("Import from Feedlync", rate)
+        self.assertIn("Thomasson Farms", rate)
+        self.assertNotIn(_SENTINEL_PASSWORD, rate)
+        self.assertNotIn("sentinel-user@example.com", rate)
+
+        usage = client.get("/feed/usage?month=2026-11").get_data(as_text=True)
+        self.assertIn("Rape Meal", usage)
+        self.assertIn("522,593", usage)
+        self.assertIn("470,000", usage)
+        self.assertIn("£150,000.00", usage)
+        self.assertIn("Import from Feedlync", usage)
+        self.assertNotIn(_SENTINEL_PASSWORD, usage)
+        nav = usage.split("<nav", 1)[1].split("</nav>", 1)[0]
+        self.assertIn("Feed Rate", nav)
+        self.assertIn("Feed Usage", nav)
+
+    def test_import_action_starts_without_calling_feedlync_in_the_request(self):
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        with patch("services.feed_routes.start_feed_rate_import", return_value={"status": "running"}) as started:
+            response = client.post("/feed/rate/import")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/feed/rate", response.headers["Location"])
+        started.assert_called_once()
+        with patch("services.feed_routes.start_feed_usage_import", return_value={"status": "running"}) as usage:
+            response = client.post("/feed/usage/import", data={"month": "2026-11"})
+        self.assertEqual(response.status_code, 302)
+        usage.assert_called_once()
+        self.assertEqual(usage.call_args.args[0], dt.date(2026, 11, 1))
+
+    def test_feed_pages_require_the_feed_permission(self):
+        client = dashboard.app.test_client()
+        self._login(client, self.other.email)
+        self.assertEqual(client.get("/feed/rate").status_code, 302)
+        self.assertEqual(client.get("/feed/usage").status_code, 302)
+        self.assertEqual(client.post("/feed/rate/import").status_code, 302)
+        anon = dashboard.app.test_client()
+        self.assertEqual(anon.get("/feed/rate").status_code, 302)
+        self.assertIn("/login", anon.get("/feed/usage").headers["Location"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -91,6 +91,26 @@ NAV_ITEMS = [
         ],
     },
     {
+        "id": "feed",
+        "label": "Feed",
+        "endpoint": "feed_rate",
+        "permission": "perm_feed",
+        "children": [
+            {
+                "id": "feed-rate",
+                "label": "Feed Rate",
+                "endpoint": "feed_rate",
+                "permission": "perm_feed",
+            },
+            {
+                "id": "feed-usage",
+                "label": "Feed Usage",
+                "endpoint": "feed_usage",
+                "permission": "perm_feed",
+            },
+        ],
+    },
+    {
         "id": "office",
         "label": "Office",
         "endpoint": "office",
