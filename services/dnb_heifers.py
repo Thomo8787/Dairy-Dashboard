@@ -4,6 +4,11 @@ DairyComp reproductive code 1 is do not breed. The inventory file stores
 that as RPRO ``NO BRED``. A dairy heifer is lactation 0, female (RC is not
 8), and a dairy sire breed: blank, H, HF, HO, HOLSTEIN, or J.
 
+Some of those heifers are marked do not breed because they will be flushed.
+The tile counts only the ones over 500 days of age. Days of age is the herd
+file AGED field. The percentage still divides that count by every dairy
+heifer on the farms Youngstock covers, at any age.
+
 The herd file is replaced on each import. This count is the current file
 only. There is no daily inventory history to average. Youngstock Health
 shows one tile for the farms that section covers, not one tile per farm.
@@ -21,9 +26,12 @@ from services.farms import HERD_FARM_OPTIONS
 from services.inventory_valuation import inventory_sbrd_is_beef
 
 _DNB_RPRO = "NO BRED"
+# Herd file AGED is days of age. Count a do-not-breed heifer only when she
+# is older than this. 500 days itself is not over 500.
+_DNB_OVER_DAYS = 500
 _DNB_TITLE = (
-    "Dairy heifers in the current herd file who are do not breed: "
-    "lactation 0, female, dairy sire. "
+    "Dairy heifers in the current herd file who are do not breed and over "
+    "500 days of age: lactation 0, female, dairy sire. "
     "The percentage is that count divided by the dairy heifers on the farms "
     "Youngstock covers."
 )
@@ -42,6 +50,22 @@ def herd_summary_missing_dnb_heifers(summary: Any) -> bool:
     if isinstance(young, dict) and "dnb" in young:
         return False
     return "dnb_heifers" not in summary
+
+
+def herd_summary_dnb_heifers_need_age_rule(summary: Any) -> bool:
+    """True when a saved DNB count was made before the over-500-days rule.
+
+    The title names the rule. A count with no mention of 500 days includes
+    younger heifers marked do not breed because they will be flushed. A
+    snapshot that only has the older per-farm list is not this case: that
+    list is added up when the page is read.
+    """
+    if not isinstance(summary, dict):
+        return False
+    young = summary.get("youngstock")
+    if not isinstance(young, dict) or "dnb" not in young:
+        return False
+    return "500" not in str(young.get("dnb_title") or "")
 
 
 def _number(value: Any) -> int | None:
@@ -75,6 +99,15 @@ def is_dnb(rpro: Any, rc: Any) -> bool:
     return _number(rc) == 1
 
 
+def is_over_500_days(aged: Any) -> bool:
+    """True when days of age (herd file AGED) is over 500.
+
+    A missing age is not over 500. 500 days itself is not over 500.
+    """
+    days = _number(aged)
+    return days is not None and days > _DNB_OVER_DAYS
+
+
 def _whole(value: Any) -> int:
     try:
         return int(value) if value is not None else 0
@@ -83,11 +116,12 @@ def _whole(value: Any) -> int:
 
 
 def dnb_heifer_counts(db: Session) -> dict[str, Any]:
-    """Current DNB dairy heifers across the Youngstock farms.
+    """Current DNB dairy heifers over 500 days old, across Youngstock farms.
 
     The same farms the Youngstock section covers: ALH (a heifer recorded
     as BNK is counted with ALH), COF, SFR, and PRK. ``animals`` is every
-    dairy heifer on those farms, DNB or not. That is the percentage basis.
+    dairy heifer on those farms, DNB or not, at any age. That is the
+    percentage basis. Days of age is the herd file AGED field.
     """
     from services.events_common import BEEF_CALF_FARMS, calf_tile_farm
 
@@ -102,16 +136,17 @@ def dnb_heifer_counts(db: Session) -> dict[str, Any]:
             HerdInventory.rc,
             HerdInventory.gender,
             HerdInventory.rpro,
+            HerdInventory.aged,
         ).where(HerdInventory.farm.in_(list(HERD_FARM_OPTIONS)))
     ).all()
-    for farm, lact, sbrd, rc, gender, rpro in rows:
+    for farm, lact, sbrd, rc, gender, rpro, aged in rows:
         if not is_dairy_heifer(lact, sbrd, rc, gender):
             continue
         tile = calf_tile_farm(str(farm))
         if tile not in farms:
             continue
         heifers += 1
-        if is_dnb(rpro, rc):
+        if is_dnb(rpro, rc) and is_over_500_days(aged):
             dnb += 1
     return {"dnb": dnb, "animals": heifers, "dnb_title": _DNB_TITLE}
 

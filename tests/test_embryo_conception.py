@@ -200,7 +200,11 @@ class EmbryoTileTests(unittest.TestCase):
         }
         rebuilt = {
             **old,
-            "youngstock": {**old["youngstock"], "embryo_conception_rate": 61},
+            "youngstock": {
+                **old["youngstock"],
+                "embryo_conception_rate": 61,
+                "dnb_title": "over 500 days of age",
+            },
         }
         with get_session() as db:
             db.query(AppSetting).filter(AppSetting.key == "home.tiles.herd_summary").delete()
