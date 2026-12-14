@@ -515,11 +515,80 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("470,000", usage)
         self.assertIn("£150,000.00", usage)
         self.assertIn("Import from Feedlync", usage)
+        self.assertIn("feed-usage-table", usage)
+        self.assertNotIn('name="farm"', usage)
+        self.assertNotIn("All farms", usage)
         self.assertNotIn(_SENTINEL_PASSWORD, usage)
         nav = usage.split("<nav", 1)[1].split("</nav>", 1)[0]
         self.assertIn("Feed Rations", nav)
         self.assertIn("Feed Rate", nav)
         self.assertIn("Feed Usage", nav)
+
+    def test_usage_page_filters_imported_rows_by_farm(self):
+        db = SessionLocal()
+        try:
+            db.add(
+                FeedUsageRecord(
+                    farm_id="cwrt-id",
+                    farm_name="Cwrt Malle",
+                    period_start=dt.date(2026, 11, 1),
+                    period_end=dt.date(2026, 11, 30),
+                    ingredient_name="Grass Silage",
+                    as_fed_kg=1000,
+                    dm_kg=350,
+                    cost=80,
+                    import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.commit()
+            report = feed_usage_report(db, month=dt.date(2026, 11, 1))
+            filtered = feed_usage_report(
+                db, month=dt.date(2026, 11, 1), farm="cwrt malle"
+            )
+            unknown = feed_usage_report(
+                db, month=dt.date(2026, 11, 1), farm="Missing Farm"
+            )
+        finally:
+            db.close()
+
+        self.assertEqual(report["farms"], ["Cwrt Malle", "Thomasson Farms"])
+        self.assertEqual(report["selected_farm"], "")
+        self.assertTrue(report["show_farm"])
+        self.assertEqual(report["totals"]["as_fed_kg"], 522593 + 1000)
+        self.assertEqual(filtered["selected_farm"], "Cwrt Malle")
+        self.assertFalse(filtered["show_farm"])
+        self.assertEqual(filtered["farms"], ["Cwrt Malle", "Thomasson Farms"])
+        self.assertEqual(
+            [row["ingredient_name"] for row in filtered["ingredients"]],
+            ["Grass Silage"],
+        )
+        self.assertEqual(filtered["totals"]["as_fed_kg"], 1000)
+        self.assertEqual(filtered["totals"]["cost"], 80)
+        self.assertEqual(unknown["selected_farm"], "")
+        self.assertEqual(len(unknown["ingredients"]), 2)
+
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        page = client.get("/feed/usage?month=2026-11").get_data(as_text=True)
+        self.assertIn(">All farms</option>", page)
+        self.assertIn('name="farm"', page)
+        self.assertIn("Cwrt Malle", page)
+        self.assertIn("Grass Silage", page)
+        self.assertIn("Rape Meal", page)
+        self.assertIn("<th>Farm</th>", page)
+        self.assertNotIn("checkbox", page)
+        rate = client.get("/feed/rate").get_data(as_text=True)
+        self.assertNotIn('name="farm"', rate)
+        self.assertNotIn("feed-usage-table", rate)
+
+        one = client.get("/feed/usage?month=2026-11&farm=Cwrt+Malle").get_data(as_text=True)
+        self.assertIn('value="Cwrt Malle" selected', one)
+        self.assertIn("Grass Silage", one)
+        self.assertIn("1,000", one)
+        self.assertIn("£80.00", one)
+        self.assertNotIn("Rape Meal", one)
+        self.assertNotIn("<th>Farm</th>", one)
+        self.assertNotIn("checkbox", one)
 
     def test_import_action_starts_without_calling_feedlync_in_the_request(self):
         client = dashboard.app.test_client()
@@ -530,10 +599,16 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("/feed/rate", response.headers["Location"])
         started.assert_called_once()
         with patch("services.feed_routes.start_feed_usage_import", return_value={"status": "running"}) as usage:
-            response = client.post("/feed/usage/import", data={"month": "2026-11"})
+            response = client.post(
+                "/feed/usage/import",
+                data={"month": "2026-11", "farm": "Cwrt Malle"},
+            )
         self.assertEqual(response.status_code, 302)
         usage.assert_called_once()
         self.assertEqual(usage.call_args.args[0], dt.date(2026, 11, 1))
+        location = response.headers["Location"].replace("+", " ").replace("%20", " ")
+        self.assertIn("month=2026-11", location)
+        self.assertIn("farm=Cwrt Malle", location)
 
     def test_feed_pages_require_the_feed_permission(self):
         client = dashboard.app.test_client()
