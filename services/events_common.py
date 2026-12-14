@@ -4002,11 +4002,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     latest weight between 150 and 250 days of age, plus daily gain to the
     weight nearest 11 months, and how many are under 390 kg at 11 months.
     Gain tiles are not divided by 3. The weight tiles do not name pens.
-    Dairy heifers who are do not breed are one current count on the
-    Youngstock tile, across the farms that section covers: ALH (including
-    animals recorded as BNK), COF, SFR, and PRK. The percentage is that
-    count divided by the dairy heifers on those farms. The herd file is the
-    current animals only, so that count has no 3-month average.
+    Dairy heifers who are do not breed and over 500 days of age are one
+    current count on the Youngstock tile, across the farms that section
+    covers: ALH (including animals recorded as BNK), COF, SFR, and PRK.
+    Age is days of age on the herd file. The percentage is that count
+    divided by the dairy heifers on those farms, at any age. The herd file
+    is the current animals only, so that count has no 3-month average.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
