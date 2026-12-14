@@ -35,6 +35,7 @@ from services.dnb_heifers import (
     herd_summary_dnb_heifers_need_age_rule,
     herd_summary_missing_dnb_heifers,
 )
+from services.heifer_calving_in import herd_summary_missing_calved_in
 from services.health_weight_tiles import herd_summary_missing_weight_tiles
 from services.production_summary import get_home_cows_in_milk, get_production_summary
 
@@ -164,9 +165,10 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     A snapshot from before calves were split out, from before beef calves
     had their own tiles, from when youngstock still had a tile per age
     band, from before the weight tiles, from before the DNB heifer
-    count, from before that count used the over-500-days rule, or from
-    before the youngstock embryo conception rate, is rebuilt once so the
-    tiles have figures. A snapshot that still has one DNB row per farm
+    count, from before that count used the over-500-days rule, from
+    before the youngstock embryo conception rate, or from before the
+    calved-in percent, is rebuilt once so the tiles have figures. A
+    snapshot that still has one DNB row per farm
     keeps those rows; they are added into the single Youngstock tile when
     the page is read.
     """
@@ -187,6 +189,7 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
         or herd_summary_missing_dnb_heifers(found)
         or herd_summary_dnb_heifers_need_age_rule(found)
         or herd_summary_missing_embryo_conception(found)
+        or herd_summary_missing_calved_in(found)
     ):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")

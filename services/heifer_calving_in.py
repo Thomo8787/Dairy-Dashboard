@@ -1,0 +1,367 @@
+"""Dairy heifer calves that calve into the milking herd.
+
+The Youngstock Health tile is one herd-wide percent. It does not follow
+the count / percent / both switch. The main figure is calves born 24 to
+27 months ago. The figure underneath is calves born 24 to 36 months ago.
+
+A month is a calendar month. Both ends of each window are included. The
+day of the month is kept, and clamped when that day does not exist in
+the target month (31 March minus one month is 28 or 29 February).
+
+On 14 Dec 2026 the windows are:
+
+- 24 to 27 months: born 14 Sep 2024 to 14 Dec 2024
+- 24 to 36 months: born 14 Dec 2023 to 14 Dec 2024
+
+A dairy heifer calf is the DNB definition at birth: lactation 0, female,
+and a dairy sire. Birth records are lactation 0. Female and dairy there
+means calf breed under 105 and GNDR F, which is how a birth is classed
+dairy. When she is still on the herd file, her sire breed, sex, and
+reproductive code have to pass the same ``is_dairy_heifer`` check with
+lactation 0. Calving does not take her out of the group.
+
+She is a success when she has had a first calving into the herd, or she
+is in calf now and has not calved. A fresh that DairyComp stored as an
+abort (``227 DAYS``) is not that calving. A calf who left before calving
+and is not in calf stays in the group and is not a success.
+
+The birth window is the only events read: fresh and abort rows on or
+after the oldest birth date. The current herd file is the inventory
+snapshot, not a history.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from services.database import CowEvent, HerdBirth, HerdInventory
+from services.duplicate_animals import ear_tag_key
+from services.farms import HERD_FARM_OPTIONS
+from services.herd_import_utils import CATEGORY_DAIRY, category_from_birth
+
+# Same pregnant codes the fertility tiles use (DairyComp RC 5 and 6).
+_PREGNANT_RC = (5, 6)
+_ABORT_DAYS = re.compile(r"^\d+\s+DAYS$")
+_RECENT_MONTHS = 27
+_WIDE_MONTHS = 36
+_CLOSE_MONTHS = 24
+
+
+def herd_summary_missing_calved_in(summary: Any) -> bool:
+    """True when a saved Home snapshot has no calved-in percent."""
+    if not isinstance(summary, dict):
+        return True
+    young = summary.get("youngstock")
+    if not isinstance(young, dict):
+        return True
+    return "calved_in" not in young
+
+
+def subtract_months(day: dt.date, months: int) -> dt.date:
+    """The same calendar day, ``months`` earlier.
+
+    The day clamps to the last day of the target month.
+    """
+    if months < 0:
+        raise ValueError(months)
+    index = day.year * 12 + (day.month - 1) - months
+    year, month_index = divmod(index, 12)
+    month = month_index + 1
+    if month == 12:
+        following = dt.date(year + 1, 1, 1)
+    else:
+        following = dt.date(year, month + 1, 1)
+    last_day = (following - dt.timedelta(days=1)).day
+    return dt.date(year, month, min(day.day, last_day))
+
+
+def calved_in_windows(today: dt.date) -> dict[str, dt.date]:
+    """Inclusive birth dates for the two tile windows.
+
+    ``recent`` is 24 to 27 months before ``today``. ``wide`` is 24 to 36
+    months before ``today``. The recent window sits inside the wide one.
+    """
+    newest = subtract_months(today, _CLOSE_MONTHS)
+    return {
+        "recent_from": subtract_months(today, _RECENT_MONTHS),
+        "recent_to": newest,
+        "wide_from": subtract_months(today, _WIDE_MONTHS),
+        "wide_to": newest,
+    }
+
+
+def _as_date(value: Any) -> dt.date | None:
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    return None
+
+
+def _whole(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return int(number)
+
+
+def _cow_key(cow_id: Any) -> str:
+    text = str(cow_id or "").strip()
+    if text.lower() in {"", "0", "none", "nan"}:
+        return ""
+    return text
+
+
+def _is_abort_calving(
+    lact: Any,
+    fdat: dt.date | None,
+    event_date: dt.date | None,
+    name: str | None,
+    remark: str | None,
+) -> bool:
+    """Lactation-1 calving DairyComp writes as an abort, not a fresh.
+
+    The import keeps the days-pregnant remark on a FRESH line, for example
+    ``227 DAYS``. A real fresh remark is a treatment or a name.
+    """
+    if _whole(lact) != 1 or fdat is None or event_date is None or fdat != event_date:
+        return False
+    label = (name or "").strip().upper()
+    if label == "ABORT":
+        return True
+    return label == "FRESH" and _ABORT_DAYS.match((remark or "").strip().upper()) is not None
+
+
+class _Calf:
+    def __init__(self, born: dt.date) -> None:
+        self.born = born
+        self.saw_inventory = False
+        self.dairy_on_file = False
+        self.real_fresh = False
+        self.in_calf = False
+        self.abort_dates: set[dt.date] = set()
+        self.inventory_freshes: set[dt.date] = set()
+
+    def calved(self) -> bool:
+        if self.real_fresh:
+            return True
+        return any(day not in self.abort_dates for day in self.inventory_freshes)
+
+    def success(self) -> bool:
+        # In calf counts only when she has not calved. Calving is already
+        # a success, so the two are not added twice.
+        return self.calved() or self.in_calf
+
+
+def _in_window(born: dt.date, start: dt.date, end: dt.date) -> bool:
+    return start <= born <= end
+
+
+def _percent(success: int, born: int) -> float | None:
+    from services.events_common import health_tile_percent
+
+    return health_tile_percent(success, born)
+
+
+def _format_day(day: dt.date) -> str:
+    return day.strftime("%d %b %Y")
+
+
+def _title(ok: int, born: int, start: dt.date, end: dt.date, span: str, today: dt.date) -> str:
+    when = (
+        f"{_format_day(start)} to {_format_day(end)} "
+        f"({span} before {_format_day(today)})"
+    )
+    rule = (
+        "A dairy heifer calf is lactation 0 at birth, female, and dairy. "
+        "She counts when she has calved into the herd, or she is in calf now "
+        "and has not calved. A calf who left before calving and is not in calf "
+        "stays in the group and is not a success."
+    )
+    if born <= 0:
+        return f"No dairy heifer calves born {when}. {rule}"
+    return (
+        f"{ok} of {born} dairy heifer calves born {when} have calved or are in calf. {rule}"
+    )
+
+
+def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
+    """Herd-wide percents for the Youngstock calved-in tile."""
+    from services.dnb_heifers import is_dairy_heifer
+
+    today = today or dt.date.today()
+    windows = calved_in_windows(today)
+    wide_from = windows["wide_from"]
+    wide_to = windows["wide_to"]
+    farms = list(HERD_FARM_OPTIONS)
+
+    calves: dict[str, _Calf] = {}
+    by_farm: dict[tuple[str, str], str] = {}
+
+    def _remember(key: str, farm: str, cow_id: Any) -> None:
+        cid = _cow_key(cow_id)
+        if cid:
+            by_farm.setdefault((farm, cid), key)
+
+    def _find(farm: str, cow_id: Any, etag: Any) -> _Calf | None:
+        tag = ear_tag_key(None if etag is None else str(etag))
+        if tag:
+            found = calves.get(f"e:{tag}")
+            if found is not None:
+                return found
+        cid = _cow_key(cow_id)
+        if not cid:
+            return None
+        key = by_farm.get((str(farm), cid))
+        if key is None:
+            return None
+        return calves.get(key)
+
+    birth_rows = db.execute(
+        select(
+            HerdBirth.farm,
+            HerdBirth.cow_id,
+            HerdBirth.etag,
+            HerdBirth.bdat,
+            HerdBirth.cbrd,
+            HerdBirth.gndr,
+        )
+        .where(HerdBirth.bdat.isnot(None))
+        .where(HerdBirth.bdat >= wide_from)
+        .where(HerdBirth.bdat <= wide_to)
+        .where(HerdBirth.farm.in_(farms))
+    ).all()
+    for farm, cow_id, etag, bdat, cbrd, gndr in birth_rows:
+        born = _as_date(bdat)
+        if born is None or category_from_birth(cbrd, gndr) != CATEGORY_DAIRY:
+            continue
+        tag = ear_tag_key(None if etag is None else str(etag))
+        cid = _cow_key(cow_id)
+        if tag:
+            key = f"e:{tag}"
+        elif cid:
+            key = f"c:{farm}:{cid}"
+        else:
+            continue
+        calf = calves.get(key)
+        if calf is None:
+            calf = _Calf(born)
+            calves[key] = calf
+        elif born < calf.born:
+            calf.born = born
+        _remember(key, str(farm), cow_id)
+
+    event_rows = db.execute(
+        select(
+            CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.lact,
+            CowEvent.event,
+            CowEvent.event_date,
+            CowEvent.fdat,
+            CowEvent.remark,
+        )
+        .where(CowEvent.event.in_(("FRESH", "ABORT")))
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date >= wide_from)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
+    for farm, cow_id, etag, lact, event, event_date, fdat, remark in event_rows:
+        calf = _find(str(farm), cow_id, etag)
+        if calf is None:
+            continue
+        day = _as_date(event_date)
+        fresh = _as_date(fdat)
+        if day is None:
+            continue
+        if _is_abort_calving(lact, fresh, day, event, remark):
+            calf.abort_dates.add(day)
+            continue
+        if (event or "").strip().upper() == "FRESH":
+            calf.real_fresh = True
+
+    inventory_rows = db.execute(
+        select(
+            HerdInventory.farm,
+            HerdInventory.cow_id,
+            HerdInventory.etag,
+            HerdInventory.lact,
+            HerdInventory.sbrd,
+            HerdInventory.rc,
+            HerdInventory.gender,
+            HerdInventory.fdat,
+        ).where(HerdInventory.farm.in_(farms))
+    ).all()
+    for farm, cow_id, etag, lact, sbrd, rc, gender, fdat in inventory_rows:
+        calf = _find(str(farm), cow_id, etag)
+        if calf is None:
+            continue
+        calf.saw_inventory = True
+        if not is_dairy_heifer(0, sbrd, rc, gender):
+            continue
+        calf.dairy_on_file = True
+        code = _whole(rc)
+        if code in _PREGNANT_RC:
+            calf.in_calf = True
+        fresh = _as_date(fdat)
+        lact_n = _whole(lact)
+        if fresh is not None and lact_n is not None and lact_n >= 1:
+            calf.inventory_freshes.add(fresh)
+
+    recent_born = recent_ok = 0
+    wide_born = wide_ok = 0
+    for calf in calves.values():
+        if calf.saw_inventory and not calf.dairy_on_file:
+            continue
+        if not _in_window(calf.born, wide_from, wide_to):
+            continue
+        hit = calf.success()
+        wide_born += 1
+        if hit:
+            wide_ok += 1
+        if _in_window(calf.born, windows["recent_from"], windows["recent_to"]):
+            recent_born += 1
+            if hit:
+                recent_ok += 1
+
+    return {
+        "calved_in": _percent(recent_ok, recent_born),
+        "calved_in_24_36": _percent(wide_ok, wide_born),
+        "calved_in_born": recent_born,
+        "calved_in_ok": recent_ok,
+        "calved_in_24_36_born": wide_born,
+        "calved_in_24_36_ok": wide_ok,
+        "calved_in_from": windows["recent_from"].isoformat(),
+        "calved_in_to": windows["recent_to"].isoformat(),
+        "calved_in_24_36_from": wide_from.isoformat(),
+        "calved_in_24_36_to": wide_to.isoformat(),
+        "calved_in_title": _title(
+            recent_ok,
+            recent_born,
+            windows["recent_from"],
+            windows["recent_to"],
+            "24 to 27 months",
+            today,
+        ),
+        "calved_in_24_36_title": _title(
+            wide_ok,
+            wide_born,
+            wide_from,
+            wide_to,
+            "24 to 36 months",
+            today,
+        ),
+    }

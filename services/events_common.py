@@ -4092,6 +4092,14 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     Age is days of age on the herd file. The percentage is that count
     divided by the dairy heifers on those farms, at any age. The herd file
     is the current animals only, so that count has no 3-month average.
+    Dairy heifer calves that calve into the milking herd are one percent
+    on that same Youngstock tile, not one tile per farm. The main figure
+    is calves born 24 to 27 months ago. The figure underneath is calves
+    born 24 to 36 months ago. Both ends of each window are included. A
+    heifer counts when she has calved into the herd, or she is in calf
+    now and has not calved. A calf who left before calving and is not in
+    calf stays in the group and is not a success. The tile is always a
+    percent.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -4273,6 +4281,10 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     youngstock["dnb"] = dnb_tile["dnb"]
     youngstock["dnb_animals"] = dnb_tile["animals"]
     youngstock["dnb_title"] = dnb_tile["dnb_title"]
+
+    from services.heifer_calving_in import calved_in_tile
+
+    youngstock.update(calved_in_tile(db, today))
 
     summary = {
         "farms": [rows[code] for code in farms],
