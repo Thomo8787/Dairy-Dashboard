@@ -312,10 +312,32 @@ def import_operator_accuracy(db: Session, *, month: dt.date) -> dict[str, Any]:
         raise
 
 
-def import_feed_dmi(db: Session, *, month: dt.date) -> dict[str, Any]:
-    """Replace one calendar month of dry matter intake."""
-    period_start, period_end = month_bounds(month.year, month.month)
-    month_key = period_start.strftime("%Y-%m")
+def dmi_window_including_current_month(today: dt.date) -> tuple[dt.date, dt.date]:
+    """Previous month through the end of the current month.
+
+    The gauges need December when today is in December, and the 30-day
+    average also needs the days before the 1st.
+    """
+    current = today.replace(day=1)
+    previous = previous_calendar_month(today)
+    period_start, _end = month_bounds(previous.year, previous.month)
+    _start, period_end = month_bounds(current.year, current.month)
+    return period_start, period_end
+
+
+def _dmi_range_key(period_start: dt.date, period_end: dt.date) -> str:
+    start = period_start.strftime("%Y-%m")
+    end = period_end.strftime("%Y-%m")
+    if start == end:
+        return start
+    return f"{start}/{end}"
+
+
+def _import_dmi_range(
+    db: Session, *, period_start: dt.date, period_end: dt.date
+) -> dict[str, Any]:
+    """Replace dry matter intake rows inside one date range."""
+    month_key = _dmi_range_key(period_start, period_end)
     _set_status(
         _dmi_status,
         status="running",
@@ -368,6 +390,18 @@ def import_feed_dmi(db: Session, *, month: dt.date) -> dict[str, Any]:
         db.rollback()
         _fail(_dmi_status, exc, rows_imported=0, month=month_key)
         raise
+
+
+def import_feed_dmi(db: Session, *, month: dt.date) -> dict[str, Any]:
+    """Replace one calendar month of dry matter intake."""
+    period_start, period_end = month_bounds(month.year, month.month)
+    return _import_dmi_range(db, period_start=period_start, period_end=period_end)
+
+
+def import_recent_feed_dmi(db: Session, *, today: dt.date) -> dict[str, Any]:
+    """Replace the previous month and the current month, including December."""
+    period_start, period_end = dmi_window_including_current_month(today)
+    return _import_dmi_range(db, period_start=period_start, period_end=period_end)
 
 
 def import_previous_month_usage_if_due(
@@ -478,18 +512,26 @@ def start_operator_accuracy_import(month: dt.date) -> dict[str, Any]:
     return get_operator_import_status()
 
 
-def start_feed_dmi_import(month: dt.date) -> dict[str, Any]:
+def start_feed_dmi_import(today: dt.date | None = None) -> dict[str, Any]:
+    """Import the previous month and the current month.
+
+    On a December day that includes December, not only November. This is the
+    page import. It is not part of the scheduled feed import.
+    """
+    on_date = today or uk_today()
+    period_start, period_end = dmi_window_including_current_month(on_date)
+    label = f"{period_start.strftime('%B %Y')} and {period_end.strftime('%B %Y')}"
     with _lock:
         if _dmi_status.get("status") == "running":
             return dict(_dmi_status)
         _dmi_status.update(
             status="running",
-            message=f"Starting Feedlync dry matter intake import for {month.strftime('%Y-%m')}…",
-            month=month.strftime("%Y-%m"),
+            message=f"Starting Feedlync dry matter intake import for {label}…",
+            month=_dmi_range_key(period_start, period_end),
         )
 
     def _import(db: Session) -> None:
-        import_feed_dmi(db, month=month)
+        import_recent_feed_dmi(db, today=on_date)
 
     threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
     return get_dmi_import_status()
@@ -788,110 +830,172 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "source": "Feedlync mixes",
     }
 
-def _month_days(period_start: dt.date, period_end: dt.date) -> list[dict[str, str]]:
-    days = []
-    cursor = period_start
-    while cursor <= period_end:
-        days.append(
+
+DMI_AVERAGE_DAYS = 30
+
+
+def dmi_gauge_figures(daily: dict[dt.date, float]) -> dict[str, Any]:
+    """Latest day's kg per cow, and the mean of the last 30 days that have one.
+
+    Days without a figure are left out. They are not treated as zero. When
+    fewer than 30 days have a figure, the average uses those days.
+    """
+    dates = sorted(day for day, value in daily.items() if value is not None)
+    if not dates:
+        return {"latest": None, "average": None, "latest_date": None, "day_count": 0}
+    window = dates[-DMI_AVERAGE_DAYS:]
+    values = [float(daily[day]) for day in window]
+    latest_date = dates[-1]
+    return {
+        "latest": round(float(daily[latest_date]), 2),
+        "average": round(sum(values) / len(values), 2),
+        "latest_date": latest_date,
+        "day_count": len(values),
+    }
+
+
+def _dmi_day_label(day: dt.date | None) -> str | None:
+    if day is None:
+        return None
+    return f"{day.day} {day.strftime('%b')}"
+
+
+def _mean_by_day(series: list[dict[dt.date, float]]) -> dict[dt.date, float]:
+    buckets: dict[dt.date, list[float]] = {}
+    for daily in series:
+        for day, value in daily.items():
+            if value is None:
+                continue
+            buckets.setdefault(day, []).append(float(value))
+    return {day: sum(values) / len(values) for day, values in buckets.items()}
+
+
+def _dmi_pen_views(pens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    views = []
+    for pen in pens:
+        figures = dmi_gauge_figures(pen["daily"])
+        views.append(
             {
-                "iso": cursor.isoformat(),
-                "label": f"{cursor.day} {cursor.strftime('%b')}",
+                "name": pen["name"],
+                "latest": figures["latest"],
+                "average": figures["average"],
+                "latest_label": _dmi_day_label(figures["latest_date"]),
+                "fill": 100.0 if figures["latest"] is not None else 0.0,
+                "tone": "unknown",
             }
         )
-        cursor += dt.timedelta(days=1)
-    return days
+    views.sort(key=lambda pen: (pen["name"] or "").casefold())
+    return views
 
 
-def dmi_month_choices(db: Session, *, today: dt.date | None = None) -> list[dict[str, str]]:
-    choices = {choice["value"]: choice for choice in usage_month_choices(db, today=today)}
-    for intake_date in db.scalars(select(FeedDmiRecord.intake_date).distinct()).all():
-        if intake_date is None:
-            continue
-        key = intake_date.strftime("%Y-%m")
-        if key not in choices:
-            choices[key] = {
-                "value": key,
-                "label": intake_date.replace(day=1).strftime("%B %Y"),
-            }
-    return [choices[key] for key in sorted(choices, reverse=True)]
+def _dmi_group_view(group_id: str, label: str, pens: list[dict[str, Any]]) -> dict[str, Any]:
+    figures = dmi_gauge_figures(_mean_by_day([pen["daily"] for pen in pens]))
+    pen_views = _dmi_pen_views(pens)
+    return {
+        "id": group_id,
+        "label": label,
+        "latest": figures["latest"],
+        "average": figures["average"],
+        "latest_label": _dmi_day_label(figures["latest_date"]),
+        "fill": 100.0 if figures["latest"] is not None else 0.0,
+        "tone": "unknown",
+        "pen_count": len(pen_views),
+        "pens": pen_views,
+    }
+
+
+def _dmi_groups(buckets: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    from services.feed_rations import DISPLAY_ORDER, RATION_GROUPS
+
+    labels = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
+    labels["other"] = "OTHER"
+    return [
+        _dmi_group_view(group_id, labels[group_id], buckets[group_id])
+        for group_id in DISPLAY_ORDER
+        if buckets.get(group_id)
+    ]
 
 
 def feed_dmi_report(
-    db: Session, *, month: dt.date, farm_id: str | None = None
+    db: Session,
+    *,
+    today: dt.date | None = None,
+    selected_group: str | None = None,
+    selected_farm: str | None = None,
 ) -> dict[str, Any]:
-    """Pens down the side, one column per day, cell is kg dry matter consumed per cow."""
-    period_start, period_end = month_bounds(month.year, month.month)
+    """Gauge cards for dry matter intake, grouped like Feed Rations.
+
+    The centre number is kg per cow on the last day that has a figure. The
+    number under it is the average of the last 30 days that have a figure.
+    December is included when those days are in December. There is no target.
+    Farm sections use the farm named in the pen (Bank is BNK, CO is COF,
+    Parkes is PRK, SFR is SFR, ALH is ALH).
+    """
+    from services.farms import HERD_FARM_OPTIONS
+    from services.feed_rations import classify_ration, farm_code_from_pen
+
+    on_date = today or uk_today()
     records = list(
         db.scalars(
             select(FeedDmiRecord)
-            .where(
-                FeedDmiRecord.intake_date >= period_start,
-                FeedDmiRecord.intake_date <= period_end,
-            )
-            .order_by(
-                FeedDmiRecord.farm_name,
-                FeedDmiRecord.pen_name,
-                FeedDmiRecord.intake_date,
-            )
+            .where(FeedDmiRecord.intake_date <= on_date)
+            .order_by(FeedDmiRecord.intake_date, FeedDmiRecord.id)
         ).all()
     )
-    farms: list[dict[str, str]] = []
-    seen: set[str] = set()
+    pens: dict[str, dict[str, Any]] = {}
     for record in records:
-        if record.farm_id in seen:
+        if record.dmi_kg_per_cow is None or record.intake_date is None:
             continue
-        seen.add(record.farm_id)
-        farms.append({"id": record.farm_id, "name": record.farm_name or record.farm_id})
-    farms.sort(key=lambda farm: farm["name"].casefold())
-    selected = (farm_id or "").strip()
-    if selected not in {farm["id"] for farm in farms}:
-        selected = ""
-    shown = [record for record in records if not selected or record.farm_id == selected]
-    days = _month_days(period_start, period_end)
-    day_index = {day["iso"]: index for index, day in enumerate(days)}
-    grouped: dict[tuple[str, str], dict[str, Any]] = {}
-    for record in shown:
-        key = (record.farm_id, record.pen_id or record.pen_name)
-        row = grouped.get(key)
-        if row is None:
-            row = {
-                "farm_name": record.farm_name,
-                "pen_name": record.pen_name,
-                "daily": [None] * len(days),
-                "_present": [],
-            }
-            grouped[key] = row
-        index = day_index.get(record.intake_date.isoformat())
-        if index is None or record.dmi_kg_per_cow is None:
+        key = (record.pen_id or "").strip() or (record.pen_name or "").strip()
+        if not key:
             continue
-        row["daily"][index] = record.dmi_kg_per_cow
-        row["_present"].append(float(record.dmi_kg_per_cow))
-    rows = []
-    for row in grouped.values():
-        present = row.pop("_present")
-        row["average"] = round(sum(present) / len(present), 2) if present else None
-        rows.append(row)
-    rows.sort(key=lambda row: (str(row["farm_name"]).casefold(), str(row["pen_name"]).casefold()))
-    latest = None
+        pen = pens.get(key)
+        if pen is None:
+            pen = {"name": record.pen_name or key, "daily": {}}
+            pens[key] = pen
+        if record.pen_name:
+            pen["name"] = record.pen_name
+        pen["daily"][record.intake_date] = float(record.dmi_kg_per_cow)
+
+    herd_buckets: dict[str, list[dict[str, Any]]] = {}
+    farm_buckets: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for pen in pens.values():
+        group_id = classify_ration(None, pen["name"])
+        herd_buckets.setdefault(group_id, []).append(pen)
+        farm_code = farm_code_from_pen(pen["name"])
+        if farm_code:
+            farm_buckets.setdefault(farm_code, {}).setdefault(group_id, []).append(pen)
+
+    groups = _dmi_groups(herd_buckets)
+    farms = [
+        {
+            "id": farm_code,
+            "name": farm_code,
+            "groups": _dmi_groups(farm_buckets[farm_code]),
+        }
+        for farm_code in HERD_FARM_OPTIONS
+        if farm_buckets.get(farm_code)
+    ]
+    farm = next((item for item in farms if item["id"] == selected_farm), None)
+    farm_groups = {group["id"] for group in farm["groups"]} if farm else set()
+    selected = selected_group if farm and selected_group in farm_groups else None
+    latest_date = None
+    for pen in pens.values():
+        for day in pen["daily"]:
+            if latest_date is None or day > latest_date:
+                latest_date = day
     stamps = [record.import_timestamp for record in records if record.import_timestamp]
-    if stamps:
-        latest = max(stamps)
-    selected_name = ""
-    if selected:
-        selected_name = next(farm["name"] for farm in farms if farm["id"] == selected)
+    latest_import = max(stamps) if stamps else None
     return {
-        "month": period_start.strftime("%Y-%m"),
-        "month_label": period_start.strftime("%B %Y"),
-        "period_start": period_start.isoformat(),
-        "period_end": period_end.isoformat(),
-        "farm_label": selected_name or _farm_label([record.farm_name for record in shown]),
+        "groups": groups,
         "farms": farms,
-        "selected_farm": selected,
-        "show_farm_filter": len(farms) > 1,
-        "show_farm": len(farms) > 1 and not selected,
-        "days": days,
-        "rows": rows,
-        "row_count": len(rows),
-        "latest_import": _fmt_when(latest),
+        "selected_group": selected,
+        "selected_farm": farm["id"] if selected else None,
+        "farm_label": _farm_label([record.farm_name for record in records]),
+        "through_label": (
+            f"{latest_date.day} {latest_date.strftime('%B %Y')}" if latest_date else None
+        ),
+        "row_count": len(pens),
+        "latest_import": _fmt_when(latest_import),
         "source": "Feedlync Intake",
     }

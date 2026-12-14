@@ -32,12 +32,14 @@ from services.feed_import import (  # noqa: E402
     _operator_status,
     _rate_status,
     _usage_status,
+    dmi_gauge_figures,
     feed_dmi_report,
     feed_operator_report,
     feed_rate_report,
     feed_usage_report,
     import_feed_dmi,
     import_feed_rate,
+    import_recent_feed_dmi,
     import_feed_usage,
     import_operator_accuracy,
     import_previous_month_usage_if_due,
@@ -810,12 +812,14 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("month=2026-11", location)
         self.assertIn("farm=Cwrt Malle", location)
         with patch("services.feed_routes.start_feed_dmi_import", return_value={"status": "running"}) as dmi:
-            response = client.post("/feed/dmi/import", data={"month": "2026-11", "farm": "thom-id"})
+            response = client.post("/feed/dmi/import", data={"group": "milkers", "farm": "ALH"})
         self.assertEqual(response.status_code, 302)
         self.assertIn("/feed/dmi", response.headers["Location"])
-        self.assertIn("month=2026-11", response.headers["Location"])
+        self.assertIn("group=milkers", response.headers["Location"])
+        self.assertIn("farm=ALH", response.headers["Location"])
+        self.assertNotIn("month=", response.headers["Location"])
         dmi.assert_called_once()
-        self.assertEqual(dmi.call_args.args[0], dt.date(2026, 11, 1))
+        self.assertEqual(dmi.call_args.args, ())
 
     def test_feed_pages_require_the_feed_permission(self):
         client = dashboard.app.test_client()
@@ -1505,58 +1509,124 @@ class DryMatterIntakeTests(unittest.TestCase):
             self.assertEqual(imported["rows_imported"], 2)
             kept = db.query(FeedDmiRecord).filter_by(pen_name="Keep").one()
             self.assertEqual(kept.intake_date, dt.date(2026, 10, 4))
-            report = feed_dmi_report(db, month=dt.date(2026, 11, 1))
-            self.assertTrue(report["show_farm_filter"])
-            self.assertEqual(
-                [row["pen_name"] for row in report["rows"]],
-                ["High group", "Calves"],
-            )
-            high = next(row for row in report["rows"] if row["pen_name"] == "High group")
-            self.assertEqual(high["daily"][0], 18.5)
-            self.assertIsNone(high["daily"][1])
+            report = feed_dmi_report(db, today=dt.date(2026, 12, 14))
+            groups = {group["id"]: group for group in report["groups"]}
+            high = next(pen for pen in groups["other"]["pens"] if pen["name"] == "High group")
+            self.assertEqual(high["latest"], 18.5)
             self.assertEqual(high["average"], 18.5)
-            one_farm = feed_dmi_report(db, month=dt.date(2026, 11, 1), farm_id="thom-id")
-            self.assertEqual([row["pen_name"] for row in one_farm["rows"]], ["High group"])
-            self.assertFalse(one_farm["show_farm"])
+            self.assertEqual(groups["youngstock"]["pens"][0]["name"], "Calves")
+            self.assertEqual(groups["youngstock"]["latest"], 8)
+            self.assertEqual(report["farms"], [])
         finally:
             db.close()
 
-    def test_page_shows_the_intake_table_and_farm_filter(self):
+    def test_latest_day_can_be_in_december_and_older_days_drop_out_of_the_average(self):
+        end = dt.date(2026, 12, 14)
+        daily = {}
+        for offset in range(31):
+            day = end - dt.timedelta(days=30 - offset)
+            daily[day] = 100 if offset == 0 else 10
+        daily[end] = 40
+        figures = dmi_gauge_figures(daily)
+        self.assertEqual(figures["latest_date"], end)
+        self.assertEqual(figures["latest"], 40)
+        self.assertEqual(figures["day_count"], 30)
+        self.assertEqual(figures["average"], 11)
+
+    def test_recent_import_includes_december_and_keeps_october(self):
+        db = SessionLocal()
+        try:
+            db.add(
+                FeedDmiRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    pen_id="keep",
+                    pen_name="Keep",
+                    intake_date=dt.date(2026, 10, 4),
+                    dmi_kg_per_cow=9,
+                    import_timestamp=dt.datetime(2026, 11, 2, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.add(
+                FeedDmiRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    pen_id="old-dec",
+                    pen_name="ALH Milkers",
+                    intake_date=dt.date(2026, 12, 1),
+                    dmi_kg_per_cow=1,
+                    import_timestamp=dt.datetime(2026, 12, 2, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.commit()
+            fetched = [
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "pen_id": "high",
+                    "pen_name": "ALH Milkers",
+                    "intake_date": dt.date(2026, 11, 20),
+                    "dmi_kg_per_cow": 18,
+                },
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "pen_id": "high",
+                    "pen_name": "ALH Milkers",
+                    "intake_date": dt.date(2026, 12, 14),
+                    "dmi_kg_per_cow": 22,
+                },
+            ]
+            with patch("services.feed_import.fetch_dmi_rows", return_value=fetched) as fetch:
+                imported = import_recent_feed_dmi(db, today=dt.date(2026, 12, 14))
+            self.assertEqual(fetch.call_args.kwargs["period_start"], dt.date(2026, 11, 1))
+            self.assertEqual(fetch.call_args.kwargs["period_end"], dt.date(2026, 12, 31))
+            self.assertEqual(imported["rows_imported"], 2)
+            self.assertEqual(imported["month"], "2026-11/2026-12")
+            kept = db.query(FeedDmiRecord).filter_by(pen_name="Keep").one()
+            self.assertEqual(kept.dmi_kg_per_cow, 9)
+            replaced = db.query(FeedDmiRecord).filter_by(intake_date=dt.date(2026, 12, 1)).one_or_none()
+            self.assertIsNone(replaced)
+            latest = db.query(FeedDmiRecord).filter_by(intake_date=dt.date(2026, 12, 14)).one()
+            self.assertEqual(latest.dmi_kg_per_cow, 22)
+        finally:
+            db.close()
+
+    def test_page_shows_december_gauges_split_by_pen_farm(self):
         db = SessionLocal()
         try:
             imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
-            db.add_all(
-                [
+
+            def add(pen_id, pen_name, day, value):
+                db.add(
                     FeedDmiRecord(
                         farm_id="thom-id",
                         farm_name="Thomasson Farms",
-                        pen_id="high",
-                        pen_name="High group",
-                        intake_date=dt.date(2026, 11, 1),
-                        dmi_kg_per_cow=10,
+                        pen_id=pen_id,
+                        pen_name=pen_name,
+                        intake_date=day,
+                        dmi_kg_per_cow=value,
                         import_timestamp=imported,
-                    ),
-                    FeedDmiRecord(
-                        farm_id="thom-id",
-                        farm_name="Thomasson Farms",
-                        pen_id="high",
-                        pen_name="High group",
-                        intake_date=dt.date(2026, 11, 3),
-                        dmi_kg_per_cow=20,
-                        import_timestamp=imported,
-                    ),
-                    FeedDmiRecord(
-                        farm_id="young-id",
-                        farm_name="Thomasson Youngstock",
-                        pen_id="calves",
-                        pen_name="Calf shed",
-                        intake_date=dt.date(2026, 11, 1),
-                        dmi_kg_per_cow=8.5,
-                        import_timestamp=imported,
-                    ),
-                ]
-            )
+                    )
+                )
+
+            add("high", "ALH High milkers", dt.date(2026, 11, 1), 10)
+            add("high", "ALH High milkers", dt.date(2026, 12, 14), 22)
+            add("low", "BNK Low milkers", dt.date(2026, 12, 14), 18)
+            add("calves", "CO Calves", dt.date(2026, 12, 1), 8.5)
+            add("parkes", "Parkes Highs", dt.date(2026, 12, 14), 16)
+            add("sand", "SFR Sand pen", dt.date(2026, 12, 14), 7)
             db.commit()
+            report = feed_dmi_report(db, today=dt.date(2026, 12, 14))
+            groups = {group["id"]: group for group in report["groups"]}
+            self.assertEqual(groups["milkers"]["latest"], 20)
+            self.assertEqual(groups["milkers"]["latest_label"], "14 Dec")
+            self.assertEqual([farm["id"] for farm in report["farms"]], ["ALH", "BNK", "SFR", "PRK", "COF"])
+            alh = next(farm for farm in report["farms"] if farm["id"] == "ALH")
+            alh_milkers = next(group for group in alh["groups"] if group["id"] == "milkers")
+            self.assertEqual(alh_milkers["latest"], 22)
+            self.assertEqual(alh_milkers["average"], 16)
+            self.assertEqual(report["through_label"], "14 December 2026")
         finally:
             db.close()
 
@@ -1574,28 +1644,43 @@ class DryMatterIntakeTests(unittest.TestCase):
             "/login",
             data={"email": "dmi-keeper@example.com", "password": "test-pass-123"},
         )
-        page = client.get("/feed/dmi?month=2026-11").get_data(as_text=True)
+        page = client.get("/feed/dmi").get_data(as_text=True)
         self.assertIn("Dry Matter Intake", page)
-        self.assertIn("dmi-table", page)
-        self.assertIn("#1f3b5a", page)
-        self.assertIn("All farms", page)
-        self.assertIn("High group", page)
-        self.assertIn("Calf shed", page)
-        self.assertIn("Thomasson Youngstock", page)
-        self.assertIn("10.00", page)
+        self.assertIn("ration-gauge", page)
+        self.assertIn("14 December 2026", page)
+        self.assertIn("30-day", page)
+        self.assertIn("MILKERS", page)
+        self.assertIn("YOUNGSTOCK", page)
+        self.assertIn(">ALH</h2>", page)
+        self.assertIn(">BNK</h2>", page)
+        self.assertIn(">COF</h2>", page)
+        self.assertIn("Show pens", page)
         self.assertIn("20.00", page)
-        self.assertIn("15.00", page)
-        self.assertIn("8.50", page)
-        self.assertIn("—", page)
+        self.assertIn("30-day 15.00", page)
         self.assertIn("Import from Feedlync", page)
+        self.assertNotIn("dmi-table", page)
+        self.assertNotIn("Target", page)
+        self.assertNotIn("All farms", page)
+        self.assertNotIn("ALH High milkers", page)
         self.assertNotIn(_SENTINEL_PASSWORD, page)
         self.assertNotIn("sentinel-user@example.com", page)
-        filtered = client.get("/feed/dmi?month=2026-11&farm=young-id").get_data(as_text=True)
-        self.assertIn("Calf shed", filtered)
-        self.assertNotIn("High group", filtered)
-        self.assertIn("8.50", filtered)
-        empty = client.get("/feed/dmi?month=2026-10").get_data(as_text=True)
-        self.assertIn("No dry matter intake imported for October 2026.", empty)
+        herd = page.split('class="ration-groups ration-herd"', 1)[1].split('class="ration-farm"', 1)[0]
+        self.assertNotIn("Show pens", herd)
+        opened = client.get("/feed/dmi?farm=ALH&group=milkers").get_data(as_text=True)
+        self.assertIn("ALH High milkers", opened)
+        self.assertIn("22.00", opened)
+        self.assertIn("30-day 16.00", opened)
+        self.assertIn("14 Dec", opened)
+        self.assertNotIn("BNK Low milkers", opened)
+        self.assertNotIn("CO Calves", opened)
+        db = SessionLocal()
+        try:
+            db.query(FeedDmiRecord).delete()
+            db.commit()
+        finally:
+            db.close()
+        empty = client.get("/feed/dmi").get_data(as_text=True)
+        self.assertIn("No dry matter intake imported yet.", empty)
 
 
 if __name__ == "__main__":

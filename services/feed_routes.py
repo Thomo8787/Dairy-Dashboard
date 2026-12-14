@@ -9,7 +9,6 @@ from flask import jsonify, redirect, render_template, request, url_for
 from services.auth import current_user, permission_required, user_has_permission
 from services.database import get_session
 from services.feed_import import (
-    dmi_month_choices,
     feed_dmi_report,
     feed_operator_report,
     feed_rate_report,
@@ -197,27 +196,13 @@ def register_feed_routes(app, page_context_fn):
     @app.route("/feed/dmi")
     @permission_required("perm_feed")
     def feed_dmi():
-        try:
-            month = resolve_usage_month(request.args.get("month"), today=uk_today())
-        except ValueError:
-            month = resolve_usage_month(None, today=uk_today())
-        farm = (request.args.get("farm") or "").strip()
+        selected = (request.args.get("group") or "").strip() or None
+        farm = (request.args.get("farm") or "").strip() or None
         with get_session() as db:
-            report = feed_dmi_report(db, month=month, farm_id=farm)
-            months = dmi_month_choices(db, today=uk_today())
-        if not any(choice["value"] == report["month"] for choice in months):
-            year, mon = report["month"].split("-")
-            months.append(
-                {
-                    "value": report["month"],
-                    "label": dt.date(int(year), int(mon), 1).strftime("%B %Y"),
-                }
-            )
-            months.sort(key=lambda choice: choice["value"], reverse=True)
+            report = feed_dmi_report(db, selected_group=selected, selected_farm=farm)
         return render_template(
             "feed/dmi.html",
             report=report,
-            months=months,
             importing=request.args.get("importing") == "1",
             **_page(
                 page_context_fn,
@@ -229,20 +214,10 @@ def register_feed_routes(app, page_context_fn):
     @app.route("/feed/dmi/import", methods=["POST"])
     @permission_required("perm_feed")
     def feed_dmi_import():
-        try:
-            month = resolve_usage_month(request.form.get("month"), today=uk_today())
-        except ValueError:
-            month = resolve_usage_month(None, today=uk_today())
-        start_feed_dmi_import(month)
-        farm = (request.form.get("farm") or "").strip()
-        return redirect(
-            url_for(
-                "feed_dmi",
-                month=month.strftime("%Y-%m"),
-                farm=farm or None,
-                importing=1,
-            )
-        )
+        start_feed_dmi_import()
+        group = (request.form.get("group") or "").strip() or None
+        farm = (request.form.get("farm") or "").strip() or None
+        return redirect(url_for("feed_dmi", importing=1, group=group, farm=farm))
 
     @app.route("/feed/api/dmi/status")
     def feed_dmi_status():
