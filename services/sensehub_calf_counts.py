@@ -31,7 +31,7 @@ from services.database import (
     SenseHubYoungstockHealth,
 )
 from services.sensehub_api import DEFAULT_REPORT, compact_report_name
-from services.sensehub_youngstock import normalize_animal_id
+from services.sensehub_youngstock import DEFAULT_THRESHOLD, _to_float, normalize_animal_id
 
 _UK = ZoneInfo("Europe/London")
 _WEEK_DAYS = 7
@@ -66,19 +66,96 @@ def apply_sensehub_calf_tile(
 
 
 def sensehub_today_count(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
-    """Calves on the SenseHub list today. An older day is not used."""
+    """Animals on today's sample with a health index of 86 or below.
+
+    The index is ``SenseHubYoungstockHealth.health_index``, saved from the
+    SenseHub column ``YoungStockHealthIndex``. The latest sample today is
+    the list. An older day is not used. A report snapshot is used only when
+    today has no saved sample and that pull includes the health index.
+    """
     today = today or dt.datetime.now(_UK).date()
     remember_snapshot_count(db)
-    count = merged_daily_counts(db).get(today)
+    limit = _threshold_label(DEFAULT_THRESHOLD)
+    sampled_at = _latest_sample_on(db, today)
+    if sampled_at is not None:
+        count: int | None = _health_index_count(db, sampled_at, DEFAULT_THRESHOLD)
+    else:
+        count = _snapshot_health_index_count(db, today, DEFAULT_THRESHOLD)
     if count is None:
-        title = "No SenseHub calf count is stored for today."
+        title = "No SenseHub health index is stored for today."
     else:
         title = (
-            "Number of calves on the SenseHub list today. "
-            "This is the number of animals on the latest stored "
-            "Young Stock Health sample today."
+            "Number of animals on today's latest SenseHub sample "
+            f"with a health index of {limit} or below."
         )
-    return {"count": count, "title": title}
+    return {"count": count, "title": title, "subtitle": f"{limit} or below"}
+
+
+def _threshold_label(threshold: float) -> str:
+    number = float(threshold)
+    if number.is_integer():
+        return str(int(number))
+    return f"{number:g}"
+
+
+def _latest_sample_on(db: Session, day: dt.date) -> dt.datetime | None:
+    start = dt.datetime(day.year, day.month, day.day)
+    end = start + dt.timedelta(days=1)
+    return db.scalar(
+        select(func.max(SenseHubYoungstockHealth.sampled_at)).where(
+            SenseHubYoungstockHealth.sampled_at >= start,
+            SenseHubYoungstockHealth.sampled_at < end,
+        )
+    )
+
+
+def _health_index_count(db: Session, sampled_at: dt.datetime, threshold: float) -> int:
+    counted = db.scalar(
+        select(func.count())
+        .select_from(SenseHubYoungstockHealth)
+        .where(SenseHubYoungstockHealth.sampled_at == sampled_at)
+        .where(SenseHubYoungstockHealth.health_index.is_not(None))
+        .where(SenseHubYoungstockHealth.health_index <= threshold)
+    )
+    return int(counted or 0)
+
+
+def _snapshot_health_index_count(
+    db: Session, day: dt.date, threshold: float
+) -> int | None:
+    """Animals at or below the index on today's report pull, when no sample exists."""
+    snapshot = _youngstock_snapshot(db)
+    if snapshot is None or _uk_day(snapshot.fetched_at) != day:
+        return None
+    payload = snapshot.payload if isinstance(snapshot.payload, dict) else {}
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        return None
+    saw_index = False
+    seen: set[str] = set()
+    count = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if "YoungStockHealthIndex" in row:
+            raw = row["YoungStockHealthIndex"]
+        elif "health_index" in row:
+            raw = row["health_index"]
+        else:
+            continue
+        saw_index = True
+        animal_id = normalize_animal_id(
+            row.get("AnimalID") or row.get("animal_id") or row.get("raw_animal_id")
+        )
+        if not animal_id or animal_id in seen:
+            continue
+        seen.add(animal_id)
+        value = _to_float(raw)
+        if value is not None and value <= threshold:
+            count += 1
+    if not saw_index:
+        return None
+    return count
 
 
 def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:

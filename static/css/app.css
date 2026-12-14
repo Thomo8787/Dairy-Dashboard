@@ -1197,6 +1197,26 @@ html.is-pwa .pwa-refresh {
   white-space: nowrap;
 }
 
+/* Two 9.5rem tiles wrap onto separate lines below about 360px. */
+@media (max-width: 640px) {
+  .home-widgets.home-top-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .home-widgets.home-top-pair > .home-widget.home-widget-wide {
+    min-width: 0;
+    width: auto;
+    padding-left: 0.4rem;
+    padding-right: 0.4rem;
+  }
+
+  #dairy-semen-widget .widget-kicker,
+  #sensehub-today-widget .widget-kicker {
+    white-space: normal;
+  }
+}
+
 #sensehub-today-widget.status-unknown .widget-title {
   color: inherit;
 }
