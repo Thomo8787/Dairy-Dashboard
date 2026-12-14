@@ -366,6 +366,10 @@ class RoomDisplayTests(unittest.TestCase):
         self.assertLess(html.index("</nav>"), html.index(">Sign out<"))
         self.assertNotIn("Sign out", menu)
         self.assertEqual(filter_nav_items(self.keeper)[-1]["id"], "display")
+        screen = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        self.assertIn('data-home-screen="fertility"', screen)
+        self.assertNotIn(">Display<", screen)
+        self.assertNotIn("home-display-link", html)
         self.assertIn("is-remote-focus", html)
         self.assertIn("ArrowDown", html)
         self.assertIn("ArrowUp", html)
@@ -373,7 +377,8 @@ class RoomDisplayTests(unittest.TestCase):
         home = self._client(self.home_only.email)
         home_html = home.get("/").get_data(as_text=True)
         self.assertNotIn('href="/display/ALH"', home_html)
-        self.assertIn('href="/display"', home_html)
+        self.assertNotIn('href="/display"', home_html)
+        self.assertNotIn("home-display-link", home_html)
         items = filter_nav_items(self.home_only)
         self.assertNotIn("display", [item["id"] for item in items])
 

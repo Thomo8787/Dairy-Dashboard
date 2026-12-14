@@ -753,30 +753,6 @@ html.is-pwa .pwa-refresh {
   color: #fff;
 }
 
-a.home-display-link {
-  margin-left: auto;
-  border: 1px solid #1f3a2c;
-  background: #1f3a2c;
-  color: #fff;
-  font-size: 0.95rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 0.4rem 0.9rem;
-  border-radius: 999px;
-  text-decoration: none;
-}
-
-a.home-display-link:hover {
-  background: #2f6b45;
-  border-color: #2f6b45;
-  color: #fff;
-}
-
-a.home-display-link:focus-visible {
-  outline: 2px solid #1f3a2c;
-  outline-offset: 2px;
-}
-
 .health-display {
   display: flex;
   flex-wrap: wrap;
