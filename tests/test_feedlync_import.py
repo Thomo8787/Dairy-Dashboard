@@ -1344,6 +1344,97 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertIn("Plain group", [pen["name"] for pen in herd_milkers["pens"]])
         self.assertNotIn("Plain group", [pen["name"] for pen in alh_milkers["pens"]])
 
+    def test_other_pens_split_into_dry_cows_and_premixes(self):
+        self.assertEqual(classify_ration("Hospital", "Far Dome"), "dry-cows")
+        self.assertEqual(classify_ration("Hospital", "Close Drys"), "dry-cows")
+        self.assertEqual(classify_ration("Hospital", "ALH Close-Drys"), "dry-cows")
+        self.assertEqual(classify_ration("Hospital", "Premix"), "pre-mixes")
+        self.assertEqual(classify_ration("Hospital", "Pre-mix"), "pre-mixes")
+        self.assertEqual(classify_ration("Hospital", "ALH FRESH"), "milkers")
+        self.assertEqual(classify_ration("Fresh pen", "ALH FRESH"), "milkers")
+        self.assertEqual(classify_ration("Hospital", "FRESH"), "other")
+        self.assertEqual(classify_ration("Fresh pen", "BNK FRESH"), "other")
+        self.assertEqual(classify_ration("Hospital", "straw yard"), "other")
+        self.assertEqual(classify_ration("Milkers", "Parkes Fresh right"), "milkers")
+        self.assertEqual(classify_ration("Dry cows", "Close-up"), "close-up")
+        self.assertEqual(classify_ration("Dry cows", "Far off"), "far-off")
+
+        init_db()
+        db = SessionLocal()
+        pens = (
+            ("ALH Far Dome", "Dry", 10, 100.0),
+            ("ALH Close Drys", "Dry", 8, 98.0),
+            ("ALH Premix", "Mix", 4, 100.0),
+            ("ALH FRESH", "Fresh pen", 20, 97.0),
+            ("ALH straw yard", "Yard", 3, 90.0),
+            ("ALH Low milkers", "Milkers", 50, 80.0),
+            ("BNK FRESH", "Fresh pen", 5, 101.0),
+        )
+        try:
+            db.query(FeedRateRecord).delete()
+            for pen_name, ration_name, cows, percent in pens:
+                db.add(
+                    FeedRateRecord(
+                        farm_id="alh-header",
+                        farm_name="ALH Farm",
+                        ration_name=ration_name,
+                        group_name=pen_name,
+                        cow_count=cows,
+                        feed_percent=percent,
+                        scraped_date=dt.date(2026, 12, 14),
+                        import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+                    )
+                )
+            db.commit()
+            report = feed_rations_report(db, selected_group="milkers", selected_farm="ALH")
+        finally:
+            db.close()
+
+        herd = {group["id"]: group for group in report["groups"]}
+        self.assertEqual(
+            [group["id"] for group in report["groups"]],
+            ["milkers", "dry-cows", "pre-mixes", "other"],
+        )
+        self.assertNotIn("fresh", herd)
+        self.assertEqual(herd["dry-cows"]["label"], "DRY COWS")
+        self.assertEqual(
+            [pen["name"] for pen in herd["dry-cows"]["pens"]],
+            ["ALH Close Drys", "ALH Far Dome"],
+        )
+        self.assertEqual(herd["dry-cows"]["pen_count"], 2)
+        self.assertEqual(herd["dry-cows"]["cow_count"], 18)
+        self.assertEqual([pen["name"] for pen in herd["pre-mixes"]["pens"]], ["ALH Premix"])
+        self.assertEqual(herd["pre-mixes"]["label"], "PRE-MIXES")
+        self.assertEqual(
+            [pen["name"] for pen in herd["milkers"]["pens"]],
+            ["ALH FRESH", "ALH Low milkers"],
+        )
+        self.assertEqual(herd["milkers"]["cow_count"], 70)
+        self.assertAlmostEqual(herd["milkers"]["feed_percent"], (50 * 80.0 + 20 * 97.0) / 70)
+        self.assertEqual(
+            [pen["name"] for pen in herd["other"]["pens"]],
+            ["ALH straw yard", "BNK FRESH"],
+        )
+
+        by_farm = {farm["id"]: farm for farm in report["farms"]}
+        alh = {group["id"]: group for group in by_farm["ALH"]["groups"]}
+        bnk = {group["id"]: group for group in by_farm["BNK"]["groups"]}
+        self.assertEqual(
+            [pen["name"] for pen in alh["dry-cows"]["pens"]],
+            ["ALH Close Drys", "ALH Far Dome"],
+        )
+        self.assertEqual([pen["name"] for pen in alh["pre-mixes"]["pens"]], ["ALH Premix"])
+        self.assertEqual(
+            [pen["name"] for pen in alh["milkers"]["pens"]],
+            ["ALH FRESH", "ALH Low milkers"],
+        )
+        self.assertEqual([pen["name"] for pen in alh["other"]["pens"]], ["ALH straw yard"])
+        self.assertNotIn("fresh", alh)
+        self.assertEqual(list(bnk), ["other"])
+        self.assertEqual([pen["name"] for pen in bnk["other"]["pens"]], ["BNK FRESH"])
+        self.assertEqual(report["selected_farm"], "ALH")
+        self.assertEqual(report["selected_group"], "milkers")
+
 
 class DryMatterIntakeTests(unittest.TestCase):
     def setUp(self):

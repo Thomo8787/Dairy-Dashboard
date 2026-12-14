@@ -31,6 +31,14 @@ RATION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 _GROUP_ORDER = {group_id: index for index, (group_id, _label, _tokens) in enumerate(RATION_GROUPS)}
 _GROUP_LABELS = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
 _GROUP_LABELS["other"] = "OTHER"
+# Pens that would otherwise be Other. Read from the pen name only, so a
+# Milkers ration is not pulled apart. ALH FRESH is Milkers. Straw yard stays Other.
+_OTHER_PEN_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("dry-cows", "DRY COWS", ("dry", "far dome")),
+    ("pre-mixes", "PRE-MIXES", ("premix", "pre mix")),
+)
+for _group_id, _label, _tokens in _OTHER_PEN_GROUPS:
+    _GROUP_LABELS[_group_id] = _label
 # A whole word in the pen name. "CO" must not match "cow" or "close".
 _PEN_FARM_TOKENS = {
     "bank": "BNK",
@@ -50,6 +58,8 @@ DISPLAY_ORDER = (
     "bulling-heifer",
     "pregnant-heifer",
     "youngstock",
+    "dry-cows",
+    "pre-mixes",
     "other",
 )
 
@@ -88,15 +98,44 @@ def classify_name(name: str | None) -> str | None:
     return None
 
 
+def _other_group_from_pen(pen_name: str | None) -> str | None:
+    """Dry Cows or Pre-Mixes when the pen name says so.
+
+    Far Dome and Close Drys are dry cows. Premix is Pre-Mixes. Straw yard
+    stays out.
+    """
+    text = _normalise(pen_name)
+    if not text:
+        return None
+    for group_id, _label, tokens in _OTHER_PEN_GROUPS:
+        if any(_contains(text, token) for token in tokens):
+            return group_id
+    return None
+
+
+def _alh_fresh_pen(pen_name: str | None) -> bool:
+    """An ALH pen named FRESH is a milker, not its own group."""
+    text = _normalise(pen_name)
+    if not text or not _contains(text, "fresh"):
+        return False
+    return farm_code_from_pen(pen_name) == "ALH"
+
+
 def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
-    """Pick the most specific heading named by the ration or the pen."""
+    """Pick the most specific heading named by the ration or the pen.
+
+    Dry Cows and Pre-Mixes are read from the pen name when nothing else
+    matches. An ALH pen named FRESH is Milkers. There is no FRESH group.
+    """
     found = [
         group_id
         for group_id in (classify_name(ration_name), classify_name(pen_name))
         if group_id
     ]
     if not found:
-        return "other"
+        if _alh_fresh_pen(pen_name):
+            return "milkers"
+        return _other_group_from_pen(pen_name) or "other"
     return min(found, key=lambda group_id: _GROUP_ORDER[group_id])
 
 
