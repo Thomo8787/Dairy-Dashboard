@@ -2099,6 +2099,61 @@ class DryMatterIntakeTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_dry_cows_and_premixes_load_on_the_page(self):
+        db = SessionLocal()
+        try:
+            imported = dt.datetime(2026, 12, 14, 8, tzinfo=dt.timezone.utc)
+            db.add(
+                FeedDmiRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    pen_id="dry",
+                    pen_name="ALH Dry Cows",
+                    intake_date=dt.date(2026, 12, 14),
+                    dmi_kg_per_cow=12,
+                    import_timestamp=imported,
+                )
+            )
+            db.add(
+                FeedDmiRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    pen_id="premix",
+                    pen_name="BNK Premix",
+                    intake_date=dt.date(2026, 12, 14),
+                    dmi_kg_per_cow=4,
+                    import_timestamp=imported,
+                )
+            )
+            db.commit()
+            report = feed_dmi_report(db, today=dt.date(2026, 12, 14))
+            groups = {group["id"]: group for group in report["groups"]}
+            self.assertEqual(groups["dry-cows"]["label"], "DRY COWS")
+            self.assertEqual(groups["pre-mixes"]["label"], "PRE-MIXES")
+        finally:
+            db.close()
+
+        try:
+            create_user(
+                email="dmi-dry@example.com",
+                password="test-pass-123",
+                permissions={"perm_home": True, "perm_feed": True},
+            )
+        except ValueError as exc:
+            if "already exists" not in str(exc):
+                raise
+        client = dashboard.app.test_client()
+        client.post(
+            "/login",
+            data={"email": "dmi-dry@example.com", "password": "test-pass-123"},
+        )
+        response = client.get("/feed/dmi")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertIn("DRY COWS", page)
+        self.assertIn("PRE-MIXES", page)
+        self.assertNotIn("Internal Server Error", page)
+
 
 if __name__ == "__main__":
     unittest.main()
