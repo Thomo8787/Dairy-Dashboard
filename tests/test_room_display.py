@@ -187,6 +187,7 @@ class RoomDisplayTests(unittest.TestCase):
                     "embryo_conception_rate": 48,
                     "calved_in": 80,
                     "calved_in_24_36": 75,
+                    "sensehub": None,
                 },
                 "calves": {"mortality": 88, "pneumonia": 88, "growth": 0.9, "unweighed": 0},
                 "beef_calves": [{"farm": "ALH", "mortality": 6, "pneumonia": 6}],

@@ -1165,6 +1165,42 @@ html.is-pwa .pwa-refresh {
   }
 }
 
+@container (min-width: 73.35rem) {
+  #home-youngstock-health .home-widget {
+    width: min(10rem, calc((100cqi - 5.85rem) / 10));
+  }
+}
+
+#home-youngstock-health .home-widget[data-metric="sensehub"] .widget-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-bottom: 0;
+}
+
+#home-youngstock-health .home-widget[data-metric="sensehub"] .widget-kicker {
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+#home-youngstock-health .home-widget[data-metric="sensehub"].status-unknown .widget-title {
+  color: inherit;
+}
+
+#sensehub-today-widget .widget-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-bottom: 0;
+}
+
+#sensehub-today-widget .widget-kicker {
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+#sensehub-today-widget.status-unknown .widget-title {
+  color: inherit;
+}
+
 .home-widget .widget-icon {
   width: 1.75rem;
   height: 1.75rem;
@@ -1237,6 +1273,12 @@ html.is-pwa .pwa-refresh {
   @container (min-width: 65.95rem) {
     #home-youngstock-health .home-widget {
       width: calc((100cqi - 5.2rem) / 9);
+    }
+  }
+
+  @container (min-width: 73.35rem) {
+    #home-youngstock-health .home-widget {
+      width: calc((100cqi - 5.85rem) / 10);
     }
   }
 }

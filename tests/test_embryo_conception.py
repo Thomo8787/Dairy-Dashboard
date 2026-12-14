@@ -206,6 +206,7 @@ class EmbryoTileTests(unittest.TestCase):
                 "dnb_title": "over 500 days of age",
                 "calved_in": 80,
                 "calved_in_24_36": 75,
+                "sensehub": None,
             },
         }
         with get_session() as db:

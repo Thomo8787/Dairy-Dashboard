@@ -4099,7 +4099,10 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     heifer counts when she has calved into the herd, or she is in calf
     now and has not calved. A calf who left before calving and is not in
     calf stays in the group and is not a success. The tile is always a
-    percent.
+    percent. The SenseHub tile on Dairy calves is the number of calves
+    on Young Stock Health: the average of the last 7 stored days once
+    those days exist, and the average of the stored days in the last 90
+    underneath. A day with no stored count is left out.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -4281,6 +4284,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     youngstock["dnb"] = dnb_tile["dnb"]
     youngstock["dnb_animals"] = dnb_tile["animals"]
     youngstock["dnb_title"] = dnb_tile["dnb_title"]
+    from services.sensehub_calf_counts import apply_sensehub_calf_tile
+
+    apply_sensehub_calf_tile(db, youngstock, today=today, calves=calves)
 
     from services.heifer_calving_in import calved_in_tile
 

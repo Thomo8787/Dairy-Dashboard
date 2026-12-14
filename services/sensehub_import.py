@@ -125,6 +125,9 @@ def import_sensehub(db: Session) -> dict[str, Any]:
             auto_cull_exited_sensehub_animals(db)
         except Exception:
             pass
+        from services.sensehub_calf_counts import remember_snapshot_count
+
+        remember_snapshot_count(db)
         db.commit()
         latest = fetched_at.isoformat()
         result = {
