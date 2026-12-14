@@ -160,7 +160,9 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     A snapshot from before calves were split out, from before beef calves
     had their own tiles, from when youngstock still had a tile per age
     band, from before the weight tiles, or from before the DNB heifer
-    tiles, is rebuilt once so the tiles have figures.
+    count, is rebuilt once so the tiles have figures. A snapshot that
+    still has one DNB row per farm keeps those rows; they are added into
+    the single Youngstock tile when the page is read.
     """
     found = _read(db, "herd_summary")
     if found is None:

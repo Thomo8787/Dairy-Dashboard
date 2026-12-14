@@ -76,7 +76,7 @@ class DnbCountTests(unittest.TestCase):
                 )
             )
 
-    def test_counts_are_per_farm_and_bnk_is_with_alh(self):
+    def test_one_count_covers_the_youngstock_farms_and_bnk_is_with_alh(self):
         self._add("alh-1", "ALH")
         self._add("alh-2", "ALH", sbrd="J", rpro="open", rc=1)
         self._add("bnk-1", "BNK", sbrd="")
@@ -89,22 +89,17 @@ class DnbCountTests(unittest.TestCase):
 
         with get_session() as db:
             summary = build_home_herd_summary(db)
-        rows = {row["farm"]: row for row in summary["dnb_heifers"]}
+        young = summary["youngstock"]
 
-        self.assertEqual([row["farm"] for row in summary["dnb_heifers"]], ["ALH", "COF", "SFR", "PRK"])
-        self.assertEqual(rows["ALH"]["dnb"], 3)
-        self.assertEqual(rows["ALH"]["animals"], 3)
-        self.assertEqual(rows["ALH"]["dnb_pct"], 100.0)
-        self.assertNotIn("dnb_avg_30d_120", rows["ALH"])
-        self.assertEqual(rows["COF"]["dnb"], 1)
-        self.assertEqual(rows["COF"]["animals"], 1)
-        self.assertEqual(rows["SFR"]["dnb"], 0)
-        self.assertEqual(rows["SFR"]["animals"], 1)
-        self.assertEqual(rows["SFR"]["dnb_pct"], 0.0)
-        self.assertEqual(rows["PRK"]["dnb"], 0)
-        self.assertEqual(rows["PRK"]["animals"], 1)
-        self.assertEqual(rows["PRK"]["dnb_pct"], 0.0)
-        self.assertIn("current herd file", rows["ALH"]["dnb_title"])
+        # ALH 3 (including BNK), COF 1, SFR 0 of 1, PRK 0 of 1.
+        self.assertEqual(young["dnb"], 4)
+        self.assertEqual(young["dnb_animals"], 6)
+        self.assertEqual(young["dnb_pct"], 66.7)
+        self.assertNotIn("dnb_avg_30d_120", young)
+        self.assertNotIn("dnb_avg_30d_120_pct", young)
+        self.assertNotIn("dnb_heifers", summary)
+        self.assertIn("current herd file", young["dnb_title"])
+        self.assertIn("Youngstock covers", young["dnb_title"])
 
     def test_a_snapshot_without_dnb_tiles_is_rebuilt_once(self):
         old = {
@@ -142,7 +137,11 @@ class DnbCountTests(unittest.TestCase):
         self.assertEqual(mock.call_count, 1)
         self.assertEqual(first["dnb_heifers"][0]["dnb"], 22)
         self.assertEqual(first["dnb_heifers"][0]["dnb_pct"], 55.0)
-        self.assertEqual(second["dnb_heifers"][0]["dnb"], 22)
+        self.assertEqual(first["youngstock"]["dnb"], 22)
+        self.assertEqual(first["youngstock"]["dnb_animals"], 40)
+        self.assertEqual(first["youngstock"]["dnb_pct"], 55.0)
+        self.assertNotIn("dnb_avg_30d_120", first["youngstock"])
+        self.assertEqual(second["youngstock"]["dnb"], 22)
 
 
 class DnbTileTests(unittest.TestCase):
@@ -155,7 +154,7 @@ class DnbTileTests(unittest.TestCase):
             permissions={"perm_home": True, "perm_events": True},
         )
 
-    def test_youngstock_health_has_a_dnb_tile_per_farm(self):
+    def test_youngstock_health_has_one_dnb_tile(self):
         client = dashboard.app.test_client()
         self.assertEqual(
             client.post(
@@ -165,16 +164,21 @@ class DnbTileTests(unittest.TestCase):
             302,
         )
         html = client.get("/").get_data(as_text=True)
-        young = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
+        health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
+        young = health.split(">Youngstock<", 1)[1].split(">Beef<", 1)[0]
+        self.assertEqual(health.count('data-metric="dnb"'), 1)
+        self.assertIn(
+            'data-scope="youngstock" data-metric="dnb" data-health-figures="1" aria-label="Youngstock DNB heifers"',
+            young,
+        )
         self.assertIn(">DNB heifers<", young)
         self.assertIn("not a 3-month average", young)
         self.assertIn(">Current herd<", young)
-        for code in ("ALH", "COF", "SFR", "PRK"):
-            self.assertIn(
-                f'data-scope="dnb-heifers" data-farm="{code}" data-metric="dnb"',
-                young,
-            )
-            self.assertIn(f'aria-label="{code} dairy heifers DNB"', young)
-            self.assertIn(f">{code} - DNB<", young)
-        self.assertIn("dnbByFarm", html)
+        self.assertIn('aria-label="Youngstock Mortality"', young)
+        self.assertIn('aria-label="Youngstock Under 390 kg"', young)
+        self.assertNotIn('data-scope="dnb-heifers"', health)
+        self.assertNotIn("dnbByFarm", html)
         self.assertNotIn("dnb_avg_30d_120", html)
+        for code in ("ALH", "COF", "SFR", "PRK"):
+            self.assertNotIn(f'aria-label="{code} dairy heifers DNB"', health)
+            self.assertNotIn(f">{code} - DNB<", health)
