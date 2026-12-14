@@ -4,62 +4,112 @@
 
 {% block extra_styles %}
     main { max-width: none; }
-    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-bottom: 0.75rem; }
-    .feed-toolbar label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
-    .feed-toolbar select {
-      min-height: 2.75rem;
-      min-width: 12rem;
-      padding: 0.55rem 0.75rem;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      font-family: inherit;
-      font-size: 1rem;
-      background: #fff;
-      color: var(--ink);
-    }
+    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; margin-bottom: 0.75rem; }
     .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
     .feed-status { margin: 0 0 1rem; }
-    .table-wrap { overflow-x: auto; }
-    td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .tone-green { color: #1f7a4c; font-weight: 700; }
-    .tone-orange { color: #d97706; font-weight: 700; }
-    .tone-red { color: #b42318; font-weight: 700; }
-    .tone-unknown { color: var(--muted); font-weight: 600; }
-    .feed-day { display: block; color: var(--muted); font-size: 0.78rem; font-weight: 500; }
-    .feed-table th:first-child,
-    .feed-table td:first-child {
-      position: sticky;
-      left: 0;
-      background: #f4f7f3;
-      z-index: 1;
-      box-shadow: 4px 0 6px -4px rgba(26, 42, 31, 0.45);
+    .month-slider { margin: 0; flex: 1 1 18rem; }
+    .month-slider label {
+      display: grid;
+      grid-template-columns: auto minmax(8rem, 1fr) auto;
+      gap: 0.75rem;
+      align-items: center;
+      font-weight: 700;
     }
-    .feed-scroll-hint {
-      display: none;
-      margin: 0 0 0.35rem;
-      color: var(--muted);
-      font-size: 0.8rem;
+    .month-slider input[type="range"] {
+      width: 100%;
+      min-height: 2.75rem;
+      accent-color: var(--accent);
     }
+    .month-label { min-width: 8.5rem; text-align: right; }
+    .ration-groups {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
+      gap: 0.85rem;
+      margin: 0 0 1.25rem;
+    }
+    .ration-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.35rem;
+      text-align: center;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 0.9rem 0.6rem 0.85rem;
+    }
+    .ration-farm { margin: 0 0 1.35rem; }
+    .ration-farm-name {
+      margin: 0 0 0.65rem;
+      font-size: 1.05rem;
+      letter-spacing: 0.04em;
+    }
+    .ration-group-name {
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .ration-group-meta { color: var(--muted); font-size: 0.78rem; }
+    .ration-gauge { display: flex; flex-direction: column; align-items: center; }
+    .ration-gauge-ring {
+      width: 7.4rem;
+      height: 7.4rem;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: conic-gradient(var(--gauge) calc(var(--fill) * 1%), #e3ebe5 0);
+    }
+    .ration-gauge-hole {
+      width: 5.35rem;
+      height: 5.35rem;
+      border-radius: 50%;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.05;
+    }
+    .ration-gauge-value {
+      font-size: 1.35rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--gauge);
+    }
+    .tone-red { --gauge: #b42318; }
+    .tone-green { --gauge: #1f7a4c; }
+    .tone-orange { --gauge: #d97706; }
+    .tone-unknown { --gauge: #5d6f63; }
     @media (max-width: 700px) {
-      .feed-scroll-hint { display: block; }
+      .month-slider label { grid-template-columns: 1fr auto; }
+      .month-slider input[type="range"] { grid-column: 1 / -1; }
+      .month-label { text-align: right; }
     }
 {% endblock %}
 
 {% block content %}
-  <form class="feed-toolbar" method="get" action="{{ url_for('feed_operators') }}">
-    <label>
-      Month
-      <select name="month" onchange="this.form.submit()">
-        {% for month in months %}
-          <option value="{{ month.value }}" {% if month.value == report.month %}selected{% endif %}>{{ month.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-  </form>
-  <form class="feed-toolbar" method="post" action="{{ url_for('feed_operators_import') }}" id="import-form">
-    <input type="hidden" name="month" value="{{ report.month }}">
-    <button class="btn" type="submit">Import from Feedlync</button>
-  </form>
+  <div class="feed-toolbar">
+    <form class="month-slider" id="month-form" method="get" action="{{ url_for('feed_operators') }}">
+      <label>
+        Month
+        <input
+          type="range"
+          id="month-slider"
+          min="0"
+          max="{{ [months|length - 1, 0]|max }}"
+          value="{{ month_index }}"
+          aria-label="Month"
+          aria-valuetext="{{ report.month_label }}"
+        >
+        <span class="month-label" id="month-label">{{ report.month_label }}</span>
+      </label>
+      <input type="hidden" name="month" id="month-value" value="{{ report.month }}">
+    </form>
+    <form method="post" action="{{ url_for('feed_operators_import') }}" id="import-form">
+      <input type="hidden" name="month" id="import-month" value="{{ report.month }}">
+      <button class="btn" type="submit">Import from Feedlync</button>
+    </form>
+  </div>
   <p class="feed-status" id="import-status" role="status"></p>
   {% if report.row_count %}
     <p class="feed-meta">
@@ -69,54 +119,62 @@
       Under 10% error is green, under 15% is orange, and 15% or more is red.
       {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     </p>
-    <p class="feed-scroll-hint">Swipe sideways for load error, the latest day, and days loaded.</p>
-    <div class="table-wrap">
-      <table class="feed-table">
-        <thead>
-          <tr>
-            {% if report.show_farm %}<th>Farm</th>{% endif %}
-            <th>Operator</th>
-            <th class="num">Load accuracy</th>
-            <th class="num">Load error</th>
-            <th class="num">Latest</th>
-            <th class="num">Days</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in report.operators %}
-            <tr data-operator="{{ row.operator_name }}">
-              {% if report.show_farm %}<td>{{ row.farm_name }}</td>{% endif %}
-              <td>{{ row.operator_name }}</td>
-              <td class="num tone-{{ row.tone }}" data-tone="{{ row.tone }}">
-                {% if row.load_accuracy is not none %}{{ "%.1f"|format(row.load_accuracy) }}%{% else %}No loads{% endif %}
-              </td>
-              <td class="num">
-                {% if row.load_error is not none %}{{ "%.1f"|format(row.load_error) }}%{% else %}—{% endif %}
-              </td>
-              <td class="num tone-{{ row.latest_tone }}" data-latest-tone="{{ row.latest_tone }}">
-                {% if row.latest_accuracy is not none %}
-                  {{ "%.1f"|format(row.latest_accuracy) }}%
-                  {% if row.latest_date %}<span class="feed-day">{{ row.latest_date }}</span>{% endif %}
-                {% else %}
-                  —
-                {% endif %}
-              </td>
-              <td class="num">{{ row.days_loaded }}</td>
-            </tr>
+    {% for farm in report.farms %}
+      <section class="ration-farm" {% if farm.name %}data-farm="{{ farm.name }}"{% endif %}>
+        {% if report.show_farm %}
+          <h2 class="ration-farm-name">{{ farm.name }}</h2>
+        {% endif %}
+        <div class="ration-groups">
+          {% for row in farm.operators %}
+            <article class="ration-group" data-operator="{{ row.operator_name }}" data-tone="{{ row.tone }}">
+              <div class="ration-gauge tone-{{ row.tone }}" style="--fill: {{ '%.1f'|format(row.fill) }};">
+                <div class="ration-gauge-ring">
+                  <div class="ration-gauge-hole">
+                    <span class="ration-gauge-value">{{ "%.1f"|format(row.load_accuracy) }}%</span>
+                  </div>
+                </div>
+              </div>
+              <span class="ration-group-name">{{ row.operator_name }}</span>
+              {% if row.load_count is not none %}
+                <span class="ration-group-meta" data-loads="{{ row.load_count }}">{{ row.load_count }} load{{ 's' if row.load_count != 1 else '' }}</span>
+              {% endif %}
+            </article>
           {% endfor %}
-        </tbody>
-      </table>
-    </div>
+        </div>
+      </section>
+    {% endfor %}
   {% else %}
     <p class="feed-meta">No operator load accuracy imported for {{ report.month_label }}.</p>
   {% endif %}
   <script>
     (function () {
+      const months = {{ months | tojson }};
+      const slider = document.getElementById("month-slider");
+      const label = document.getElementById("month-label");
+      const value = document.getElementById("month-value");
+      const importMonth = document.getElementById("import-month");
+      const form = document.getElementById("month-form");
+
+      function show() {
+        const month = months[Number(slider.value)];
+        if (!month) return;
+        label.textContent = month.label;
+        value.value = month.value;
+        importMonth.value = month.value;
+        slider.setAttribute("aria-valuetext", month.label);
+      }
+
+      slider.addEventListener("input", show);
+      slider.addEventListener("change", function () {
+        show();
+        form.submit();
+      });
+
       const statusUrl = {{ url_for('feed_operators_status') | tojson }};
       const shouldPoll = {{ importing | tojson }};
       const statusEl = document.getElementById("import-status");
-      const form = document.getElementById("import-form");
-      form.addEventListener("submit", function () {
+      const importForm = document.getElementById("import-form");
+      importForm.addEventListener("submit", function () {
         sessionStorage.setItem("feed-operators-import", "1");
       });
       async function poll() {
@@ -130,8 +188,7 @@
         }
         if (sessionStorage.getItem("feed-operators-import") === "1" && data.status === "complete") {
           sessionStorage.removeItem("feed-operators-import");
-          const month = {{ report.month | tojson }};
-          window.location.href = {{ url_for('feed_operators') | tojson }} + "?month=" + encodeURIComponent(month);
+          window.location.href = {{ url_for('feed_operators') | tojson }} + "?month=" + encodeURIComponent(value.value);
         }
       }
       if (shouldPoll || sessionStorage.getItem("feed-operators-import") === "1") poll();

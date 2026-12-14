@@ -168,11 +168,20 @@ def register_feed_routes(app, page_context_fn):
                     "label": dt.date(int(year), int(mon), 1).strftime("%B %Y"),
                 }
             )
-            months.sort(key=lambda choice: choice["value"], reverse=True)
+        months.sort(key=lambda choice: choice["value"])
+        month_index = next(
+            (
+                index
+                for index, choice in enumerate(months)
+                if choice["value"] == report["month"]
+            ),
+            0,
+        )
         return render_template(
             "feed/operators.html",
             report=report,
             months=months,
+            month_index=month_index,
             importing=request.args.get("importing") == "1",
             **_page(page_context_fn, active_nav="feed-operators", page_heading="Operators"),
         )

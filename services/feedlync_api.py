@@ -5,7 +5,8 @@ Loads/IngredientSpends, with hand-added ingredients that endpoint omits filled
 from Loads/FeedPlanLoadIngredientSpendsByDate. Dry matter intake is the Intake
 DMI figure, drymatterQuantityPerAnimal, from Loads/SummaryLoadsByPen. Operator
 load accuracy comes from Loads/OperatorAccuracy, with names filled from
-Operators. The farm is whichever farm the login can see whose name contains
+Operators. The number of loads is Loads/LoadsWithPagination totalCount for
+that operator. The farm is whichever farm the login can see whose name contains
 Thomasson. Ration lists from other farms are not used.
 """
 from __future__ import annotations
@@ -50,6 +51,7 @@ _DMI_FIELD = "drymatterQuantityPerAnimal"
 _LONDON = ZoneInfo("Europe/London")
 _OPERATOR_PATHS = ("Operators", "operators")
 _OPERATOR_ACCURACY_PATHS = ("Loads/OperatorAccuracy", "loads/operatoraccuracy")
+_OPERATOR_LOAD_PATHS = ("Loads/LoadsWithPagination", "loads/LoadsWithPagination")
 
 
 def month_bounds(year: int, month: int) -> tuple[dt.date, dt.date]:
@@ -877,6 +879,60 @@ def accuracy_from_error(error_percent: float) -> float:
     return max(0.0, 100.0 - abs(error_percent))
 
 
+def _load_total(payload: Any) -> int:
+    """Monthly load count from LoadsWithPagination.
+
+    pageSize is 1, so the items array is not the month's total.
+    """
+    if isinstance(payload, dict) and payload.get("totalCount") is not None:
+        return max(0, int(payload["totalCount"]))
+    raise ValueError("Feedlync operator loads did not include a count.")
+
+
+def _operator_load_counts(
+    client: httpx.Client,
+    *,
+    headers: dict[str, str],
+    operator_ids: list[str],
+    period_start: dt.date,
+    period_end: dt.date,
+) -> dict[str, int]:
+    """Count of mixer loads for each operator, matching the loads list.
+
+    The loads page asks for inclusive farm instants and load statuses 1, 2,
+    and 3. totalCount is the number of loads, not the number of days.
+    """
+    start, end = inclusive_london_range(period_start, period_end)
+    counts: dict[str, int] = {}
+    for operator_id in operator_ids:
+        payload = _get_first_ok(
+            client,
+            _OPERATOR_LOAD_PATHS,
+            headers=headers,
+            param_sets=(
+                {
+                    "from": start,
+                    "to": end,
+                    "operators": operator_id,
+                    "pageNumber": "0",
+                    "pageSize": "1",
+                    "loadStatus": ["1", "2", "3"],
+                    "removeDuplicates": "true",
+                },
+                {
+                    "from": start,
+                    "to": end,
+                    "operators": operator_id,
+                    "pageNumber": "0",
+                    "pageSize": "1",
+                },
+            ),
+            label="operator loads",
+        )
+        counts[operator_id] = _load_total(payload)
+    return counts
+
+
 def operator_accuracy_rows(
     operators_payload: Any,
     accuracy_payload: Any,
@@ -1044,16 +1100,31 @@ def fetch_operator_accuracy_rows(
                 param_sets=({"from": start, "to": end},),
                 label="operator accuracy",
             )
-            rows.extend(
-                operator_accuracy_rows(
-                    operators_payload,
-                    accuracy_payload,
-                    farm_id=farm["id"],
-                    farm_name=farm["name"],
-                    period_start=period_start,
-                    period_end=period_end,
-                )
+            farm_rows = operator_accuracy_rows(
+                operators_payload,
+                accuracy_payload,
+                farm_id=farm["id"],
+                farm_name=farm["name"],
+                period_start=period_start,
+                period_end=period_end,
             )
+            operator_ids: list[str] = []
+            seen_ids: set[str] = set()
+            for row in farm_rows:
+                operator_id = str(row.get("operator_id") or "")
+                if operator_id and operator_id not in seen_ids:
+                    seen_ids.add(operator_id)
+                    operator_ids.append(operator_id)
+            counts = _operator_load_counts(
+                http,
+                headers=headers,
+                operator_ids=operator_ids,
+                period_start=period_start,
+                period_end=period_end,
+            )
+            for row in farm_rows:
+                row["load_count"] = counts.get(str(row.get("operator_id") or ""))
+            rows.extend(farm_rows)
     finally:
         if owns:
             http.close()
