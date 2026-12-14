@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block page_heading %}{{ page_heading }}{% endblock %}
+
+{% block extra_styles %}
+    main { max-width: none; }
+    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-bottom: 0.75rem; }
+    .feed-toolbar label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+    .feed-toolbar select {
+      min-height: 2.75rem;
+      min-width: 12rem;
+      padding: 0.55rem 0.75rem;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      font-family: inherit;
+      font-size: 1rem;
+      background: #fff;
+      color: var(--ink);
+    }
+    .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
+    .feed-status { margin: 0 0 1rem; }
+    .table-wrap { overflow-x: auto; }
+    .dmi-farm { display: block; color: var(--muted); font-size: 0.75rem; font-weight: 600; }
+    td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .dmi-table { min-width: 720px; border-collapse: separate; border-spacing: 0; }
+    .dmi-table thead th {
+      background: #1f3b5a;
+      color: #fff;
+      font-weight: 600;
+      border-bottom: none;
+      white-space: nowrap;
+    }
+    .dmi-table tbody td { background: #fff; white-space: nowrap; }
+    .dmi-table tbody tr:nth-child(even) td { background: #f3f5f7; }
+    .dmi-table th.sticky,
+    .dmi-table td.sticky {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      text-align: left;
+      min-width: 9rem;
+      box-shadow: 4px 0 6px -4px rgba(26, 42, 31, 0.45);
+    }
+    .dmi-table thead th.sticky { z-index: 2; background: #1f3b5a; }
+    .feed-scroll-hint {
+      display: none;
+      margin: 0 0 0.35rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    @media (max-width: 700px) {
+      .feed-scroll-hint { display: block; }
+    }
+{% endblock %}
+
+{% block content %}
+  <form class="feed-toolbar" method="get" action="{{ url_for('feed_dmi') }}">
+    <label>
+      Month
+      <select name="month" onchange="this.form.submit()">
+        {% for month in months %}
+          <option value="{{ month.value }}" {% if month.value == report.month %}selected{% endif %}>{{ month.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% if report.show_farm_filter %}
+      <label>
+        Farm
+        <select name="farm" onchange="this.form.submit()">
+          <option value="" {% if not report.selected_farm %}selected{% endif %}>All farms</option>
+          {% for farm in report.farms %}
+            <option value="{{ farm.id }}" {% if farm.id == report.selected_farm %}selected{% endif %}>{{ farm.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    {% endif %}
+  </form>
+  <form class="feed-toolbar" method="post" action="{{ url_for('feed_dmi_import') }}" id="import-form">
+    <input type="hidden" name="month" value="{{ report.month }}">
+    <input type="hidden" name="farm" value="{{ report.selected_farm }}">
+    <button class="btn" type="submit">Import from Feedlync</button>
+  </form>
+  <p class="feed-status" id="import-status" role="status"></p>
+  {% if report.row_count %}
+    <p class="feed-meta">
+      {{ report.month_label }}{% if report.farm_label %} · {{ report.farm_label }}{% endif %}.
+      {{ report.source }}. Dry matter consumed, kg per cow.
+      {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
+    </p>
+    <p class="feed-scroll-hint">Swipe sideways for each day.</p>
+    <div class="table-wrap">
+      <table class="dmi-table">
+        <thead>
+          <tr>
+            <th class="sticky">Pen</th>
+            {% for day in report.days %}
+              <th class="num" title="{{ day.iso }}">{{ day.label }}</th>
+            {% endfor %}
+            <th class="num">Average</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.rows %}
+            <tr>
+              <td class="sticky">
+                {% if report.show_farm %}<span class="dmi-farm">{{ row.farm_name }}</span>{% endif %}
+                {{ row.pen_name }}
+              </td>
+              {% for value in row.daily %}
+                <td class="num">{% if value is none %}—{% else %}{{ "{:,.2f}".format(value) }}{% endif %}</td>
+              {% endfor %}
+              <td class="num">{% if row.average is none %}—{% else %}{{ "{:,.2f}".format(row.average) }}{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="feed-meta">No dry matter intake imported for {{ report.month_label }}.</p>
+  {% endif %}
+  <script>
+    (function () {
+      const statusUrl = {{ url_for('feed_dmi_status') | tojson }};
+      const shouldPoll = {{ importing | tojson }};
+      const statusEl = document.getElementById("import-status");
+      const form = document.getElementById("import-form");
+      form.addEventListener("submit", function () {
+        sessionStorage.setItem("feed-dmi-import", "1");
+      });
+      async function poll() {
+        const response = await fetch(statusUrl, { headers: { "Accept": "application/json" } });
+        if (!response.ok) return;
+        const data = await response.json();
+        statusEl.textContent = data.message || "";
+        if (data.status === "running") {
+          window.setTimeout(poll, 3000);
+          return;
+        }
+        if (sessionStorage.getItem("feed-dmi-import") === "1" && data.status === "complete") {
+          sessionStorage.removeItem("feed-dmi-import");
+          const month = {{ report.month | tojson }};
+          const farm = {{ report.selected_farm | tojson }};
+          const params = new URLSearchParams({ month: month });
+          if (farm) params.set("farm", farm);
+          window.location.href = {{ url_for('feed_dmi') | tojson }} + "?" + params.toString();
+        }
+      }
+      if (shouldPoll || sessionStorage.getItem("feed-dmi-import") === "1") poll();
+    })();
+  </script>
+{% endblock %}

@@ -20,16 +20,20 @@ os.environ["FEEDLYNC_USERNAME"] = "sentinel-user@example.com"
 
 from services.auth import create_user  # noqa: E402
 from services.database import (  # noqa: E402
+    FeedDmiRecord,
     FeedRateRecord,
     FeedUsageRecord,
     SessionLocal,
     init_db,
 )
 from services.feed_import import (  # noqa: E402
+    _dmi_status,
     _rate_status,
     _usage_status,
+    feed_dmi_report,
     feed_rate_report,
     feed_usage_report,
+    import_feed_dmi,
     import_feed_rate,
     import_feed_usage,
     import_previous_month_usage_if_due,
@@ -44,13 +48,16 @@ from services.feed_rations import (  # noqa: E402
     gauge_tone,
 )
 from services.feedlync_api import (  # noqa: E402
+    fetch_dmi_rows,
     fetch_feed_rate_rows,
     fetch_usage_rows,
+    inclusive_london_range,
     merge_usage_ingredients,
     month_bounds,
     previous_calendar_month,
     ration_to_rows,
     select_thomasson_farms,
+    summary_to_dmi_rows,
     utc_month_range,
 )
 from services.feedlync_auth import (  # noqa: E402
@@ -266,11 +273,15 @@ class ImportStorageTests(unittest.TestCase):
         try:
             db.query(FeedRateRecord).delete()
             db.query(FeedUsageRecord).delete()
+            db.query(FeedDmiRecord).delete()
             db.commit()
         finally:
             db.close()
         _rate_status.update(status="idle", message="", rows_imported=0, latest_import=None)
         _usage_status.update(
+            status="idle", message="", rows_imported=0, latest_import=None, month=None
+        )
+        _dmi_status.update(
             status="idle", message="", rows_imported=0, latest_import=None, month=None
         )
 
@@ -451,6 +462,7 @@ class FeedPageTests(unittest.TestCase):
         try:
             db.query(FeedRateRecord).delete()
             db.query(FeedUsageRecord).delete()
+            db.query(FeedDmiRecord).delete()
             imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
             db.add(
                 FeedRateRecord(
@@ -520,6 +532,7 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("Feed Rations", nav)
         self.assertIn("Feed Rate", nav)
         self.assertIn("Feed Usage", nav)
+        self.assertIn("Dry Matter Intake", nav)
 
     def test_import_action_starts_without_calling_feedlync_in_the_request(self):
         client = dashboard.app.test_client()
@@ -534,6 +547,13 @@ class FeedPageTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         usage.assert_called_once()
         self.assertEqual(usage.call_args.args[0], dt.date(2026, 11, 1))
+        with patch("services.feed_routes.start_feed_dmi_import", return_value={"status": "running"}) as dmi:
+            response = client.post("/feed/dmi/import", data={"month": "2026-11", "farm": "thom-id"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/feed/dmi", response.headers["Location"])
+        self.assertIn("month=2026-11", response.headers["Location"])
+        dmi.assert_called_once()
+        self.assertEqual(dmi.call_args.args[0], dt.date(2026, 11, 1))
 
     def test_feed_pages_require_the_feed_permission(self):
         client = dashboard.app.test_client()
@@ -541,8 +561,10 @@ class FeedPageTests(unittest.TestCase):
         self.assertEqual(client.get("/feed/rate").status_code, 302)
         self.assertEqual(client.get("/feed/rations").status_code, 302)
         self.assertEqual(client.get("/feed/usage").status_code, 302)
+        self.assertEqual(client.get("/feed/dmi").status_code, 302)
         self.assertEqual(client.post("/feed/rate/import").status_code, 302)
         self.assertEqual(client.post("/feed/rations/refresh").status_code, 302)
+        self.assertEqual(client.post("/feed/dmi/import").status_code, 302)
         anon = dashboard.app.test_client()
         self.assertEqual(anon.get("/feed/rate").status_code, 302)
         self.assertIn("/login", anon.get("/feed/usage").headers["Location"])
@@ -724,6 +746,259 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertEqual(report["groups"][0]["pens"][0]["name"], "High group")
         self.assertEqual(report["groups"][0]["pens"][0]["tone"], "green")
         self.assertIsNone(cleared["selected_group"])
+
+
+class DryMatterIntakeTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        db = SessionLocal()
+        try:
+            db.query(FeedDmiRecord).delete()
+            db.commit()
+        finally:
+            db.close()
+        _dmi_status.update(
+            status="idle", message="", rows_imported=0, latest_import=None, month=None
+        )
+
+    def test_london_window_includes_the_whole_local_month(self):
+        winter_from, winter_to = inclusive_london_range(dt.date(2026, 12, 1), dt.date(2026, 12, 31))
+        self.assertEqual(winter_from, "2026-12-01T00:00:00.000Z")
+        self.assertEqual(winter_to, "2026-12-31T23:59:59.999Z")
+        summer_from, summer_to = inclusive_london_range(dt.date(2026, 7, 1), dt.date(2026, 7, 31))
+        self.assertEqual(summer_from, "2026-06-30T23:00:00.000Z")
+        self.assertEqual(summer_to, "2026-07-31T22:59:59.999Z")
+
+    def test_summary_keeps_intake_per_cow_and_ignores_other_dry_matter(self):
+        rows = summary_to_dmi_rows(
+            [
+                {
+                    "penId": "high",
+                    "penName": "High group",
+                    "date": "2026-11-01T00:00:00",
+                    "drymatterQuantityPerAnimal": 18.5,
+                    "drymatterQuantity": 999,
+                    "maxNumberOfAnimals": 10,
+                },
+                {
+                    "penId": "low",
+                    "data": [
+                        {"date": "2026-11-02T22:00:00Z", "drymatterQuantityPerAnimal": 12.25},
+                        {"date": "2026-11-03", "drymatterQuantity": 40},
+                    ],
+                },
+            ],
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 11, 1),
+            period_end=dt.date(2026, 11, 30),
+            pen_names={"low": "Low group"},
+        )
+        by_pen = {row["pen_name"]: row for row in rows}
+        self.assertEqual(set(by_pen), {"High group", "Low group"})
+        self.assertEqual(by_pen["High group"]["dmi_kg_per_cow"], 18.5)
+        self.assertEqual(by_pen["Low group"]["dmi_kg_per_cow"], 12.25)
+        self.assertEqual(by_pen["Low group"]["intake_date"], dt.date(2026, 11, 2))
+
+    def test_summary_without_the_intake_field_is_rejected(self):
+        with self.assertRaises(ValueError) as caught:
+            summary_to_dmi_rows(
+                [
+                    {
+                        "penName": "High group",
+                        "date": "2026-11-01",
+                        "drymatterQuantity": 500,
+                        "maxNumberOfAnimals": 25,
+                    }
+                ],
+                farm_id="thom-id",
+                farm_name="Thomasson Farms",
+                period_start=dt.date(2026, 11, 1),
+                period_end=dt.date(2026, 11, 30),
+            )
+        self.assertIn("dry matter intake", str(caught.exception))
+
+    def test_fetch_reads_summary_by_pen_for_the_thomasson_farm(self):
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append((request.url.path, str(request.url.params), request.headers.get("farm")))
+            if request.method == "POST":
+                return httpx.Response(200, json={"access_token": "access-token"})
+            if request.url.path.endswith("/farms/summary"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {"id": "other-id", "name": "Other Farm"},
+                        {"id": "thom-id", "name": "Thomasson Farms"},
+                    ],
+                )
+            if request.url.path.endswith("/Pens"):
+                return httpx.Response(200, json=[{"id": "high", "name": "High group"}])
+            if request.url.path.endswith("/SummaryLoadsByPen"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "penId": "high",
+                            "date": "2026-11-01T00:00:00.000Z",
+                            "drymatterQuantityPerAnimal": 18.5,
+                        }
+                    ],
+                )
+            return httpx.Response(404)
+
+        db = SessionLocal()
+        try:
+            save_refresh_token(db, "stored-token")
+            with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+                rows = fetch_dmi_rows(
+                    db,
+                    period_start=dt.date(2026, 11, 1),
+                    period_end=dt.date(2026, 11, 30),
+                    client=client,
+                )
+        finally:
+            db.close()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["farm_id"], "thom-id")
+        self.assertEqual(rows[0]["pen_name"], "High group")
+        self.assertEqual(rows[0]["dmi_kg_per_cow"], 18.5)
+        summary_calls = [call for call in calls if call[0].endswith("/SummaryLoadsByPen")]
+        self.assertEqual(len(summary_calls), 1)
+        self.assertEqual(summary_calls[0][2], "thom-id")
+        self.assertIn("rollingAverage=1", summary_calls[0][1])
+        self.assertNotIn("other-id", [call[2] for call in summary_calls])
+
+    def test_import_replaces_only_the_selected_month(self):
+        db = SessionLocal()
+        try:
+            db.add(
+                FeedDmiRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    pen_id="keep",
+                    pen_name="Keep",
+                    intake_date=dt.date(2026, 10, 4),
+                    dmi_kg_per_cow=9,
+                    import_timestamp=dt.datetime(2026, 11, 2, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.commit()
+            fetched = [
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "pen_id": "high",
+                    "pen_name": "High group",
+                    "intake_date": dt.date(2026, 11, 1),
+                    "dmi_kg_per_cow": 18.5,
+                },
+                {
+                    "farm_id": "young-id",
+                    "farm_name": "Thomasson Youngstock",
+                    "pen_id": "calves",
+                    "pen_name": "Calves",
+                    "intake_date": dt.date(2026, 11, 3),
+                    "dmi_kg_per_cow": 8,
+                },
+            ]
+            with patch("services.feed_import.fetch_dmi_rows", return_value=fetched):
+                imported = import_feed_dmi(db, month=dt.date(2026, 11, 1))
+            self.assertEqual(imported["rows_imported"], 2)
+            kept = db.query(FeedDmiRecord).filter_by(pen_name="Keep").one()
+            self.assertEqual(kept.intake_date, dt.date(2026, 10, 4))
+            report = feed_dmi_report(db, month=dt.date(2026, 11, 1))
+            self.assertTrue(report["show_farm_filter"])
+            self.assertEqual(
+                [row["pen_name"] for row in report["rows"]],
+                ["High group", "Calves"],
+            )
+            high = next(row for row in report["rows"] if row["pen_name"] == "High group")
+            self.assertEqual(high["daily"][0], 18.5)
+            self.assertIsNone(high["daily"][1])
+            self.assertEqual(high["average"], 18.5)
+            one_farm = feed_dmi_report(db, month=dt.date(2026, 11, 1), farm_id="thom-id")
+            self.assertEqual([row["pen_name"] for row in one_farm["rows"]], ["High group"])
+            self.assertFalse(one_farm["show_farm"])
+        finally:
+            db.close()
+
+    def test_page_shows_the_intake_table_and_farm_filter(self):
+        db = SessionLocal()
+        try:
+            imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+            db.add_all(
+                [
+                    FeedDmiRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        pen_id="high",
+                        pen_name="High group",
+                        intake_date=dt.date(2026, 11, 1),
+                        dmi_kg_per_cow=10,
+                        import_timestamp=imported,
+                    ),
+                    FeedDmiRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        pen_id="high",
+                        pen_name="High group",
+                        intake_date=dt.date(2026, 11, 3),
+                        dmi_kg_per_cow=20,
+                        import_timestamp=imported,
+                    ),
+                    FeedDmiRecord(
+                        farm_id="young-id",
+                        farm_name="Thomasson Youngstock",
+                        pen_id="calves",
+                        pen_name="Calf shed",
+                        intake_date=dt.date(2026, 11, 1),
+                        dmi_kg_per_cow=8.5,
+                        import_timestamp=imported,
+                    ),
+                ]
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        try:
+            create_user(
+                email="dmi-keeper@example.com",
+                password="test-pass-123",
+                permissions={"perm_home": True, "perm_feed": True},
+            )
+        except ValueError as exc:
+            if "already exists" not in str(exc):
+                raise
+        client = dashboard.app.test_client()
+        client.post(
+            "/login",
+            data={"email": "dmi-keeper@example.com", "password": "test-pass-123"},
+        )
+        page = client.get("/feed/dmi?month=2026-11").get_data(as_text=True)
+        self.assertIn("Dry Matter Intake", page)
+        self.assertIn("dmi-table", page)
+        self.assertIn("#1f3b5a", page)
+        self.assertIn("All farms", page)
+        self.assertIn("High group", page)
+        self.assertIn("Calf shed", page)
+        self.assertIn("Thomasson Youngstock", page)
+        self.assertIn("10.00", page)
+        self.assertIn("20.00", page)
+        self.assertIn("15.00", page)
+        self.assertIn("8.50", page)
+        self.assertIn("—", page)
+        self.assertIn("Import from Feedlync", page)
+        self.assertNotIn(_SENTINEL_PASSWORD, page)
+        self.assertNotIn("sentinel-user@example.com", page)
+        filtered = client.get("/feed/dmi?month=2026-11&farm=young-id").get_data(as_text=True)
+        self.assertIn("Calf shed", filtered)
+        self.assertNotIn("High group", filtered)
+        self.assertIn("8.50", filtered)
+        empty = client.get("/feed/dmi?month=2026-10").get_data(as_text=True)
+        self.assertIn("No dry matter intake imported for October 2026.", empty)
 
 
 if __name__ == "__main__":

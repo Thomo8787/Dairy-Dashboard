@@ -1272,6 +1272,21 @@ class FeedRateRecord(Base):
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class FeedDmiRecord(Base):
+    """Daily dry matter intake, kg consumed per cow, from Feedlync Intake."""
+
+    __tablename__ = "feed_dmi_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    farm_name = Column(String(255), nullable=False, default="")
+    pen_id = Column(String(64), nullable=False, default="")
+    pen_name = Column(String(255), nullable=False, default="")
+    intake_date = Column(Date, nullable=False, index=True)
+    dmi_kg_per_cow = Column(Float, nullable=False)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class FeedUsageRecord(Base):
     """Monthly Loaded Mixes ingredient totals from Feedlync."""
 

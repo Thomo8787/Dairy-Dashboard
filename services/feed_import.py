@@ -1,4 +1,4 @@
-"""Save Feedlync feed rate and monthly usage, and build the page reports."""
+"""Save Feedlync feed rate, monthly usage, and dry matter intake, and build the page reports."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from services.database import FeedRateRecord, FeedUsageRecord, SessionLocal
+from services.database import FeedDmiRecord, FeedRateRecord, FeedUsageRecord, SessionLocal
 from services.feedlync_api import (
+    fetch_dmi_rows,
     fetch_feed_rate_rows,
     fetch_usage_rows,
     month_bounds,
@@ -31,6 +32,13 @@ _rate_status: dict[str, Any] = {
     "latest_import": None,
 }
 _usage_status: dict[str, Any] = {
+    "status": "idle",
+    "message": "",
+    "rows_imported": 0,
+    "latest_import": None,
+    "month": None,
+}
+_dmi_status: dict[str, Any] = {
     "status": "idle",
     "message": "",
     "rows_imported": 0,
@@ -56,6 +64,11 @@ def get_rate_import_status() -> dict[str, Any]:
 def get_usage_import_status() -> dict[str, Any]:
     with _lock:
         return dict(_usage_status)
+
+
+def get_dmi_import_status() -> dict[str, Any]:
+    with _lock:
+        return dict(_dmi_status)
 
 
 def _fail(bucket: dict[str, Any], exc: Exception, **extra: Any) -> None:
@@ -208,6 +221,64 @@ def import_feed_usage(db: Session, *, month: dt.date) -> dict[str, Any]:
         raise
 
 
+def import_feed_dmi(db: Session, *, month: dt.date) -> dict[str, Any]:
+    """Replace one calendar month of dry matter intake."""
+    period_start, period_end = month_bounds(month.year, month.month)
+    month_key = period_start.strftime("%Y-%m")
+    _set_status(
+        _dmi_status,
+        status="running",
+        message=f"Fetching dry matter intake for {month_key}…",
+        rows_imported=0,
+        month=month_key,
+    )
+    try:
+        rows = fetch_dmi_rows(db, period_start=period_start, period_end=period_end)
+        if not rows:
+            raise ValueError(f"Feedlync returned no dry matter intake for {month_key}.")
+        imported_at = dt.datetime.now(dt.timezone.utc)
+        db.execute(
+            delete(FeedDmiRecord).where(
+                FeedDmiRecord.intake_date >= period_start,
+                FeedDmiRecord.intake_date <= period_end,
+            )
+        )
+        db.flush()
+        for row in rows:
+            db.add(
+                FeedDmiRecord(
+                    farm_id=row["farm_id"],
+                    farm_name=row["farm_name"],
+                    pen_id=row.get("pen_id") or "",
+                    pen_name=row["pen_name"],
+                    intake_date=row["intake_date"],
+                    dmi_kg_per_cow=float(row["dmi_kg_per_cow"]),
+                    import_timestamp=imported_at,
+                )
+            )
+        db.commit()
+        result = {
+            "rows_imported": len(rows),
+            "month": month_key,
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "latest_import": imported_at.isoformat(),
+        }
+        _set_status(
+            _dmi_status,
+            status="complete",
+            message=f"Imported {len(rows)} dry matter intake rows for {month_key}.",
+            rows_imported=len(rows),
+            month=month_key,
+            latest_import=result["latest_import"],
+        )
+        return result
+    except Exception as exc:
+        db.rollback()
+        _fail(_dmi_status, exc, rows_imported=0, month=month_key)
+        raise
+
+
 def import_previous_month_usage_if_due(
     db: Session, *, today: dt.date
 ) -> dict[str, Any] | None:
@@ -280,6 +351,23 @@ def start_feed_usage_import(month: dt.date) -> dict[str, Any]:
 
     threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
     return get_usage_import_status()
+
+
+def start_feed_dmi_import(month: dt.date) -> dict[str, Any]:
+    with _lock:
+        if _dmi_status.get("status") == "running":
+            return dict(_dmi_status)
+        _dmi_status.update(
+            status="running",
+            message=f"Starting Feedlync dry matter intake import for {month.strftime('%Y-%m')}…",
+            month=month.strftime("%Y-%m"),
+        )
+
+    def _import(db: Session) -> None:
+        import_feed_dmi(db, month=month)
+
+    threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
+    return get_dmi_import_status()
 
 
 def _farm_label(names: list[str]) -> str:
@@ -416,4 +504,113 @@ def feed_usage_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "row_count": len(ingredients),
         "latest_import": _fmt_when(latest),
         "source": "Loaded Mixes",
+    }
+
+
+def _month_days(period_start: dt.date, period_end: dt.date) -> list[dict[str, str]]:
+    days = []
+    cursor = period_start
+    while cursor <= period_end:
+        days.append(
+            {
+                "iso": cursor.isoformat(),
+                "label": f"{cursor.day} {cursor.strftime('%b')}",
+            }
+        )
+        cursor += dt.timedelta(days=1)
+    return days
+
+
+def dmi_month_choices(db: Session, *, today: dt.date | None = None) -> list[dict[str, str]]:
+    choices = {choice["value"]: choice for choice in usage_month_choices(db, today=today)}
+    for intake_date in db.scalars(select(FeedDmiRecord.intake_date).distinct()).all():
+        if intake_date is None:
+            continue
+        key = intake_date.strftime("%Y-%m")
+        if key not in choices:
+            choices[key] = {
+                "value": key,
+                "label": intake_date.replace(day=1).strftime("%B %Y"),
+            }
+    return [choices[key] for key in sorted(choices, reverse=True)]
+
+
+def feed_dmi_report(
+    db: Session, *, month: dt.date, farm_id: str | None = None
+) -> dict[str, Any]:
+    """Pens down the side, one column per day, cell is kg dry matter consumed per cow."""
+    period_start, period_end = month_bounds(month.year, month.month)
+    records = list(
+        db.scalars(
+            select(FeedDmiRecord)
+            .where(
+                FeedDmiRecord.intake_date >= period_start,
+                FeedDmiRecord.intake_date <= period_end,
+            )
+            .order_by(
+                FeedDmiRecord.farm_name,
+                FeedDmiRecord.pen_name,
+                FeedDmiRecord.intake_date,
+            )
+        ).all()
+    )
+    farms: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for record in records:
+        if record.farm_id in seen:
+            continue
+        seen.add(record.farm_id)
+        farms.append({"id": record.farm_id, "name": record.farm_name or record.farm_id})
+    farms.sort(key=lambda farm: farm["name"].casefold())
+    selected = (farm_id or "").strip()
+    if selected not in {farm["id"] for farm in farms}:
+        selected = ""
+    shown = [record for record in records if not selected or record.farm_id == selected]
+    days = _month_days(period_start, period_end)
+    day_index = {day["iso"]: index for index, day in enumerate(days)}
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for record in shown:
+        key = (record.farm_id, record.pen_id or record.pen_name)
+        row = grouped.get(key)
+        if row is None:
+            row = {
+                "farm_name": record.farm_name,
+                "pen_name": record.pen_name,
+                "daily": [None] * len(days),
+                "_present": [],
+            }
+            grouped[key] = row
+        index = day_index.get(record.intake_date.isoformat())
+        if index is None or record.dmi_kg_per_cow is None:
+            continue
+        row["daily"][index] = record.dmi_kg_per_cow
+        row["_present"].append(float(record.dmi_kg_per_cow))
+    rows = []
+    for row in grouped.values():
+        present = row.pop("_present")
+        row["average"] = round(sum(present) / len(present), 2) if present else None
+        rows.append(row)
+    rows.sort(key=lambda row: (str(row["farm_name"]).casefold(), str(row["pen_name"]).casefold()))
+    latest = None
+    stamps = [record.import_timestamp for record in records if record.import_timestamp]
+    if stamps:
+        latest = max(stamps)
+    selected_name = ""
+    if selected:
+        selected_name = next(farm["name"] for farm in farms if farm["id"] == selected)
+    return {
+        "month": period_start.strftime("%Y-%m"),
+        "month_label": period_start.strftime("%B %Y"),
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+        "farm_label": selected_name or _farm_label([record.farm_name for record in shown]),
+        "farms": farms,
+        "selected_farm": selected,
+        "show_farm_filter": len(farms) > 1,
+        "show_farm": len(farms) > 1 and not selected,
+        "days": days,
+        "rows": rows,
+        "row_count": len(rows),
+        "latest_import": _fmt_when(latest),
+        "source": "Feedlync Intake",
     }
