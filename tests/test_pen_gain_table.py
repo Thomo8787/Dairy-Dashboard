@@ -228,6 +228,20 @@ class PenGainTableTests(unittest.TestCase):
         self.assertEqual(self._pen(115)["last"]["daily_gain"], 0.5)
         self.assertEqual(self._pen(118)["last"]["calves"], 1)
 
+    def test_a_cow_weighing_is_left_out_of_the_calf_pens(self) -> None:
+        with get_session() as db:
+            self._birth(db, "cow", 40)
+            self._event(
+                db,
+                "cow",
+                "MEASURE",
+                self.born + dt.timedelta(days=40),
+                remark="80",
+                lact=2,
+            )
+            self._inventory(db, "cow", "118")
+        self.assertEqual(self._table(), [])
+
     def test_cases_follow_the_pen_and_stop_after_day_120(self):
         with get_session() as db:
             self._birth(db, "ill", 40)

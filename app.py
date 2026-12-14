@@ -21,6 +21,8 @@ from flask import (
     url_for,
 )
 
+from sqlalchemy.exc import DBAPIError
+
 from services.auth import (
     PERMISSION_KEYS,
     PERMISSION_LABELS,
@@ -52,6 +54,7 @@ from services.events_common import (
     beef_calf_href,
     health_disease_href,
     build_events_page_report,
+    cap_events_query,
 )
 from services.events_pages import EVENT_PAGES, _parse_date_arg, _parse_int_arg, events_template_extras
 from services.cattle_sales import list_cattle_sales
@@ -3365,53 +3368,110 @@ def events_api_report(slug: str):
     disease = request.args.get("disease") or None
     y_min = _parse_int_arg("y_min")
     y_max = _parse_int_arg("y_max")
+    # No dates yet: the page only needs the slider bounds, then it asks
+    # again for the last 12 months. Youngstock Health tiles open this way.
+    defer_body = (
+        event_from is None
+        and event_to is None
+        and fiscal_year is None
+        and slug not in {"births", "total-protein", "urine-ph", "weights"}
+    )
 
-    with get_session() as session:
-        if slug == "births":
-            payload = build_births_report(
+    try:
+        with get_session() as session:
+            cap_events_query(session)
+            payload = _events_report_payload(
                 session,
+                slug=slug,
                 farms=farms,
-                categories=category,
-                event_from=event_from,
-                event_to=event_to,
+                lact=lact,
+                parity=parity,
+                stock=stock,
+                semen=semen,
+                protocol=protocol,
+                category=category,
+                breed=breed,
                 fiscal_year=fiscal_year,
-            )
-        elif slug == "total-protein":
-            payload = build_stp_report(
-                session,
-                farms=farms,
-                breed_types=breed,
-                birth_from=_parse_date_arg("birth_from"),
-                birth_to=_parse_date_arg("birth_to"),
-            )
-        elif slug == "urine-ph":
-            payload = build_urine_ph_report(
-                session,
-                farms=farms,
                 event_from=event_from,
                 event_to=event_to,
-            )
-        elif slug == "weights":
-            payload = build_weights_report(session, farms=farms)
-            payload["pens"] = build_pen_gain_table(session, farms=farms)
-        else:
-            payload = build_events_page_report(
-                session,
-                page_slug=slug,
-                farms=farms,
-                event_from=event_from,
-                event_to=event_to,
-                lact_groups=lact,
-                parity_groups=parity,
-                stock_groups=stock,
-                fiscal_year=fiscal_year,
                 disease=disease,
-                semen_types=semen,
-                lame_protocols=protocol,
                 y_min=y_min,
                 y_max=y_max,
+                defer_body=defer_body,
             )
+    except DBAPIError as exc:
+        if "statement timeout" not in str(exc).lower() and "canceling statement" not in str(exc).lower():
+            raise
+        logger.exception("Events report exceeded the time limit")
+        return jsonify({"error": "That report took too long. Try again."}), 503
     return jsonify(payload)
+
+
+def _events_report_payload(
+    session,
+    *,
+    slug: str,
+    farms,
+    lact,
+    parity,
+    stock,
+    semen,
+    protocol,
+    category,
+    breed,
+    fiscal_year,
+    event_from,
+    event_to,
+    disease,
+    y_min,
+    y_max,
+    defer_body: bool,
+):
+    if slug == "births":
+        return build_births_report(
+            session,
+            farms=farms,
+            categories=category,
+            event_from=event_from,
+            event_to=event_to,
+            fiscal_year=fiscal_year,
+        )
+    if slug == "total-protein":
+        return build_stp_report(
+            session,
+            farms=farms,
+            breed_types=breed,
+            birth_from=_parse_date_arg("birth_from"),
+            birth_to=_parse_date_arg("birth_to"),
+        )
+    if slug == "urine-ph":
+        return build_urine_ph_report(
+            session,
+            farms=farms,
+            event_from=event_from,
+            event_to=event_to,
+        )
+    if slug == "weights":
+        payload = build_weights_report(session, farms=farms)
+        payload["pens"] = build_pen_gain_table(session, farms=farms)
+        return payload
+    return build_events_page_report(
+        session,
+        page_slug=slug,
+        farms=farms,
+        event_from=event_from,
+        event_to=event_to,
+        lact_groups=lact,
+        parity_groups=parity,
+        stock_groups=stock,
+        fiscal_year=fiscal_year,
+        disease=disease,
+        semen_types=semen,
+        lame_protocols=protocol,
+        y_min=y_min,
+        y_max=y_max,
+        defer_body=defer_body,
+    )
 
 
 @app.route("/events/api/breedings/sires")

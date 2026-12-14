@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from services.cows_in_milk import MOVE_REMARK, pen_number
@@ -380,6 +380,10 @@ def _events(
         .where(CowEvent.event.in_(_EVENT_NAMES))
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.farm.in_(farms))
+        # Pens 100–136 are calves. Lactation 2 and above is a cow. Those
+        # moves are not on this table, and loading every one of them on the
+        # only web worker is enough for Render to return 502.
+        .where(or_(CowEvent.lact.is_(None), CowEvent.lact < 2))
         .order_by(CowEvent.id)
     ).all()
     moves: dict[tuple[str, str], list[_Move]] = {}
