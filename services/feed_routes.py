@@ -1,0 +1,107 @@
+"""Feed Rate and Feed Usage pages."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from flask import jsonify, redirect, render_template, request, url_for
+
+from services.auth import current_user, permission_required, user_has_permission
+from services.database import get_session
+from services.feed_import import (
+    feed_rate_report,
+    feed_usage_report,
+    get_rate_import_status,
+    get_usage_import_status,
+    resolve_usage_month,
+    start_feed_rate_import,
+    start_feed_usage_import,
+    uk_today,
+    usage_month_choices,
+)
+
+
+def _page(page_context_fn, *, active_nav: str, page_heading: str, **extra):
+    ctx = page_context_fn(active_nav=active_nav, page_heading=page_heading)
+    ctx.update(extra)
+    return ctx
+
+
+def _deny_json():
+    user = current_user()
+    if user is None:
+        return jsonify({"error": "Authentication required."}), 401
+    if not user_has_permission(user, "perm_feed"):
+        return jsonify({"error": "Permission denied."}), 403
+    return None
+
+
+def register_feed_routes(app, page_context_fn):
+    @app.route("/feed/rate")
+    @permission_required("perm_feed")
+    def feed_rate():
+        with get_session() as db:
+            report = feed_rate_report(db)
+        return render_template(
+            "feed/rate.html",
+            report=report,
+            importing=request.args.get("importing") == "1",
+            **_page(page_context_fn, active_nav="feed-rate", page_heading="Feed Rate"),
+        )
+
+    @app.route("/feed/rate/import", methods=["POST"])
+    @permission_required("perm_feed")
+    def feed_rate_import():
+        start_feed_rate_import()
+        return redirect(url_for("feed_rate", importing=1))
+
+    @app.route("/feed/api/rate/status")
+    def feed_rate_status():
+        denied = _deny_json()
+        if denied:
+            return denied
+        return jsonify(get_rate_import_status())
+
+    @app.route("/feed/usage")
+    @permission_required("perm_feed")
+    def feed_usage():
+        try:
+            month = resolve_usage_month(request.args.get("month"), today=uk_today())
+        except ValueError:
+            month = resolve_usage_month(None, today=uk_today())
+        with get_session() as db:
+            report = feed_usage_report(db, month=month)
+            months = usage_month_choices(db, today=uk_today())
+        if not any(choice["value"] == report["month"] for choice in months):
+            year, mon = report["month"].split("-")
+            months.append(
+                {
+                    "value": report["month"],
+                    "label": dt.date(int(year), int(mon), 1).strftime("%B %Y"),
+                }
+            )
+            months.sort(key=lambda choice: choice["value"], reverse=True)
+        return render_template(
+            "feed/usage.html",
+            report=report,
+            months=months,
+            importing=request.args.get("importing") == "1",
+            **_page(page_context_fn, active_nav="feed-usage", page_heading="Feed Usage"),
+        )
+
+    @app.route("/feed/usage/import", methods=["POST"])
+    @permission_required("perm_feed")
+    def feed_usage_import():
+        try:
+            month = resolve_usage_month(request.form.get("month"), today=uk_today())
+        except ValueError:
+            month = resolve_usage_month(None, today=uk_today())
+        start_feed_usage_import(month)
+        return redirect(url_for("feed_usage", month=month.strftime("%Y-%m"), importing=1))
+
+    @app.route("/feed/api/usage/status")
+    def feed_usage_status():
+        denied = _deny_json()
+        if denied:
+            return denied
+        return jsonify(get_usage_import_status())

@@ -1,0 +1,419 @@
+"""Save Feedlync feed rate and monthly usage, and build the page reports."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import threading
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from services.database import FeedRateRecord, FeedUsageRecord, SessionLocal
+from services.feedlync_api import (
+    fetch_feed_rate_rows,
+    fetch_usage_rows,
+    month_bounds,
+    previous_calendar_month,
+)
+from services.feedlync_auth import public_error
+
+logger = logging.getLogger(__name__)
+
+_UK = ZoneInfo("Europe/London")
+_lock = threading.Lock()
+_rate_status: dict[str, Any] = {
+    "status": "idle",
+    "message": "",
+    "rows_imported": 0,
+    "latest_import": None,
+}
+_usage_status: dict[str, Any] = {
+    "status": "idle",
+    "message": "",
+    "rows_imported": 0,
+    "latest_import": None,
+    "month": None,
+}
+
+
+def uk_today() -> dt.date:
+    return dt.datetime.now(_UK).date()
+
+
+def _set_status(bucket: dict[str, Any], **kwargs: Any) -> None:
+    with _lock:
+        bucket.update(kwargs)
+
+
+def get_rate_import_status() -> dict[str, Any]:
+    with _lock:
+        return dict(_rate_status)
+
+
+def get_usage_import_status() -> dict[str, Any]:
+    with _lock:
+        return dict(_usage_status)
+
+
+def _fail(bucket: dict[str, Any], exc: Exception, **extra: Any) -> None:
+    _set_status(bucket, status="error", message=public_error(exc), **extra)
+
+
+def previous_month_usage_import_month(today: dt.date) -> dt.date | None:
+    """On the 2nd of the month (UK), return the first day of the previous month."""
+    if today.day != 2:
+        return None
+    return previous_calendar_month(today)
+
+
+def resolve_usage_month(value: str | None, *, today: dt.date | None = None) -> dt.date:
+    if value:
+        text = value.strip()
+        if len(text) == 7 and text[4] == "-":
+            text = text + "-01"
+        try:
+            parsed = dt.date.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError("Choose a month as YYYY-MM.") from exc
+        return parsed.replace(day=1)
+    return previous_calendar_month(today or uk_today())
+
+
+def _fmt_when(value: dt.datetime | None) -> str | None:
+    if value is None:
+        return None
+    stamp = value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
+    return stamp.astimezone(_UK).strftime("%d %b %Y %H:%M %Z")
+
+
+def _num(value: Any) -> float:
+    if value is None:
+        return 0.0
+    return float(value)
+
+
+def import_feed_rate(db: Session) -> dict[str, Any]:
+    """Replace the stored recipe snapshot with the current Feedlync rations."""
+    _set_status(
+        _rate_status,
+        status="running",
+        message="Fetching the current recipe from Feedlync…",
+        rows_imported=0,
+    )
+    try:
+        rows = fetch_feed_rate_rows(db, scraped_date=uk_today())
+        if not rows:
+            raise ValueError("Feedlync returned no feed rate rows.")
+        imported_at = dt.datetime.now(dt.timezone.utc)
+        db.execute(delete(FeedRateRecord))
+        db.flush()
+        ration_names: list[str] = []
+        seen: set[str] = set()
+        for row in rows:
+            db.add(
+                FeedRateRecord(
+                    farm_id=row["farm_id"],
+                    farm_name=row["farm_name"],
+                    ration_name=row["ration_name"],
+                    group_name=row["group_name"],
+                    cow_count=row.get("cow_count"),
+                    feed_percent=row.get("feed_percent"),
+                    total_fresh=row.get("total_fresh"),
+                    total_dm=row.get("total_dm"),
+                    dm_kg_per_cow=row.get("dm_kg_per_cow"),
+                    cost=row.get("cost"),
+                    scraped_date=row["scraped_date"],
+                    import_timestamp=imported_at,
+                )
+            )
+            name = row["ration_name"]
+            if name not in seen:
+                seen.add(name)
+                ration_names.append(name)
+        db.commit()
+        result = {
+            "rows_imported": len(rows),
+            "ration_names": ration_names,
+            "latest_import": imported_at.isoformat(),
+        }
+        _set_status(
+            _rate_status,
+            status="complete",
+            message=f"Imported {len(rows)} feed rate rows.",
+            rows_imported=len(rows),
+            latest_import=result["latest_import"],
+        )
+        return result
+    except Exception as exc:
+        db.rollback()
+        _fail(_rate_status, exc, rows_imported=0)
+        raise
+
+
+def import_feed_usage(db: Session, *, month: dt.date) -> dict[str, Any]:
+    """Replace one calendar month of ingredient usage."""
+    period_start, period_end = month_bounds(month.year, month.month)
+    month_key = period_start.strftime("%Y-%m")
+    _set_status(
+        _usage_status,
+        status="running",
+        message=f"Fetching Loaded Mixes for {month_key}…",
+        rows_imported=0,
+        month=month_key,
+    )
+    try:
+        rows = fetch_usage_rows(db, period_start=period_start, period_end=period_end)
+        if not rows:
+            raise ValueError(f"Feedlync returned no ingredient usage for {month_key}.")
+        imported_at = dt.datetime.now(dt.timezone.utc)
+        db.execute(delete(FeedUsageRecord).where(FeedUsageRecord.period_start == period_start))
+        db.flush()
+        for row in rows:
+            db.add(
+                FeedUsageRecord(
+                    farm_id=row["farm_id"],
+                    farm_name=row["farm_name"],
+                    period_start=period_start,
+                    period_end=period_end,
+                    ingredient_name=row["ingredient_name"],
+                    as_fed_kg=float(row["as_fed_kg"]),
+                    dm_kg=float(row["dm_kg"]),
+                    cost=float(row["cost"]),
+                    import_timestamp=imported_at,
+                )
+            )
+        db.commit()
+        result = {
+            "rows_imported": len(rows),
+            "month": month_key,
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "latest_import": imported_at.isoformat(),
+        }
+        _set_status(
+            _usage_status,
+            status="complete",
+            message=f"Imported {len(rows)} ingredients for {month_key}.",
+            rows_imported=len(rows),
+            month=month_key,
+            latest_import=result["latest_import"],
+        )
+        return result
+    except Exception as exc:
+        db.rollback()
+        _fail(_usage_status, exc, rows_imported=0, month=month_key)
+        raise
+
+
+def import_previous_month_usage_if_due(
+    db: Session, *, today: dt.date
+) -> dict[str, Any] | None:
+    month = previous_month_usage_import_month(today)
+    if month is None:
+        return None
+    return import_feed_usage(db, month=month)
+
+
+def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
+    """Refresh feed rate, and on the 2nd (UK) also import the previous month."""
+    on_date = today or uk_today()
+    rate_error = None
+    rate = None
+    try:
+        rate = import_feed_rate(db)
+    except Exception as exc:
+        rate_error = public_error(exc)
+        logger.error("Feed rate import failed: %s", rate_error)
+
+    usage = None
+    usage_error = None
+    try:
+        usage = import_previous_month_usage_if_due(db, today=on_date)
+    except Exception as exc:
+        usage_error = public_error(exc)
+        logger.error("Feed usage import failed: %s", usage_error)
+    return {
+        "feed_rate": rate,
+        "feed_rate_error": rate_error,
+        "usage": usage,
+        "usage_error": usage_error,
+        "failed": bool(rate_error or usage_error),
+    }
+
+
+def _run_background(target) -> None:
+    db = SessionLocal()
+    try:
+        target(db)
+    except Exception as exc:
+        logger.error("Feedlync import failed: %s", public_error(exc))
+    finally:
+        db.close()
+
+
+def start_feed_rate_import() -> dict[str, Any]:
+    with _lock:
+        if _rate_status.get("status") == "running":
+            return dict(_rate_status)
+        _rate_status.update(status="running", message="Starting Feedlync feed rate import…")
+    threading.Thread(
+        target=_run_background, args=(import_feed_rate,), daemon=True
+    ).start()
+    return get_rate_import_status()
+
+
+def start_feed_usage_import(month: dt.date) -> dict[str, Any]:
+    with _lock:
+        if _usage_status.get("status") == "running":
+            return dict(_usage_status)
+        _usage_status.update(
+            status="running",
+            message=f"Starting Feedlync usage import for {month.strftime('%Y-%m')}…",
+            month=month.strftime("%Y-%m"),
+        )
+
+    def _import(db: Session) -> None:
+        import_feed_usage(db, month=month)
+
+    threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
+    return get_usage_import_status()
+
+
+def _farm_label(names: list[str]) -> str:
+    unique = []
+    for name in names:
+        cleaned = (name or "").strip()
+        if cleaned and cleaned not in unique:
+            unique.append(cleaned)
+    return ", ".join(unique)
+
+
+def feed_rate_report(db: Session) -> dict[str, Any]:
+    records = list(
+        db.scalars(
+            select(FeedRateRecord).order_by(
+                FeedRateRecord.farm_name,
+                FeedRateRecord.ration_name,
+                FeedRateRecord.group_name,
+            )
+        ).all()
+    )
+    grouped: dict[tuple[str, str], list[FeedRateRecord]] = {}
+    for record in records:
+        grouped.setdefault((record.farm_name or "", record.ration_name or ""), []).append(record)
+
+    rations = []
+    for (farm_name, ration_name), rows in grouped.items():
+        body = []
+        cows = fresh = dm = cost = portions = 0.0
+        for row in rows:
+            cow_count = _num(row.cow_count)
+            feed_percent = _num(row.feed_percent)
+            cows += cow_count
+            fresh += _num(row.total_fresh)
+            dm += _num(row.total_dm)
+            cost += _num(row.cost)
+            portions += cow_count * feed_percent / 100.0
+            body.append(
+                {
+                    "group_name": row.group_name,
+                    "cow_count": row.cow_count,
+                    "feed_percent": row.feed_percent,
+                    "total_fresh": row.total_fresh,
+                    "total_dm": row.total_dm,
+                    "dm_kg_per_cow": row.dm_kg_per_cow,
+                    "cost": row.cost,
+                    "is_total": False,
+                }
+            )
+        body.append(
+            {
+                "group_name": "Total",
+                "cow_count": cows,
+                "feed_percent": (portions / cows * 100.0) if cows else None,
+                "total_fresh": fresh,
+                "total_dm": dm,
+                "dm_kg_per_cow": (dm / cows) if cows else None,
+                "cost": cost,
+                "is_total": True,
+            }
+        )
+        rations.append(
+            {"farm_name": farm_name, "ration_name": ration_name, "rows": body}
+        )
+
+    latest = db.scalar(select(func.max(FeedRateRecord.import_timestamp)))
+    scraped = db.scalar(select(func.max(FeedRateRecord.scraped_date)))
+    return {
+        "rations": rations,
+        "farm_label": _farm_label([record.farm_name for record in records]),
+        "row_count": len(records),
+        "latest_import": _fmt_when(latest),
+        "scraped_date": scraped.strftime("%d %b %Y") if scraped else None,
+    }
+
+
+def usage_month_options(db: Session, *, today: dt.date | None = None) -> list[str]:
+    months = {previous_calendar_month(today or uk_today()).strftime("%Y-%m")}
+    for start in db.scalars(select(FeedUsageRecord.period_start).distinct()).all():
+        if start is not None:
+            months.add(start.strftime("%Y-%m"))
+    return sorted(months, reverse=True)
+
+
+def usage_month_choices(db: Session, *, today: dt.date | None = None) -> list[dict[str, str]]:
+    choices = []
+    for key in usage_month_options(db, today=today):
+        year, month = key.split("-")
+        label = dt.date(int(year), int(month), 1).strftime("%B %Y")
+        choices.append({"value": key, "label": label})
+    return choices
+
+
+def feed_usage_report(db: Session, *, month: dt.date) -> dict[str, Any]:
+    period_start, period_end = month_bounds(month.year, month.month)
+    records = list(
+        db.scalars(
+            select(FeedUsageRecord)
+            .where(FeedUsageRecord.period_start == period_start)
+            .order_by(FeedUsageRecord.farm_name, FeedUsageRecord.ingredient_name)
+        ).all()
+    )
+    ingredients = [
+        {
+            "farm_name": record.farm_name,
+            "ingredient_name": record.ingredient_name,
+            "as_fed_kg": record.as_fed_kg,
+            "dm_kg": record.dm_kg,
+            "cost": record.cost,
+        }
+        for record in records
+    ]
+    ingredients.sort(key=lambda row: (row["ingredient_name"] or "").casefold())
+    totals = {
+        "as_fed_kg": sum(_num(row["as_fed_kg"]) for row in ingredients),
+        "dm_kg": sum(_num(row["dm_kg"]) for row in ingredients),
+        "cost": sum(_num(row["cost"]) for row in ingredients),
+    }
+    latest = None
+    if records:
+        stamps = [record.import_timestamp for record in records if record.import_timestamp]
+        latest = max(stamps) if stamps else None
+    days = (period_end - period_start).days + 1
+    return {
+        "month": period_start.strftime("%Y-%m"),
+        "month_label": period_start.strftime("%B %Y"),
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+        "days": days,
+        "farm_label": _farm_label([record.farm_name for record in records]),
+        "show_farm": len({(record.farm_name or "") for record in records}) > 1,
+        "ingredients": ingredients,
+        "totals": totals,
+        "row_count": len(ingredients),
+        "latest_import": _fmt_when(latest),
+        "source": "Loaded Mixes",
+    }

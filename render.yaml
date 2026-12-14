@@ -106,6 +106,11 @@ services:
       # RENDER_MULLER_CRON_ID is the crn- id for fetch-muller-collections.
       - key: RENDER_MULLER_CRON_ID
         sync: false
+      # Feedlync login. Values are set on the Render service, not in this file.
+      - key: FEEDLYNC_USERNAME
+        sync: false
+      - key: FEEDLYNC_PASSWORD
+        sync: false
 
   # Müller weighbridge download, same UTC times as fetch-nml-emails.
   # 07:00 and 19:00 UTC: 7am and 7pm GMT, 8am and 8pm BST.
@@ -519,6 +524,35 @@ services:
           type: web
           name: dairy-dashboard
           envVarKey: CTS_HOLDING_PRK
+
+  # Feedlync feed rate every morning. On the 2nd (UK) the script also
+  # imports the previous month's Loaded Mixes usage.
+  # 06:15 UTC is still the same UK calendar date in GMT and BST.
+  - type: cron
+    name: fetch-feedlync-feed
+    runtime: python
+    plan: starter
+    branch: main
+    schedule: "15 6 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python scripts/import_feed_data.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dairy-dashboard-db
+          property: connectionString
+      - key: FEEDLYNC_USERNAME
+        fromService:
+          type: web
+          name: dairy-dashboard
+          envVarKey: FEEDLYNC_USERNAME
+      - key: FEEDLYNC_PASSWORD
+        fromService:
+          type: web
+          name: dairy-dashboard
+          envVarKey: FEEDLYNC_PASSWORD
 
 databases:
   - name: dairy-dashboard-db
