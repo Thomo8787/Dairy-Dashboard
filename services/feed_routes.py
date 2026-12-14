@@ -101,8 +101,9 @@ def register_feed_routes(app, page_context_fn):
             month = resolve_usage_month(request.args.get("month"), today=uk_today())
         except ValueError:
             month = resolve_usage_month(None, today=uk_today())
+        farm = (request.args.get("farm") or "").strip() or None
         with get_session() as db:
-            report = feed_usage_report(db, month=month)
+            report = feed_usage_report(db, month=month, farm=farm)
             months = usage_month_choices(db, today=uk_today())
         if not any(choice["value"] == report["month"] for choice in months):
             year, mon = report["month"].split("-")
@@ -129,7 +130,15 @@ def register_feed_routes(app, page_context_fn):
         except ValueError:
             month = resolve_usage_month(None, today=uk_today())
         start_feed_usage_import(month)
-        return redirect(url_for("feed_usage", month=month.strftime("%Y-%m"), importing=1))
+        farm = (request.form.get("farm") or "").strip() or None
+        return redirect(
+            url_for(
+                "feed_usage",
+                month=month.strftime("%Y-%m"),
+                importing=1,
+                farm=farm,
+            )
+        )
 
     @app.route("/feed/api/usage/status")
     def feed_usage_status():

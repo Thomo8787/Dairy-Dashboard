@@ -414,6 +414,31 @@ def _farm_label(names: list[str]) -> str:
     return ", ".join(unique)
 
 
+def _usage_farm_names(records: list[FeedUsageRecord]) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for record in records:
+        name = (record.farm_name or "").strip()
+        key = name.casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    names.sort(key=str.casefold)
+    return names
+
+
+def _selected_usage_farm(farm: str | None, farms: list[str]) -> str | None:
+    """Return the canonical farm name, or None for every farm."""
+    wanted = (farm or "").strip().casefold()
+    if not wanted or wanted == "all":
+        return None
+    for name in farms:
+        if name.casefold() == wanted:
+            return name
+    return None
+
+
 def feed_rate_report(db: Session) -> dict[str, Any]:
     records = list(
         db.scalars(
@@ -496,7 +521,9 @@ def usage_month_choices(db: Session, *, today: dt.date | None = None) -> list[di
     return choices
 
 
-def feed_usage_report(db: Session, *, month: dt.date) -> dict[str, Any]:
+def feed_usage_report(
+    db: Session, *, month: dt.date, farm: str | None = None
+) -> dict[str, Any]:
     period_start, period_end = month_bounds(month.year, month.month)
     records = list(
         db.scalars(
@@ -505,6 +532,15 @@ def feed_usage_report(db: Session, *, month: dt.date) -> dict[str, Any]:
             .order_by(FeedUsageRecord.farm_name, FeedUsageRecord.ingredient_name)
         ).all()
     )
+    farms = _usage_farm_names(records)
+    selected_farm = _selected_usage_farm(farm, farms)
+    if selected_farm is not None:
+        selected_key = selected_farm.casefold()
+        records = [
+            record
+            for record in records
+            if (record.farm_name or "").strip().casefold() == selected_key
+        ]
     ingredients = [
         {
             "farm_name": record.farm_name,
@@ -533,7 +569,9 @@ def feed_usage_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "period_end": period_end.isoformat(),
         "days": days,
         "farm_label": _farm_label([record.farm_name for record in records]),
-        "show_farm": len({(record.farm_name or "") for record in records}) > 1,
+        "farms": farms,
+        "selected_farm": selected_farm or "",
+        "show_farm": selected_farm is None and len(farms) > 1,
         "ingredients": ingredients,
         "totals": totals,
         "row_count": len(ingredients),
