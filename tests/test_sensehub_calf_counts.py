@@ -12,6 +12,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="sensehub-calves-", suffix=".sqlite")
@@ -71,17 +72,26 @@ class SenseHubCalfCountTests(unittest.TestCase):
                 AppSetting.key == "home.tiles.herd_summary"
             ).delete(synchronize_session=False)
 
-    def _sample(self, day: dt.date, animal_ids: list[str], *, hour: int = 12) -> None:
+    def _sample(
+        self,
+        day: dt.date,
+        animal_ids: list[str],
+        *,
+        hour: int = 12,
+        health_index: float | None = 90,
+        health_indexes: list[float | None] | None = None,
+    ) -> None:
         sampled = dt.datetime(day.year, day.month, day.day, hour)
         with get_session() as db:
-            for animal_id in animal_ids:
+            for index, animal_id in enumerate(animal_ids):
+                value = health_index if health_indexes is None else health_indexes[index]
                 db.add(
                     SenseHubYoungstockHealth(
                         animal_id=animal_id,
                         raw_animal_id=animal_id,
                         sampled_at=sampled,
                         slot="midday",
-                        health_index=90,
+                        health_index=value,
                     )
                 )
 
@@ -253,20 +263,70 @@ class SenseHubCalfCountTests(unittest.TestCase):
         self.assertEqual(second["calves"]["sensehub"], 4.0)
         self.assertIn("sensehub", first["youngstock"])
 
-    def test_today_is_the_stored_count_and_an_older_day_is_not_today(self):
-        self._sample(_TODAY, ["1", "2", "3"])
+    def test_today_counts_a_health_index_of_86_or_below_on_the_latest_sample(self):
+        self._sample(
+            _TODAY,
+            ["1", "2", "3", "4"],
+            hour=6,
+            health_indexes=[10, 20, 30, 40],
+        )
+        self._sample(
+            _TODAY,
+            ["1", "2", "3"],
+            hour=18,
+            health_indexes=[86, 86.01, None],
+        )
+        self._sample(
+            _TODAY - dt.timedelta(days=1),
+            ["9"],
+            health_indexes=[1],
+        )
         with get_session() as db:
             today = sensehub_today_count(db, today=_TODAY)
-        self.assertEqual(today["count"], 3)
-        self.assertIn("today", today["title"])
+        self.assertEqual(today["count"], 1)
+        self.assertEqual(today["subtitle"], "86 or below")
+        self.assertIn("health index of 86 or below", today["title"])
 
-        with get_session() as db:
-            db.query(SenseHubYoungstockHealth).delete()
-        self._sample(_TODAY - dt.timedelta(days=1), ["1", "2", "3", "4"])
+    def test_an_older_day_is_not_today(self):
+        self._sample(_TODAY - dt.timedelta(days=1), ["1", "2"], health_indexes=[50, 60])
         with get_session() as db:
             yesterday = sensehub_today_count(db, today=_TODAY)
         self.assertIsNone(yesterday["count"])
-        self.assertIn("No SenseHub calf count is stored for today", yesterday["title"])
+        self.assertIn("No SenseHub health index is stored for today", yesterday["title"])
+
+    def test_a_snapshot_today_counts_young_stock_health_index(self):
+        self._snapshot(
+            dt.datetime(2026, 12, 14, 9, 0),
+            [
+                {"AnimalID": "111111", "YoungStockHealthIndex": 80},
+                {"AnimalID": "222222", "YoungStockHealthIndex": 86},
+                {"AnimalID": "222222 - PT", "YoungStockHealthIndex": 10},
+                {"AnimalID": "333333", "YoungStockHealthIndex": "90"},
+                {"AnimalID": "444444", "YoungStockHealthIndex": None},
+            ],
+        )
+        with get_session() as db:
+            today = sensehub_today_count(db, today=_TODAY)
+        self.assertEqual(today["count"], 2)
+
+    def test_a_snapshot_without_a_health_index_is_not_a_count(self):
+        self._snapshot(
+            dt.datetime(2026, 12, 14, 9, 0),
+            [{"AnimalID": "111111"}, {"AnimalID": "222222"}],
+        )
+        with get_session() as db:
+            today = sensehub_today_count(db, today=_TODAY)
+        self.assertIsNone(today["count"])
+
+    def test_a_stored_sample_wins_over_the_snapshot(self):
+        self._snapshot(
+            dt.datetime(2026, 12, 14, 9, 0),
+            [{"AnimalID": "111111", "YoungStockHealthIndex": 40}],
+        )
+        self._sample(_TODAY, ["1"], health_indexes=[99])
+        with get_session() as db:
+            today = sensehub_today_count(db, today=_TODAY)
+        self.assertEqual(today["count"], 0)
 
 
 class SenseHubCalfTileTests(unittest.TestCase):
@@ -326,13 +386,28 @@ class SenseHubCalfTileTests(unittest.TestCase):
         html = self._page(self.keeper.email)
         top = html.split('id="dairy-semen-widget"', 1)[1].split('id="home-fertility"', 1)[0]
         self.assertLess(html.index('id="dairy-semen-widget"'), html.index('id="sensehub-today-widget"'))
-        self.assertIn('aria-label="Calves on SenseHub today"', top)
+        self.assertIn('class="home-widgets home-top-pair"', html)
+        self.assertIn('aria-label="Animals with a health index of 86 or below"', top)
+        self.assertNotIn("Calves on SenseHub today", top)
         self.assertIn(">SenseHub<", top)
-        self.assertIn(">Today<", top)
+        self.assertIn(">86 or below<", top)
         self.assertIn('id="sensehub-today-count"', top)
         self.assertNotIn('id="sensehub-today-widget"', html.split('id="home-youngstock-health"', 1)[1])
         anchor = top.split('id="sensehub-today-widget"', 1)[0].rsplit("<a ", 1)[-1]
         self.assertTrue(anchor.startswith('href="#" class='))
+        pair = html.split('class="home-widgets home-top-pair"', 1)[1].split("</div>", 1)[0]
+        self.assertIn('id="dairy-semen-widget"', pair)
+        self.assertIn('id="sensehub-today-widget"', pair)
+
+    def test_phone_css_keeps_the_pair_on_one_row(self):
+        css = (
+            Path(__file__).resolve().parents[1] / "static" / "css" / "app.css"
+        ).read_text(encoding="utf-8")
+        at = css.index(".home-widgets.home-top-pair")
+        self.assertIn("@media (max-width: 640px)", css[at - 80:at])
+        block = css[at:css.index("#dairy-semen-widget .widget-kicker", at)]
+        self.assertIn("minmax(0, 1fr) minmax(0, 1fr)", block)
+        self.assertIn("min-width: 0", block)
 
     def test_a_sensehub_user_opens_the_youngstock_health_report(self):
         html = self._page(self.sensehub_user.email)
