@@ -3909,17 +3909,11 @@ def attach_health_tile_percents(db: Session, summary: dict[str, Any]) -> None:
         if not isinstance(row, dict) or not row.get("farm"):
             continue
         _attach_group_percents(row, beef_counts.get(str(row["farm"]), 0), _BEEF_COUNT_METRICS)
-    for row in summary.get("dnb_heifers") or []:
-        if not isinstance(row, dict) or not row.get("farm"):
-            continue
-        animals = row.get("animals")
-        try:
-            herd = int(animals) if animals is not None else 0
-        except (TypeError, ValueError):
-            herd = 0
-        row["animals"] = herd
-        # Current herd only. Do not add an average field.
-        row["dnb_pct"] = health_tile_percent(row.get("dnb"), herd)
+    # DNB uses dairy heifers on the Youngstock farms, not the 3-month herd,
+    # and it has no average.
+    from services.dnb_heifers import apply_dnb_heifer_tile
+
+    apply_dnb_heifer_tile(summary)
 
 
 def build_home_herd_summary(db: Session) -> dict[str, Any]:
@@ -3943,10 +3937,11 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     latest weight between 150 and 250 days of age, plus daily gain to the
     weight nearest 11 months, and how many are under 390 kg at 11 months.
     Gain tiles are not divided by 3. The weight tiles do not name pens.
-    Dairy heifers who are do not breed are one current count per farm, on
-    the same farms as the beef tiles. A heifer recorded as BNK is counted
-    with ALH. The herd file is the current animals only, so that count has
-    no 3-month average.
+    Dairy heifers who are do not breed are one current count on the
+    Youngstock tile, across the farms that section covers: ALH (including
+    animals recorded as BNK), COF, SFR, and PRK. The percentage is that
+    count divided by the dairy heifers on those farms. The herd file is the
+    current animals only, so that count has no 3-month average.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -4124,13 +4119,16 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     calf_weight_tiles, young_weight_tiles = weight_health_tiles(db, farms, today)
     calves.update(calf_weight_tiles)
     youngstock.update(young_weight_tiles)
+    dnb_tile = dnb_heifer_counts(db)
+    youngstock["dnb"] = dnb_tile["dnb"]
+    youngstock["dnb_animals"] = dnb_tile["animals"]
+    youngstock["dnb_title"] = dnb_tile["dnb_title"]
 
     summary = {
         "farms": [rows[code] for code in farms],
         "youngstock": youngstock,
         "calves": calves,
         "beef_calves": beef_calves,
-        "dnb_heifers": dnb_heifer_counts(db),
     }
     attach_health_tile_percents(db, summary)
     return summary

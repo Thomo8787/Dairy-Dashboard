@@ -5,7 +5,8 @@ that as RPRO ``NO BRED``. A dairy heifer is lactation 0, female (RC is not
 8), and a dairy sire breed: blank, H, HF, HO, HOLSTEIN, or J.
 
 The herd file is replaced on each import. This count is the current file
-only. There is no daily inventory history to average.
+only. There is no daily inventory history to average. Youngstock Health
+shows one tile for the farms that section covers, not one tile per farm.
 """
 
 from __future__ import annotations
@@ -23,14 +24,23 @@ _DNB_RPRO = "NO BRED"
 _DNB_TITLE = (
     "Dairy heifers in the current herd file who are do not breed: "
     "lactation 0, female, dairy sire. "
-    "The percentage is that count divided by the dairy heifers on this farm."
+    "The percentage is that count divided by the dairy heifers on the farms "
+    "Youngstock covers."
 )
 
 
 def herd_summary_missing_dnb_heifers(summary: Any) -> bool:
-    """True when a saved Home snapshot has no DNB heifer tiles."""
+    """True when a saved Home snapshot has no DNB heifer count.
+
+    The count now lives on the youngstock tile. A snapshot that still has
+    the older per-farm list is not missing: that list is added up when the
+    page is read.
+    """
     if not isinstance(summary, dict):
         return True
+    young = summary.get("youngstock")
+    if isinstance(young, dict) and "dnb" in young:
+        return False
     return "dnb_heifers" not in summary
 
 
@@ -65,17 +75,25 @@ def is_dnb(rpro: Any, rc: Any) -> bool:
     return _number(rc) == 1
 
 
-def dnb_heifer_counts(db: Session) -> list[dict[str, Any]]:
-    """Current DNB dairy heifers on each Youngstock Health farm.
+def _whole(value: Any) -> int:
+    try:
+        return int(value) if value is not None else 0
+    except (TypeError, ValueError):
+        return 0
 
-    The same farms as the beef tiles. A heifer recorded as BNK is counted
-    with ALH. ``animals`` is every dairy heifer on that farm, DNB or not.
+
+def dnb_heifer_counts(db: Session) -> dict[str, Any]:
+    """Current DNB dairy heifers across the Youngstock farms.
+
+    The same farms the Youngstock section covers: ALH (a heifer recorded
+    as BNK is counted with ALH), COF, SFR, and PRK. ``animals`` is every
+    dairy heifer on those farms, DNB or not. That is the percentage basis.
     """
     from services.events_common import BEEF_CALF_FARMS, calf_tile_farm
 
-    farms = list(BEEF_CALF_FARMS)
-    dnb = {code: 0 for code in farms}
-    heifers = {code: 0 for code in farms}
+    farms = set(BEEF_CALF_FARMS)
+    dnb = 0
+    heifers = 0
     rows = db.execute(
         select(
             HerdInventory.farm,
@@ -90,17 +108,49 @@ def dnb_heifer_counts(db: Session) -> list[dict[str, Any]]:
         if not is_dairy_heifer(lact, sbrd, rc, gender):
             continue
         tile = calf_tile_farm(str(farm))
-        if tile not in heifers:
+        if tile not in farms:
             continue
-        heifers[tile] += 1
+        heifers += 1
         if is_dnb(rpro, rc):
-            dnb[tile] += 1
-    return [
-        {
-            "farm": code,
-            "dnb": dnb[code],
-            "animals": heifers[code],
-            "dnb_title": _DNB_TITLE,
-        }
-        for code in farms
-    ]
+            dnb += 1
+    return {"dnb": dnb, "animals": heifers, "dnb_title": _DNB_TITLE}
+
+
+def apply_dnb_heifer_tile(summary: dict[str, Any]) -> None:
+    """Put the one DNB count and its percent on the youngstock tile.
+
+    A saved snapshot may still have one row per farm. Those rows are added
+    together. The percent uses the dairy heifers on those farms. There is
+    no 3-month average.
+    """
+    from services.events_common import health_tile_percent
+
+    young = summary.get("youngstock")
+    if not isinstance(young, dict):
+        return
+    legacy = summary.get("dnb_heifers")
+    if isinstance(legacy, list):
+        dnb = 0
+        animals = 0
+        found = False
+        for row in legacy:
+            if not isinstance(row, dict) or not row.get("farm"):
+                continue
+            herd = _whole(row.get("animals"))
+            row["animals"] = herd
+            row["dnb_pct"] = health_tile_percent(row.get("dnb"), herd)
+            dnb += _whole(row.get("dnb"))
+            animals += herd
+            found = True
+        if found and "dnb" not in young:
+            young["dnb"] = dnb
+            young["dnb_animals"] = animals
+            young["dnb_title"] = _DNB_TITLE
+    if "dnb" not in young:
+        return
+    herd = _whole(young.get("dnb_animals"))
+    young["dnb_animals"] = herd
+    young["dnb_pct"] = health_tile_percent(young.get("dnb"), herd)
+    young.setdefault("dnb_title", _DNB_TITLE)
+    young.pop("dnb_avg_30d_120", None)
+    young.pop("dnb_avg_30d_120_pct", None)
