@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -35,6 +36,12 @@ from services.feed_import import (  # noqa: E402
     previous_month_usage_import_month,
     resolve_usage_month,
     run_scheduled_import,
+)
+from services.feed_rations import (  # noqa: E402
+    classify_ration,
+    combined_feed_percent,
+    feed_rations_report,
+    gauge_tone,
 )
 from services.feedlync_api import (  # noqa: E402
     fetch_feed_rate_rows,
@@ -510,6 +517,7 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("Import from Feedlync", usage)
         self.assertNotIn(_SENTINEL_PASSWORD, usage)
         nav = usage.split("<nav", 1)[1].split("</nav>", 1)[0]
+        self.assertIn("Feed Rations", nav)
         self.assertIn("Feed Rate", nav)
         self.assertIn("Feed Usage", nav)
 
@@ -531,11 +539,191 @@ class FeedPageTests(unittest.TestCase):
         client = dashboard.app.test_client()
         self._login(client, self.other.email)
         self.assertEqual(client.get("/feed/rate").status_code, 302)
+        self.assertEqual(client.get("/feed/rations").status_code, 302)
         self.assertEqual(client.get("/feed/usage").status_code, 302)
         self.assertEqual(client.post("/feed/rate/import").status_code, 302)
+        self.assertEqual(client.post("/feed/rations/refresh").status_code, 302)
         anon = dashboard.app.test_client()
         self.assertEqual(anon.get("/feed/rate").status_code, 302)
         self.assertIn("/login", anon.get("/feed/usage").headers["Location"])
+
+    def test_refresh_from_feedlync_reuses_the_feed_rate_import(self):
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        with patch("services.feed_routes.start_feed_rate_import", return_value={"status": "running"}) as started:
+            response = client.post("/feed/rations/refresh", data={"group": "milkers"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/feed/rations", response.headers["Location"])
+        self.assertIn("group=milkers", response.headers["Location"])
+        started.assert_called_once()
+
+    def _add_ration(self, db, *, ration_name, pen_name, feed_percent, cows=10):
+        db.add(
+            FeedRateRecord(
+                farm_id="thom-id",
+                farm_name="Thomasson Farms",
+                ration_name=ration_name,
+                group_name=pen_name,
+                cow_count=cows,
+                feed_percent=feed_percent,
+                total_fresh=1000,
+                total_dm=400,
+                dm_kg_per_cow=12.5,
+                cost=80,
+                scraped_date=dt.date(2026, 12, 14),
+                import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+            )
+        )
+
+    def test_ration_gauges_group_imported_pens_and_open_on_click(self):
+        db = SessionLocal()
+        try:
+            db.query(FeedRateRecord).delete()
+            self._add_ration(db, ration_name="Milkers", pen_name="High group", feed_percent=97.5, cows=100)
+            self._add_ration(db, ration_name="Milkers", pen_name="Low group", feed_percent=100.0, cows=80)
+            self._add_ration(
+                db,
+                ration_name="Milkers",
+                pen_name="Brand new cubicle shed",
+                feed_percent=100.0,
+                cows=20,
+            )
+            self._add_ration(db, ration_name="Dry cows", pen_name="Close-up", feed_percent=100.0, cows=30)
+            self._add_ration(db, ration_name="Dry cows", pen_name="Far off", feed_percent=102.7, cows=40)
+            self._add_ration(db, ration_name="Bulling Heifer", pen_name="Bulling shed", feed_percent=97.5, cows=15)
+            self._add_ration(
+                db,
+                ration_name="Heifers",
+                pen_name="Pregnant heifer shed",
+                feed_percent=100.0,
+                cows=12,
+            )
+            self._add_ration(db, ration_name="Youngstock", pen_name="Calf shed", feed_percent=12.3, cows=25)
+            self._add_ration(db, ration_name="Hospital", pen_name="Sick pen", feed_percent=100.0, cows=4)
+            db.commit()
+        finally:
+            db.close()
+
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        page = client.get("/feed/rations").get_data(as_text=True)
+        for heading in (
+            "MILKERS",
+            "CLOSE UP",
+            "FAR OFF",
+            "BULLING HEIFER",
+            "PREGNANT HEIFER",
+            "YOUNGSTOCK",
+            "OTHER",
+        ):
+            self.assertIn(heading, page)
+        group_order = [
+            "milkers",
+            "close-up",
+            "far-off",
+            "bulling-heifer",
+            "pregnant-heifer",
+            "youngstock",
+            "other",
+        ]
+        positions = [page.index(f'data-group="{group_id}"') for group_id in group_order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("Refresh from Feedlync", page)
+        self.assertIn("Latest import", page)
+        self.assertIn("Thomasson Farms", page)
+        self.assertIn("Target 100", page)
+        self.assertIn('data-group="youngstock"', page)
+        self.assertIn('data-tone="red"', page)
+        self.assertIn("12.3", page)
+        self.assertIn('data-group="far-off"', page)
+        self.assertIn('data-tone="orange"', page)
+        self.assertIn("102.7", page)
+        self.assertIn("97.5", page)
+        self.assertNotIn("Cwrt", page)
+        self.assertNotIn("High group", page)
+        self.assertNotIn("Calf shed", page)
+        self.assertNotIn("Brand new cubicle shed", page)
+        self.assertNotIn("Sick pen", page)
+
+        milkers = client.get("/feed/rations?group=milkers").get_data(as_text=True)
+        self.assertIn("MILKERS pens", milkers)
+        self.assertIn("High group", milkers)
+        self.assertIn("Low group", milkers)
+        self.assertIn("Brand new cubicle shed", milkers)
+        self.assertIn("97.5", milkers)
+        self.assertNotIn("Calf shed", milkers)
+        self.assertNotIn("Sick pen", milkers)
+        self.assertNotIn("Cwrt", milkers)
+
+        youngstock = client.get("/feed/rations?group=youngstock").get_data(as_text=True)
+        self.assertIn("Calf shed", youngstock)
+        self.assertIn('data-pen="Calf shed"', youngstock)
+        self.assertIn('data-tone="red"', youngstock)
+        self.assertIn("12.3", youngstock)
+
+        close_up = client.get("/feed/rations?group=close-up").get_data(as_text=True)
+        self.assertIn('data-pen="Close-up"', close_up)
+        self.assertIn("100.0", close_up)
+
+        pregnant = client.get("/feed/rations?group=pregnant-heifer").get_data(as_text=True)
+        self.assertIn("Pregnant heifer shed", pregnant)
+
+        other = client.get("/feed/rations?group=other").get_data(as_text=True)
+        self.assertIn("Sick pen", other)
+        self.assertIn("Hospital", other)
+
+
+class FeedRationGroupingTests(unittest.TestCase):
+    def test_headings_come_from_the_ration_or_pen_name(self):
+        self.assertEqual(classify_ration("Milkers", "High group"), "milkers")
+        self.assertEqual(classify_ration("Dry cows", "Close-up"), "close-up")
+        self.assertEqual(classify_ration("Dry cows", "Far off"), "far-off")
+        self.assertEqual(classify_ration("Bulling Heifer", "Pen 4"), "bulling-heifer")
+        self.assertEqual(classify_ration("Heifers", "Pregnant heifer shed"), "pregnant-heifer")
+        self.assertEqual(classify_ration("Youngstock", "Calf shed"), "youngstock")
+        self.assertEqual(classify_ration("Hospital", "Sick pen"), "other")
+
+    def test_gauge_colours_match_the_target(self):
+        self.assertEqual(gauge_tone(12.3), "red")
+        self.assertEqual(gauge_tone(97.5), "green")
+        self.assertEqual(gauge_tone(100.0), "green")
+        self.assertEqual(gauge_tone(102.7), "orange")
+
+    def test_group_percent_is_weighted_by_cows(self):
+        rows = [
+            SimpleNamespace(feed_percent=97.5, cow_count=100),
+            SimpleNamespace(feed_percent=100.0, cow_count=80),
+        ]
+        self.assertAlmostEqual(combined_feed_percent(rows), (97.5 * 100 + 100 * 80) / 180)
+
+    def test_report_keeps_each_imported_pen_under_its_heading(self):
+        init_db()
+        db = SessionLocal()
+        try:
+            db.query(FeedRateRecord).delete()
+            db.add(
+                FeedRateRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    ration_name="Milkers",
+                    group_name="High group",
+                    cow_count=50,
+                    feed_percent=97.5,
+                    scraped_date=dt.date(2026, 12, 14),
+                    import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.commit()
+            report = feed_rations_report(db, selected_group="milkers")
+            cleared = feed_rations_report(db, selected_group="not-a-group")
+        finally:
+            db.close()
+        self.assertEqual(report["farm_label"], "Thomasson Farms")
+        self.assertEqual(report["selected_group"], "milkers")
+        self.assertEqual(report["groups"][0]["label"], "MILKERS")
+        self.assertEqual(report["groups"][0]["pens"][0]["name"], "High group")
+        self.assertEqual(report["groups"][0]["pens"][0]["tone"], "green")
+        self.assertIsNone(cleared["selected_group"])
 
 
 if __name__ == "__main__":

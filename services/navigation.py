@@ -97,6 +97,12 @@ NAV_ITEMS = [
         "permission": "perm_feed",
         "children": [
             {
+                "id": "feed-rations",
+                "label": "Feed Rations",
+                "endpoint": "feed_rations",
+                "permission": "perm_feed",
+            },
+            {
                 "id": "feed-rate",
                 "label": "Feed Rate",
                 "endpoint": "feed_rate",

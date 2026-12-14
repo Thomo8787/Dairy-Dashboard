@@ -1,4 +1,4 @@
-"""Feed Rate and Feed Usage pages."""
+"""Feed Rate, Feed Rations, and Feed Usage pages."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from services.feed_import import (
     uk_today,
     usage_month_choices,
 )
+from services.feed_rations import feed_rations_report
 
 
 def _page(page_context_fn, *, active_nav: str, page_heading: str, **extra):
@@ -61,6 +62,30 @@ def register_feed_routes(app, page_context_fn):
         if denied:
             return denied
         return jsonify(get_rate_import_status())
+
+    @app.route("/feed/rations")
+    @permission_required("perm_feed")
+    def feed_rations():
+        selected = (request.args.get("group") or "").strip() or None
+        with get_session() as db:
+            report = feed_rations_report(db, selected_group=selected)
+        return render_template(
+            "feed/rations.html",
+            report=report,
+            importing=request.args.get("importing") == "1",
+            **_page(
+                page_context_fn,
+                active_nav="feed-rations",
+                page_heading="Feed Rations",
+            ),
+        )
+
+    @app.route("/feed/rations/refresh", methods=["POST"])
+    @permission_required("perm_feed")
+    def feed_rations_refresh():
+        start_feed_rate_import()
+        group = (request.form.get("group") or "").strip()
+        return redirect(url_for("feed_rations", importing=1, group=group or None))
 
     @app.route("/feed/usage")
     @permission_required("perm_feed")
