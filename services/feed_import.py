@@ -1164,12 +1164,12 @@ def _dmi_group_view(group_id: str, label: str, pens: list[dict[str, Any]]) -> di
 
 
 def _dmi_groups(buckets: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    from services.feed_rations import DISPLAY_ORDER, RATION_GROUPS
+    from services.feed_rations import DISPLAY_ORDER, _GROUP_LABELS
 
-    labels = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
-    labels["other"] = "OTHER"
+    # _GROUP_LABELS includes Dry Cows and Pre-Mixes. Those headings are not
+    # in RATION_GROUPS, and a pen in either group used to raise KeyError.
     return [
-        _dmi_group_view(group_id, labels[group_id], buckets[group_id])
+        _dmi_group_view(group_id, _GROUP_LABELS[group_id], buckets[group_id])
         for group_id in DISPLAY_ORDER
         if buckets.get(group_id)
     ]
