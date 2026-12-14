@@ -19,9 +19,45 @@
     }
     .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
     .feed-status { margin: 0 0 1rem; }
-    .table-wrap { overflow-x: auto; }
-    td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    tr.total td { font-weight: 700; }
+    .table-wrap {
+      overflow: auto;
+      max-height: calc(100vh - 14rem);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .feed-usage-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    .feed-usage-table th,
+    .feed-usage-table td {
+      padding: 0.45rem 0.55rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .feed-usage-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #1e3a5f;
+      color: #fff;
+      font-weight: 600;
+    }
+    .feed-usage-table td.num,
+    .feed-usage-table th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .feed-usage-table tbody tr:nth-child(odd) td { background: #fff; }
+    .feed-usage-table tbody tr:nth-child(even) td { background: #f3f5f7; }
+    .feed-usage-table tbody tr.total td {
+      font-weight: 700;
+      background: #e8eef5;
+      --row-keep: #e8eef5;
+    }
 {% endblock %}
 
 {% block content %}
@@ -34,9 +70,23 @@
         {% endfor %}
       </select>
     </label>
+    {% if report.farms|length > 1 %}
+      <label>
+        Farm
+        <select name="farm" onchange="this.form.submit()">
+          <option value="" {% if not report.selected_farm %}selected{% endif %}>All farms</option>
+          {% for farm in report.farms %}
+            <option value="{{ farm }}" {% if farm == report.selected_farm %}selected{% endif %}>{{ farm }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    {% endif %}
   </form>
   <form class="feed-toolbar" method="post" action="{{ url_for('feed_usage_import') }}" id="import-form">
     <input type="hidden" name="month" value="{{ report.month }}">
+    {% if report.selected_farm %}
+      <input type="hidden" name="farm" value="{{ report.selected_farm }}">
+    {% endif %}
     <button class="btn" type="submit">Import from Feedlync</button>
   </form>
   <p class="feed-status" id="import-status" role="status"></p>
@@ -47,7 +97,7 @@
       {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     </p>
     <div class="table-wrap">
-      <table>
+      <table class="feed-usage-table">
         <thead>
           <tr>
             {% if report.show_farm %}<th>Farm</th>{% endif %}
@@ -101,7 +151,10 @@
         if (sessionStorage.getItem("feed-usage-import") === "1" && data.status === "complete") {
           sessionStorage.removeItem("feed-usage-import");
           const month = {{ report.month | tojson }};
-          window.location.href = {{ url_for('feed_usage') | tojson }} + "?month=" + encodeURIComponent(month);
+          const farm = {{ report.selected_farm | tojson }};
+          const params = new URLSearchParams({ month: month });
+          if (farm) params.set("farm", farm);
+          window.location.href = {{ url_for('feed_usage') | tojson }} + "?" + params.toString();
         }
       }
       if (shouldPoll || sessionStorage.getItem("feed-usage-import") === "1") poll();
