@@ -28,6 +28,7 @@ from services.events_common import (
     build_dairy_semen_30d,
     build_home_herd_summary,
     health_issues,
+    herd_summary_missing_embryo_conception,
     youngstock_health_snapshot_is_split,
 )
 from services.dnb_heifers import herd_summary_missing_dnb_heifers
@@ -159,10 +160,11 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
 
     A snapshot from before calves were split out, from before beef calves
     had their own tiles, from when youngstock still had a tile per age
-    band, from before the weight tiles, or from before the DNB heifer
-    count, is rebuilt once so the tiles have figures. A snapshot that
-    still has one DNB row per farm keeps those rows; they are added into
-    the single Youngstock tile when the page is read.
+    band, from before the weight tiles, from before the DNB heifer
+    count, or from before the youngstock embryo conception rate, is rebuilt
+    once so the tiles have figures. A snapshot that still has one DNB row
+    per farm keeps those rows; they are added into the single Youngstock
+    tile when the page is read.
     """
     found = _read(db, "herd_summary")
     if found is None:
@@ -179,6 +181,7 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
         or youngstock_health_snapshot_is_split(found.get("youngstock"))
         or herd_summary_missing_weight_tiles(found)
         or herd_summary_missing_dnb_heifers(found)
+        or herd_summary_missing_embryo_conception(found)
     ):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")

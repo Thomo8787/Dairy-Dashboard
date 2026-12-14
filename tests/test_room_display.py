@@ -184,6 +184,7 @@ class RoomDisplayTests(unittest.TestCase):
                     "dlwg_6": 0.8,
                     "dlwg_11": 0.7,
                     "under_390": 1,
+                    "embryo_conception_rate": 48,
                 },
                 "calves": {"mortality": 88, "pneumonia": 88, "growth": 0.9, "unweighed": 0},
                 "beef_calves": [{"farm": "ALH", "mortality": 6, "pneumonia": 6}],

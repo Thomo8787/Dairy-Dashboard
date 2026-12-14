@@ -271,6 +271,7 @@ class HealthTilePercentTests(unittest.TestCase):
                 "dlwg_11": 0.7,
                 "under_390": 1,
                 "under_390_avg_30d_120": 0.3,
+                "embryo_conception_rate": 48,
             },
             "calves": {
                 "mortality": 1,
@@ -364,6 +365,7 @@ class HealthTilePercentTests(unittest.TestCase):
                 "dlwg_6": 0,
                 "dlwg_11": 0,
                 "under_390": 0,
+                "embryo_conception_rate": 48,
             },
             "calves": {"growth": 0, "unweighed": 0},
             "beef_calves": [],

@@ -119,6 +119,7 @@ class DnbCountTests(unittest.TestCase):
         }
         rebuilt = {
             **old,
+            "youngstock": {**old["youngstock"], "embryo_conception_rate": 48},
             "dnb_heifers": [{"farm": "ALH", "dnb": 22, "animals": 40}],
         }
         with get_session() as db:

@@ -3071,12 +3071,41 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
     return output
 
 
+_EMBRYO_TECHNICIAN = "12"
+_EMBRYO_BREED_CODE = "T"
+
+
+def _is_embryo_service(technician: str | None, breed_code: str | None) -> bool:
+    """True when this BRED is an embryo service.
+
+    Technician 12 is the DairyComp technician code on the events file
+    Technician column (``cow_events.technician``). Breed code T is
+    DairyComp's one-letter breeding code, stored in the events file column
+    B (``cow_events.b``). That is not CBRD, the animal's cattle-breed number.
+    """
+    tech = (technician or "").strip()
+    code = (breed_code or "").strip().upper()
+    return tech == _EMBRYO_TECHNICIAN or code == _EMBRYO_BREED_CODE
+
+
+def herd_summary_missing_embryo_conception(summary: Any) -> bool:
+    """True when a saved Home snapshot has no youngstock embryo conception rate."""
+    if not isinstance(summary, dict):
+        return True
+    young = summary.get("youngstock")
+    if not isinstance(young, dict):
+        return True
+    return "embryo_conception_rate" not in young
+
+
 def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -> dict[str, Any]:
     """Herd-wide heifer fertility (lactation 0).
 
     Conception rate uses the last main heifer PD session (33-day lag). Days to
     first service is age at first breeding. Age at first calving is age at
-    conception + 280 days, shown in months.
+    conception + 280 days, shown in months. Embryo conception rate uses the
+    same service windows and the same pregnancy rule, and counts a service
+    only when its technician is 12 or its breeding code is T.
     """
     start_30 = today - dt.timedelta(days=30)
     start_120 = today - dt.timedelta(days=120)
@@ -3100,6 +3129,8 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
             CowEvent.event,
             CowEvent.event_date,
             CowEvent.bdat,
+            CowEvent.technician,
+            CowEvent.b,
         )
         .where(CowEvent.event.in_(_FERTILITY_EVENTS))
         .where(CowEvent.event_date.isnot(None))
@@ -3108,9 +3139,10 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
     ).all()
     grouped: dict[tuple[str, str], list[tuple[dt.date, str]]] = {}
     births: dict[tuple[str, str], dt.date] = {}
+    embryo_days: dict[tuple[str, str], set[dt.date]] = {}
     services_30 = 0
     services_120 = 0
-    for farm, cow_id, etag, event, event_date, bdat in event_rows:
+    for farm, cow_id, etag, event, event_date, bdat, technician, breed_code in event_rows:
         animal = _animal_identifier(cow_id, etag)
         day = _coerce_date(event_date)
         if farm not in farms or animal is None or not isinstance(day, dt.date):
@@ -3121,6 +3153,8 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
         if isinstance(birth, dt.date):
             births.setdefault(key, birth)
         if event == "BRED":
+            if _is_embryo_service(technician, breed_code):
+                embryo_days.setdefault(key, set()).add(day)
             if start_120 <= day <= today:
                 services_120 += 1
             if start_30 <= day <= today:
@@ -3168,6 +3202,8 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
 
     conception_success_30 = conception_total_30 = 0
     conception_success_prior = conception_total_prior = 0
+    embryo_success_30 = embryo_total_30 = 0
+    embryo_success_prior = embryo_total_prior = 0
     first_service_30: list[int] = []
     first_service_120: list[int] = []
     age_calving_30: list[float] = []
@@ -3182,20 +3218,30 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
             dcc=pregnant.get(key),
         )
         conceived = {service for service, _confirmed, _ended in conceptions}
+        embryo = embryo_days.get(key, set())
         seen: set[dt.date] = set()
         for service in services:
             if service in seen or service > cut_off or service < prior_start:
                 continue
             seen.add(service)
             success = service in conceived
+            is_embryo = service in embryo
             if service >= recent_start:
                 conception_total_30 += 1
                 if success:
                     conception_success_30 += 1
+                if is_embryo:
+                    embryo_total_30 += 1
+                    if success:
+                        embryo_success_30 += 1
             else:
                 conception_total_prior += 1
                 if success:
                     conception_success_prior += 1
+                if is_embryo:
+                    embryo_total_prior += 1
+                    if success:
+                        embryo_success_prior += 1
 
         birth = births.get(key)
         if birth is not None and services:
@@ -3247,6 +3293,25 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
     )
     row["conception_rate_avg_120_title"] = (
         f"Heifer services {_format_tile_day(prior_start)} to {_format_tile_day(prior_end)} "
+        f"(90 days before the top window)"
+    )
+    _apply_compared_value(
+        row,
+        "embryo_conception_rate",
+        _rate(embryo_success_30, embryo_total_30),
+        _rate(embryo_success_prior, embryo_total_prior),
+        higher_is_better=True,
+    )
+    row["embryo_conception_rate_title"] = (
+        f"Heifer services with technician 12 or breed code T, "
+        f"{_format_tile_day(recent_start)} to {_format_tile_day(cut_off)} "
+        f"(ended 33 days before last main heifer PD"
+        + (f" on {_format_tile_day(last_pd)}" if last_pd else "")
+        + ")"
+    )
+    row["embryo_conception_rate_avg_120_title"] = (
+        f"Heifer services with technician 12 or breed code T, "
+        f"{_format_tile_day(prior_start)} to {_format_tile_day(prior_end)} "
         f"(90 days before the top window)"
     )
     _apply_compared_value(

@@ -294,6 +294,11 @@
           <p class="widget-title" title="Heifer services in the 30 days ending 33 days before the last main heifer PD">—</p>
           <p class="widget-sub" title="Heifer services in the 90 days before that window">—</p>
         </a>
+        <a href="{{ url_for('events_breedings') }}" class="home-widget status-loading" data-scope="youngstock" data-metric="embryo_conception_rate" data-suffix="%" aria-label="Youngstock embryo conception rate">
+          <p class="widget-kicker">Embryo conception rate</p>
+          <p class="widget-title" title="Heifer services with technician 12 or breed code T, in the 30 days ending 33 days before the last main heifer PD">—</p>
+          <p class="widget-sub" title="Those heifer services in the 90 days before that window">—</p>
+        </a>
         <a href="{{ url_for('events_breedings') }}" class="home-widget status-loading" data-scope="youngstock" data-metric="services" aria-label="Youngstock services in the last 30 days">
           <p class="widget-kicker">Services</p>
           <p class="widget-title" title="Heifer services in the last 30 days">—</p>
@@ -498,6 +503,7 @@
     services: "services_avg_30d_120",
     days_to_first_service: "days_to_first_service_avg_120",
     conception_rate: "conception_rate_avg_120",
+    embryo_conception_rate: "embryo_conception_rate_avg_120",
     days_open: "days_open_avg_120",
     in_calf_100: "in_calf_100_avg_120",
     not_in_calf_200: "not_in_calf_200_avg_120",
