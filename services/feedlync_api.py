@@ -1,10 +1,11 @@
-"""Fetch the current Feedlync recipe and monthly Loaded Mixes usage.
+"""Fetch the current Feedlync recipe, monthly Loaded Mixes usage, and operator accuracy.
 
 Feed rate comes from /rations and /rations/{id}. Monthly usage comes from
 Loads/IngredientSpends, with hand-added ingredients that endpoint omits filled
-from Loads/FeedPlanLoadIngredientSpendsByDate. The farm is whichever farm the
-login can see whose name contains Thomasson. Ration lists from other farms are
-not used.
+from Loads/FeedPlanLoadIngredientSpendsByDate. Operator load accuracy comes from
+Loads/OperatorAccuracy, with names filled from Operators. The farm is whichever
+farm the login can see whose name contains Thomasson. Ration lists from other
+farms are not used.
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ _FEEDPLAN_SPEND_PATHS = (
     "Loads/FeedPlanLoadIngredientSpendsByDate",
     "loads/FeedPlanLoadIngredientSpendsByDate",
 )
+_OPERATOR_PATHS = ("Operators", "operators")
+_OPERATOR_ACCURACY_PATHS = ("Loads/OperatorAccuracy", "loads/operatoraccuracy")
 
 
 def month_bounds(year: int, month: int) -> tuple[dt.date, dt.date]:
@@ -54,6 +57,18 @@ def previous_calendar_month(today: dt.date | None = None) -> dt.date:
     current = today or dt.date.today()
     previous = current.replace(day=1) - dt.timedelta(days=1)
     return previous.replace(day=1)
+
+
+def farm_local_range(period_start: dt.date, period_end: dt.date) -> tuple[str, str]:
+    """Operator accuracy window from the public client.
+
+    Loads/OperatorAccuracy is called with farm-local PlainDateTime values:
+    midnight on the first day through 23:59:59.999 on the last day.
+    """
+    return (
+        f"{period_start.isoformat()}T00:00:00",
+        f"{period_end.isoformat()}T23:59:59.999",
+    )
 
 
 def utc_month_range(period_start: dt.date, period_end: dt.date) -> tuple[str, str]:
@@ -526,4 +541,285 @@ def fetch_usage_rows(
             str(row["ingredient_name"]).casefold(),
         )
     )
+    return rows
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None or value is False or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _list_items(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    for key in ("operators", "items", "data", "results", "rows"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    if any(
+        key in payload
+        for key in ("id", "name", "operatorId", "dateAccuarcies", "dateAccuracies")
+    ):
+        return [payload]
+    return []
+
+
+def _is_hidden(item: dict[str, Any]) -> bool:
+    value = item.get("isHidden", item.get("hidden"))
+    if isinstance(value, str):
+        return value.strip().casefold() in {"1", "true", "yes"}
+    return bool(value)
+
+
+def _operator_id(item: dict[str, Any]) -> str:
+    for key in ("id", "operatorId"):
+        value = item.get(key)
+        if value:
+            return str(value).strip()
+    nested = item.get("operator")
+    if isinstance(nested, dict) and nested.get("id"):
+        return str(nested["id"]).strip()
+    return ""
+
+
+def _operator_name(item: dict[str, Any]) -> str:
+    for key in ("name", "operatorName"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    nested = item.get("operator")
+    if isinstance(nested, dict):
+        name = nested.get("name") or nested.get("operatorName")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return ""
+
+
+def _accuracy_days(item: dict[str, Any]) -> list[dict[str, Any]]:
+    # The public client reads the misspelled dateAccuarcies field.
+    for key in ("dateAccuarcies", "dateAccuracies"):
+        value = item.get(key)
+        if isinstance(value, list):
+            return [day for day in value if isinstance(day, dict)]
+    return []
+
+
+def _day_date(value: Any) -> dt.date | None:
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    text = str(value or "").strip()
+    if len(text) < 10:
+        return None
+    try:
+        return dt.date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _day_error(day: dict[str, Any]) -> float | None:
+    for key in ("error", "errorPercent", "loadError"):
+        if key in day and day[key] is not None and day[key] != "":
+            return _optional_float(day[key])
+    return None
+
+
+def _day_accuracy(day: dict[str, Any]) -> float | None:
+    if "accuracy" in day and day["accuracy"] is not None and day["accuracy"] != "":
+        return _optional_float(day["accuracy"])
+    return None
+
+
+def accuracy_from_error(error_percent: float) -> float:
+    """Load accuracy is 100 minus the absolute mix error shown by Feedlync."""
+    return max(0.0, 100.0 - abs(error_percent))
+
+
+def operator_accuracy_rows(
+    operators_payload: Any,
+    accuracy_payload: Any,
+    *,
+    farm_id: str,
+    farm_name: str,
+    period_start: dt.date,
+    period_end: dt.date,
+) -> list[dict[str, Any]]:
+    """One row per operator-day, plus a placeholder when an operator loaded nothing.
+
+    Hidden operators are left out. A day counts only when OperatorAccuracy sent
+    an error (the public client's field) or an accuracy percent.
+    """
+    hidden_ids: set[str] = set()
+    hidden_names: set[str] = set()
+    by_id: dict[str, dict[str, Any]] = {}
+    by_name: dict[str, dict[str, Any]] = {}
+
+    def blank(operator_id: str, name: str) -> dict[str, Any]:
+        return {
+            "operator_id": operator_id,
+            "operator_name": name,
+            "days": {},
+        }
+
+    for item in _list_items(operators_payload):
+        operator_id = _operator_id(item)
+        name = _operator_name(item)
+        if not operator_id and not name:
+            continue
+        if _is_hidden(item):
+            if operator_id:
+                hidden_ids.add(operator_id)
+            if name:
+                hidden_names.add(name.casefold())
+            continue
+        record = blank(operator_id, name)
+        if operator_id:
+            by_id[operator_id] = record
+        if name:
+            by_name.setdefault(name.casefold(), record)
+
+    def lookup(operator_id: str, name: str) -> dict[str, Any] | None:
+        if operator_id and operator_id in hidden_ids:
+            return None
+        if name and name.casefold() in hidden_names and operator_id not in by_id:
+            return None
+        if operator_id and operator_id in by_id:
+            record = by_id[operator_id]
+            if name and not record["operator_name"]:
+                record["operator_name"] = name
+            return record
+        if name and name.casefold() in by_name:
+            record = by_name[name.casefold()]
+            if operator_id and not record["operator_id"]:
+                record["operator_id"] = operator_id
+                by_id[operator_id] = record
+            return record
+        record = blank(operator_id, name)
+        if operator_id:
+            by_id[operator_id] = record
+        if name:
+            by_name[name.casefold()] = record
+        return record
+
+    for item in _list_items(accuracy_payload):
+        if _is_hidden(item):
+            continue
+        record = lookup(_operator_id(item), _operator_name(item))
+        if record is None:
+            continue
+        for day in _accuracy_days(item):
+            on_date = _day_date(day.get("date") or day.get("accuracyDate"))
+            if on_date is None or on_date < period_start or on_date > period_end:
+                continue
+            error = _day_error(day)
+            accuracy = None if error is not None else _day_accuracy(day)
+            if error is None and accuracy is None:
+                continue
+            bucket = record["days"].setdefault(on_date, {"errors": [], "accuracies": []})
+            if error is not None:
+                bucket["errors"].append(error)
+            if accuracy is not None:
+                bucket["accuracies"].append(accuracy)
+
+    rows: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for record in list(by_id.values()) + list(by_name.values()):
+        if id(record) in seen:
+            continue
+        seen.add(id(record))
+        name = record["operator_name"] or "Unnamed operator"
+        if not record["days"]:
+            rows.append(
+                {
+                    "farm_id": farm_id,
+                    "farm_name": farm_name,
+                    "operator_id": record["operator_id"],
+                    "operator_name": name,
+                    "accuracy_date": None,
+                    "error_percent": None,
+                    "accuracy_percent": None,
+                }
+            )
+            continue
+        for on_date in sorted(record["days"]):
+            bucket = record["days"][on_date]
+            if bucket["errors"]:
+                error = sum(bucket["errors"]) / len(bucket["errors"])
+                accuracy = accuracy_from_error(error)
+            else:
+                error = None
+                accuracy = sum(bucket["accuracies"]) / len(bucket["accuracies"])
+            rows.append(
+                {
+                    "farm_id": farm_id,
+                    "farm_name": farm_name,
+                    "operator_id": record["operator_id"],
+                    "operator_name": name,
+                    "accuracy_date": on_date,
+                    "error_percent": error,
+                    "accuracy_percent": accuracy,
+                }
+            )
+    rows.sort(
+        key=lambda row: (
+            str(row["farm_name"]).casefold(),
+            str(row["operator_name"]).casefold(),
+            row["accuracy_date"] or dt.date.min,
+        )
+    )
+    return rows
+
+
+def fetch_operator_accuracy_rows(
+    db: Session,
+    *,
+    period_start: dt.date,
+    period_end: dt.date,
+    client: httpx.Client | None = None,
+) -> list[dict[str, Any]]:
+    """Mix load accuracy for each visible operator on the Thomasson farm."""
+    start, end = farm_local_range(period_start, period_end)
+    http, owns = _open_client(client, 120.0)
+    rows: list[dict[str, Any]] = []
+    try:
+        access_token, farms = _farms_for_login(db, http)
+        for farm in farms:
+            headers = _api_headers(access_token, farm["id"])
+            try:
+                operators_payload = _get_first_ok(
+                    http,
+                    _OPERATOR_PATHS,
+                    headers=headers,
+                    param_sets=({},),
+                    label="operators",
+                )
+            except ValueError:
+                operators_payload = []
+            accuracy_payload = _get_first_ok(
+                http,
+                _OPERATOR_ACCURACY_PATHS,
+                headers=headers,
+                param_sets=({"from": start, "to": end},),
+                label="operator accuracy",
+            )
+            rows.extend(
+                operator_accuracy_rows(
+                    operators_payload,
+                    accuracy_payload,
+                    farm_id=farm["id"],
+                    farm_name=farm["name"],
+                    period_start=period_start,
+                    period_end=period_end,
+                )
+            )
+    finally:
+        if owns:
+            http.close()
     return rows

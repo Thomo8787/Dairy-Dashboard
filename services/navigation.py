@@ -114,6 +114,12 @@ NAV_ITEMS = [
                 "endpoint": "feed_usage",
                 "permission": "perm_feed",
             },
+            {
+                "id": "feed-operators",
+                "label": "Operators",
+                "endpoint": "feed_operators",
+                "permission": "perm_feed",
+            },
         ],
     },
     {

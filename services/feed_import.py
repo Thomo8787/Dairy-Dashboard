@@ -1,4 +1,4 @@
-"""Save Feedlync feed rate and monthly usage, and build the page reports."""
+"""Save Feedlync feed rate, monthly usage, and operator load accuracy."""
 
 from __future__ import annotations
 
@@ -11,9 +11,15 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from services.database import FeedRateRecord, FeedUsageRecord, SessionLocal
+from services.database import (
+    FeedOperatorRecord,
+    FeedRateRecord,
+    FeedUsageRecord,
+    SessionLocal,
+)
 from services.feedlync_api import (
     fetch_feed_rate_rows,
+    fetch_operator_accuracy_rows,
     fetch_usage_rows,
     month_bounds,
     previous_calendar_month,
@@ -31,6 +37,13 @@ _rate_status: dict[str, Any] = {
     "latest_import": None,
 }
 _usage_status: dict[str, Any] = {
+    "status": "idle",
+    "message": "",
+    "rows_imported": 0,
+    "latest_import": None,
+    "month": None,
+}
+_operator_status: dict[str, Any] = {
     "status": "idle",
     "message": "",
     "rows_imported": 0,
@@ -58,6 +71,11 @@ def get_usage_import_status() -> dict[str, Any]:
         return dict(_usage_status)
 
 
+def get_operator_import_status() -> dict[str, Any]:
+    with _lock:
+        return dict(_operator_status)
+
+
 def _fail(bucket: dict[str, Any], exc: Exception, **extra: Any) -> None:
     _set_status(bucket, status="error", message=public_error(exc), **extra)
 
@@ -67,6 +85,14 @@ def previous_month_usage_import_month(today: dt.date) -> dt.date | None:
     if today.day != 2:
         return None
     return previous_calendar_month(today)
+
+
+def resolve_operator_month(value: str | None, *, today: dt.date | None = None) -> dt.date:
+    """Current calendar month, or the YYYY-MM the page asked for."""
+    on_date = today or uk_today()
+    if value and str(value).strip():
+        return resolve_usage_month(value, today=on_date)
+    return on_date.replace(day=1)
 
 
 def resolve_usage_month(value: str | None, *, today: dt.date | None = None) -> dt.date:
@@ -208,6 +234,69 @@ def import_feed_usage(db: Session, *, month: dt.date) -> dict[str, Any]:
         raise
 
 
+def import_operator_accuracy(db: Session, *, month: dt.date) -> dict[str, Any]:
+    """Replace one calendar month of operator mix load accuracy."""
+    period_start, period_end = month_bounds(month.year, month.month)
+    month_key = period_start.strftime("%Y-%m")
+    _set_status(
+        _operator_status,
+        status="running",
+        message=f"Fetching operator load accuracy for {month_key}…",
+        rows_imported=0,
+        month=month_key,
+    )
+    try:
+        rows = fetch_operator_accuracy_rows(
+            db, period_start=period_start, period_end=period_end
+        )
+        if not rows:
+            raise ValueError(f"Feedlync returned no operators for {month_key}.")
+        imported_at = dt.datetime.now(dt.timezone.utc)
+        db.execute(
+            delete(FeedOperatorRecord).where(FeedOperatorRecord.period_start == period_start)
+        )
+        db.flush()
+        operator_keys: set[tuple[str, str]] = set()
+        for row in rows:
+            operator_keys.add((row["farm_id"], row["operator_id"] or row["operator_name"]))
+            db.add(
+                FeedOperatorRecord(
+                    farm_id=row["farm_id"],
+                    farm_name=row["farm_name"],
+                    period_start=period_start,
+                    period_end=period_end,
+                    operator_id=row["operator_id"],
+                    operator_name=row["operator_name"],
+                    accuracy_date=row.get("accuracy_date"),
+                    error_percent=row.get("error_percent"),
+                    accuracy_percent=row.get("accuracy_percent"),
+                    import_timestamp=imported_at,
+                )
+            )
+        db.commit()
+        result = {
+            "rows_imported": len(operator_keys),
+            "operators": len(operator_keys),
+            "month": month_key,
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "latest_import": imported_at.isoformat(),
+        }
+        _set_status(
+            _operator_status,
+            status="complete",
+            message=f"Imported load accuracy for {len(operator_keys)} operators for {month_key}.",
+            rows_imported=len(operator_keys),
+            month=month_key,
+            latest_import=result["latest_import"],
+        )
+        return result
+    except Exception as exc:
+        db.rollback()
+        _fail(_operator_status, exc, rows_imported=0, month=month_key)
+        raise
+
+
 def import_previous_month_usage_if_due(
     db: Session, *, today: dt.date
 ) -> dict[str, Any] | None:
@@ -235,12 +324,29 @@ def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[s
     except Exception as exc:
         usage_error = public_error(exc)
         logger.error("Feed usage import failed: %s", usage_error)
+
+    operator_months = [on_date.replace(day=1)]
+    previous = previous_month_usage_import_month(on_date)
+    if previous is not None:
+        operator_months.append(previous)
+    operator_results: list[dict[str, Any]] = []
+    operator_errors: list[str] = []
+    for month in operator_months:
+        try:
+            operator_results.append(import_operator_accuracy(db, month=month))
+        except Exception as exc:
+            message = public_error(exc)
+            operator_errors.append(message)
+            logger.error("Operator accuracy import failed: %s", message)
+    operators_error = "; ".join(operator_errors) or None
     return {
         "feed_rate": rate,
         "feed_rate_error": rate_error,
         "usage": usage,
         "usage_error": usage_error,
-        "failed": bool(rate_error or usage_error),
+        "operators": operator_results,
+        "operators_error": operators_error,
+        "failed": bool(rate_error or usage_error or operators_error),
     }
 
 
@@ -280,6 +386,23 @@ def start_feed_usage_import(month: dt.date) -> dict[str, Any]:
 
     threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
     return get_usage_import_status()
+
+
+def start_operator_accuracy_import(month: dt.date) -> dict[str, Any]:
+    with _lock:
+        if _operator_status.get("status") == "running":
+            return dict(_operator_status)
+        _operator_status.update(
+            status="running",
+            message=f"Starting Feedlync operator import for {month.strftime('%Y-%m')}…",
+            month=month.strftime("%Y-%m"),
+        )
+
+    def _import(db: Session) -> None:
+        import_operator_accuracy(db, month=month)
+
+    threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
+    return get_operator_import_status()
 
 
 def _farm_label(names: list[str]) -> str:
@@ -416,4 +539,123 @@ def feed_usage_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "row_count": len(ingredients),
         "latest_import": _fmt_when(latest),
         "source": "Loaded Mixes",
+    }
+
+
+def accuracy_tone(load_error: float | None) -> str:
+    """Match the Feedlync operator scale: under 10 green, under 15 orange, else red."""
+    if load_error is None:
+        return "unknown"
+    shown = float(f"{abs(load_error):.1f}")
+    if shown < 10:
+        return "green"
+    if shown < 15:
+        return "orange"
+    return "red"
+
+
+def operator_month_options(db: Session, *, today: dt.date | None = None) -> list[str]:
+    on_date = today or uk_today()
+    months = {
+        on_date.strftime("%Y-%m"),
+        previous_calendar_month(on_date).strftime("%Y-%m"),
+    }
+    for start in db.scalars(select(FeedOperatorRecord.period_start).distinct()).all():
+        if start is not None:
+            months.add(start.strftime("%Y-%m"))
+    return sorted(months, reverse=True)
+
+
+def operator_month_choices(db: Session, *, today: dt.date | None = None) -> list[dict[str, str]]:
+    choices = []
+    for key in operator_month_options(db, today=today):
+        year, month = key.split("-")
+        label = dt.date(int(year), int(month), 1).strftime("%B %Y")
+        choices.append({"value": key, "label": label})
+    return choices
+
+
+def _shown_percent(value: float | None) -> float | None:
+    if value is None:
+        return None
+    return float(f"{value:.1f}")
+
+
+def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
+    period_start, period_end = month_bounds(month.year, month.month)
+    records = list(
+        db.scalars(
+            select(FeedOperatorRecord)
+            .where(FeedOperatorRecord.period_start == period_start)
+            .order_by(FeedOperatorRecord.farm_name, FeedOperatorRecord.operator_name)
+        ).all()
+    )
+    grouped: dict[tuple[str, str], list[FeedOperatorRecord]] = {}
+    for record in records:
+        key = (record.farm_id or "", record.operator_id or (record.operator_name or "").casefold())
+        grouped.setdefault(key, []).append(record)
+
+    operators = []
+    for rows in grouped.values():
+        measured = [
+            row
+            for row in rows
+            if row.accuracy_date is not None and row.accuracy_percent is not None
+        ]
+        errors = [abs(float(row.error_percent)) for row in measured if row.error_percent is not None]
+        accuracies = [float(row.accuracy_percent) for row in measured]
+        load_accuracy = sum(accuracies) / len(accuracies) if accuracies else None
+        if errors:
+            load_error = sum(errors) / len(errors)
+        elif load_accuracy is not None:
+            load_error = max(0.0, 100.0 - load_accuracy)
+        else:
+            load_error = None
+        latest = max(measured, key=lambda row: row.accuracy_date) if measured else None
+        latest_error = None
+        if latest is not None and latest.error_percent is not None:
+            latest_error = abs(float(latest.error_percent))
+        elif latest is not None and latest.accuracy_percent is not None:
+            latest_error = max(0.0, 100.0 - float(latest.accuracy_percent))
+        latest_date = None
+        if latest is not None and latest.accuracy_date is not None:
+            latest_date = (
+                f"{latest.accuracy_date.day} {latest.accuracy_date.strftime('%b')}"
+            )
+        operators.append(
+            {
+                "farm_name": rows[0].farm_name,
+                "operator_name": rows[0].operator_name,
+                "load_accuracy": _shown_percent(load_accuracy),
+                "load_error": _shown_percent(load_error),
+                "latest_accuracy": _shown_percent(
+                    float(latest.accuracy_percent) if latest is not None else None
+                ),
+                "latest_date": latest_date,
+                "days_loaded": len(measured),
+                "tone": accuracy_tone(load_error),
+                "latest_tone": accuracy_tone(latest_error),
+            }
+        )
+    operators.sort(
+        key=lambda row: (
+            str(row["farm_name"] or "").casefold(),
+            str(row["operator_name"] or "").casefold(),
+        )
+    )
+    latest_import = None
+    if records:
+        stamps = [record.import_timestamp for record in records if record.import_timestamp]
+        latest_import = max(stamps) if stamps else None
+    return {
+        "month": period_start.strftime("%Y-%m"),
+        "month_label": period_start.strftime("%B %Y"),
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+        "farm_label": _farm_label([record.farm_name for record in records]),
+        "show_farm": len({(record.farm_name or "") for record in records}) > 1,
+        "operators": operators,
+        "row_count": len(operators),
+        "latest_import": _fmt_when(latest_import),
+        "source": "Feedlync mixes",
     }
