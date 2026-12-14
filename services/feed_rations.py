@@ -1,9 +1,11 @@
 """Feed Rations gauges from the imported Feedlync feed rate.
 
 Headings come from the ration name or the pen name already stored on each
-imported row. The pen is that row's group name. Feedlync files every pen
-under one farm header, so a farm gauge reads the farm from the pen name:
-Bank is BNK, CO is COF, Parkes is PRK, SFR is SFR, and ALH is ALH.
+imported row. The pen is that row's group name. A pen fed twice in a day
+is two rows; the gauge keeps one output, the two feed shares added
+together, and counts that pen's cows once. Feedlync files every pen under
+one farm header, so a farm gauge reads the farm from the pen name: Bank is
+BNK, CO is COF, Parkes is PRK, SFR is SFR, and ALH is ALH.
 """
 
 from __future__ import annotations
@@ -160,18 +162,24 @@ def gauge_fill(percent: float | None) -> float:
     return max(0.0, min(float(percent), TARGET_PERCENT))
 
 
+def _field(row: Any, name: str) -> Any:
+    if isinstance(row, dict):
+        return row.get(name)
+    return getattr(row, name, None)
+
+
 def combined_feed_percent(rows: list[Any]) -> float | None:
     """Cow-weighted feed percent. Falls back to a plain average when no cows are set."""
     cows = 0.0
     weighted = 0.0
     percents: list[float] = []
     for row in rows:
-        percent = row.feed_percent
+        percent = _field(row, "feed_percent")
         if percent is None:
             continue
         value = float(percent)
         percents.append(value)
-        cow_count = float(row.cow_count or 0)
+        cow_count = float(_field(row, "cow_count") or 0)
         cows += cow_count
         weighted += cow_count * value
     if cows:
@@ -197,6 +205,81 @@ def _pen_view(record: FeedRateRecord) -> dict[str, Any]:
     }
 
 
+def _pen_key(name: str | None, index: int) -> str:
+    """Same pen, even if the second feed differs only by case or spacing.
+
+    A blank name is not a pen, so those rows stay separate.
+    """
+    text = " ".join((name or "").split())
+    if not text:
+        return f"\0{index}"
+    return text.casefold()
+
+
+def _sum_present(rows: list[Any], name: str) -> float | None:
+    values = [float(_field(row, name)) for row in rows if _field(row, name) is not None]
+    if not values:
+        return None
+    return sum(values)
+
+
+def _merged_pen_view(rows: list[FeedRateRecord]) -> dict[str, Any]:
+    """One output for a pen that is fed more than once in the day.
+
+    Each feed percent is that load's share of the recipe, so the day's
+    output is those shares added together. The cows are the same animals
+    and are counted once. Fresh weight, dry matter, and cost are the loads
+    added together.
+    """
+    name = next(
+        ((row.group_name or "").strip() for row in rows if (row.group_name or "").strip()),
+        "",
+    )
+    ration_names: list[str] = []
+    for row in rows:
+        label = (row.ration_name or "").strip()
+        if label and label not in ration_names:
+            ration_names.append(label)
+    cow_counts = [float(row.cow_count) for row in rows if row.cow_count is not None]
+    cows = max(cow_counts) if cow_counts else None
+    percents = [float(row.feed_percent) for row in rows if row.feed_percent is not None]
+    percent = sum(percents) if percents else None
+    total_dm = _sum_present(rows, "total_dm")
+    if cows and total_dm is not None:
+        dm_per_cow: float | None = total_dm / cows
+    else:
+        dm_per_cow = _sum_present(rows, "dm_kg_per_cow")
+    return {
+        "name": name,
+        "ration_name": " · ".join(ration_names),
+        "cow_count": cows,
+        "feed_percent": percent,
+        "fill": gauge_fill(percent),
+        "tone": gauge_tone(percent),
+        "total_fresh": _sum_present(rows, "total_fresh"),
+        "total_dm": total_dm,
+        "dm_kg_per_cow": dm_per_cow,
+        "cost": _sum_present(rows, "cost"),
+    }
+
+
+def _pens_from_rows(rows: list[FeedRateRecord]) -> list[dict[str, Any]]:
+    buckets: dict[str, list[FeedRateRecord]] = {}
+    order: list[str] = []
+    for index, row in enumerate(rows):
+        key = _pen_key(row.group_name, index)
+        if key not in buckets:
+            buckets[key] = []
+            order.append(key)
+        buckets[key].append(row)
+    pens = [
+        _pen_view(batch[0]) if len(batch) == 1 else _merged_pen_view(batch)
+        for batch in (buckets[key] for key in order)
+    ]
+    pens.sort(key=lambda pen: ((pen["name"] or "").casefold(), (pen["ration_name"] or "").casefold()))
+    return pens
+
+
 def farm_code_from_pen(pen_name: str | None) -> str | None:
     """Farm code named by a pen. The Feedlync farm field is not a farm.
 
@@ -216,15 +299,15 @@ def farm_code_from_pen(pen_name: str | None) -> str | None:
 
 
 def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
-    percent = combined_feed_percent(rows)
-    pens = [_pen_view(row) for row in rows]
-    pens.sort(key=lambda pen: ((pen["name"] or "").casefold(), (pen["ration_name"] or "").casefold()))
+    pens = _pens_from_rows(rows)
+    percent = combined_feed_percent(pens)
     # A premix is mixed for a ration that already counts its cows. Adding
-    # numberOfAnimals again inflates the group and the herd.
+    # numberOfAnimals again inflates the group and the herd. A pen fed
+    # twice is already one tile, so its cows are counted once.
     if group_id == "pre-mixes":
         cows = 0.0
     else:
-        cows = sum(float(row.cow_count or 0) for row in rows)
+        cows = sum(float(pen["cow_count"] or 0) for pen in pens)
     return {
         "id": group_id,
         "label": _GROUP_LABELS[group_id],
