@@ -1,4 +1,4 @@
-"""SenseHub calf counts for the Youngstock Health tile.
+"""SenseHub calf counts for the Dairy calves tile and today's homepage count.
 
 The count is the number of animals on the Young Stock Health by Age All
 report. That is the list this app already saves.
@@ -48,12 +48,37 @@ def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
 
 def apply_sensehub_calf_tile(
     db: Session,
-    youngstock: dict[str, Any],
+    youngstock: dict[str, Any] | None,
     *,
     today: dt.date | None = None,
+    calves: dict[str, Any] | None = None,
 ) -> None:
-    """Put the calf count and the 90-day average on the youngstock tile."""
-    youngstock.update(sensehub_calf_tile(db, today=today))
+    """Put the calf count on Dairy calves, and keep the key on youngstock.
+
+    The Dairy calves tile reads ``calves``. The youngstock key is what a
+    saved Home snapshot uses to avoid rebuilding on every read.
+    """
+    tile = sensehub_calf_tile(db, today=today)
+    if isinstance(calves, dict):
+        calves.update(tile)
+    if isinstance(youngstock, dict):
+        youngstock.update(tile)
+
+
+def sensehub_today_count(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
+    """Calves on the SenseHub list today. An older day is not used."""
+    today = today or dt.datetime.now(_UK).date()
+    remember_snapshot_count(db)
+    count = merged_daily_counts(db).get(today)
+    if count is None:
+        title = "No SenseHub calf count is stored for today."
+    else:
+        title = (
+            "Number of calves on the SenseHub list today. "
+            "This is the number of animals on the latest stored "
+            "Young Stock Health sample today."
+        )
+    return {"count": count, "title": title}
 
 
 def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:

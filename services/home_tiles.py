@@ -217,8 +217,13 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     # uses the animals in that tile's herd now.
     attach_health_tile_percents(db, public)
     young = public.get("youngstock")
-    if isinstance(young, dict):
-        apply_sensehub_calf_tile(db, young)
+    calf_row = public.get("calves")
+    if isinstance(young, dict) or isinstance(calf_row, dict):
+        apply_sensehub_calf_tile(
+            db,
+            young if isinstance(young, dict) else None,
+            calves=calf_row if isinstance(calf_row, dict) else None,
+        )
     return public
 
 

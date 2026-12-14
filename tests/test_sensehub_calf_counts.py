@@ -34,6 +34,7 @@ from services.sensehub_calf_counts import (  # noqa: E402
     remember_snapshot_count,
     sample_daily_counts,
     sensehub_calf_tile,
+    sensehub_today_count,
 )
 
 import app as dashboard  # noqa: E402
@@ -246,10 +247,26 @@ class SenseHubCalfCountTests(unittest.TestCase):
                 first = stored_herd_summary(db)
                 second = stored_herd_summary(db)
         self.assertEqual(mock.call_count, 1)
-        self.assertEqual(first["youngstock"]["sensehub"], 4.0)
-        self.assertEqual(first["youngstock"]["sensehub_avg_90"], 4.0)
-        self.assertEqual(first["youngstock"]["sensehub_days_7"], 7)
-        self.assertEqual(second["youngstock"]["sensehub"], 4.0)
+        self.assertEqual(first["calves"]["sensehub"], 4.0)
+        self.assertEqual(first["calves"]["sensehub_avg_90"], 4.0)
+        self.assertEqual(first["calves"]["sensehub_days_7"], 7)
+        self.assertEqual(second["calves"]["sensehub"], 4.0)
+        self.assertIn("sensehub", first["youngstock"])
+
+    def test_today_is_the_stored_count_and_an_older_day_is_not_today(self):
+        self._sample(_TODAY, ["1", "2", "3"])
+        with get_session() as db:
+            today = sensehub_today_count(db, today=_TODAY)
+        self.assertEqual(today["count"], 3)
+        self.assertIn("today", today["title"])
+
+        with get_session() as db:
+            db.query(SenseHubYoungstockHealth).delete()
+        self._sample(_TODAY - dt.timedelta(days=1), ["1", "2", "3", "4"])
+        with get_session() as db:
+            yesterday = sensehub_today_count(db, today=_TODAY)
+        self.assertIsNone(yesterday["count"])
+        self.assertIn("No SenseHub calf count is stored for today", yesterday["title"])
 
 
 class SenseHubCalfTileTests(unittest.TestCase):
@@ -284,19 +301,19 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         return page.get_data(as_text=True)
 
-    def test_the_tile_is_in_the_youngstock_section(self):
+    def test_the_tile_is_in_dairy_calves(self):
         html = self._page(self.keeper.email)
         health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
         calves = health.split(">Dairy calves<", 1)[1].split(">Youngstock<", 1)[0]
         young = health.split(">Youngstock<", 1)[1].split(">Beef<", 1)[0]
         self.assertEqual(health.count('data-metric="sensehub"'), 1)
-        self.assertNotIn('data-metric="sensehub"', calves)
+        self.assertNotIn('data-metric="sensehub"', young)
         self.assertIn(
-            'data-scope="youngstock" data-metric="sensehub" aria-label="Youngstock SenseHub calves"',
-            young,
+            'data-scope="calves" data-metric="sensehub" aria-label="Dairy calves SenseHub"',
+            calves,
         )
-        self.assertNotIn('data-metric="sensehub" data-health-figures', young)
-        anchor = young.rsplit("<a ", 1)[-1]
+        self.assertNotIn('data-metric="sensehub" data-health-figures', calves)
+        anchor = calves.rsplit("<a ", 1)[-1]
         self.assertIn('data-metric="sensehub"', anchor)
         self.assertTrue(anchor.startswith('href="#home-youngstock-health"'))
         block = anchor.split("</a>", 1)[0]
@@ -305,13 +322,27 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertIn('class="widget-icon"', block)
         self.assertIn('sensehub: "sensehub_avg_90"', html)
 
+    def test_today_sits_beside_dairy_semen(self):
+        html = self._page(self.keeper.email)
+        top = html.split('id="dairy-semen-widget"', 1)[1].split('id="home-fertility"', 1)[0]
+        self.assertLess(html.index('id="dairy-semen-widget"'), html.index('id="sensehub-today-widget"'))
+        self.assertIn('aria-label="Calves on SenseHub today"', top)
+        self.assertIn(">SenseHub<", top)
+        self.assertIn(">Today<", top)
+        self.assertIn('id="sensehub-today-count"', top)
+        self.assertNotIn('id="sensehub-today-widget"', html.split('id="home-youngstock-health"', 1)[1])
+        anchor = top.split('id="sensehub-today-widget"', 1)[0].rsplit("<a ", 1)[-1]
+        self.assertTrue(anchor.startswith('href="#" class='))
+
     def test_a_sensehub_user_opens_the_youngstock_health_report(self):
         html = self._page(self.sensehub_user.email)
         health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
-        young = health.split(">Youngstock<", 1)[1].split(">Beef<", 1)[0]
-        anchor = young.rsplit("<a ", 1)[-1]
+        calves = health.split(">Dairy calves<", 1)[1].split(">Youngstock<", 1)[0]
+        anchor = calves.rsplit("<a ", 1)[-1]
         self.assertIn('data-metric="sensehub"', anchor)
         self.assertTrue(anchor.startswith('href="/sensehub"'))
+        today = html.split('id="sensehub-today-widget"', 1)[0].rsplit("<a ", 1)[-1]
+        self.assertTrue(today.startswith('href="/sensehub"'))
 
 
 if __name__ == "__main__":

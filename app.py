@@ -3321,6 +3321,17 @@ def events_api_dairy_semen_30d():
         return jsonify(stored_dairy_semen(session))
 
 
+@app.route("/api/events/sensehub-calves-today")
+def events_api_sensehub_calves_today():
+    user, error = _events_json_user()
+    if error:
+        return error
+    from services.sensehub_calf_counts import sensehub_today_count
+
+    with get_session() as session:
+        return jsonify(sensehub_today_count(session))
+
+
 @app.route("/api/events/home-herd-summary")
 def events_api_home_herd_summary():
     user, error = _events_json_user()
