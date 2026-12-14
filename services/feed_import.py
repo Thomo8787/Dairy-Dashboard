@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import subprocess
+import sys
 import threading
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from services.database import (
     FeedDmiRecord,
+    FeedImportStatus,
     FeedOperatorRecord,
     FeedRateRecord,
     FeedUsageRecord,
@@ -71,24 +75,117 @@ def _set_status(bucket: dict[str, Any], **kwargs: Any) -> None:
         bucket.update(kwargs)
 
 
-def get_rate_import_status() -> dict[str, Any]:
+# A stuck row must not block the next click forever. Operator imports do one
+# Feedlync call per person, so a live job can run for a while.
+_JOB_STALE_AFTER = dt.timedelta(minutes=30)
+_IMPORT_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "import_feed_data.py"
+
+
+def _memory_status(bucket: dict[str, Any]) -> dict[str, Any]:
     with _lock:
-        return dict(_rate_status)
+        return dict(bucket)
+
+
+def _public_job_status(payload: dict[str, Any]) -> dict[str, Any]:
+    data = {
+        "status": payload.get("status") or "idle",
+        "message": payload.get("message") or "",
+        "rows_imported": int(payload.get("rows_imported") or 0),
+        "latest_import": payload.get("latest_import"),
+    }
+    if "month" in payload:
+        data["month"] = payload.get("month")
+    return data
+
+
+def _status_from_row(row: FeedImportStatus) -> dict[str, Any]:
+    data = {
+        "status": row.status,
+        "message": row.message or "",
+        "rows_imported": int(row.rows_imported or 0),
+        "latest_import": row.latest_import,
+        "updated_at": row.updated_at,
+    }
+    if row.kind != "rate":
+        data["month"] = row.month
+    return data
+
+
+def _read_job_status(kind: str) -> dict[str, Any] | None:
+    try:
+        db = SessionLocal()
+    except Exception:
+        logger.error("Could not open Feedlync import status")
+        return None
+    try:
+        row = db.get(FeedImportStatus, kind)
+        if row is None:
+            return None
+        return _status_from_row(row)
+    except Exception:
+        logger.error("Could not read Feedlync import status")
+        return None
+    finally:
+        db.close()
+
+
+def _write_job_status(
+    kind: str,
+    *,
+    status: str,
+    message: str = "",
+    rows_imported: int = 0,
+    latest_import: str | None = None,
+    month: str | None = None,
+) -> dict[str, Any]:
+    db = SessionLocal()
+    try:
+        row = db.get(FeedImportStatus, kind)
+        if row is None:
+            row = FeedImportStatus(kind=kind)
+            db.add(row)
+        row.status = status
+        row.message = message
+        row.rows_imported = int(rows_imported or 0)
+        row.latest_import = None if latest_import is None else str(latest_import)
+        row.month = month
+        row.updated_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
+        return _status_from_row(row)
+    finally:
+        db.close()
+
+
+def _status_is_stale(payload: dict[str, Any]) -> bool:
+    updated = payload.get("updated_at")
+    if not isinstance(updated, dt.datetime):
+        return True
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=dt.timezone.utc)
+    return dt.datetime.now(dt.timezone.utc) - updated > _JOB_STALE_AFTER
+
+
+def _job_status(kind: str, bucket: dict[str, Any]) -> dict[str, Any]:
+    stored = _read_job_status(kind)
+    if stored is not None:
+        return _public_job_status(stored)
+    return _public_job_status(_memory_status(bucket))
+
+
+def get_rate_import_status() -> dict[str, Any]:
+    return _job_status("rate", _rate_status)
 
 
 def get_usage_import_status() -> dict[str, Any]:
-    with _lock:
-        return dict(_usage_status)
+    return _job_status("usage", _usage_status)
 
 
 def get_operator_import_status() -> dict[str, Any]:
-    with _lock:
-        return dict(_operator_status)
+    return _job_status("operators", _operator_status)
 
 
 def get_dmi_import_status() -> dict[str, Any]:
-    with _lock:
-        return dict(_dmi_status)
+    return _job_status("dmi", _dmi_status)
 
 
 def _fail(bucket: dict[str, Any], exc: Exception, **extra: Any) -> None:
@@ -481,84 +578,202 @@ def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[s
     }
 
 
-def _run_background(target) -> None:
+def _persist_memory_status(kind: str, bucket: dict[str, Any]) -> dict[str, Any]:
+    payload = _memory_status(bucket)
+    return _write_job_status(
+        kind,
+        status=str(payload.get("status") or "idle"),
+        message=str(payload.get("message") or ""),
+        rows_imported=int(payload.get("rows_imported") or 0),
+        latest_import=payload.get("latest_import"),
+        month=payload.get("month"),
+    )
+
+
+def run_requested_import(
+    kind: str,
+    *,
+    month: dt.date | None = None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """Run one button import in this process and store the status for the website.
+
+    The website starts this in a separate process. The gunicorn worker only
+    records that the job has started.
+    """
+    jobs = {
+        "rate": (_rate_status, lambda db: import_feed_rate(db)),
+        "usage": (_usage_status, lambda db: import_feed_usage(db, month=month)),
+        "operators": (_operator_status, lambda db: import_operator_accuracy(db, month=month)),
+        "dmi": (_dmi_status, lambda db: import_recent_feed_dmi(db, today=today or uk_today())),
+    }
+    if kind not in jobs:
+        raise ValueError("Unknown Feedlync import.")
+    if kind in {"usage", "operators"} and month is None:
+        raise ValueError("Choose a month as YYYY-MM.")
+    bucket, action = jobs[kind]
     db = SessionLocal()
+    error: Exception | None = None
     try:
-        target(db)
+        action(db)
     except Exception as exc:
+        error = exc
         logger.error("Feedlync import failed: %s", public_error(exc))
     finally:
         db.close()
+    saved = _persist_memory_status(kind, bucket)
+    if error is not None and saved.get("status") != "error":
+        saved = _write_job_status(
+            kind,
+            status="error",
+            message=public_error(error),
+            rows_imported=int(saved.get("rows_imported") or 0),
+            latest_import=saved.get("latest_import"),
+            month=saved.get("month"),
+        )
+    if error is not None:
+        raise error
+    return _public_job_status(saved)
+
+
+def _reap_import_process(proc: subprocess.Popen, kind: str) -> None:
+    code = proc.wait()
+    if code == 0:
+        return
+    logger.error("Feedlync import process exited with status %s", code)
+    current = _read_job_status(kind)
+    if current and current.get("status") == "running":
+        _write_job_status(
+            kind,
+            status="error",
+            message="Feedlync import stopped before it finished.",
+            rows_imported=int(current.get("rows_imported") or 0),
+            latest_import=current.get("latest_import"),
+            month=current.get("month"),
+        )
+
+
+def _spawn_import_process(
+    kind: str,
+    *,
+    month: dt.date | None = None,
+    today: dt.date | None = None,
+) -> None:
+    command = [sys.executable, str(_IMPORT_SCRIPT), "--job", kind]
+    if month is not None:
+        command.extend(["--month", month.strftime("%Y-%m")])
+    if today is not None:
+        command.extend(["--today", today.isoformat()])
+    proc = subprocess.Popen(
+        command,
+        cwd=str(_IMPORT_SCRIPT.parent.parent),
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+    )
+    threading.Thread(
+        target=_reap_import_process,
+        args=(proc, kind),
+        name=f"feedlync-{kind}",
+        daemon=True,
+    ).start()
+
+
+def _start_import_process(
+    kind: str,
+    bucket: dict[str, Any],
+    message: str,
+    *,
+    month: str | None = None,
+    spawn_month: dt.date | None = None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    with _lock:
+        current = _read_job_status(kind)
+        if (
+            current
+            and current.get("status") == "running"
+            and not _status_is_stale(current)
+        ):
+            return _public_job_status(current)
+        saved = _write_job_status(
+            kind,
+            status="running",
+            message=message,
+            rows_imported=0,
+            month=month,
+        )
+        bucket.update(
+            status="running",
+            message=message,
+            rows_imported=0,
+            latest_import=saved.get("latest_import"),
+        )
+        if "month" in bucket or month is not None:
+            bucket["month"] = month
+        try:
+            _spawn_import_process(kind, month=spawn_month, today=today)
+        except OSError:
+            logger.error("Could not start the Feedlync import process")
+            saved = _write_job_status(
+                kind,
+                status="error",
+                message="Could not start the Feedlync import.",
+                rows_imported=0,
+                month=month,
+            )
+            bucket.update(status="error", message=saved["message"])
+            return _public_job_status(saved)
+        return _public_job_status(saved)
 
 
 def start_feed_rate_import() -> dict[str, Any]:
-    with _lock:
-        if _rate_status.get("status") == "running":
-            return dict(_rate_status)
-        _rate_status.update(status="running", message="Starting Feedlync feed rate import…")
-    threading.Thread(
-        target=_run_background, args=(import_feed_rate,), daemon=True
-    ).start()
-    return get_rate_import_status()
+    return _start_import_process(
+        "rate",
+        _rate_status,
+        "Starting Feedlync feed rate import…",
+    )
 
 
 def start_feed_usage_import(month: dt.date) -> dict[str, Any]:
-    with _lock:
-        if _usage_status.get("status") == "running":
-            return dict(_usage_status)
-        _usage_status.update(
-            status="running",
-            message=f"Starting Feedlync usage import for {month.strftime('%Y-%m')}…",
-            month=month.strftime("%Y-%m"),
-        )
-
-    def _import(db: Session) -> None:
-        import_feed_usage(db, month=month)
-
-    threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
-    return get_usage_import_status()
+    month_key = month.strftime("%Y-%m")
+    return _start_import_process(
+        "usage",
+        _usage_status,
+        f"Starting Feedlync usage import for {month_key}…",
+        month=month_key,
+        spawn_month=month,
+    )
 
 
 def start_operator_accuracy_import(month: dt.date) -> dict[str, Any]:
-    with _lock:
-        if _operator_status.get("status") == "running":
-            return dict(_operator_status)
-        _operator_status.update(
-            status="running",
-            message=f"Starting Feedlync operator import for {month.strftime('%Y-%m')}…",
-            month=month.strftime("%Y-%m"),
-        )
-
-    def _import(db: Session) -> None:
-        import_operator_accuracy(db, month=month)
-
-    threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
-    return get_operator_import_status()
+    month_key = month.strftime("%Y-%m")
+    return _start_import_process(
+        "operators",
+        _operator_status,
+        f"Starting Feedlync operator import for {month_key}…",
+        month=month_key,
+        spawn_month=month,
+    )
 
 
 def start_feed_dmi_import(today: dt.date | None = None) -> dict[str, Any]:
     """Import the previous month and the current month.
 
     On a December day that includes December, not only November. This is the
-    page import. It is not part of the scheduled feed import.
+    page import. It is not part of the scheduled feed import. The fetch runs
+    in a separate process so it does not hold the website worker.
     """
     on_date = today or uk_today()
     period_start, period_end = dmi_window_including_current_month(on_date)
     label = f"{period_start.strftime('%B %Y')} and {period_end.strftime('%B %Y')}"
-    with _lock:
-        if _dmi_status.get("status") == "running":
-            return dict(_dmi_status)
-        _dmi_status.update(
-            status="running",
-            message=f"Starting Feedlync dry matter intake import for {label}…",
-            month=_dmi_range_key(period_start, period_end),
-        )
-
-    def _import(db: Session) -> None:
-        import_recent_feed_dmi(db, today=on_date)
-
-    threading.Thread(target=_run_background, args=(_import,), daemon=True).start()
-    return get_dmi_import_status()
+    return _start_import_process(
+        "dmi",
+        _dmi_status,
+        f"Starting Feedlync dry matter intake import for {label}…",
+        month=_dmi_range_key(period_start, period_end),
+        today=on_date,
+    )
 
 
 def _farm_label(names: list[str]) -> str:
@@ -960,6 +1175,37 @@ def _dmi_groups(buckets: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]
     ]
 
 
+def _dmi_records_for_gauges(db: Session, *, today: dt.date) -> list[FeedDmiRecord]:
+    """Latest 30 days that have a figure, for each pen.
+
+    Older days cannot change a gauge: the centre is the newest day and the
+    average is those 30 days. A page load must not pull every stored day into
+    the web worker.
+    """
+    pen_id = func.trim(FeedDmiRecord.pen_id)
+    pen_name = func.trim(FeedDmiRecord.pen_name)
+    pen_key = case((pen_id != "", pen_id), else_=pen_name)
+    date_rank = func.dense_rank().over(
+        partition_by=pen_key,
+        order_by=FeedDmiRecord.intake_date.desc(),
+    )
+    ranked = (
+        select(FeedDmiRecord.id.label("id"), date_rank.label("date_rank"))
+        .where(FeedDmiRecord.intake_date <= today)
+        .where(FeedDmiRecord.dmi_kg_per_cow.is_not(None))
+        .where(or_(pen_id != "", pen_name != ""))
+        .subquery()
+    )
+    return list(
+        db.scalars(
+            select(FeedDmiRecord)
+            .join(ranked, FeedDmiRecord.id == ranked.c.id)
+            .where(ranked.c.date_rank <= DMI_AVERAGE_DAYS)
+            .order_by(FeedDmiRecord.intake_date, FeedDmiRecord.id)
+        ).all()
+    )
+
+
 def feed_dmi_report(
     db: Session,
     *,
@@ -979,13 +1225,7 @@ def feed_dmi_report(
     from services.feed_rations import classify_ration, farm_code_from_pen
 
     on_date = today or uk_today()
-    records = list(
-        db.scalars(
-            select(FeedDmiRecord)
-            .where(FeedDmiRecord.intake_date <= on_date)
-            .order_by(FeedDmiRecord.intake_date, FeedDmiRecord.id)
-        ).all()
-    )
+    records = _dmi_records_for_gauges(db, today=on_date)
     pens: dict[str, dict[str, Any]] = {}
     for record in records:
         if record.dmi_kg_per_cow is None or record.intake_date is None:
@@ -1028,8 +1268,11 @@ def feed_dmi_report(
         for day in pen["daily"]:
             if latest_date is None or day > latest_date:
                 latest_date = day
-    stamps = [record.import_timestamp for record in records if record.import_timestamp]
-    latest_import = max(stamps) if stamps else None
+    latest_import = db.scalar(
+        select(func.max(FeedDmiRecord.import_timestamp)).where(
+            FeedDmiRecord.intake_date <= on_date
+        )
+    )
     return {
         "groups": groups,
         "farms": farms,

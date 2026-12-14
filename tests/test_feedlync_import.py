@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 
@@ -21,6 +21,7 @@ os.environ["FEEDLYNC_USERNAME"] = "sentinel-user@example.com"
 from services.auth import create_user  # noqa: E402
 from services.database import (  # noqa: E402
     FeedDmiRecord,
+    FeedImportStatus,
     FeedOperatorRecord,
     FeedRateRecord,
     FeedUsageRecord,
@@ -28,6 +29,7 @@ from services.database import (  # noqa: E402
     init_db,
 )
 from services.feed_import import (  # noqa: E402
+    _dmi_records_for_gauges,
     _dmi_status,
     _operator_status,
     _rate_status,
@@ -37,6 +39,7 @@ from services.feed_import import (  # noqa: E402
     feed_operator_report,
     feed_rate_report,
     feed_usage_report,
+    get_dmi_import_status,
     import_feed_dmi,
     import_feed_rate,
     import_recent_feed_dmi,
@@ -46,7 +49,12 @@ from services.feed_import import (  # noqa: E402
     previous_month_usage_import_month,
     resolve_operator_month,
     resolve_usage_month,
+    run_requested_import,
     run_scheduled_import,
+    start_feed_dmi_import,
+    start_feed_rate_import,
+    start_feed_usage_import,
+    start_operator_accuracy_import,
 )
 from services.feed_rations import (  # noqa: E402
     classify_ration,
@@ -356,6 +364,7 @@ class ImportStorageTests(unittest.TestCase):
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
             db.query(FeedOperatorRecord).delete()
+            db.query(FeedImportStatus).delete()
             db.commit()
         finally:
             db.close()
@@ -693,6 +702,62 @@ class ImportStorageTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_button_import_runs_outside_the_web_process(self):
+        proc = Mock()
+        proc.wait.return_value = 0
+        today = dt.date(2026, 12, 14)
+        with (
+            patch("services.feed_import.subprocess.Popen", return_value=proc) as popen,
+            patch("services.feed_import.fetch_dmi_rows") as dmi,
+            patch("services.feed_import.fetch_feed_rate_rows") as rate,
+            patch("services.feed_import.fetch_usage_rows") as usage,
+            patch("services.feed_import.fetch_operator_accuracy_rows") as operators,
+        ):
+            started = start_feed_dmi_import(today=today)
+            again = start_feed_dmi_import(today=today)
+            start_feed_rate_import()
+            start_feed_usage_import(dt.date(2026, 11, 1))
+            start_operator_accuracy_import(dt.date(2026, 12, 1))
+        self.assertEqual(started["status"], "running")
+        self.assertEqual(again["status"], "running")
+        self.assertIn("December 2026", started["message"])
+        commands = [call.args[0] for call in popen.call_args_list]
+        self.assertEqual(len(commands), 4)
+        dmi_command = commands[0]
+        self.assertTrue(dmi_command[1].endswith("scripts/import_feed_data.py"))
+        self.assertEqual(dmi_command[2:6], ["--job", "dmi", "--today", "2026-12-14"])
+        self.assertEqual(commands[1][2:4], ["--job", "rate"])
+        self.assertEqual(commands[2][2:6], ["--job", "usage", "--month", "2026-11"])
+        self.assertEqual(commands[3][2:6], ["--job", "operators", "--month", "2026-12"])
+        for command in commands:
+            text = " ".join(command)
+            self.assertNotIn(_SENTINEL_PASSWORD, text)
+            self.assertNotIn("sentinel-user@example.com", text)
+        self.assertTrue(popen.call_args_list[0].kwargs["start_new_session"])
+        dmi.assert_not_called()
+        rate.assert_not_called()
+        usage.assert_not_called()
+        operators.assert_not_called()
+
+    def test_separate_import_process_stores_status_the_page_can_read(self):
+        fetched = [
+            {
+                "farm_id": "thom-id",
+                "farm_name": "Thomasson Farms",
+                "pen_id": "high",
+                "pen_name": "ALH High milkers",
+                "intake_date": dt.date(2026, 12, 14),
+                "dmi_kg_per_cow": 22,
+            }
+        ]
+        with patch("services.feed_import.fetch_dmi_rows", return_value=fetched):
+            result = run_requested_import("dmi", today=dt.date(2026, 12, 14))
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["rows_imported"], 1)
+        self.assertEqual(get_dmi_import_status()["status"], "complete")
+        self.assertNotIn(_SENTINEL_PASSWORD, result["message"])
+        self.assertNotIn("sentinel-user@example.com", result["message"])
+
 
 class FeedPageTests(unittest.TestCase):
     @classmethod
@@ -717,6 +782,7 @@ class FeedPageTests(unittest.TestCase):
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
             db.query(FeedOperatorRecord).delete()
+            db.query(FeedImportStatus).delete()
             imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
             db.add(
                 FeedRateRecord(
@@ -1561,6 +1627,7 @@ class DryMatterIntakeTests(unittest.TestCase):
         db = SessionLocal()
         try:
             db.query(FeedDmiRecord).delete()
+            db.query(FeedImportStatus).delete()
             db.commit()
         finally:
             db.close()
@@ -1887,6 +1954,59 @@ class DryMatterIntakeTests(unittest.TestCase):
             db.close()
         empty = client.get("/feed/dmi").get_data(as_text=True)
         self.assertIn("No dry matter intake imported yet.", empty)
+
+    def test_page_keeps_the_last_30_figures_and_leaves_older_days_in_the_database(self):
+        db = SessionLocal()
+        try:
+            end = dt.date(2026, 12, 14)
+            imported = dt.datetime(2026, 12, 14, 8, tzinfo=dt.timezone.utc)
+            oldest = end - dt.timedelta(days=40)
+
+            def add(pen_id, pen_name, day, value):
+                db.add(
+                    FeedDmiRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        pen_id=pen_id,
+                        pen_name=pen_name,
+                        intake_date=day,
+                        dmi_kg_per_cow=value,
+                        import_timestamp=imported,
+                    )
+                )
+
+            for offset in range(41):
+                day = oldest + dt.timedelta(days=offset)
+                if day == oldest:
+                    value = 100
+                elif day == end:
+                    value = 40
+                else:
+                    value = 10
+                add("high", "ALH High milkers", day, value)
+            sparse_old = end - dt.timedelta(days=80)
+            add("calves", "BNK Calves", sparse_old, 7)
+            add("calves", "BNK Calves", end, 9)
+            db.commit()
+
+            loaded = _dmi_records_for_gauges(db, today=end)
+            high_days = {row.intake_date for row in loaded if row.pen_id == "high"}
+            calf_days = {row.intake_date for row in loaded if row.pen_id == "calves"}
+            self.assertEqual(len(high_days), 30)
+            self.assertNotIn(oldest, high_days)
+            self.assertIn(end, high_days)
+            self.assertEqual(calf_days, {sparse_old, end})
+            self.assertLess(len(loaded), 43)
+
+            report = feed_dmi_report(db, today=end)
+            groups = {group["id"]: group for group in report["groups"]}
+            self.assertEqual(groups["milkers"]["latest"], 40)
+            self.assertEqual(groups["milkers"]["average"], 11)
+            calves = next(pen for pen in groups["youngstock"]["pens"] if pen["name"] == "BNK Calves")
+            self.assertEqual(calves["latest"], 9)
+            self.assertEqual(calves["average"], 8)
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

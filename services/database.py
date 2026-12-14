@@ -1323,6 +1323,20 @@ class FeedOperatorRecord(Base):
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class FeedImportStatus(Base):
+    """One row per Feedlync button import, shared with the separate import process."""
+
+    __tablename__ = "feed_import_status"
+
+    kind = Column(String(32), primary_key=True)
+    status = Column(String(16), nullable=False, default="idle")
+    message = Column(Text, nullable=False, default="")
+    rows_imported = Column(Integer, nullable=False, default=0)
+    latest_import = Column(String(64))
+    month = Column(String(32))
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+
+
 def _normalize_database_url(url: str) -> str:
     """Normalize DB URLs for SQLAlchemy. Add SSL for remote Postgres only."""
     if url.startswith("sqlite:"):
