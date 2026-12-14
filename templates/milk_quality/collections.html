@@ -777,7 +777,7 @@
       { label: "Weighbridge", value: summary.total_weighbridge != null ? intFmt(summary.total_weighbridge) : "—" },
       { label: "Loads", value: intFmt(summary.count) || "0" },
       { label: "Weighbridge Matched", value: (summary.weighbridge_matched || 0) + " / " + (summary.count || 0) },
-      { label: "Weighbridge Unmatched", value: String(summary.weighbridge_unmatched || 0), warn: true },
+      { label: "Weighbridge Unmatched", value: String(summary.weighbridge_unmatched || 0), warn: (summary.weighbridge_unmatched || 0) > 0 },
       { label: "NML matched", value: (summary.matched_count || 0) + " / " + (summary.count || 0) },
       { label: "NML unmatched", value: String(summary.nml_unmatched_count || 0), warn: (summary.nml_unmatched_count || 0) > 0 },
       { label: "Avg butterfat %", value: num(summary.avg_butterfat_pct, 2) || "—" },
