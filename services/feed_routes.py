@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from flask import jsonify, redirect, render_template, request, url_for
+from flask import flash, jsonify, redirect, render_template, request, url_for
 
 from services.auth import current_user, permission_required, user_has_permission
 from services.database import get_session
@@ -27,6 +27,7 @@ from services.feed_import import (
     uk_today,
     usage_month_choices,
 )
+from services.feed_parameters import BANDS, FeedParameterError, editor_sections, save_ration_parameters
 from services.feed_rations import feed_rations_report
 
 
@@ -96,6 +97,36 @@ def register_feed_routes(app, page_context_fn):
         group = (request.form.get("group") or "").strip()
         farm = (request.form.get("farm") or "").strip()
         return redirect(url_for("feed_rations", importing=1, group=group or None, farm=farm or None))
+
+    def _render_parameters(source=None):
+        with get_session() as db:
+            sections = editor_sections(db, source)
+        return render_template(
+            "feed/parameters.html",
+            sections=sections,
+            bands=BANDS,
+            **_page(
+                page_context_fn,
+                active_nav="feed-parameters",
+                page_heading="Parameters",
+            ),
+        )
+
+    @app.route("/feed/parameters", methods=["GET", "POST"])
+    @permission_required("perm_feed")
+    def feed_parameters():
+        if request.method == "POST":
+            user = current_user()
+            email = user.email if user else ""
+            try:
+                with get_session() as db:
+                    save_ration_parameters(db, request.form, updated_by=email)
+            except FeedParameterError as exc:
+                flash(str(exc), "error")
+                return _render_parameters(request.form)
+            flash("Parameters saved.", "success")
+            return redirect(url_for("feed_parameters"))
+        return _render_parameters()
 
     @app.route("/feed/usage")
     @permission_required("perm_feed")

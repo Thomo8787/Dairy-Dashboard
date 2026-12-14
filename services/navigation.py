@@ -103,6 +103,12 @@ NAV_ITEMS = [
                 "permission": "perm_feed",
             },
             {
+                "id": "feed-parameters",
+                "label": "Parameters",
+                "endpoint": "feed_parameters",
+                "permission": "perm_feed",
+            },
+            {
                 "id": "feed-rate",
                 "label": "Feed Rate",
                 "endpoint": "feed_rate",

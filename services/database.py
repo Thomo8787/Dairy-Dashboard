@@ -1272,6 +1272,29 @@ class FeedRateRecord(Base):
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class FeedRationParameter(Base):
+    """Band limits for one Feed Rations pen gauge.
+
+    Low Red, Low Amber, Target, High Amber, and High Red are saved here so
+    a later change can colour that pen's gauge. An empty band is not set.
+    pen_key matches pen_identity, so a pen fed twice shares one row.
+    create_all adds this table on existing databases.
+    """
+
+    __tablename__ = "feed_ration_parameters"
+
+    id = Column(Integer, primary_key=True)
+    pen_key = Column(String(255), nullable=False, unique=True, index=True)
+    pen_name = Column(String(255), nullable=False, default="")
+    low_red = Column(Float, nullable=True)
+    low_amber = Column(Float, nullable=True)
+    target = Column(Float, nullable=True)
+    high_amber = Column(Float, nullable=True)
+    high_red = Column(Float, nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_by = Column(String(255), nullable=False, default="")
+
+
 class FeedDmiRecord(Base):
     """Daily dry matter intake, kg consumed per cow, from Feedlync Intake."""
 
