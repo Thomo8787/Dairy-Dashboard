@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Import feed rate data from Feedlync (for Render cron or manual runs).
 
-On the 2nd of the month (Europe/London), also import last month's Feed Usage
-Loaded Mixes totals.
+On every run, also import this month's operator load accuracy from Feedlync
+mixes. On the 2nd of the month (Europe/London), also import last month's Feed
+Usage Loaded Mixes totals and last month's operator accuracy.
 
 Usage:
   python scripts/import_feed_data.py
@@ -50,7 +51,19 @@ def main() -> int:
             print(f"Usage import: {usage['latest_import']}")
     if result.get("usage_error"):
         print(f"Feed usage import failed: {result['usage_error']}", file=sys.stderr)
-        return 1
+
+    for operators in result.get("operators") or []:
+        print(
+            f"Imported load accuracy for {operators['operators']} operators "
+            f"for {operators['month']}"
+        )
+        if operators.get("latest_import"):
+            print(f"Operator import: {operators['latest_import']}")
+    if result.get("operators_error"):
+        print(
+            f"Operator accuracy import failed: {result['operators_error']}",
+            file=sys.stderr,
+        )
     return 1 if result.get("failed") else 0
 
 
