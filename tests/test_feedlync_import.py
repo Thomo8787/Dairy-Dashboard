@@ -850,17 +850,31 @@ class FeedPageTests(unittest.TestCase):
         client = dashboard.app.test_client()
         self._login(client, self.keeper.email)
         with patch("services.feed_routes.start_feed_rate_import", return_value={"status": "running"}) as started:
-            response = client.post("/feed/rations/refresh", data={"group": "milkers"})
+            response = client.post(
+                "/feed/rations/refresh",
+                data={"group": "milkers", "farm": "thom-id"},
+            )
         self.assertEqual(response.status_code, 302)
         self.assertIn("/feed/rations", response.headers["Location"])
         self.assertIn("group=milkers", response.headers["Location"])
+        self.assertIn("farm=thom-id", response.headers["Location"])
         started.assert_called_once()
 
-    def _add_ration(self, db, *, ration_name, pen_name, feed_percent, cows=10):
+    def _add_ration(
+        self,
+        db,
+        *,
+        ration_name,
+        pen_name,
+        feed_percent,
+        cows=10,
+        farm_id="thom-id",
+        farm_name="Thomasson Farms",
+    ):
         db.add(
             FeedRateRecord(
-                farm_id="thom-id",
-                farm_name="Thomasson Farms",
+                farm_id=farm_id,
+                farm_name=farm_name,
                 ration_name=ration_name,
                 group_name=pen_name,
                 cow_count=cows,
@@ -927,6 +941,16 @@ class FeedPageTests(unittest.TestCase):
         ]
         positions = [page.index(f'data-group="{group_id}"') for group_id in group_order]
         self.assertEqual(positions, sorted(positions))
+        herd = page.split('class="ration-groups ration-herd"', 1)[1].split('class="ration-farm"', 1)[0]
+        self.assertNotIn("Show pens", herd)
+        self.assertNotIn("Hide pens", herd)
+        self.assertNotIn("ration-group-action", herd)
+        self.assertIn("98.8", herd)
+        self.assertIn("3 pens", herd)
+        self.assertIn("200 cows", herd)
+        self.assertIn('class="btn ration-group-action"', page)
+        self.assertIn("Show pens", page)
+        self.assertIn(">Thomasson Farms</h2>", page)
         self.assertIn("Refresh from Feedlync", page)
         self.assertIn("Latest import", page)
         self.assertIn("Thomasson Farms", page)
@@ -944,8 +968,14 @@ class FeedPageTests(unittest.TestCase):
         self.assertNotIn("Brand new cubicle shed", page)
         self.assertNotIn("Sick pen", page)
 
-        milkers = client.get("/feed/rations?group=milkers").get_data(as_text=True)
+        group_only = client.get("/feed/rations?group=milkers").get_data(as_text=True)
+        self.assertNotIn('data-pen=', group_only)
+        self.assertNotIn("Hide pens", group_only)
+
+        milkers = client.get("/feed/rations?farm=thom-id&group=milkers").get_data(as_text=True)
         self.assertIn("MILKERS pens", milkers)
+        self.assertIn("Hide pens", milkers)
+        self.assertIn('class="btn ration-group-action"', milkers)
         self.assertIn("High group", milkers)
         self.assertIn("Low group", milkers)
         self.assertIn("Brand new cubicle shed", milkers)
@@ -954,22 +984,72 @@ class FeedPageTests(unittest.TestCase):
         self.assertNotIn("Sick pen", milkers)
         self.assertNotIn("Cwrt", milkers)
 
-        youngstock = client.get("/feed/rations?group=youngstock").get_data(as_text=True)
+        youngstock = client.get("/feed/rations?farm=thom-id&group=youngstock").get_data(as_text=True)
         self.assertIn("Calf shed", youngstock)
         self.assertIn('data-pen="Calf shed"', youngstock)
         self.assertIn('data-tone="red"', youngstock)
         self.assertIn("12.3", youngstock)
 
-        close_up = client.get("/feed/rations?group=close-up").get_data(as_text=True)
+        close_up = client.get("/feed/rations?farm=thom-id&group=close-up").get_data(as_text=True)
         self.assertIn('data-pen="Close-up"', close_up)
         self.assertIn("100.0", close_up)
 
-        pregnant = client.get("/feed/rations?group=pregnant-heifer").get_data(as_text=True)
+        pregnant = client.get("/feed/rations?farm=thom-id&group=pregnant-heifer").get_data(as_text=True)
         self.assertIn("Pregnant heifer shed", pregnant)
 
-        other = client.get("/feed/rations?group=other").get_data(as_text=True)
+        other = client.get("/feed/rations?farm=thom-id&group=other").get_data(as_text=True)
         self.assertIn("Sick pen", other)
         self.assertIn("Hospital", other)
+
+    def test_opening_a_farm_card_lists_only_that_farms_pens(self):
+        db = SessionLocal()
+        try:
+            db.query(FeedRateRecord).delete()
+            self._add_ration(
+                db,
+                ration_name="Milkers",
+                pen_name="High group",
+                feed_percent=97.5,
+                cows=100,
+            )
+            self._add_ration(
+                db,
+                ration_name="Milkers",
+                pen_name="Low group",
+                feed_percent=50.0,
+                cows=10,
+                farm_id="cwrt-id",
+                farm_name="Cwrt Malle",
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        page = client.get("/feed/rations").get_data(as_text=True)
+        self.assertLess(page.index(">Cwrt Malle</h2>"), page.index(">Thomasson Farms</h2>"))
+        self.assertNotIn('data-pen=', page)
+        cwrt = page.split('data-farm="cwrt-id"', 1)[1].split('data-farm="thom-id"', 1)[0]
+        thom = page.split('data-farm="thom-id"', 1)[1]
+        self.assertIn("50.0", cwrt)
+        self.assertIn("1 pen", cwrt)
+        self.assertIn("10 cows", cwrt)
+        self.assertIn('class="btn ration-group-action"', cwrt)
+        self.assertIn("Show pens", cwrt)
+        self.assertIn("97.5", thom)
+        self.assertIn("100 cows", thom)
+        herd = page.split('data-scope="herd"', 1)[1].split('class="ration-farm"', 1)[0]
+        self.assertIn("93.2", herd)
+        self.assertIn("2 pens", herd)
+        self.assertIn("110 cows", herd)
+        self.assertNotIn("Show pens", herd)
+
+        opened = client.get("/feed/rations?farm=cwrt-id&group=milkers").get_data(as_text=True)
+        self.assertIn('data-pen="Low group"', opened)
+        self.assertIn('data-farm="cwrt-id"', opened)
+        self.assertNotIn('data-pen="High group"', opened)
+        self.assertIn("Hide pens", opened.split('data-farm="cwrt-id"', 1)[1].split('data-farm="thom-id"', 1)[0])
 
 
 class FeedRationGroupingTests(unittest.TestCase):
@@ -1013,16 +1093,85 @@ class FeedRationGroupingTests(unittest.TestCase):
                 )
             )
             db.commit()
-            report = feed_rations_report(db, selected_group="milkers")
-            cleared = feed_rations_report(db, selected_group="not-a-group")
+            report = feed_rations_report(db, selected_group="milkers", selected_farm="thom-id")
+            cleared = feed_rations_report(db, selected_group="not-a-group", selected_farm="thom-id")
+            herd_only = feed_rations_report(db, selected_group="milkers")
         finally:
             db.close()
         self.assertEqual(report["farm_label"], "Thomasson Farms")
         self.assertEqual(report["selected_group"], "milkers")
+        self.assertEqual(report["selected_farm"], "thom-id")
         self.assertEqual(report["groups"][0]["label"], "MILKERS")
         self.assertEqual(report["groups"][0]["pens"][0]["name"], "High group")
         self.assertEqual(report["groups"][0]["pens"][0]["tone"], "green")
+        self.assertEqual(report["farms"][0]["name"], "Thomasson Farms")
+        self.assertEqual(report["farms"][0]["groups"][0]["pens"][0]["name"], "High group")
         self.assertIsNone(cleared["selected_group"])
+        self.assertIsNone(cleared["selected_farm"])
+        self.assertIsNone(herd_only["selected_group"])
+        self.assertIsNone(herd_only["selected_farm"])
+
+    def test_each_farm_gauge_uses_only_that_farms_pens(self):
+        init_db()
+        db = SessionLocal()
+        try:
+            db.query(FeedRateRecord).delete()
+            db.add(
+                FeedRateRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    ration_name="Milkers",
+                    group_name="High group",
+                    cow_count=100,
+                    feed_percent=97.5,
+                    scraped_date=dt.date(2026, 12, 14),
+                    import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.add(
+                FeedRateRecord(
+                    farm_id="cwrt-id",
+                    farm_name="Cwrt Malle",
+                    ration_name="Milkers",
+                    group_name="Low group",
+                    cow_count=10,
+                    feed_percent=50.0,
+                    scraped_date=dt.date(2026, 12, 14),
+                    import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.add(
+                FeedRateRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    ration_name="Youngstock",
+                    group_name="Calf shed",
+                    cow_count=25,
+                    feed_percent=12.3,
+                    scraped_date=dt.date(2026, 12, 14),
+                    import_timestamp=dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc),
+                )
+            )
+            db.commit()
+            report = feed_rations_report(db, selected_group="milkers", selected_farm="cwrt-id")
+        finally:
+            db.close()
+
+        self.assertAlmostEqual(report["groups"][0]["feed_percent"], (97.5 * 100 + 50.0 * 10) / 110)
+        self.assertEqual(report["groups"][0]["pen_count"], 2)
+        self.assertEqual(report["groups"][0]["cow_count"], 110)
+        self.assertEqual([farm["name"] for farm in report["farms"]], ["Cwrt Malle", "Thomasson Farms"])
+        cwrt, thom = report["farms"]
+        self.assertEqual([group["id"] for group in cwrt["groups"]], ["milkers"])
+        self.assertEqual(cwrt["groups"][0]["pens"][0]["name"], "Low group")
+        self.assertEqual(cwrt["groups"][0]["pen_count"], 1)
+        self.assertEqual(cwrt["groups"][0]["cow_count"], 10)
+        self.assertAlmostEqual(cwrt["groups"][0]["feed_percent"], 50.0)
+        self.assertEqual([group["id"] for group in thom["groups"]], ["milkers", "youngstock"])
+        self.assertEqual(thom["groups"][0]["pens"][0]["name"], "High group")
+        self.assertEqual(thom["groups"][0]["cow_count"], 100)
+        self.assertEqual(report["selected_farm"], "cwrt-id")
+        self.assertEqual(report["selected_group"], "milkers")
 
 
 if __name__ == "__main__":
