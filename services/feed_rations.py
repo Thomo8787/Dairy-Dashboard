@@ -1,7 +1,9 @@
 """Feed Rations gauges from the imported Feedlync feed rate.
 
 Headings come from the ration name or the pen name already stored on each
-imported row. The pen is that row's group name. A pen fed twice in a day
+imported row. Premix beats Fresh. The ALH Fresh ration and an ALH pen that
+is only FRESH are Milkers. A Close Drys ration is Dry Cows. Caustic Wheat
+is Pre-Mixes. The pen is that row's group name. A pen fed twice in a day
 is two rows; the gauge keeps one output, the two feed shares added
 together, and counts that pen's cows once. Feedlync files every pen under
 one farm header, so a farm gauge reads the farm from the pen name: Bank is
@@ -34,7 +36,8 @@ _GROUP_ORDER = {group_id: index for index, (group_id, _label, _tokens) in enumer
 _GROUP_LABELS = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
 _GROUP_LABELS["other"] = "OTHER"
 # Pens that would otherwise be Other. Read from the pen name only, so a
-# Milkers ration is not pulled apart. ALH FRESH is Milkers. Straw yard stays Other.
+# Milkers ration is not pulled apart. ALH FRESH is Milkers. A straw yard
+# stays Other unless the ration is ALH Fresh.
 _OTHER_PEN_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("dry-cows", "DRY COWS", ("dry", "far dome")),
     ("pre-mixes", "PRE-MIXES", ("premix", "pre mix")),
@@ -103,8 +106,8 @@ def classify_name(name: str | None) -> str | None:
 def _other_group_from_pen(pen_name: str | None) -> str | None:
     """Dry Cows or Pre-Mixes when the pen name says so.
 
-    Far Dome and Close Drys are dry cows. Premix is Pre-Mixes. Straw yard
-    stays out.
+    Far Dome and Close Drys are dry cows. Premix is Pre-Mixes. A straw yard
+    stays out unless its ration is ALH Fresh.
     """
     text = _normalise(pen_name)
     if not text:
@@ -115,8 +118,40 @@ def _other_group_from_pen(pen_name: str | None) -> str | None:
     return None
 
 
+def _name_has(name: str | None, token: str) -> bool:
+    text = _normalise(name)
+    return bool(text) and _contains(text, token)
+
+
+def _pen_is_premix(pen_name: str | None) -> bool:
+    """Premix in the pen name, including a premix that also says Fresh."""
+    return _name_has(pen_name, "premix") or _name_has(pen_name, "pre mix")
+
+
+def _is_caustic_wheat(name: str | None) -> bool:
+    return _name_has(name, "caustic wheat")
+
+
+def _ration_is_close_drys(ration_name: str | None) -> bool:
+    """The Close Drys ration, even when the pen name does not say dry."""
+    return _name_has(ration_name, "close dry")
+
+
+def _ration_is_alh_fresh(ration_name: str | None) -> bool:
+    """The ALH Fresh ration. A bare Fresh pen ration is not this."""
+    text = _normalise(ration_name)
+    if not text:
+        return False
+    return _contains(text, "alh") and _contains(text, "fresh")
+
+
 def _alh_fresh_pen(pen_name: str | None) -> bool:
-    """An ALH pen named FRESH is a milker, not its own group."""
+    """An ALH pen named FRESH is a milker, not its own group.
+
+    A premix that also says Fresh is not this pen.
+    """
+    if _pen_is_premix(pen_name):
+        return False
     text = _normalise(pen_name)
     if not text or not _contains(text, "fresh"):
         return False
@@ -126,8 +161,10 @@ def _alh_fresh_pen(pen_name: str | None) -> bool:
 def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
     """Pick the most specific heading named by the ration or the pen.
 
-    Dry Cows and Pre-Mixes are read from the pen name when nothing else
-    matches. An ALH pen named FRESH is Milkers. There is no FRESH group.
+    A pen named Premix is Pre-Mixes even when it also says Fresh. Caustic
+    Wheat is Pre-Mixes. A Close Drys ration is Dry Cows even when the pen
+    name does not say dry. The ALH Fresh ration, and an ALH pen that is
+    only FRESH, are Milkers. There is no FRESH group.
     """
     found = [
         group_id
@@ -135,7 +172,11 @@ def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
         if group_id
     ]
     if not found:
-        if _alh_fresh_pen(pen_name):
+        if _pen_is_premix(pen_name) or _is_caustic_wheat(pen_name) or _is_caustic_wheat(ration_name):
+            return "pre-mixes"
+        if _ration_is_close_drys(ration_name):
+            return "dry-cows"
+        if _ration_is_alh_fresh(ration_name) or _alh_fresh_pen(pen_name):
             return "milkers"
         return _other_group_from_pen(pen_name) or "other"
     return min(found, key=lambda group_id: _GROUP_ORDER[group_id])
