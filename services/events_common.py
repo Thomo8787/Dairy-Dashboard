@@ -6,7 +6,7 @@ import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select, text
 from sqlalchemy.orm import Session
 
 from services.database import CowEvent, HerdBirth, HerdInventory
@@ -750,6 +750,28 @@ def filter_disease_episodes(
     ]
 
 
+_REARING_STOCK = frozenset({"calves", "youngstock", "beef"})
+
+
+def _stock_lact_clause(stock_groups: list[str] | None):
+    """SQL stand-in for the stock groups that are already a lactation split.
+
+    Calves, youngstock, and beef are lactation 0. Dairy is lactation 1 and
+    above. A youngstock tile used to load every disease row, including the
+    cows, and drop the cows in Python.
+    """
+    if not stock_groups:
+        return None
+    selected = set(stock_groups)
+    rearing = bool(selected & _REARING_STOCK)
+    dairy = "dairy" in selected
+    if rearing and not dairy:
+        return CowEvent.lact == 0
+    if dairy and not rearing:
+        return CowEvent.lact >= 1
+    return None
+
+
 def _fetch_disease_event_records(
     db: Session,
     *,
@@ -759,6 +781,7 @@ def _fetch_disease_event_records(
     effective_to: dt.date,
     selected_parity_groups: list[str] | None,
     fiscal_year: int | None,
+    selected_stock_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     db_event_types = disease_db_event_types(event_types)
     mastitis_kind = None
@@ -803,6 +826,9 @@ def _fetch_disease_event_records(
         events_query = events_query.where(~uddermint_mastitis_remark_clause())
     events_query = _apply_parity_groups(events_query, selected_parity_groups)
     events_query = _apply_fiscal_year(events_query, fiscal_year)
+    lact_clause = _stock_lact_clause(selected_stock_groups)
+    if lact_clause is not None:
+        events_query = events_query.where(lact_clause)
     rows = db.execute(events_query).all()
     records: list[dict[str, Any]] = []
     for row in rows:
@@ -981,21 +1007,45 @@ def _fetch_cow_cohort_rows(
 def _fetch_youngstock_cohort_rows(
     db: Session,
     selected_farms: list[str],
+    *,
+    born_from: dt.date | None = None,
+    born_to: dt.date | None = None,
 ) -> list[tuple[str, str | None, str | None, dt.date]]:
-    birth_rows = db.execute(
+    """Births in the report window.
+
+    The incidence chart only looks up birth months inside that window.
+    The fallback is every lactation-0 event, so it has to use the same
+    window. An open-ended fallback loads the whole events table into the
+    one web worker.
+    """
+    has_births = db.scalar(
+        select(HerdBirth.id)
+        .where(HerdBirth.bdat.isnot(None))
+        .where(HerdBirth.farm.in_(selected_farms))
+        .limit(1)
+    )
+    birth_query = (
         select(HerdBirth.farm, HerdBirth.cow_id, HerdBirth.etag, HerdBirth.bdat)
         .where(HerdBirth.bdat.isnot(None))
         .where(HerdBirth.farm.in_(selected_farms))
-    ).all()
-    if birth_rows:
-        return [(str(r[0]), r[1], r[2], r[3]) for r in birth_rows]
-    fallback = db.execute(
+    )
+    if born_from is not None:
+        birth_query = birth_query.where(HerdBirth.bdat >= born_from)
+    if born_to is not None:
+        birth_query = birth_query.where(HerdBirth.bdat <= born_to)
+    if has_births is not None:
+        return [(str(r[0]), r[1], r[2], r[3]) for r in db.execute(birth_query).all()]
+    fallback = (
         select(CowEvent.farm, CowEvent.cow_id, CowEvent.etag, CowEvent.bdat)
         .where(CowEvent.lact == 0)
         .where(CowEvent.bdat.isnot(None))
         .where(CowEvent.farm.in_(selected_farms))
-    ).all()
-    return [(str(r[0]), r[1], r[2], r[3]) for r in fallback]
+    )
+    if born_from is not None:
+        fallback = fallback.where(CowEvent.bdat >= born_from)
+    if born_to is not None:
+        fallback = fallback.where(CowEvent.bdat <= born_to)
+    return [(str(r[0]), r[1], r[2], r[3]) for r in db.execute(fallback).all()]
 
 
 def _build_cohort_denominators(
@@ -1032,7 +1082,12 @@ def _build_disease_incidence(
     x_axis_label = "Birth month" if use_age else "Calving month"
     cohort_label = "Births" if use_age else "Calvings"
     if use_age:
-        cohort_rows = _fetch_youngstock_cohort_rows(db, selected_farms)
+        cohort_rows = _fetch_youngstock_cohort_rows(
+            db,
+            selected_farms,
+            born_from=effective_from,
+            born_to=effective_to,
+        )
     else:
         cohort_rows = _fetch_cow_cohort_rows(db, selected_farms)
 
@@ -1237,6 +1292,9 @@ def _build_deaths_pivot(
     )
     query = _apply_parity_groups(query, selected_parity_groups)
     query = _apply_fiscal_year(query, fiscal_year)
+    lact_clause = _stock_lact_clause(selected_stock_groups)
+    if lact_clause is not None:
+        query = query.where(lact_clause)
     rows = db.execute(query).all()
     facts = _facts_for_health_stock(db, selected_farms, selected_stock_groups)
 
@@ -1337,6 +1395,7 @@ def _build_disease_episode_bundle(
         effective_to=effective_to,
         selected_parity_groups=selected_parity_groups,
         fiscal_year=fiscal_year,
+        selected_stock_groups=selected_stock_groups,
     )
     # Same order as the tiles: collapse the 7-day episode, then place it
     # in a stock group. The age or DIM box narrows that group afterwards.
@@ -1944,6 +2003,7 @@ def build_events_report(
     y_min: int | None = None,
     y_max: int | None = None,
     bounds_event_types: tuple[str, ...] | None = None,
+    defer_body: bool = False,
 ) -> dict[str, Any]:
     selected_farms = normalize_farms(farms)
     selected_lact_groups = normalize_lact_groups(lact_groups)
@@ -2027,6 +2087,14 @@ def build_events_report(
     effective_to = _clamp_date(effective_to, slider_min, slider_max)
     if effective_from > effective_to:
         effective_from, effective_to = effective_to, effective_from
+
+    # The events page asks once with no dates, throws that answer away, and
+    # asks again for the last 12 months. Building every year on the first
+    # ask holds the only web worker long enough for Render to return 502
+    # for the whole site.
+    empty_result["date_bounds"] = date_bounds
+    if defer_body:
+        return empty_result
 
     disease_scatter: dict[str, Any] | None = None
     disease_incidence: dict[str, Any] | None = None
@@ -2206,6 +2274,7 @@ def build_events_page_report(
     lame_protocols: list[str] | None = None,
     y_min: int | None = None,
     y_max: int | None = None,
+    defer_body: bool = False,
 ) -> dict[str, Any]:
     event_types = resolve_page_event_types(page_slug, disease)
     page_event_types = EVENT_PAGE_TYPES.get(page_slug, event_types)
@@ -2232,7 +2301,22 @@ def build_events_page_report(
         y_min=y_min if page_slug == "disease" else None,
         y_max=y_max if page_slug == "disease" else None,
         bounds_event_types=page_event_types,
+        defer_body=defer_body,
     )
+
+
+# Render's proxy returns 502 when one request holds the only worker. A
+# report that is still running then is cut off here so the worker can
+# answer the next page.
+_EVENTS_QUERY_TIMEOUT = "30s"
+
+
+def cap_events_query(db: Session) -> None:
+    """Limit one events report on PostgreSQL. SQLite tests are unchanged."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    db.execute(text(f"SET LOCAL statement_timeout = '{_EVENTS_QUERY_TIMEOUT}'"))
 
 
 def _semen_status_band(value: float, average: float) -> str:

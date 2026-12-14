@@ -318,7 +318,10 @@
           Holstein target for a 685 kg mature weight, at birth, 3, 9, 12 and 14 months.
           The count is the heifers in that average. An age under 20 heifers is still shown.
         </p>
-        <p id="weights-error" class="empty-state" hidden></p>
+        <div id="weights-error" class="empty-state" hidden>
+          <p id="weights-error-text"></p>
+          <button type="button" class="secondary" id="weights-retry">Try again</button>
+        </div>
         <div class="chart-canvas-wrap">
           <canvas id="weights-chart" role="img" aria-label="Dairy heifer liveweight and daily liveweight gain by age"></canvas>
         </div>
@@ -1001,6 +1004,7 @@
 
     async function loadReport() {
       const error = document.getElementById("weights-error");
+      const errorText = document.getElementById("weights-error-text");
       error.hidden = true;
       const params = new URLSearchParams();
       selectedFarms().forEach(farm => params.append("farm", farm));
@@ -1010,10 +1014,12 @@
         const payload = await response.json();
         render(payload);
       } catch (err) {
+        errorText.textContent = "Weights could not be loaded.";
         error.hidden = false;
-        error.textContent = "Weights could not be loaded.";
       }
     }
+
+    document.getElementById("weights-retry").addEventListener("click", () => loadReport());
 
     document.getElementById("clear-filters-btn").addEventListener("click", () => {
       resetFarmSlicers();

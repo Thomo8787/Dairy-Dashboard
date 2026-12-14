@@ -2761,6 +2761,33 @@
       });
     }
 
+    function showReportFailure(message) {
+      const empty = document.getElementById("empty-state");
+      const graphView = document.getElementById("graph-view");
+      const tableView = document.getElementById("table-view");
+      empty.style.display = "";
+      empty.replaceChildren();
+      const text = document.createElement("p");
+      text.textContent = message;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = "Try again";
+      button.addEventListener("click", () => loadReport());
+      empty.append(text, button);
+      graphView.style.display = "none";
+      tableView.style.display = "none";
+      document.getElementById("summary-panel").style.display = "none";
+      if (eventsChart) { eventsChart.destroy(); eventsChart = null; }
+      destroyBreedingsSemenChart();
+      destroyLameEventsChart();
+      destroyLameProtocolsChart();
+      destroyLameDimChart();
+      destroyDiseaseScatterChart();
+      destroyDiseaseIncidenceChart();
+      lastReportData = null;
+    }
+
     async function loadReport() {
       const farms = selectedFarms();
       const lactGroups = selectedLactGroups();
@@ -2902,19 +2929,19 @@
         )
       ));
 
-      const res = await fetch(`/events/api/${API_SLUG}?${params}`);
+      let res;
+      try {
+        res = await fetch(`/events/api/${API_SLUG}?${params}`);
+      } catch (_err) {
+        showReportFailure("The report did not respond. Try again.");
+        return;
+      }
       if (!res.ok) {
-        empty.style.display = "";
-        empty.textContent = "Failed to load events data.";
-        graphView.style.display = "none";
-        tableView.style.display = "none";
-        destroyBreedingsSemenChart();
-        destroyLameEventsChart();
-        destroyLameProtocolsChart();
-        destroyLameDimChart();
-        destroyDiseaseScatterChart();
-        destroyDiseaseIncidenceChart();
-        lastReportData = null;
+        showReportFailure(
+          res.status === 502 || res.status === 503 || res.status === 504
+            ? "The report did not respond. Try again."
+            : "Failed to load events data."
+        );
         return;
       }
 
