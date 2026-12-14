@@ -1,7 +1,9 @@
 """Feed Rations gauges from the imported Feedlync feed rate.
 
 Headings come from the ration name or the pen name already stored on each
-imported row. The pen is that row's group name. There is no separate pen list.
+imported row. The pen is that row's group name. Feedlync files every pen
+under one farm header, so a farm gauge reads the farm from the pen name:
+Bank is BNK, CO is COF, Parkes is PRK, SFR is SFR, and ALH is ALH.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from services.database import FeedRateRecord
+from services.farms import HERD_FARM_OPTIONS
 from services.feed_import import _farm_label, _fmt_when
 
 TARGET_PERCENT = 100.0
@@ -28,6 +31,17 @@ RATION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 _GROUP_ORDER = {group_id: index for index, (group_id, _label, _tokens) in enumerate(RATION_GROUPS)}
 _GROUP_LABELS = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
 _GROUP_LABELS["other"] = "OTHER"
+# A whole word in the pen name. "CO" must not match "cow" or "close".
+_PEN_FARM_TOKENS = {
+    "bank": "BNK",
+    "bnk": "BNK",
+    "co": "COF",
+    "cof": "COF",
+    "parkes": "PRK",
+    "prk": "PRK",
+    "sfr": "SFR",
+    "alh": "ALH",
+}
 # Shown left to right. Classification above stays most-specific-first.
 DISPLAY_ORDER = (
     "milkers",
@@ -144,12 +158,22 @@ def _pen_view(record: FeedRateRecord) -> dict[str, Any]:
     }
 
 
-def _farm_key(record: FeedRateRecord) -> str:
-    return (record.farm_id or "").strip() or (record.farm_name or "").strip() or "farm"
+def farm_code_from_pen(pen_name: str | None) -> str | None:
+    """Farm code named by a pen. The Feedlync farm field is not a farm.
 
-
-def _farm_display(record: FeedRateRecord) -> str:
-    return (record.farm_name or "").strip() or (record.farm_id or "").strip() or "Farm"
+    The first matching word wins. "Bank Heifers" is BNK, "CO FRESH" and
+    "CO Heifers" are COF, "Parkes Highs" is PRK, "SFR Sand pen" is SFR,
+    and "ALH Low milkers" is ALH. A pen with none of those words is left
+    out of the farm rows.
+    """
+    text = _normalise(pen_name)
+    if not text:
+        return None
+    for word in text.split():
+        code = _PEN_FARM_TOKENS.get(word)
+        if code:
+            return code
+    return None
 
 
 def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
@@ -184,8 +208,8 @@ def feed_rations_report(
 ) -> dict[str, Any]:
     """Group the current feed-rate snapshot into herd gauges and one set per farm.
 
-    Herd gauges use every pen. Each farm set uses only that farm's pens. A pen
-    list opens only for a farm and group pair that exists in the snapshot.
+    Herd gauges use every pen. Each farm set uses only pens whose names name
+    that farm. A pen list opens only for a farm and group pair that exists.
     """
     records = list(
         db.scalars(
@@ -198,27 +222,23 @@ def feed_rations_report(
     )
     herd_buckets: dict[str, list[FeedRateRecord]] = {}
     farm_buckets: dict[str, dict[str, list[FeedRateRecord]]] = {}
-    farm_labels: dict[str, str] = {}
     for record in records:
         group_id = classify_ration(record.ration_name, record.group_name)
         herd_buckets.setdefault(group_id, []).append(record)
-        farm_key = _farm_key(record)
-        farm_buckets.setdefault(farm_key, {}).setdefault(group_id, []).append(record)
-        display = _farm_display(record)
-        current = farm_labels.get(farm_key)
-        if current is None or (display and current in {farm_key, "Farm"} and display != current):
-            farm_labels[farm_key] = display
+        farm_code = farm_code_from_pen(record.group_name)
+        if farm_code:
+            farm_buckets.setdefault(farm_code, {}).setdefault(group_id, []).append(record)
 
     groups = _groups_from_buckets(herd_buckets)
-    farms = []
-    for farm_key in sorted(farm_buckets, key=lambda key: (farm_labels[key].casefold(), key)):
-        farms.append(
-            {
-                "id": farm_key,
-                "name": farm_labels[farm_key],
-                "groups": _groups_from_buckets(farm_buckets[farm_key]),
-            }
-        )
+    farms = [
+        {
+            "id": farm_code,
+            "name": farm_code,
+            "groups": _groups_from_buckets(farm_buckets[farm_code]),
+        }
+        for farm_code in HERD_FARM_OPTIONS
+        if farm_buckets.get(farm_code)
+    ]
 
     farm = next((item for item in farms if item["id"] == selected_farm), None)
     farm_groups = {group["id"] for group in farm["groups"]} if farm else set()
