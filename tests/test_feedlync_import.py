@@ -603,6 +603,10 @@ class ImportStorageTests(unittest.TestCase):
                     return_value={"rows_imported": 4, "month": "2026-08"},
                 ) as usage,
                 patch(
+                    "services.feed_import.import_feed_dmi",
+                    return_value={"rows_imported": 5, "month": "2026-09"},
+                ) as dmi,
+                patch(
                     "services.feed_import.import_operator_accuracy",
                     return_value={"operators": 2, "month": "2026-09"},
                 ) as operators,
@@ -611,16 +615,61 @@ class ImportStorageTests(unittest.TestCase):
                 due = run_scheduled_import(db, today=dt.date(2026, 9, 2))
             self.assertEqual(rate.call_count, 2)
             usage.assert_called_once()
+            daily_months = [
+                dt.date(2026, 9, 1),
+                dt.date(2026, 9, 1),
+                dt.date(2026, 8, 1),
+            ]
+            self.assertEqual(
+                [call.kwargs["month"] for call in dmi.call_args_list],
+                daily_months,
+            )
             self.assertEqual(
                 [call.kwargs["month"] for call in operators.call_args_list],
-                [dt.date(2026, 9, 1), dt.date(2026, 9, 1), dt.date(2026, 8, 1)],
+                daily_months,
             )
             self.assertIsNone(skipped["usage"])
+            self.assertEqual(len(skipped["dmi"]), 1)
+            self.assertEqual(len(skipped["operators"]), 1)
+            self.assertFalse(skipped["failed"])
             self.assertEqual(due["usage"]["month"], "2026-08")
+            self.assertEqual(len(due["dmi"]), 2)
             self.assertEqual(len(due["operators"]), 2)
+            self.assertFalse(due["failed"])
             self.assertIsNone(
                 import_previous_month_usage_if_due(db, today=dt.date(2026, 9, 1))
             )
+        finally:
+            db.close()
+
+    def test_scheduled_run_keeps_going_when_dry_matter_intake_fails(self):
+        db = SessionLocal()
+        try:
+            with (
+                patch(
+                    "services.feed_import.import_feed_rate",
+                    return_value={"rows_imported": 1, "ration_names": ["Milkers"]},
+                ),
+                patch(
+                    "services.feed_import.import_feed_usage",
+                    return_value={"rows_imported": 1, "month": "2026-08"},
+                ),
+                patch(
+                    "services.feed_import.import_feed_dmi",
+                    side_effect=ValueError("no intake"),
+                ),
+                patch(
+                    "services.feed_import.import_operator_accuracy",
+                    return_value={"operators": 1, "month": "2026-09"},
+                ) as operators,
+            ):
+                result = run_scheduled_import(db, today=dt.date(2026, 9, 2))
+            self.assertEqual(operators.call_count, 2)
+            self.assertEqual(result["dmi"], [])
+            self.assertIn("no intake", result["dmi_error"])
+            self.assertIsNone(result["feed_rate_error"])
+            self.assertIsNone(result["operators_error"])
+            self.assertTrue(result["failed"])
         finally:
             db.close()
 
