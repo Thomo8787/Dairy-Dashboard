@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Import feed rate data from Feedlync (for Render cron or manual runs).
+"""Import feed data from Feedlync (for Render cron or manual runs).
 
-On every run, also import this month's operator load accuracy from Feedlync
-mixes. On the 2nd of the month (Europe/London), also import last month's Feed
-Usage Loaded Mixes totals and last month's operator accuracy.
+On every run, import the current recipe, this month's dry matter intake, and
+this month's operator load accuracy. On the 2nd of the month (Europe/London),
+also import last month's Feed Usage Loaded Mixes totals, last month's dry
+matter intake, and last month's operator accuracy.
 
 Usage:
   python scripts/import_feed_data.py
@@ -51,6 +52,19 @@ def main() -> int:
             print(f"Usage import: {usage['latest_import']}")
     if result.get("usage_error"):
         print(f"Feed usage import failed: {result['usage_error']}", file=sys.stderr)
+
+    for intake in result.get("dmi") or []:
+        print(
+            f"Imported {intake['rows_imported']:,} dry matter intake rows "
+            f"for {intake['month']}"
+        )
+        if intake.get("latest_import"):
+            print(f"Dry matter intake import: {intake['latest_import']}")
+    if result.get("dmi_error"):
+        print(
+            f"Dry matter intake import failed: {result['dmi_error']}",
+            file=sys.stderr,
+        )
 
     for operators in result.get("operators") or []:
         print(

@@ -413,8 +413,21 @@ def import_previous_month_usage_if_due(
     return import_feed_usage(db, month=month)
 
 
+def _scheduled_months(today: dt.date) -> list[dt.date]:
+    """This calendar month, plus the previous month on the 2nd (UK)."""
+    months = [today.replace(day=1)]
+    previous = previous_month_usage_import_month(today)
+    if previous is not None:
+        months.append(previous)
+    return months
+
+
 def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
-    """Refresh feed rate, and on the 2nd (UK) also import the previous month."""
+    """Refresh feed rate, this month's dry matter intake, and operator accuracy.
+
+    On the 2nd (UK), also import the previous month's usage, dry matter
+    intake, and operator accuracy.
+    """
     on_date = today or uk_today()
     rate_error = None
     rate = None
@@ -432,13 +445,21 @@ def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[s
         usage_error = public_error(exc)
         logger.error("Feed usage import failed: %s", usage_error)
 
-    operator_months = [on_date.replace(day=1)]
-    previous = previous_month_usage_import_month(on_date)
-    if previous is not None:
-        operator_months.append(previous)
+    daily_months = _scheduled_months(on_date)
+    dmi_results: list[dict[str, Any]] = []
+    dmi_errors: list[str] = []
+    for month in daily_months:
+        try:
+            dmi_results.append(import_feed_dmi(db, month=month))
+        except Exception as exc:
+            message = public_error(exc)
+            dmi_errors.append(message)
+            logger.error("Dry matter intake import failed: %s", message)
+    dmi_error = "; ".join(dmi_errors) or None
+
     operator_results: list[dict[str, Any]] = []
     operator_errors: list[str] = []
-    for month in operator_months:
+    for month in daily_months:
         try:
             operator_results.append(import_operator_accuracy(db, month=month))
         except Exception as exc:
@@ -451,9 +472,11 @@ def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[s
         "feed_rate_error": rate_error,
         "usage": usage,
         "usage_error": usage_error,
+        "dmi": dmi_results,
+        "dmi_error": dmi_error,
         "operators": operator_results,
         "operators_error": operators_error,
-        "failed": bool(rate_error or usage_error or operators_error),
+        "failed": bool(rate_error or usage_error or dmi_error or operators_error),
     }
 
 
