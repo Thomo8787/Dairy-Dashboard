@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+
+{% block page_heading %}{{ page_heading }}{% endblock %}
+
+{% block extra_styles %}
+    main { max-width: none; }
+    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
+    .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
+    .feed-status { margin: 0 0 1rem; }
+    .ration-groups {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
+      gap: 0.85rem;
+      margin: 0 0 1.25rem;
+    }
+    .ration-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.35rem;
+      text-align: center;
+      text-decoration: none;
+      color: inherit;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 0.9rem 0.6rem 0.85rem;
+    }
+    .ration-group:hover { border-color: #9eb5a6; }
+    .ration-group:focus-visible { outline: 3px solid #f6e27a; outline-offset: 2px; }
+    .ration-group.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47, 107, 69, 0.25); }
+    .ration-group-name {
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .ration-group-meta, .ration-group-action { color: var(--muted); font-size: 0.78rem; }
+    .ration-group-action { font-weight: 600; color: var(--accent); }
+    .ration-gauge { display: flex; flex-direction: column; align-items: center; }
+    .ration-gauge-ring {
+      width: 7.4rem;
+      height: 7.4rem;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: conic-gradient(var(--gauge) calc(var(--fill) * 1%), #e3ebe5 0);
+    }
+    .ration-gauge-hole {
+      width: 5.35rem;
+      height: 5.35rem;
+      border-radius: 50%;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.05;
+    }
+    .ration-gauge-value {
+      font-size: 1.35rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--gauge);
+    }
+    .ration-gauge-target { color: var(--muted); font-size: 0.68rem; margin-top: 0.15rem; }
+    .tone-red { --gauge: #b42318; }
+    .tone-green { --gauge: #1f7a4c; }
+    .tone-orange { --gauge: #d97706; }
+    .tone-unknown { --gauge: #5d6f63; }
+    .ration-pens-panel {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 1rem 1rem 1.1rem;
+    }
+    .ration-pens-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.75rem;
+      margin-bottom: 0.85rem;
+    }
+    .ration-pens-head h2 { margin: 0; font-size: 1.05rem; letter-spacing: 0.03em; }
+    .ration-pens-head a { color: var(--accent); font-weight: 600; }
+    .ration-pens {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+      gap: 0.85rem;
+    }
+    .ration-pen {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 0.85rem;
+      display: flex;
+      gap: 0.85rem;
+      align-items: center;
+    }
+    .ration-pen h3 { margin: 0 0 0.15rem; font-size: 1rem; }
+    .ration-pen-recipe { margin: 0 0 0.45rem; color: var(--muted); font-size: 0.82rem; }
+    .ration-pen dl { display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.75rem; margin: 0; }
+    .ration-pen dt { color: var(--muted); font-size: 0.75rem; }
+    .ration-pen dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 0.85rem; text-align: right; }
+    @media (max-width: 700px) {
+      .ration-pen { flex-direction: column; align-items: stretch; }
+      .ration-gauge { align-self: center; }
+    }
+{% endblock %}
+
+{% block content %}
+  <form class="feed-toolbar" method="post" action="{{ url_for('feed_rations_refresh') }}" id="import-form">
+    {% if report.selected_group %}
+      <input type="hidden" name="group" value="{{ report.selected_group }}">
+    {% endif %}
+    <button class="btn" type="submit">Refresh from Feedlync</button>
+  </form>
+  <p class="feed-status" id="import-status" role="status"></p>
+  {% if report.row_count %}
+    <p class="feed-meta">
+      {% if report.farm_label %}{{ report.farm_label }}. {% endif %}
+      {% if report.scraped_date %}Recipe on {{ report.scraped_date }}. {% endif %}
+      {% if report.latest_import %}Latest import {{ report.latest_import }}.{% endif %}
+    </p>
+    <div class="ration-groups">
+      {% for group in report.groups %}
+        <a
+          class="ration-group {% if group.id == report.selected_group %}is-selected{% endif %}"
+          data-group="{{ group.id }}"
+          data-tone="{{ group.tone }}"
+          href="{% if group.id == report.selected_group %}{{ url_for('feed_rations') }}{% else %}{{ url_for('feed_rations', group=group.id) }}#pens{% endif %}"
+          aria-expanded="{{ 'true' if group.id == report.selected_group else 'false' }}"
+        >
+          <div class="ration-gauge tone-{{ group.tone }}" style="--fill: {{ '%.1f'|format(group.fill) }};">
+            <div class="ration-gauge-ring">
+              <div class="ration-gauge-hole">
+                <span class="ration-gauge-value">{{ "{:,.1f}".format(group.feed_percent) if group.feed_percent is not none else "—" }}</span>
+                <span class="ration-gauge-target">Target 100</span>
+              </div>
+            </div>
+          </div>
+          <span class="ration-group-name">{{ group.label }}</span>
+          <span class="ration-group-meta">{{ group.pen_count }} pen{{ 's' if group.pen_count != 1 else '' }}{% if group.cow_count %} · {{ "{:,.0f}".format(group.cow_count) }} cows{% endif %}</span>
+          <span class="ration-group-action">{% if group.id == report.selected_group %}Hide pens{% else %}Show pens{% endif %}</span>
+        </a>
+      {% endfor %}
+    </div>
+    {% for group in report.groups if group.id == report.selected_group %}
+      <section class="ration-pens-panel" id="pens" aria-label="{{ group.label }} pens">
+        <div class="ration-pens-head">
+          <h2>{{ group.label }} pens</h2>
+          <a href="{{ url_for('feed_rations') }}">All groups</a>
+        </div>
+        <div class="ration-pens">
+          {% for pen in group.pens %}
+            <article class="ration-pen" data-pen="{{ pen.name }}" data-tone="{{ pen.tone }}">
+              <div class="ration-gauge tone-{{ pen.tone }}" style="--fill: {{ '%.1f'|format(pen.fill) }};">
+                <div class="ration-gauge-ring">
+                  <div class="ration-gauge-hole">
+                    <span class="ration-gauge-value">{{ "{:,.1f}".format(pen.feed_percent) if pen.feed_percent is not none else "—" }}</span>
+                    <span class="ration-gauge-target">Target 100</span>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <h3>{{ pen.name or "Pen" }}</h3>
+                {% if pen.ration_name and pen.ration_name != pen.name %}
+                  <p class="ration-pen-recipe">{{ pen.ration_name }}</p>
+                {% endif %}
+                <dl>
+                  <dt>Cows</dt>
+                  <dd>{{ "{:,.0f}".format(pen.cow_count) if pen.cow_count is not none else "" }}</dd>
+                  <dt>Fresh kg</dt>
+                  <dd>{{ "{:,.0f}".format(pen.total_fresh) if pen.total_fresh is not none else "" }}</dd>
+                  <dt>DM kg</dt>
+                  <dd>{{ "{:,.0f}".format(pen.total_dm) if pen.total_dm is not none else "" }}</dd>
+                  <dt>DM kg/cow</dt>
+                  <dd>{{ "{:,.2f}".format(pen.dm_kg_per_cow) if pen.dm_kg_per_cow is not none else "" }}</dd>
+                  <dt>Cost</dt>
+                  <dd>{{ "£{:,.2f}".format(pen.cost) if pen.cost is not none else "" }}</dd>
+                </dl>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      </section>
+    {% endfor %}
+  {% else %}
+    <p class="feed-meta">No feed rate imported yet.</p>
+  {% endif %}
+  <script>
+    (function () {
+      const statusUrl = {{ url_for('feed_rate_status') | tojson }};
+      const pageUrl = {{ url_for('feed_rations', group=report.selected_group) | tojson }};
+      const shouldPoll = {{ importing | tojson }};
+      const statusEl = document.getElementById("import-status");
+      const form = document.getElementById("import-form");
+      form.addEventListener("submit", function () {
+        sessionStorage.setItem("feed-rations-import", "1");
+      });
+      function show(data) {
+        statusEl.textContent = data.message || "";
+      }
+      async function poll() {
+        const response = await fetch(statusUrl, { headers: { "Accept": "application/json" } });
+        if (!response.ok) return;
+        const data = await response.json();
+        show(data);
+        if (data.status === "running") {
+          window.setTimeout(poll, 3000);
+          return;
+        }
+        if (sessionStorage.getItem("feed-rations-import") === "1" && data.status === "complete") {
+          sessionStorage.removeItem("feed-rations-import");
+          window.location.href = pageUrl;
+        }
+      }
+      if (shouldPoll || sessionStorage.getItem("feed-rations-import") === "1") poll();
+    })();
+  </script>
+{% endblock %}
