@@ -117,6 +117,42 @@
       .ration-pen { flex-direction: column; align-items: stretch; }
       .ration-gauge { align-self: center; }
     }
+    @media (max-width: 520px) {
+      .ration-groups {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+        margin-bottom: 0.85rem;
+      }
+      .ration-farm { margin-bottom: 0.9rem; }
+      .ration-farm-name { margin-bottom: 0.4rem; font-size: 0.95rem; }
+      .ration-group {
+        min-width: 0;
+        padding: 0.45rem 0.35rem 0.4rem;
+        gap: 0.2rem;
+        border-radius: 12px;
+      }
+      .ration-group .ration-gauge-ring {
+        width: 4.6rem;
+        height: 4.6rem;
+      }
+      .ration-group .ration-gauge-hole {
+        width: 3.35rem;
+        height: 3.35rem;
+      }
+      .ration-group .ration-gauge-value { font-size: 0.95rem; }
+      .ration-group .ration-gauge-target { font-size: 0.58rem; margin-top: 0.05rem; }
+      .ration-group-name {
+        font-size: 0.68rem;
+        letter-spacing: 0.02em;
+        line-height: 1.15;
+      }
+      .ration-group-meta { font-size: 0.62rem; line-height: 1.2; }
+      .ration-group .btn {
+        padding: 0.28rem 0.3rem;
+        font-size: 0.68rem;
+        border-radius: 8px;
+      }
+    }
 {% endblock %}
 
 {% block content %}
