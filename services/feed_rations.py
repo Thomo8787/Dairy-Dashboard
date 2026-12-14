@@ -144,8 +144,49 @@ def _pen_view(record: FeedRateRecord) -> dict[str, Any]:
     }
 
 
-def feed_rations_report(db: Session, *, selected_group: str | None = None) -> dict[str, Any]:
-    """Group the current feed-rate snapshot into gauge headings and their pens."""
+def _farm_key(record: FeedRateRecord) -> str:
+    return (record.farm_id or "").strip() or (record.farm_name or "").strip() or "farm"
+
+
+def _farm_display(record: FeedRateRecord) -> str:
+    return (record.farm_name or "").strip() or (record.farm_id or "").strip() or "Farm"
+
+
+def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
+    percent = combined_feed_percent(rows)
+    pens = [_pen_view(row) for row in rows]
+    pens.sort(key=lambda pen: ((pen["name"] or "").casefold(), (pen["ration_name"] or "").casefold()))
+    return {
+        "id": group_id,
+        "label": _GROUP_LABELS[group_id],
+        "feed_percent": percent,
+        "fill": gauge_fill(percent),
+        "tone": gauge_tone(percent),
+        "pen_count": len(pens),
+        "cow_count": sum(float(row.cow_count or 0) for row in rows),
+        "pens": pens,
+    }
+
+
+def _groups_from_buckets(buckets: dict[str, list[FeedRateRecord]]) -> list[dict[str, Any]]:
+    return [
+        _group_view(group_id, buckets[group_id])
+        for group_id in DISPLAY_ORDER
+        if buckets.get(group_id)
+    ]
+
+
+def feed_rations_report(
+    db: Session,
+    *,
+    selected_group: str | None = None,
+    selected_farm: str | None = None,
+) -> dict[str, Any]:
+    """Group the current feed-rate snapshot into herd gauges and one set per farm.
+
+    Herd gauges use every pen. Each farm set uses only that farm's pens. A pen
+    list opens only for a farm and group pair that exists in the snapshot.
+    """
     records = list(
         db.scalars(
             select(FeedRateRecord).order_by(
@@ -155,40 +196,40 @@ def feed_rations_report(db: Session, *, selected_group: str | None = None) -> di
             )
         ).all()
     )
-    buckets: dict[str, list[FeedRateRecord]] = {}
+    herd_buckets: dict[str, list[FeedRateRecord]] = {}
+    farm_buckets: dict[str, dict[str, list[FeedRateRecord]]] = {}
+    farm_labels: dict[str, str] = {}
     for record in records:
         group_id = classify_ration(record.ration_name, record.group_name)
-        buckets.setdefault(group_id, []).append(record)
+        herd_buckets.setdefault(group_id, []).append(record)
+        farm_key = _farm_key(record)
+        farm_buckets.setdefault(farm_key, {}).setdefault(group_id, []).append(record)
+        display = _farm_display(record)
+        current = farm_labels.get(farm_key)
+        if current is None or (display and current in {farm_key, "Farm"} and display != current):
+            farm_labels[farm_key] = display
 
-    groups = []
-    for group_id in DISPLAY_ORDER:
-        rows = buckets.get(group_id)
-        if not rows:
-            continue
-        percent = combined_feed_percent(rows)
-        pens = [_pen_view(row) for row in rows]
-        pens.sort(key=lambda pen: ((pen["name"] or "").casefold(), (pen["ration_name"] or "").casefold()))
-        cows = sum(float(row.cow_count or 0) for row in rows)
-        groups.append(
+    groups = _groups_from_buckets(herd_buckets)
+    farms = []
+    for farm_key in sorted(farm_buckets, key=lambda key: (farm_labels[key].casefold(), key)):
+        farms.append(
             {
-                "id": group_id,
-                "label": _GROUP_LABELS[group_id],
-                "feed_percent": percent,
-                "fill": gauge_fill(percent),
-                "tone": gauge_tone(percent),
-                "pen_count": len(pens),
-                "cow_count": cows,
-                "pens": pens,
+                "id": farm_key,
+                "name": farm_labels[farm_key],
+                "groups": _groups_from_buckets(farm_buckets[farm_key]),
             }
         )
 
-    known = {group["id"] for group in groups}
-    selected = selected_group if selected_group in known else None
+    farm = next((item for item in farms if item["id"] == selected_farm), None)
+    farm_groups = {group["id"] for group in farm["groups"]} if farm else set()
+    selected = selected_group if farm and selected_group in farm_groups else None
     latest = db.scalar(select(func.max(FeedRateRecord.import_timestamp)))
     scraped = db.scalar(select(func.max(FeedRateRecord.scraped_date)))
     return {
         "groups": groups,
+        "farms": farms,
         "selected_group": selected,
+        "selected_farm": farm["id"] if selected else None,
         "farm_label": _farm_label([record.farm_name for record in records]),
         "row_count": len(records),
         "latest_import": _fmt_when(latest),

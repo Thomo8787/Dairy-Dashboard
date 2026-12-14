@@ -67,8 +67,9 @@ def register_feed_routes(app, page_context_fn):
     @permission_required("perm_feed")
     def feed_rations():
         selected = (request.args.get("group") or "").strip() or None
+        farm = (request.args.get("farm") or "").strip() or None
         with get_session() as db:
-            report = feed_rations_report(db, selected_group=selected)
+            report = feed_rations_report(db, selected_group=selected, selected_farm=farm)
         return render_template(
             "feed/rations.html",
             report=report,
@@ -85,7 +86,8 @@ def register_feed_routes(app, page_context_fn):
     def feed_rations_refresh():
         start_feed_rate_import()
         group = (request.form.get("group") or "").strip()
-        return redirect(url_for("feed_rations", importing=1, group=group or None))
+        farm = (request.form.get("farm") or "").strip()
+        return redirect(url_for("feed_rations", importing=1, group=group or None, farm=farm or None))
 
     @app.route("/feed/usage")
     @permission_required("perm_feed")
