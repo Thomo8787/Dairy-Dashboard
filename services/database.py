@@ -1304,6 +1304,24 @@ class FeedUsageRecord(Base):
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class FeedOperatorRecord(Base):
+    """Daily Feedlync mix load accuracy for one operator."""
+
+    __tablename__ = "feed_operator_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    farm_name = Column(String(255), nullable=False, default="")
+    period_start = Column(Date, nullable=False, index=True)
+    period_end = Column(Date, nullable=False)
+    operator_id = Column(String(64), nullable=False, default="", index=True)
+    operator_name = Column(String(255), nullable=False, default="")
+    accuracy_date = Column(Date, index=True)
+    error_percent = Column(Float)
+    accuracy_percent = Column(Float)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 def _normalize_database_url(url: str) -> str:
     """Normalize DB URLs for SQLAlchemy. Add SSL for remote Postgres only."""
     if url.startswith("sqlite:"):

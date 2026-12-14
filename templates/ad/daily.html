@@ -177,49 +177,6 @@
   {% endfor %}
 
   <div class="ad-panel {% if view == 'photos' %}is-active{% endif %}" data-ad-panel="photos" role="tabpanel">
-    <section class="panel ad-schedule">
-      <h2>Which meters need a photo</h2>
-      <p class="lead">Tick the weekdays for each meter. On that weekday, the reading form asks for a photo of it.</p>
-      <label class="ad-filter" for="adMeterFilter">
-        <span class="sr-only">Find a meter</span>
-        <input class="field-input" id="adMeterFilter" type="search" placeholder="Find a meter" autocomplete="off">
-      </label>
-      <form method="post" action="{{ url_for('ad_daily', date=entry_date.isoformat()) }}">
-        <input type="hidden" name="action" value="schedule">
-        <input type="hidden" name="entry_date" value="{{ entry_date.isoformat() }}">
-        <input type="hidden" name="view" value="photos">
-        {% for group in photo_groups %}
-          <section class="ad-group">
-            <h2>{{ group.name }}</h2>
-            {% for field in group.fields %}
-              <div class="ad-meter" data-ad-meter="{{ (field.code ~ ' ' ~ field.label)|lower }}">
-                <p class="ad-meter-name">
-                  {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
-                  {{ field.label }}
-                </p>
-                <div class="ad-days" role="group" aria-label="Photo days for {{ field.label }}">
-                  {% for day_index, day_label in weekdays %}
-                    <label class="ad-day">
-                      <input
-                        type="checkbox"
-                        name="days_{{ field.key }}"
-                        value="{{ day_index }}"
-                        {% if day_index in schedule.get(field.key, []) %}checked{% endif %}
-                      >
-                      <span>{{ day_label }}</span>
-                    </label>
-                  {% endfor %}
-                </div>
-              </div>
-            {% endfor %}
-          </section>
-        {% endfor %}
-        <div class="ad-savebar ad-savebar-inline">
-          <button class="btn ad-save" type="submit">Save photo days</button>
-        </div>
-      </form>
-    </section>
-
     <section class="panel">
       <h2>Download photos</h2>
       <p class="lead">Download every photo taken on this day, or every photo of one meter.</p>
@@ -264,6 +221,49 @@
           {% endfor %}
         </div>
       {% endif %}
+    </section>
+
+    <section class="panel ad-schedule">
+      <h2>Which meters need a photo</h2>
+      <p class="lead">Tick the weekdays for each meter. On that weekday, the reading form asks for a photo of it.</p>
+      <label class="ad-filter" for="adMeterFilter">
+        <span class="sr-only">Find a meter</span>
+        <input class="field-input" id="adMeterFilter" type="search" placeholder="Find a meter" autocomplete="off">
+      </label>
+      <form method="post" action="{{ url_for('ad_daily', date=entry_date.isoformat()) }}">
+        <input type="hidden" name="action" value="schedule">
+        <input type="hidden" name="entry_date" value="{{ entry_date.isoformat() }}">
+        <input type="hidden" name="view" value="photos">
+        {% for group in photo_groups %}
+          <section class="ad-group">
+            <h2>{{ group.name }}</h2>
+            {% for field in group.fields %}
+              <div class="ad-meter" data-ad-meter="{{ (field.code ~ ' ' ~ field.label)|lower }}">
+                <p class="ad-meter-name">
+                  {% if field.code %}<span class="ad-code">{{ field.code }}</span>{% endif %}
+                  {{ field.label }}
+                </p>
+                <div class="ad-days" role="group" aria-label="Photo days for {{ field.label }}">
+                  {% for day_index, day_label in weekdays %}
+                    <label class="ad-day">
+                      <input
+                        type="checkbox"
+                        name="days_{{ field.key }}"
+                        value="{{ day_index }}"
+                        {% if day_index in schedule.get(field.key, []) %}checked{% endif %}
+                      >
+                      <span>{{ day_label }}</span>
+                    </label>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endfor %}
+          </section>
+        {% endfor %}
+        <div class="ad-savebar ad-savebar-inline">
+          <button class="btn ad-save" type="submit">Save photo days</button>
+        </div>
+      </form>
     </section>
   </div>
 </div>

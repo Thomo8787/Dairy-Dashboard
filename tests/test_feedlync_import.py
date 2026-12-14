@@ -21,6 +21,7 @@ os.environ["FEEDLYNC_USERNAME"] = "sentinel-user@example.com"
 from services.auth import create_user  # noqa: E402
 from services.database import (  # noqa: E402
     FeedDmiRecord,
+    FeedOperatorRecord,
     FeedRateRecord,
     FeedUsageRecord,
     SessionLocal,
@@ -28,16 +29,20 @@ from services.database import (  # noqa: E402
 )
 from services.feed_import import (  # noqa: E402
     _dmi_status,
+    _operator_status,
     _rate_status,
     _usage_status,
     feed_dmi_report,
+    feed_operator_report,
     feed_rate_report,
     feed_usage_report,
     import_feed_dmi,
     import_feed_rate,
     import_feed_usage,
+    import_operator_accuracy,
     import_previous_month_usage_if_due,
     previous_month_usage_import_month,
+    resolve_operator_month,
     resolve_usage_month,
     run_scheduled_import,
 )
@@ -48,12 +53,15 @@ from services.feed_rations import (  # noqa: E402
     gauge_tone,
 )
 from services.feedlync_api import (  # noqa: E402
+    farm_local_range,
     fetch_dmi_rows,
     fetch_feed_rate_rows,
+    fetch_operator_accuracy_rows,
     fetch_usage_rows,
     inclusive_london_range,
     merge_usage_ingredients,
     month_bounds,
+    operator_accuracy_rows,
     previous_calendar_month,
     ration_to_rows,
     select_thomasson_farms,
@@ -238,6 +246,72 @@ class SelectionAndParsingTests(unittest.TestCase):
         self.assertEqual(encoded_start, "2026-08-01T00:00:00.000Z")
         self.assertEqual(encoded_end, "2026-09-01T00:00:00.000Z")
         self.assertEqual(resolve_usage_month("2026-08", today=dt.date(2026, 9, 7)), start)
+        self.assertEqual(
+            farm_local_range(start, end),
+            ("2026-08-01T00:00:00", "2026-08-31T23:59:59.999"),
+        )
+        self.assertEqual(
+            resolve_operator_month(None, today=dt.date(2026, 12, 14)),
+            dt.date(2026, 12, 1),
+        )
+        self.assertEqual(
+            resolve_operator_month("2026-11", today=dt.date(2026, 12, 14)),
+            dt.date(2026, 11, 1),
+        )
+
+    def test_operator_accuracy_uses_mix_error_and_skips_hidden_operators(self):
+        rows = operator_accuracy_rows(
+            [
+                {"id": "sam", "name": "Sam Jones", "isHidden": False},
+                {"id": "quiet", "name": "Quiet Lane"},
+                {"id": "hidden", "name": "Hidden Hand", "isHidden": True},
+            ],
+            [
+                {
+                    "id": "sam",
+                    "name": "Sam Jones",
+                    "dateAccuarcies": [
+                        {"date": "2026-12-01T00:00:00", "error": 2},
+                        {"date": "2026-12-02T00:00:00", "error": -4},
+                        {"date": "2026-12-03T00:00:00", "error": None},
+                        {"date": "2026-11-30T00:00:00", "error": 50},
+                    ],
+                },
+                {
+                    "id": "hidden",
+                    "name": "Hidden Hand",
+                    "dateAccuarcies": [{"date": "2026-12-04T00:00:00", "error": 20}],
+                },
+                {
+                    "operatorId": "relief",
+                    "operatorName": "Relief Cover",
+                    "dateAccuracies": [{"date": "2026-12-05", "accuracy": 88}],
+                },
+            ],
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 12, 1),
+            period_end=dt.date(2026, 12, 31),
+        )
+        by_name: dict[str, list[dict]] = {}
+        for row in rows:
+            by_name.setdefault(row["operator_name"], []).append(row)
+        self.assertEqual(set(by_name), {"Sam Jones", "Quiet Lane", "Relief Cover"})
+        sam = by_name["Sam Jones"]
+        self.assertEqual(len(sam), 2)
+        self.assertEqual(sam[0]["accuracy_date"], dt.date(2026, 12, 1))
+        self.assertEqual(sam[0]["error_percent"], 2)
+        self.assertEqual(sam[0]["accuracy_percent"], 98)
+        self.assertEqual(sam[1]["error_percent"], -4)
+        self.assertEqual(sam[1]["accuracy_percent"], 96)
+        quiet = by_name["Quiet Lane"][0]
+        self.assertIsNone(quiet["accuracy_date"])
+        self.assertIsNone(quiet["accuracy_percent"])
+        relief = by_name["Relief Cover"][0]
+        self.assertEqual(relief["operator_id"], "relief")
+        self.assertEqual(relief["accuracy_percent"], 88)
+        self.assertIsNone(relief["error_percent"])
+        self.assertNotIn("Hidden Hand", by_name)
 
     def test_public_errors_do_not_repeat_the_login(self):
         text = public_error(
@@ -274,6 +348,7 @@ class ImportStorageTests(unittest.TestCase):
             db.query(FeedRateRecord).delete()
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
+            db.query(FeedOperatorRecord).delete()
             db.commit()
         finally:
             db.close()
@@ -282,6 +357,9 @@ class ImportStorageTests(unittest.TestCase):
             status="idle", message="", rows_imported=0, latest_import=None, month=None
         )
         _dmi_status.update(
+            status="idle", message="", rows_imported=0, latest_import=None, month=None
+        )
+        _operator_status.update(
             status="idle", message="", rows_imported=0, latest_import=None, month=None
         )
 
@@ -415,6 +493,103 @@ class ImportStorageTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_operator_accuracy_import_uses_the_public_client_and_keeps_other_months(self):
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(
+                (
+                    request.url.path,
+                    request.headers.get("farm"),
+                    request.url.params.get("from"),
+                    request.url.params.get("to"),
+                )
+            )
+            if request.method == "POST":
+                return httpx.Response(200, json={"access_token": "access-token"})
+            if request.url.path.endswith("/farms/summary"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {"id": "other-id", "name": "Other Farm"},
+                        {"id": "thom-id", "name": "Thomasson Farms"},
+                    ],
+                )
+            if request.url.path.endswith("/Operators"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {"id": "sam", "name": "Sam Jones"},
+                        {"id": "hidden", "name": "Hidden Hand", "isHidden": True},
+                    ],
+                )
+            if request.url.path.endswith("/OperatorAccuracy"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": "sam",
+                            "name": "Sam Jones",
+                            "dateAccuarcies": [
+                                {"date": "2026-12-01T00:00:00", "error": 2.5}
+                            ],
+                        }
+                    ],
+                )
+            return httpx.Response(404)
+
+        db = SessionLocal()
+        try:
+            save_refresh_token(db, "stored-token")
+            db.add(
+                FeedOperatorRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    period_start=dt.date(2026, 11, 1),
+                    period_end=dt.date(2026, 11, 30),
+                    operator_id="keep",
+                    operator_name="Keep Me",
+                    accuracy_date=dt.date(2026, 11, 2),
+                    error_percent=1,
+                    accuracy_percent=99,
+                    import_timestamp=dt.datetime.now(dt.timezone.utc),
+                )
+            )
+            db.commit()
+            with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+                fetched = fetch_operator_accuracy_rows(
+                    db,
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    client=client,
+                )
+            accuracy_calls = [call for call in calls if call[0].endswith("/OperatorAccuracy")]
+            operator_calls = [call for call in calls if call[0].endswith("/Operators")]
+            self.assertEqual(accuracy_calls[0][1], "thom-id")
+            self.assertEqual(operator_calls[0][1], "thom-id")
+            self.assertNotIn("other-id", [call[1] for call in accuracy_calls + operator_calls])
+            self.assertEqual(accuracy_calls[0][2], "2026-12-01T00:00:00")
+            self.assertEqual(accuracy_calls[0][3], "2026-12-31T23:59:59.999")
+            self.assertEqual(fetched[0]["operator_name"], "Sam Jones")
+            self.assertEqual(fetched[0]["accuracy_percent"], 97.5)
+            self.assertNotIn("Hidden Hand", {row["operator_name"] for row in fetched})
+            with patch(
+                "services.feed_import.fetch_operator_accuracy_rows",
+                return_value=fetched,
+            ):
+                imported = import_operator_accuracy(db, month=dt.date(2026, 12, 1))
+            self.assertEqual(imported["operators"], 1)
+            report = feed_operator_report(db, month=dt.date(2026, 12, 1))
+            self.assertEqual(report["operators"][0]["load_accuracy"], 97.5)
+            self.assertEqual(report["operators"][0]["load_error"], 2.5)
+            self.assertEqual(report["operators"][0]["tone"], "green")
+            self.assertEqual(report["source"], "Feedlync mixes")
+            kept = db.query(FeedOperatorRecord).filter_by(operator_name="Keep Me").one()
+            self.assertEqual(kept.period_start, dt.date(2026, 11, 1))
+            self.assertNotIn(_SENTINEL_PASSWORD, report["source"])
+        finally:
+            db.close()
+
     def test_scheduled_run_refreshes_rate_and_usage_only_on_the_second(self):
         db = SessionLocal()
         try:
@@ -427,13 +602,22 @@ class ImportStorageTests(unittest.TestCase):
                     "services.feed_import.import_feed_usage",
                     return_value={"rows_imported": 4, "month": "2026-08"},
                 ) as usage,
+                patch(
+                    "services.feed_import.import_operator_accuracy",
+                    return_value={"operators": 2, "month": "2026-09"},
+                ) as operators,
             ):
                 skipped = run_scheduled_import(db, today=dt.date(2026, 9, 1))
                 due = run_scheduled_import(db, today=dt.date(2026, 9, 2))
             self.assertEqual(rate.call_count, 2)
             usage.assert_called_once()
+            self.assertEqual(
+                [call.kwargs["month"] for call in operators.call_args_list],
+                [dt.date(2026, 9, 1), dt.date(2026, 9, 1), dt.date(2026, 8, 1)],
+            )
             self.assertIsNone(skipped["usage"])
             self.assertEqual(due["usage"]["month"], "2026-08")
+            self.assertEqual(len(due["operators"]), 2)
             self.assertIsNone(
                 import_previous_month_usage_if_due(db, today=dt.date(2026, 9, 1))
             )
@@ -463,6 +647,7 @@ class FeedPageTests(unittest.TestCase):
             db.query(FeedRateRecord).delete()
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
+            db.query(FeedOperatorRecord).delete()
             imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
             db.add(
                 FeedRateRecord(
@@ -532,6 +717,7 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("Feed Rations", nav)
         self.assertIn("Feed Rate", nav)
         self.assertIn("Feed Usage", nav)
+        self.assertIn("Operators", nav)
         self.assertIn("Dry Matter Intake", nav)
 
     def test_import_action_starts_without_calling_feedlync_in_the_request(self):
@@ -561,13 +747,126 @@ class FeedPageTests(unittest.TestCase):
         self.assertEqual(client.get("/feed/rate").status_code, 302)
         self.assertEqual(client.get("/feed/rations").status_code, 302)
         self.assertEqual(client.get("/feed/usage").status_code, 302)
+        self.assertEqual(client.get("/feed/operators").status_code, 302)
         self.assertEqual(client.get("/feed/dmi").status_code, 302)
         self.assertEqual(client.post("/feed/rate/import").status_code, 302)
         self.assertEqual(client.post("/feed/rations/refresh").status_code, 302)
+        self.assertEqual(client.post("/feed/operators/import").status_code, 302)
         self.assertEqual(client.post("/feed/dmi/import").status_code, 302)
         anon = dashboard.app.test_client()
         self.assertEqual(anon.get("/feed/rate").status_code, 302)
         self.assertIn("/login", anon.get("/feed/usage").headers["Location"])
+        self.assertIn("/login", anon.get("/feed/operators").headers["Location"])
+
+    def test_operators_page_shows_each_operators_load_accuracy(self):
+        imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+        db = SessionLocal()
+        try:
+            db.add_all(
+                [
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="alex",
+                        operator_name="Alex Stone",
+                        accuracy_date=dt.date(2026, 12, 10),
+                        error_percent=20,
+                        accuracy_percent=80,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="quiet",
+                        operator_name="Quiet Lane",
+                        accuracy_date=None,
+                        error_percent=None,
+                        accuracy_percent=None,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="relief",
+                        operator_name="Relief Cover",
+                        accuracy_date=dt.date(2026, 12, 5),
+                        error_percent=12,
+                        accuracy_percent=88,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="sam",
+                        operator_name="Sam Jones",
+                        accuracy_date=dt.date(2026, 12, 1),
+                        error_percent=2,
+                        accuracy_percent=98,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="sam",
+                        operator_name="Sam Jones",
+                        accuracy_date=dt.date(2026, 12, 2),
+                        error_percent=-4,
+                        accuracy_percent=96,
+                        import_timestamp=imported,
+                    ),
+                ]
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        page = client.get("/feed/operators?month=2026-12").get_data(as_text=True)
+        self.assertIn("Load accuracy", page)
+        self.assertIn("Feedlync mixes", page)
+        self.assertIn("Thomasson Farms", page)
+        self.assertIn("December 2026", page)
+        self.assertIn("Import from Feedlync", page)
+        for name in ("Alex Stone", "Quiet Lane", "Relief Cover", "Sam Jones"):
+            self.assertIn(name, page)
+        self.assertLess(page.index("Alex Stone"), page.index("Quiet Lane"))
+        self.assertLess(page.index("Quiet Lane"), page.index("Relief Cover"))
+        self.assertLess(page.index("Relief Cover"), page.index("Sam Jones"))
+        self.assertIn('data-tone="red"', page)
+        self.assertIn('data-tone="unknown"', page)
+        self.assertIn('data-tone="orange"', page)
+        self.assertIn('data-tone="green"', page)
+        self.assertIn("80.0%", page)
+        self.assertIn("88.0%", page)
+        self.assertIn("97.0%", page)
+        self.assertIn("3.0%", page)
+        self.assertIn("No loads", page)
+        self.assertIn("2 Dec", page)
+        self.assertNotIn(_SENTINEL_PASSWORD, page)
+        self.assertNotIn("sentinel-user@example.com", page)
+        self.assertNotIn("Hidden Hand", page)
+
+        with patch(
+            "services.feed_routes.start_operator_accuracy_import",
+            return_value={"status": "running"},
+        ) as started:
+            response = client.post("/feed/operators/import", data={"month": "2026-12"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/feed/operators", response.headers["Location"])
+        self.assertIn("month=2026-12", response.headers["Location"])
+        started.assert_called_once()
+        self.assertEqual(started.call_args.args[0], dt.date(2026, 12, 1))
 
     def test_refresh_from_feedlync_reuses_the_feed_rate_import(self):
         client = dashboard.app.test_client()

@@ -115,6 +115,12 @@ NAV_ITEMS = [
                 "permission": "perm_feed",
             },
             {
+                "id": "feed-operators",
+                "label": "Operators",
+                "endpoint": "feed_operators",
+                "permission": "perm_feed",
+            },
+            {
                 "id": "feed-dmi",
                 "label": "Dry Matter Intake",
                 "endpoint": "feed_dmi",

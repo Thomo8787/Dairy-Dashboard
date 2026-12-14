@@ -1,4 +1,4 @@
-"""Feed Rate, Feed Rations, Feed Usage, and Dry Matter Intake pages."""
+"""Feed Rate, Feed Rations, Feed Usage, Operators, and Dry Matter Intake pages."""
 
 from __future__ import annotations
 
@@ -11,15 +11,20 @@ from services.database import get_session
 from services.feed_import import (
     dmi_month_choices,
     feed_dmi_report,
+    feed_operator_report,
     feed_rate_report,
     feed_usage_report,
     get_dmi_import_status,
+    get_operator_import_status,
     get_rate_import_status,
     get_usage_import_status,
+    operator_month_choices,
+    resolve_operator_month,
     resolve_usage_month,
     start_feed_dmi_import,
     start_feed_rate_import,
     start_feed_usage_import,
+    start_operator_accuracy_import,
     uk_today,
     usage_month_choices,
 )
@@ -135,6 +140,49 @@ def register_feed_routes(app, page_context_fn):
             return denied
         return jsonify(get_usage_import_status())
 
+    @app.route("/feed/operators")
+    @permission_required("perm_feed")
+    def feed_operators():
+        try:
+            month = resolve_operator_month(request.args.get("month"), today=uk_today())
+        except ValueError:
+            month = resolve_operator_month(None, today=uk_today())
+        with get_session() as db:
+            report = feed_operator_report(db, month=month)
+            months = operator_month_choices(db, today=uk_today())
+        if not any(choice["value"] == report["month"] for choice in months):
+            year, mon = report["month"].split("-")
+            months.append(
+                {
+                    "value": report["month"],
+                    "label": dt.date(int(year), int(mon), 1).strftime("%B %Y"),
+                }
+            )
+            months.sort(key=lambda choice: choice["value"], reverse=True)
+        return render_template(
+            "feed/operators.html",
+            report=report,
+            months=months,
+            importing=request.args.get("importing") == "1",
+            **_page(page_context_fn, active_nav="feed-operators", page_heading="Operators"),
+        )
+
+    @app.route("/feed/operators/import", methods=["POST"])
+    @permission_required("perm_feed")
+    def feed_operators_import():
+        try:
+            month = resolve_operator_month(request.form.get("month"), today=uk_today())
+        except ValueError:
+            month = resolve_operator_month(None, today=uk_today())
+        start_operator_accuracy_import(month)
+        return redirect(url_for("feed_operators", month=month.strftime("%Y-%m"), importing=1))
+
+    @app.route("/feed/api/operators/status")
+    def feed_operators_status():
+        denied = _deny_json()
+        if denied:
+            return denied
+        return jsonify(get_operator_import_status())
     @app.route("/feed/dmi")
     @permission_required("perm_feed")
     def feed_dmi():
