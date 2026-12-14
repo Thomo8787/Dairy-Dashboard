@@ -31,6 +31,15 @@ RATION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 _GROUP_ORDER = {group_id: index for index, (group_id, _label, _tokens) in enumerate(RATION_GROUPS)}
 _GROUP_LABELS = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
 _GROUP_LABELS["other"] = "OTHER"
+# Pens that would otherwise be Other. Read from the pen name only, so a
+# Milkers ration is not pulled apart and straw yard stays Other.
+_OTHER_PEN_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("dry-cows", "DRY COWS", ("dry", "far dome")),
+    ("pre-mixes", "PRE-MIXES", ("premix", "pre mix")),
+    ("fresh", "FRESH", ("fresh",)),
+)
+for _group_id, _label, _tokens in _OTHER_PEN_GROUPS:
+    _GROUP_LABELS[_group_id] = _label
 # A whole word in the pen name. "CO" must not match "cow" or "close".
 _PEN_FARM_TOKENS = {
     "bank": "BNK",
@@ -50,6 +59,9 @@ DISPLAY_ORDER = (
     "bulling-heifer",
     "pregnant-heifer",
     "youngstock",
+    "dry-cows",
+    "pre-mixes",
+    "fresh",
     "other",
 )
 
@@ -88,15 +100,34 @@ def classify_name(name: str | None) -> str | None:
     return None
 
 
+def _other_group_from_pen(pen_name: str | None) -> str | None:
+    """Dry Cows, Pre-Mixes, or FRESH when the pen name says so.
+
+    Far Dome and Close Drys are dry cows. Premix is Pre-Mixes. FRESH is
+    FRESH. A pen such as straw yard stays out.
+    """
+    text = _normalise(pen_name)
+    if not text:
+        return None
+    for group_id, _label, tokens in _OTHER_PEN_GROUPS:
+        if any(_contains(text, token) for token in tokens):
+            return group_id
+    return None
+
+
 def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
-    """Pick the most specific heading named by the ration or the pen."""
+    """Pick the most specific heading named by the ration or the pen.
+
+    Dry Cows, Pre-Mixes, and FRESH are read from the pen name only, and
+    only when the ration and the pen do not already name a heading.
+    """
     found = [
         group_id
         for group_id in (classify_name(ration_name), classify_name(pen_name))
         if group_id
     ]
     if not found:
-        return "other"
+        return _other_group_from_pen(pen_name) or "other"
     return min(found, key=lambda group_id: _GROUP_ORDER[group_id])
 
 
