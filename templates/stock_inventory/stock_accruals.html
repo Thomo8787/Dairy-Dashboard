@@ -115,6 +115,39 @@
     }
     #accruals-table .dcomp-mark.is-match { color: #1f7a4c; }
     #accruals-table .dcomp-mark.is-diff { color: #b42318; }
+    #accruals-table .frozen-tag {
+      margin-left: 0.4rem;
+      padding: 0.05rem 0.35rem;
+      border-radius: 4px;
+      background: #e8eef4;
+      color: #1e3a5f;
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+    #accruals-table .late-badge,
+    #accruals-table .live-closing {
+      margin-left: 0.35rem;
+      padding: 0.05rem 0.35rem;
+      border: none;
+      border-radius: 4px;
+      background: #fff4e5;
+      color: #9a4d00;
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #accruals-table .live-closing { background: #fdecea; color: #b42318; }
+    #accruals-table tr.late-detail td {
+      text-align: left;
+      white-space: normal;
+      background: #fffaf2;
+      font-size: 0.8125rem;
+    }
+    #accruals-table tr.late-detail ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+    #accruals-table tr.late-detail .late-note { margin: 0; color: var(--muted); }
     #accruals-table th .sales-toggle {
       background: transparent;
       border: none;
@@ -608,16 +641,15 @@
     function purchaseBodyCells(row, rows) {
       let html = "";
       if (rowsHaveTransferOn(rows)) {
-        html += `<td>${transferOnCount(row).toLocaleString("en-GB")}</td>`;
+        html += countCell(row, transferOnCount);
         if (purchasesExpanded) {
-          html += transferOnFarms(rows).map(name => {
-            const count = row.purchase_sources?.[name] || 0;
-            return `<td class="dest-col">${count.toLocaleString("en-GB")}</td>`;
-          }).join("");
+          html += transferOnFarms(rows).map(name =>
+            countCell(row, item => item.purchase_sources?.[name] || 0, "dest-col")
+          ).join("");
         }
       }
       if (rowsHaveOutsidePurchase(rows)) {
-        html += `<td>${outsidePurchaseCount(row).toLocaleString("en-GB")}</td>`;
+        html += countCell(row, outsidePurchaseCount);
       }
       return html;
     }
@@ -652,10 +684,7 @@
     }
 
     function countCells(row, names, lookup) {
-      return names.map(name => {
-        const count = lookup(row, name) || 0;
-        return `<td class="dest-col">${count.toLocaleString("en-GB")}</td>`;
-      }).join("");
+      return names.map(name => countCell(row, item => lookup(item, name) || 0, "dest-col")).join("");
     }
 
     function isYoungstockAgeBand(stockGroup) {
@@ -684,13 +713,13 @@
 
     function salesBodyCells(row, stockGroup) {
       if (!salesExpanded) {
-        return `<td>${collapsedSalesCount(stockGroup, row).toLocaleString("en-GB")}</td>`;
+        return countCell(row, item => collapsedSalesCount(stockGroup, item));
       }
       const reasons = visibleSalesReasons(stockGroup, cachedRows);
       if (!reasons.length) return `<td>0</td>`;
       const farms = transferOffExpandable(stockGroup, cachedRows) ? ourFarmColumns(cachedRows) : [];
       return reasons.map(reason => {
-        const cell = `<td>${shownCount(stockGroup, row, reason).toLocaleString("en-GB")}</td>`;
+        const cell = countCell(row, item => shownCount(stockGroup, item, reason));
         if (reason !== "Transfer" || !dairyExpanded || !farms.length) return cell;
         return cell + countCells(row, farms, (item, name) => dairySplit(item).ourFarms[name]);
       }).join("");
@@ -805,6 +834,131 @@
       return `<td class="dcomp-cell">${Number(value).toLocaleString("en-GB")}${mark}</td>`;
     }
 
+    const LATE_COLUMN_LABELS = {
+      sales: "Sales",
+      deaths: "Deaths",
+      births: "Births",
+      calvings: "Fresh Heifers",
+      purchases: "Purchases",
+      turned_12: "Turned 12",
+    };
+    const openLateMonths = new Set();
+
+    // One late animal as a one-animal row, so any cell's own count tells whether she belongs to it.
+    function lateEventRow(event) {
+      const row = {
+        opening: 0, closing: 0, sales_total: 0, deaths: 0, births: 0, calvings: 0, purchases: 0, turned_12: 0,
+        sales: {}, dairy_destinations: {}, purchase_sources: {},
+      };
+      if (event.column === "sales") {
+        row.sales[event.reason || "CULL"] = 1;
+        row.sales_total = 1;
+        if (event.dest) row.dairy_destinations[event.dest] = 1;
+      } else if (event.column === "purchases") {
+        row.purchases = 1;
+        if (event.source) row.purchase_sources[event.source] = 1;
+      } else {
+        row[event.column] = 1;
+      }
+      return row;
+    }
+
+    function formatEventDate(iso) {
+      if (!iso) return "";
+      return parseIsoDate(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    }
+
+    function describeLateEvent(event) {
+      const animal = event.etag || event.cow_id || "unknown animal";
+      const parts = [`${event.change > 0 ? "Added" : "Gone"}: ${animal}`];
+      if (event.cow_id && event.etag) parts[0] += ` (cow ${event.cow_id})`;
+      parts.push(`${event.event || ""} ${formatEventDate(event.date)}`.trim());
+      if (event.reason) parts.push(salesReasonHeading(event.reason) + (event.dest ? ` to ${event.dest}` : ""));
+      if (event.source) parts.push(event.source === "OUTSIDE" ? "outside purchase" : `from ${event.source}`);
+      if (event.remark) parts.push(`remark ${event.remark}`);
+      const column = LATE_COLUMN_LABELS[event.column] || event.column;
+      return `${column} · ${parts.join(" · ")}${event.farm ? ` · ${event.farm}` : ""}`;
+    }
+
+    function lateEventsFor(row, count) {
+      return (row.late_events || []).filter(event => count(lateEventRow(event)) !== 0);
+    }
+
+    function lateMark(row, count) {
+      if (!row.live) return "";
+      const diff = count(row.live) - count(row);
+      const events = lateEventsFor(row, count);
+      if (!diff && !events.length) return "";
+      const label = diff ? `${diff > 0 ? "+" : "−"}${Math.abs(diff).toLocaleString("en-GB")} late` : "late";
+      const title = events.length
+        ? events.map(describeLateEvent).join("\n")
+        : "Carried from late changes to earlier frozen months";
+      return `<button type="button" class="late-badge" data-month="${row.month_start}" title="${escapeHtml(title)}">${label}</button>`;
+    }
+
+    function countCell(row, count, className) {
+      const cls = className ? ` class="${className}"` : "";
+      return `<td${cls}>${count(row).toLocaleString("en-GB")}${lateMark(row, count)}</td>`;
+    }
+
+    function adjustmentNote(row) {
+      if (!row.adjustment) return "";
+      const n = Math.abs(row.adjustment).toLocaleString("en-GB");
+      return `Closing was backfilled from that month's DComp count. ${n} animal${Math.abs(row.adjustment) === 1 ? "" : "s"} of late changes made before the backfill can't be listed one by one.`;
+    }
+
+    function closingCell(row) {
+      const frozenClosing = row.closing.toLocaleString("en-GB");
+      if (!row.live) return `<td>${frozenClosing}</td>`;
+      const diff = row.live.closing - row.closing;
+      if (!diff && !(row.late_events || []).length) return `<td>${frozenClosing}</td>`;
+      const sign = diff > 0 ? "+" : diff < 0 ? "−" : "±";
+      const lines = (row.late_events || []).map(describeLateEvent);
+      const note = adjustmentNote(row);
+      if (note) lines.push(note);
+      return `<td>${frozenClosing}<button type="button" class="live-closing" data-month="${row.month_start}" title="${escapeHtml(lines.join("\n"))}">live ${row.live.closing.toLocaleString("en-GB")} (${sign}${Math.abs(diff).toLocaleString("en-GB")})</button></td>`;
+    }
+
+    function monthCell(row) {
+      let tag = "";
+      if (row.frozen || (row.frozen_farms || []).length) {
+        const when = row.frozen_at ? ` on ${formatEventDate(row.frozen_at.slice(0, 10))}` : "";
+        let title = row.frozen
+          ? `Figures fixed at month end${when}, when DComp was counted`
+          : `Fixed at month end for ${row.frozen_farms.join(", ")}; other farms are live`;
+        if (row.frozen_status === "backfilled") {
+          title = "Closing taken from that month's DComp count; the other figures are as they stood when the freeze was added";
+        }
+        tag = `<span class="frozen-tag" title="${escapeHtml(title)}">${row.frozen ? "frozen" : "part frozen"}</span>`;
+      }
+      return `<td>${row.event_month}${tag}</td>`;
+    }
+
+    function lateDetailRow(row) {
+      const events = row.late_events || [];
+      const note = adjustmentNote(row);
+      if (!row.live || (!events.length && !note)) return "";
+      const hidden = openLateMonths.has(row.month_start) ? "" : " hidden";
+      const items = events.map(event => `<li>${escapeHtml(describeLateEvent(event))}</li>`).join("");
+      const intro = events.length
+        ? `<p class="late-note">Changed in DairyComp after ${escapeHtml(row.event_month)} was frozen. The frozen figures stay; the live difference is shown beside them.</p>`
+        : "";
+      return `<tr class="late-detail" data-month="${row.month_start}"${hidden}><td colspan="99">${intro}${note ? `<p class="late-note">${escapeHtml(note)}</p>` : ""}${items ? `<ul>${items}</ul>` : ""}</td></tr>`;
+    }
+
+    function bindLateToggle() {
+      document.getElementById("table-body").addEventListener("click", event => {
+        const btn = event.target.closest(".late-badge, .live-closing");
+        if (!btn) return;
+        const month = btn.dataset.month;
+        const detail = document.querySelector(`#table-body tr.late-detail[data-month="${month}"]`);
+        if (!detail) return;
+        detail.hidden = !detail.hidden;
+        if (detail.hidden) openLateMonths.delete(month);
+        else openLateMonths.add(month);
+      });
+    }
+
     function cowSalesHeaderCells(rows) {
       return salesHeaderCells(rows, "cows");
     }
@@ -822,8 +976,7 @@
     function cowTransferOffCells(row, rows) {
       if (!rowsHaveOurFarmDairy(rows)) return "";
       const farms = dairyExpanded ? ourFarmColumns(rows) : [];
-      const count = dairySplit(row).ours;
-      return `<td>${count.toLocaleString("en-GB")}</td>${countCells(row, farms, (item, name) => dairySplit(item).ourFarms[name])}`;
+      return `${countCell(row, item => dairySplit(item).ours)}${countCells(row, farms, (item, name) => dairySplit(item).ourFarms[name])}`;
     }
 
     function cowTransferOffFooter(rows, isAverage) {
@@ -857,16 +1010,17 @@
       `;
       document.getElementById("table-body").innerHTML = rows.map(row => `
         <tr class="${row.warning ? "warn-row" : ""}">
-          <td>${row.event_month}</td>
-          <td>${row.opening.toLocaleString("en-GB")}</td>
+          ${monthCell(row)}
+          ${countCell(row, item => item.opening)}
           ${cowSalesBodyCells(row)}
-          <td>${row.deaths.toLocaleString("en-GB")}</td>
+          ${countCell(row, item => item.deaths)}
           ${cowTransferOffCells(row, rows)}
-          <td>${row.calvings.toLocaleString("en-GB")}</td>
+          ${countCell(row, item => item.calvings)}
           ${purchaseBodyCells(row, rows)}
-          <td>${row.closing.toLocaleString("en-GB")}</td>
+          ${closingCell(row)}
           ${dcompCell(row.dcomp, row.closing)}
         </tr>
+        ${lateDetailRow(row)}
       `).join("");
 
       const stats = computeTableStats(rows);
@@ -995,17 +1149,18 @@
       const showFresh = showFreshHeifersColumn(stockGroup);
       body.innerHTML = rows.map(row => `
         <tr class="${row.warning ? "warn-row" : ""}">
-          <td>${row.event_month}</td>
-          <td>${row.opening.toLocaleString("en-GB")}</td>
+          ${monthCell(row)}
+          ${countCell(row, item => item.opening)}
           ${salesBodyCells(row, stockGroup)}
-          <td>${row.deaths.toLocaleString("en-GB")}</td>
-          ${showBirths ? `<td>${row.births.toLocaleString("en-GB")}</td>` : ""}
-          ${showFresh ? `<td>${row.calvings.toLocaleString("en-GB")}</td>` : ""}
+          ${countCell(row, item => item.deaths)}
+          ${showBirths ? countCell(row, item => item.births) : ""}
+          ${showFresh ? countCell(row, item => item.calvings) : ""}
           ${purchaseBodyCells(row, rows)}
-          ${showTurned ? `<td>${(row.turned_12 || 0).toLocaleString("en-GB")}</td>` : ""}
-          <td>${row.closing.toLocaleString("en-GB")}</td>
+          ${showTurned ? countCell(row, item => item.turned_12 || 0) : ""}
+          ${closingCell(row)}
           ${dcompCell(row.dcomp, row.closing)}
         </tr>
+        ${lateDetailRow(row)}
       `).join("");
       renderTableFoot(rows, stockGroup);
     }
@@ -1102,6 +1257,7 @@
     bindExclusiveSlicers(".stock-group-slicer");
     bindDateInputs();
     bindSalesToggle();
+    bindLateToggle();
     document.getElementById("fiscal-year-select").addEventListener("change", () => {
       initialBoundsSynced = false;
       loadReport();
