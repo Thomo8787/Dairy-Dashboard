@@ -3289,6 +3289,111 @@ def _is_embryo_service(technician: str | None, breed_code: str | None) -> bool:
     return tech == _EMBRYO_TECHNICIAN or code == _EMBRYO_BREED_CODE
 
 
+TIMED_AI_BREED_CODE = "O"
+# SFR records Timed AI under breeding code V.
+TIMED_AI_BREED_CODE_BY_FARM = {"SFR": "V"}
+
+
+def is_timed_ai_service(farm: str | None, b: Any) -> bool:
+    """True when a BRED event's DairyComp B column (``cow_events.b``) marks it as Timed AI."""
+    code = str(b or "").strip().upper()
+    if not code:
+        return False
+    return code == TIMED_AI_BREED_CODE_BY_FARM.get(str(farm or ""), TIMED_AI_BREED_CODE)
+
+
+# Farm Fertility tiles with no target colouring. Preg rate, heat detection,
+# and conception rate keep their bands. Youngstock tiles are not affected.
+FARM_FERTILITY_ALWAYS_GREEN: tuple[str, ...] = (
+    "services",
+    "tai_services",
+    "days_to_first_service",
+    "days_open",
+    "in_calf_100",
+    "not_in_calf_200",
+)
+
+
+def paint_always_green_fertility(summary: Any) -> Any:
+    """Set the always-green farm Fertility tiles to green on a Home summary."""
+    farms = summary.get("farms") if isinstance(summary, dict) else None
+    if not isinstance(farms, list):
+        return summary
+    for row in farms:
+        if isinstance(row, dict) and row.get("farm"):
+            for metric in FARM_FERTILITY_ALWAYS_GREEN:
+                row[f"{metric}_status"] = "green"
+    return summary
+
+
+def herd_summary_missing_tai_services(summary: Any) -> bool:
+    """True when a saved Home snapshot has a farm row without TAi Services."""
+    farms = summary.get("farms") if isinstance(summary, dict) else None
+    if not isinstance(farms, list):
+        return False
+    return any(
+        isinstance(row, dict) and row.get("farm") and "tai_services" not in row
+        for row in farms
+    )
+
+
+def _cow_bred_rows_120(db: Session, farms: list[str], today: dt.date):
+    start_120 = today - dt.timedelta(days=120)
+    return db.execute(
+        select(
+            CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.lact,
+            CowEvent.dim,
+            CowEvent.event_date,
+            CowEvent.b,
+        )
+        .where(CowEvent.event == "BRED")
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date >= start_120)
+        .where(CowEvent.event_date <= today)
+        .where(CowEvent.lact >= 1)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
+
+
+def _tai_service_counts(bred_rows, farms: list[str], start_30: dt.date) -> dict[str, tuple[int, int]]:
+    """Timed AI cow services per farm: (last 30 days, last 120 days)."""
+    counts = {farm: [0, 0] for farm in farms}
+    for farm, _cow, _etag, _lact, _dim, event_date, breed_code in bred_rows:
+        if farm not in counts or not is_timed_ai_service(farm, breed_code):
+            continue
+        counts[farm][1] += 1
+        event_day = _coerce_date(event_date)
+        if isinstance(event_day, dt.date) and event_day >= start_30:
+            counts[farm][0] += 1
+    return {farm: (c30, c120) for farm, (c30, c120) in counts.items()}
+
+
+def _apply_tai_services(row: dict[str, Any], count_30: int, count_120: int) -> None:
+    row["tai_services"] = count_30
+    row["tai_services_avg_30d_120"] = round(count_120 / 4.0, 1)
+    row["tai_services_status"] = "green"
+
+
+def fill_tai_services(db: Session, summary: dict[str, Any]) -> None:
+    """Add TAi Services to the farm rows of a saved Home summary that lack it."""
+    farms = summary.get("farms")
+    if not isinstance(farms, list):
+        return
+    codes = [str(row["farm"]) for row in farms if isinstance(row, dict) and row.get("farm")]
+    if not codes:
+        return
+    today = dt.date.today()
+    counts = _tai_service_counts(
+        _cow_bred_rows_120(db, codes, today), codes, today - dt.timedelta(days=30)
+    )
+    for row in farms:
+        if isinstance(row, dict) and row.get("farm") and "tai_services" not in row:
+            _apply_tai_services(row, *counts[str(row["farm"])])
+
+
 def herd_summary_missing_embryo_conception(summary: Any) -> bool:
     """True when a saved Home snapshot has no youngstock embryo conception rate."""
     if not isinstance(summary, dict):
@@ -3631,6 +3736,9 @@ def _empty_home_herd_row(farm: str) -> dict[str, Any]:
         "services": 0,
         "services_avg_30d_120": 0.0,
         "services_status": "unknown",
+        "tai_services": 0,
+        "tai_services_avg_30d_120": 0.0,
+        "tai_services_status": "unknown",
         "days_to_first_service": None,
         "days_to_first_service_avg_120": None,
         "days_to_first_service_status": "unknown",
@@ -4228,22 +4336,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     rows = {code: _empty_home_herd_row(code) for code in farms}
     services_120 = {code: 0 for code in farms}
 
-    bred_rows = db.execute(
-        select(
-            CowEvent.farm,
-            CowEvent.cow_id,
-            CowEvent.etag,
-            CowEvent.lact,
-            CowEvent.dim,
-            CowEvent.event_date,
-        )
-        .where(CowEvent.event == "BRED")
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.event_date >= start_120)
-        .where(CowEvent.event_date <= today)
-        .where(CowEvent.lact >= 1)
-        .where(CowEvent.farm.in_(farms))
-    ).all()
+    bred_rows = _cow_bred_rows_120(db, farms, today)
+    for farm, counts in _tai_service_counts(bred_rows, farms, start_30).items():
+        _apply_tai_services(rows[farm], *counts)
     prior_rows = db.execute(
         select(CowEvent.farm, CowEvent.cow_id, CowEvent.etag, CowEvent.lact)
         .where(CowEvent.event == "BRED")
@@ -4262,7 +4357,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     served_before_30 = set(prior_before_120)
     window_30: list[tuple] = []
     earliest_120: dict[tuple, tuple] = {}
-    for farm, cow_id, etag, lact, dim, event_date in bred_rows:
+    for farm, cow_id, etag, lact, dim, event_date, _breed_code in bred_rows:
         if farm not in rows:
             continue
         event_day = _coerce_date(event_date)
@@ -4418,7 +4513,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         "beef_calves": beef_calves,
     }
     attach_health_tile_percents(db, summary)
-    return summary
+    return paint_always_green_fertility(summary)
 
 
 def youngstock_health_by_farm(db: Session) -> dict[str, dict[str, Any]]:

@@ -291,6 +291,11 @@
           <p class="widget-title" title="Cow services in the last 30 days">—</p>
           <p class="widget-sub" title="120-day cow services ÷ 4 (average per 30 days)">—</p>
         </a>
+        <a href="{{ url_for('events_breedings') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="tai_services" aria-label="{{ farm.code }} Timed AI services in the last 30 days">
+          <p class="widget-kicker">TAi Services</p>
+          <p class="widget-title" title="Cow Timed AI services in the last 30 days (breeding code {{ 'V' if farm.code == 'SFR' else 'O' }})">—</p>
+          <p class="widget-sub" title="120-day cow Timed AI services ÷ 4 (average per 30 days)">—</p>
+        </a>
         <a href="{{ url_for('events_breedings') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="days_to_first_service" aria-label="{{ farm.code }} days to first service">
           <p class="widget-kicker">Days to first service</p>
           <p class="widget-title" title="Average DIM at first service for cows first served in the last 30 days">—</p>
@@ -568,6 +573,7 @@
     pregnancy_rate: "pregnancy_rate_avg_120",
     heat_detection: "heat_detection_avg_120",
     services: "services_avg_30d_120",
+    tai_services: "tai_services_avg_30d_120",
     days_to_first_service: "days_to_first_service_avg_120",
     conception_rate: "conception_rate_avg_120",
     embryo_conception_rate: "embryo_conception_rate_avg_120",
