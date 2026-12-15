@@ -1,4 +1,5 @@
-{# Milk Collection entry: the green sidebar button, its modal and its save script.
+{# Milk Collection entry: the green sidebar button, its modal and its save script
+   (static/js/collection-entry.js).
    Shared by the Milk Collections and Milk per Cow pages. After a save it fires
    "milk-collection:saved" on document with detail { farm, farmName, loadsSaved, message }. #}
 
@@ -57,7 +58,9 @@
       display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center; margin-top: 0.5rem;
     }
     .add-modal-error { color: #b91c1c; font-size: 0.8125rem; margin: 0; }
-    .add-step[hidden] { display: none; }
+    .add-modal-status { color: var(--muted); font-size: 0.8125rem; margin: 0; }
+    .add-load-fields { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 0.75rem; }
+    .add-step[hidden], .add-modal-actions .btn[hidden] { display: none; }
 {% endmacro %}
 
 {% macro button() %}
@@ -93,6 +96,7 @@
       <form id="add-collection-form" class="add-form-grid add-step" hidden>
         <h2 id="add-form-title">Add Collection</h2>
         <input type="hidden" id="add-farm" value="">
+        <fieldset class="add-load-fields" id="add-collection-fields">
         {% for n in [1, 2, 3, 4, 5] %}
         <div class="load-row">
           <label>
@@ -125,12 +129,18 @@
           {% endif %}
         </div>
         {% endfor %}
+        </fieldset>
         <p class="help-text">Leave unused loads blank. Zero volume is ignored.</p>
-        <p class="add-modal-error" id="add-collection-error" hidden></p>
+        <p class="add-modal-status" id="add-collection-status" role="status" hidden></p>
+        <p class="add-modal-error" id="add-collection-error" role="alert" hidden></p>
         <div class="add-modal-actions">
           <button type="button" class="btn ghost" id="add-collection-back">Back</button>
           <button type="button" class="btn ghost" id="add-collection-cancel">Cancel</button>
-          <button type="submit" class="btn" id="add-collection-save">Save</button>
+          <button type="button" class="btn ghost" id="add-collection-reload" hidden>Load saved loads again</button>
+          <button type="submit" class="btn" id="add-collection-save">
+            <span class="btn-label">Save</span>
+            <span class="btn-busy"><span class="sync-spinner" aria-hidden="true"></span>Saving…</span>
+          </button>
         </div>
       </form>
     </div>
@@ -138,275 +148,21 @@
 {% endmacro %}
 
 {% macro script() %}
+<script src="{{ url_for('static', filename='js/collection-entry.js') }}"></script>
 <script>
-(function () {
-  const LOAD_COUNT = 5;
-  const modal = document.getElementById("add-collection-modal");
-  const stepFarm = document.getElementById("add-step-farm");
-  const stepDate = document.getElementById("add-step-date");
-  const stepForm = document.getElementById("add-collection-form");
-  let selectedFarmName = "";
-
-  function todayIsoLocal() {
-    const d = new Date();
-    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-  }
-
-  function formatDisplayDate(iso) {
-    if (!iso) return "";
-    const parts = iso.split("-");
-    if (parts.length !== 3) return iso;
-    const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  }
-
-  function showAddError(text) {
-    const err = document.getElementById("add-collection-error");
-    err.hidden = !text;
-    err.textContent = text || "";
-  }
-
-  function formatTemp(value) {
-    if (value == null || value === "") return "";
-    const n = Number(value);
-    if (Number.isNaN(n)) return "";
-    return n.toFixed(2);
-  }
-
-  async function postJson(url, body) {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Could not save");
-    return data;
-  }
-
-  async function postAllowingDuplicate(url, body) {
-    try {
-      return await postJson(url, body);
-    } catch (err) {
-      const message = err.message || "";
-      if (!/already been used/i.test(message) || body.allow_duplicate) throw err;
-      const sample = (message.match(/Sample (.+) has already/) || [])[1] || "This number";
-      const ok = window.confirm(sample + " has already been used. Are you sure you want to use it again?");
-      if (!ok) return null;
-      return postJson(url, Object.assign({}, body, { allow_duplicate: true }));
-    }
-  }
-
-  function openCollectionModal() {
-    stepFarm.hidden = false;
-    stepDate.hidden = true;
-    stepForm.hidden = true;
-    document.getElementById("add-farm").value = "";
-    selectedFarmName = "";
-    document.getElementById("add-date").value = todayIsoLocal();
-    document.getElementById("add-farm-grid").querySelectorAll(".slicer-btn").forEach((b) => {
-      b.classList.remove("selected");
-    });
-    showAddError("");
-    setMeterFieldsVisible(false);
-    modal.classList.add("open");
-    modal.setAttribute("aria-hidden", "false");
-  }
-
-  function closeCollectionModal() {
-    modal.classList.remove("open");
-    modal.setAttribute("aria-hidden", "true");
-  }
-
-  const METER_KEYS = ["morning", "afternoon", "evening"];
-
-  function meterModal() {
-    return document.querySelector("#add-collection-modal .add-modal");
-  }
-
-  function setMeterFieldsVisible(show) {
-    meterModal().classList.toggle("with-meters", !!show);
-  }
-
-  function clearMeterInputs() {
-    METER_KEYS.forEach((key) => {
-      document.getElementById("add-meter-" + key).value = "";
-    });
-  }
-
-  function fillMeters(meters) {
-    const data = meters || {};
-    METER_KEYS.forEach((key) => {
-      const value = data[key];
-      document.getElementById("add-meter-" + key).value = value == null ? "" : value;
-    });
-  }
-
-  function clearLoadInputs() {
-    for (let n = 1; n <= LOAD_COUNT; n++) {
-      document.getElementById("add-load" + n + "-vol").value = "";
-      document.getElementById("add-load" + n + "-temp").value = "";
-      document.getElementById("add-load" + n + "-sample").value = "";
-    }
-    clearMeterInputs();
-  }
-
-  function fillLoads(loads) {
-    clearLoadInputs();
-    (loads || []).forEach((load, idx) => {
-      const n = idx + 1;
-      if (n > LOAD_COUNT) return;
-      document.getElementById("add-load" + n + "-vol").value =
-        load.volume_litres != null ? load.volume_litres : "";
-      document.getElementById("add-load" + n + "-temp").value = formatTemp(load.temp_c);
-      document.getElementById("add-load" + n + "-sample").value = load.sample_id || "";
-    });
-  }
-
-  function showDateStep(farm, farmName) {
-    document.getElementById("add-farm").value = farm;
-    selectedFarmName = farmName || farm;
-    document.getElementById("add-date-title").textContent = "Collection date";
-    document.getElementById("add-date-help").textContent =
-      "Choose the collection date for " + selectedFarmName + ".";
-    const dateInput = document.getElementById("add-date");
-    if (!dateInput.value) dateInput.value = todayIsoLocal();
-    stepFarm.hidden = true;
-    stepDate.hidden = false;
-    stepForm.hidden = true;
-    dateInput.focus();
-    if (typeof dateInput.showPicker === "function") {
-      try { dateInput.showPicker(); } catch (err) { /* picker blocked if not from a user gesture */ }
-    }
-  }
-
-  async function showTicketForm() {
-    const farm = document.getElementById("add-farm").value;
-    const date = document.getElementById("add-date").value;
-    if (!farm || !date) return;
-    document.getElementById("add-form-title").textContent =
-      "Milk Collection · " + (selectedFarmName || farm) + " · " + formatDisplayDate(date);
-    clearLoadInputs();
-    setMeterFieldsVisible(farm === "ALH");
-    showAddError("");
-    stepFarm.hidden = true;
-    stepDate.hidden = true;
-    stepForm.hidden = false;
-    await loadExistingDay();
-  }
-
-  async function loadExistingDay() {
-    const farm = document.getElementById("add-farm").value;
-    const date = document.getElementById("add-date").value;
-    if (!farm || !date) return;
-    try {
-      const res = await fetch("/milk-quality/api/collections/manual?farm=" + encodeURIComponent(farm) + "&date=" + encodeURIComponent(date));
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return;
-      fillLoads(data.loads || []);
-      if (farm === "ALH") fillMeters(data.meters);
-    } catch (err) {
-      /* keep a blank form if nothing is saved yet */
-    }
-  }
-
-  document.getElementById("add-collection-btn").addEventListener("click", openCollectionModal);
-  document.getElementById("add-farm-cancel").addEventListener("click", closeCollectionModal);
-  document.getElementById("add-date-cancel").addEventListener("click", closeCollectionModal);
-  document.getElementById("add-collection-cancel").addEventListener("click", closeCollectionModal);
-  document.getElementById("add-date-back").addEventListener("click", () => {
-    stepDate.hidden = true;
-    stepFarm.hidden = false;
-    stepForm.hidden = true;
-  });
-  document.getElementById("add-collection-back").addEventListener("click", () => {
-    stepForm.hidden = true;
-    stepDate.hidden = false;
-    stepFarm.hidden = true;
-    showAddError("");
-  });
-  document.getElementById("add-date-continue").addEventListener("click", () => {
-    const date = document.getElementById("add-date").value;
-    if (!date) {
-      document.getElementById("add-date").reportValidity();
-      return;
-    }
-    showTicketForm();
-  });
-  modal.addEventListener("click", (e) => {
-    if (e.target.id === "add-collection-modal") closeCollectionModal();
-  });
-  document.getElementById("add-farm-grid").addEventListener("click", (e) => {
-    const btn = e.target.closest(".slicer-btn");
-    if (!btn) return;
-    document.getElementById("add-farm-grid").querySelectorAll(".slicer-btn").forEach((b) => {
-      b.classList.toggle("selected", b === btn);
-    });
-    showDateStep(btn.dataset.value, btn.dataset.name);
-  });
-  document.getElementById("add-date").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      document.getElementById("add-date-continue").click();
-    }
-  });
-
-  document.getElementById("add-collection-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    showAddError("");
-    const farm = document.getElementById("add-farm").value;
-    const date = document.getElementById("add-date").value;
-    const loads = [];
-    for (let n = 1; n <= LOAD_COUNT; n++) {
-      const volume = document.getElementById("add-load" + n + "-vol").value;
-      const temp = document.getElementById("add-load" + n + "-temp").value;
-      const sample = document.getElementById("add-load" + n + "-sample").value;
-      loads.push({
-        volume_litres: volume === "" ? null : Number(volume),
-        temp_c: temp === "" ? null : Math.round(Number(temp) * 100) / 100,
-        sample_id: sample,
-      });
-    }
-    if (loads.some((load) => Number.isNaN(load.volume_litres) || Number.isNaN(load.temp_c))) {
-      showAddError("Volumes and temperatures must be numbers.");
-      return;
-    }
-    const body = { farm, date, loads };
-    if (farm === "ALH") {
-      const meters = {};
-      for (const key of METER_KEYS) {
-        const raw = document.getElementById("add-meter-" + key).value;
-        meters[key] = raw === "" ? null : Number(raw);
-      }
-      if (Object.values(meters).some((value) => Number.isNaN(value))) {
-        showAddError("Meter readings must be numbers.");
-        return;
-      }
-      body.meters = meters;
-    }
-    const saveBtn = document.getElementById("add-collection-save");
-    saveBtn.disabled = true;
-    try {
-      const data = await postAllowingDuplicate("/milk-quality/api/collections", body);
-      if (!data) return;
-      closeCollectionModal();
-      const loadsSaved = data.loads_saved || 0;
-      const farmName = selectedFarmName || farm;
+  CollectionEntry.init({
+    onSaved(data, info) {
       document.dispatchEvent(new CustomEvent("milk-collection:saved", {
         detail: {
-          farm,
-          farmName,
-          loadsSaved,
-          message: "Saved " + loadsSaved + " load" + (loadsSaved === 1 ? "" : "s") + " for " + farmName + ".",
+          farm: info.farm,
+          farmName: info.farmName,
+          date: info.date,
+          loadsSaved: data.loads_saved || 0,
+          alreadySaved: !!data.already_saved,
+          message: info.message,
         },
       }));
-    } catch (err) {
-      showAddError(err.message || String(err));
-    } finally {
-      saveBtn.disabled = false;
-    }
+    },
   });
-})();
 </script>
 {% endmacro %}

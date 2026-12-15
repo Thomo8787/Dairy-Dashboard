@@ -5,18 +5,74 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 import json
+import logging
+import re
+import threading
 from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from services.database import MilkMeterReading, NmlMilkResult, get_session
+from services.database import AppSetting, MilkMeterReading, NmlMilkResult, get_session
 from services.farms import HERD_FARM_OPTIONS
 from services.muller_collections_import import clear_unfit_weighbridges
 from services.nml_pdf import FARM_PRODUCER_REF, normalize_sample_id
 
+logger = logging.getLogger(__name__)
+
 MANUAL_SOURCE = "manual"
 MAX_LOADS = 5
+
+# The page sends one id per Save. A retry of the same Save sends it again and
+# gets the first answer back instead of saving the loads twice.
+ENTRY_RECEIPT_PREFIX = "collection_entry:"
+ENTRY_RECEIPT_DAYS = 3
+_ENTRY_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_ENTRY_LOCKS: dict[str, threading.Lock] = {}
+_ENTRY_LOCKS_GUARD = threading.Lock()
+
+
+def clean_entry_id(raw: Any) -> str | None:
+    if raw is None or raw == "":
+        return None
+    value = str(raw).strip()
+    if not _ENTRY_ID_RE.match(value):
+        raise ValueError("Invalid save id. Reload the page and try again.")
+    return value
+
+
+def _entry_lock(entry_id: str) -> threading.Lock:
+    with _ENTRY_LOCKS_GUARD:
+        if len(_ENTRY_LOCKS) > 500:
+            for key in [key for key, lock in _ENTRY_LOCKS.items() if not lock.locked()]:
+                del _ENTRY_LOCKS[key]
+        return _ENTRY_LOCKS.setdefault(entry_id, threading.Lock())
+
+
+def _read_entry_receipt(session: Any, entry_id: str) -> dict[str, Any] | None:
+    stored = session.scalar(
+        select(AppSetting).where(AppSetting.key == ENTRY_RECEIPT_PREFIX + entry_id)
+    )
+    if stored is None or not stored.value:
+        return None
+    try:
+        parsed = json.loads(stored.value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _write_entry_receipt(session: Any, entry_id: str, result: dict[str, Any]) -> None:
+    now = dt.datetime.now(dt.timezone.utc)
+    session.execute(
+        delete(AppSetting).where(
+            AppSetting.key.like(ENTRY_RECEIPT_PREFIX + "%"),
+            AppSetting.updated_at < now - dt.timedelta(days=ENTRY_RECEIPT_DAYS),
+        )
+    )
+    session.add(
+        AppSetting(key=ENTRY_RECEIPT_PREFIX + entry_id, value=json.dumps(result), updated_at=now)
+    )
 
 
 def _farm_key(farm: str | None) -> str:
@@ -174,7 +230,62 @@ def save_collection_day(
     loads: list[dict[str, Any]],
     meters: dict[str, Any] | None = None,
     allow_duplicate: bool = False,
+    entry_id: str | None = None,
 ) -> dict[str, Any]:
+    def save() -> dict[str, Any]:
+        return _save_collection_day(
+            farm=farm,
+            sample_date=sample_date,
+            loads=loads,
+            meters=meters,
+            allow_duplicate=allow_duplicate,
+            entry_id=entry_id,
+        )
+
+    if not entry_id:
+        result = save()
+        _save_finished_collections()
+        return result
+    with _entry_lock(entry_id):
+        try:
+            result = save()
+        except IntegrityError:
+            with get_session() as session:
+                result = _read_entry_receipt(session, entry_id)
+            if result is None:
+                raise
+            result = dict(result, already_saved=True)
+    if not result.get("already_saved"):
+        _save_finished_collections()
+        return result
+    from services.nml_results import collections_table_built_from
+
+    # A retry of a save whose table rebuild never finished rebuilds it now.
+    try:
+        stale = collections_table_built_from() < str(result.get("saved_at") or "")
+    except Exception:
+        logger.exception("Could not read the saved Collections table")
+        stale = True
+    if stale:
+        _save_finished_collections()
+    return result
+
+
+def _save_collection_day(
+    *,
+    farm: str,
+    sample_date: dt.date,
+    loads: list[dict[str, Any]],
+    meters: dict[str, Any] | None,
+    allow_duplicate: bool,
+    entry_id: str | None,
+) -> dict[str, Any]:
+    if entry_id:
+        with get_session() as session:
+            earlier = _read_entry_receipt(session, entry_id)
+        if earlier is not None:
+            return dict(earlier, already_saved=True)
+
     farm_key = _farm_key(farm)
     producer_ref = _producer_ref(farm_key)
     cleaned: list[dict[str, Any]] = []
@@ -239,6 +350,8 @@ def save_collection_day(
             sample_missing = not bool(item["sample_id"])
             sample_id = item["sample_id"] or f"L{item['load_number']}"
             placeholder = _awaiting_ticket(session, farm_key, sample_date, item["sample_id"])
+            if placeholder is None:
+                placeholder = _ticket_already_entered(existing, item)
             key = (producer_ref, sample_date, sample_id)
             shown_sample = ""
             repeats = placeholder is None and key in used_ids and (
@@ -284,6 +397,14 @@ def save_collection_day(
                 row.imported_at = dt.datetime.now(dt.timezone.utc)
                 continue
 
+            same_load = by_load.get(item["load_number"])
+            if same_load is not None and same_load is not row and same_load.source == MANUAL_SOURCE:
+                # The ticket now sits on the Müller row; the hand row for this load would repeat it.
+                session.delete(same_load)
+                same_load = None
+            if row.load_number is None and same_load is None:
+                row.load_number = item["load_number"]
+                by_load[item["load_number"]] = row
             row.litres_load = item["litres_load"]
             clear_unfit_weighbridges([row])
             row.temp_c = item["temp_c"]
@@ -311,17 +432,19 @@ def save_collection_day(
                 )
             )
         )
-
-    _save_finished_collections()
-    return {
-        "farm": farm_key,
-        "sample_date": sample_date.isoformat(),
-        "loads_saved": len(cleaned),
-        "rows_inserted": inserted,
-        "rows_updated": updated,
-        "orphans_merged": merged,
-        "meters": saved_meters,
-    }
+        result = {
+            "farm": farm_key,
+            "sample_date": sample_date.isoformat(),
+            "loads_saved": len(cleaned),
+            "rows_inserted": inserted,
+            "rows_updated": updated,
+            "orphans_merged": merged,
+            "meters": saved_meters,
+            "saved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+        if entry_id:
+            _write_entry_receipt(session, entry_id, result)
+    return result
 
 
 _QUALITY_FIELDS = (
@@ -370,6 +493,28 @@ def _awaiting_ticket(session: Any, farm: str, sample_date: dt.date, sample_id: s
         row.sample_date = sample_date
         row.report_month = f"{calendar.month_name[sample_date.month]} {sample_date.year}"
     return row
+
+
+def _ticket_already_entered(
+    existing: list[NmlMilkResult], item: dict[str, Any]
+) -> NmlMilkResult | None:
+    """A Müller or lab row that an earlier Save of this load already filled.
+
+    Saving the same ticket again updates that row instead of adding a second
+    load with a repeated sample.
+    """
+    target = normalize_sample_id(item["sample_id"])
+    if not target:
+        return None
+    hits = [
+        row
+        for row in existing
+        if row.source != MANUAL_SOURCE
+        and _has_volume(row)
+        and row.load_number in (None, item["load_number"])
+        and normalize_sample_id(_visible_sample(row)) == target
+    ]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _has_volume(row: NmlMilkResult) -> bool:
@@ -530,10 +675,21 @@ def delete_collection_load(row_id: int) -> dict[str, Any]:
 
 
 def _save_finished_collections() -> None:
-    """Store the Collections table after a load was entered or changed by hand."""
-    from services.nml_results import save_collections_table
+    """Store the Collections table after a load was entered or changed by hand.
 
-    save_collections_table()
+    The load is already committed. A failed rebuild must not tell the farm the
+    load was lost, so the saved table is dropped and the next open rebuilds it.
+    """
+    from services.nml_results import clear_collections_table, save_collections_table
+
+    try:
+        save_collections_table()
+    except Exception:
+        logger.exception("Collections table rebuild failed after a hand save")
+        try:
+            clear_collections_table()
+        except Exception:
+            logger.exception("Could not drop the saved Collections table")
 
 
 def _visible_sample(row: NmlMilkResult) -> str:

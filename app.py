@@ -250,6 +250,7 @@ from services.milk_per_cow import list_milk_per_cow
 from services.muller_collections_import import import_muller_uploads
 from services.muller_sync import get_muller_portal_status, start_muller_portal_import
 from services.nml_manual import (
+    clean_entry_id,
     match_collection_rows,
     unmatch_collection_rows,
     delete_collection_load,
@@ -2016,6 +2017,7 @@ def milk_quality_api_collections_save():
     if meters is not None and not isinstance(meters, dict):
         return jsonify({"error": "meters must be an object."}), 400
     try:
+        entry_id = clean_entry_id(payload.get("entry_id"))
         return jsonify(
             save_collection_day(
                 farm=farm,
@@ -2023,10 +2025,16 @@ def milk_quality_api_collections_save():
                 loads=loads,
                 meters=meters,
                 allow_duplicate=bool(payload.get("allow_duplicate")),
+                entry_id=entry_id,
             )
         )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+    except Exception:
+        app.logger.exception("Milk collection save failed")
+        return jsonify(
+            {"error": "The server could not save the collection. Nothing was saved. Press Save to try again."}
+        ), 500
 
 
 @app.route("/milk-quality/api/collections/repair", methods=["POST"])

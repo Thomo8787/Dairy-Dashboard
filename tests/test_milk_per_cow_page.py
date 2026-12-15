@@ -165,9 +165,8 @@ class MilkPerCowPageTests(unittest.TestCase):
             self.assertEqual(html.count('id="add-collection-form"'), 1, path)
             for farm in FARMS:
                 self.assertIn(f'class="slicer-btn" data-value="{farm}"', html)
-            self.assertEqual(
-                html.count('postAllowingDuplicate("/milk-quality/api/collections", body)'), 1, path
-            )
+            self.assertEqual(html.count("js/collection-entry.js"), 1, path)
+            self.assertEqual(html.count("CollectionEntry.init("), 1, path)
             self.assertIn('document.addEventListener("milk-collection:saved"', html)
 
     def test_saving_a_collection_reloads_the_milk_per_cow_table(self):
