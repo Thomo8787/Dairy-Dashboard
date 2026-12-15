@@ -346,6 +346,8 @@
           tick when its litres fit. Match joins a load with its lab or
           weighbridge row, keeps that sample number, and turns the weighbridge
           tick green. Unmatch splits them again.
+          Repair split rows joins litres and quality rows already in the table
+          when they are the same farm, date, and sample. Press it once.
           If the sample number is blank, it
           matches the date and the ticket litres instead. When it does not, that
           volume stays on its own row. Download the files from the
@@ -368,6 +370,7 @@
         <button type="button" class="btn" id="upload-muller-btn">Upload Müller</button>
         <input type="file" id="upload-muller-input" accept=".csv,text/csv" multiple hidden>
         <button type="button" class="btn" id="import-nml-btn">Fetch NML emails</button>
+        <button type="button" class="btn" id="repair-split-btn">Repair split rows</button>
         <button type="button" class="btn" id="match-rows-btn" aria-pressed="false">Match</button>
         <button type="button" class="btn ghost" id="unmatch-rows-btn" aria-pressed="false">Unmatch</button>
       </div>
@@ -1808,6 +1811,27 @@
       button.disabled = false;
     }
   }
+
+  document.getElementById("repair-split-btn").addEventListener("click", async function () {
+    const btn = this;
+    btn.disabled = true;
+    showMessage("Joining split collection rows…");
+    try {
+      const res = await fetch("/milk-quality/api/collections/repair", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not repair split rows");
+      const joined = data.rows_joined || 0;
+      showMessage(
+        joined ? "Joined " + joined + " split row(s)." : "No split rows left to join.",
+        false
+      );
+      await loadResults({ keepMessage: true });
+    } catch (err) {
+      showMessage(err.message || String(err), true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   document.getElementById("match-rows-btn").addEventListener("click", () => {
     if (pickMode !== "match") {

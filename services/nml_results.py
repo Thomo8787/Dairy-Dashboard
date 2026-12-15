@@ -644,6 +644,19 @@ def save_collections_table() -> int:
     return len(rows)
 
 
+def repair_split_collections() -> dict[str, int]:
+    """Join split litres and quality rows already in the database, then rebuild the table.
+
+    One press is enough. Pressing it again joins nothing. Startup does not call this.
+    """
+    from services.nml_import import join_split_quality_rows
+
+    joined = join_split_quality_rows()
+    saved = save_collections_table()
+    logger.info("Repaired split collections (%s joined, %s rows saved)", joined, saved)
+    return {"rows_joined": joined, "rows": saved}
+
+
 def _saved_row_in_window(
     row: dict[str, Any],
     date_from: dt.date | None,

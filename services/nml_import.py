@@ -619,6 +619,38 @@ def _adopt_plain_sample(
     _rekey_row(index, load, old, plain)
 
 
+def _shown_quality(field: str, value: Any) -> Any:
+    """Quality as Collections prints it. 4.384 and 4.381 are both 4.38."""
+    if value is None or value == "":
+        return None
+    if field == "antibiotic_pass":
+        return bool(value)
+    number = float(value)
+    if field in {"scc", "bactoscan", "fpd"}:
+        return int(number + 0.5) if number >= 0 else int(number - 0.5)
+    if field == "urea_pct":
+        return round(number, 3)
+    return round(number, 2)
+
+
+def _quality_agrees(lab: NmlMilkResult, other: NmlMilkResult) -> bool:
+    """True when every lab figure set on both rows matches on screen.
+
+    A figure only the lab row has does not block the join. It is copied onto
+    the litres row. Two different butterfats do not join.
+    """
+    shared = False
+    for field in _SAMPLE_FIELDS:
+        left = _shown_quality(field, getattr(lab, field))
+        right = _shown_quality(field, getattr(other, field))
+        if left is None or right is None:
+            continue
+        if left != right:
+            return False
+        shared = True
+    return shared
+
+
 def _fold_agreed_quality(
     session,
     index: dict[tuple[str, str], list[NmlMilkResult]],
@@ -633,6 +665,9 @@ def _fold_agreed_quality(
     plain_sample = normalize_sample_id(orphan.sample_id)
     orphan_producer = orphan.producer_ref
     orphan_day = orphan.sample_date
+    for field in _SAMPLE_FIELDS:
+        if getattr(load, field) is None and getattr(orphan, field) is not None:
+            setattr(load, field, getattr(orphan, field))
     if load.litres_weighbridge is None and orphan.litres_weighbridge is not None:
         load.litres_weighbridge = orphan.litres_weighbridge
         load.weighbridge_confirmed = bool(getattr(orphan, "weighbridge_confirmed", False))
@@ -646,6 +681,8 @@ def _fold_agreed_quality(
     load.litres_load = litres
     load.litres_weighbridge = bridge
     load.weighbridge_confirmed = confirmed
+    if not getattr(orphan, "quality_estimated", False):
+        load.quality_estimated = False
     if _has_volume(load) and _has_quality(load) and not getattr(load, "quality_estimated", False):
         load.nml_matched = True
     if plain_sample and load.producer_ref == orphan_producer and load.sample_date == orphan_day:
@@ -658,7 +695,8 @@ def _merge_agreed_quality(
 ) -> int:
     """Join one litres row and one quality-only row when the lab figures agree.
 
-    Same farm and the date Collections shows. A quality-only row with no litres
+    Same farm, the date Collections shows, and the same sample number. Figures
+    are compared as the table prints them. A quality-only row with no litres
     partner is left alone, so litres are never invented. Two loads that share
     one lab result are left alone as well.
     """
@@ -668,23 +706,20 @@ def _merge_agreed_quality(
             continue
         if getattr(orphan, "quality_estimated", False):
             continue
-        fingerprint = _quality_fingerprint(orphan)
-        if all(value is None for value in fingerprint):
-            continue
+        sample = _visible_sample_key(orphan)
         day = _collection_day(orphan)
         farm = (orphan.farm or "").strip().upper()
-        if day is None or not farm:
+        if not sample or day is None or not farm:
             continue
         partners = [
             row
             for row in _iter_index_rows(index)
             if row is not orphan
             and _still_in_index(index, row)
-            and not getattr(row, "quality_estimated", False)
             and (row.farm or "").strip().upper() == farm
             and _collection_day(row) == day
-            and _has_quality(row)
-            and _quality_fingerprint(row) == fingerprint
+            and _visible_sample_key(row) == sample
+            and _quality_agrees(orphan, row)
         ]
         candidates = [
             row
@@ -697,6 +732,19 @@ def _merge_agreed_quality(
         _fold_agreed_quality(session, index, candidates[0], orphan)
         merged += 1
     return merged
+
+
+def join_split_quality_rows() -> int:
+    """Join every existing litres row with its quality-only twin, then commit.
+
+    Idempotent. Not called on boot. A later import step that hits a duplicate
+    sample cannot undo these joins, because they are already saved.
+    """
+    with get_session() as session:
+        rows = list(session.scalars(select(NmlMilkResult)).all())
+        joined = _merge_agreed_quality(session, _row_index(rows))
+        session.flush()
+    return joined
 
 
 def _merge_by_volume_pairing(
@@ -766,20 +814,29 @@ def _merge_orphan_nml(
 
 
 def rematch_orphan_nml_results() -> dict[str, int]:
-    """Link existing lab-only NML rows onto unmatched farm volume tickets."""
+    """Link existing lab-only NML rows onto unmatched farm volume tickets.
+
+    Split litres and quality rows are saved on their own first. A duplicate
+    sample in a later step rolls back only that step.
+    """
     from sqlalchemy.exc import IntegrityError
 
+    joined = join_split_quality_rows()
     with get_session() as session:
         try:
             rows = list(session.scalars(select(NmlMilkResult)).all())
             index = _row_index(rows)
-            merged = _merge_orphan_nml(session, index)
+            merged = (
+                _merge_by_exact_sample(session, index)
+                + _merge_by_quality_fingerprint(session, index)
+                + _merge_by_volume_pairing(session, index)
+            )
             session.flush()
         except IntegrityError:
             session.rollback()
-            logger.exception("NML orphan rematch failed unique constraint; leaving rows unchanged")
-            return {"orphans_merged": 0}
-    return {"orphans_merged": merged}
+            logger.exception("NML orphan rematch failed unique constraint; split rows already saved")
+            merged = 0
+    return {"orphans_merged": joined + merged}
 
 
 def _upsert(

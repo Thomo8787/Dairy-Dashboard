@@ -243,6 +243,7 @@ from services.nml_results import (
     build_nml_results_xlsx,
     list_nml_results,
     nml_status,
+    repair_split_collections,
 )
 from services.nml_statements import list_nml_statements
 from services.nml_sync import get_nml_import_status, start_nml_import_job
@@ -2023,6 +2024,14 @@ def milk_quality_api_collections_save():
         )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/milk-quality/api/collections/repair", methods=["POST"])
+def milk_quality_api_collections_repair():
+    user, error = _milk_quality_json_user()
+    if error:
+        return error
+    return jsonify(repair_split_collections())
 
 
 @app.route("/milk-quality/api/collections/match", methods=["POST"])
