@@ -282,6 +282,9 @@ class TwelveMonthToggleTests(unittest.TestCase):
         controls = row.split('class="health-display health-controls" data-health-screen="health" hidden>', 1)[1]
         self.assertLess(controls.find("Cow Health tile period"), controls.find("Cow Health tile figures"))
         self.assertNotIn(".health-display.health-period {", styles)
+        # Tiles size to their content, so a row's label area is its longest label.
+        self.assertNotIn("min-height: 7.15rem", styles)
+        self.assertNotIn("max-height: 7.15rem", styles)
         self.assertEqual(row.count("data-health-period="), 2)
         self.assertIn('fetch("/api/events/health-tile-period"', html)
         self.assertIn('tile.closest("#home-health")', html)

@@ -1108,16 +1108,16 @@ html.is-pwa .pwa-refresh {
 .home-production .home-widget,
 #home-fertility .home-widget,
 .home-health-screen .home-widget {
-  min-height: 7.15rem;
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
 }
 
-/* Tiles on a row are the same height. The label takes the spare height
-   and sits on the figure, and the figure and the line under it keep
-   fixed heights, so every figure is the same distance from the bottom
-   however many lines the label wraps to. A rate unit under a figure
-   overflows into the space below instead of moving the figure. */
+/* A tile is as tall as its content, and the tiles on one line stretch to
+   the tallest, so the label area is only as tall as that line's longest
+   label. The label sits on the figure, and the figure and the line under
+   it keep fixed heights, so every figure is the same distance from the
+   bottom however many lines the label wraps to. A rate unit under a
+   figure overflows into the space below instead of moving the figure. */
 .home-production .home-widget .widget-kicker,
 #home-fertility .home-widget .widget-kicker,
 .home-health-screen .home-widget .widget-kicker {
@@ -1226,7 +1226,7 @@ html.is-pwa .pwa-refresh {
 
 /* Cow Health puts nine tiles on a row, so flex-grow sets their width.
    Dairy calves, youngstock, and beef have fewer tiles and would stretch.
-   Each one takes the same column, height, and type size as a Cow Health tile. */
+   Each one takes the same column and type size as a Cow Health tile. */
 #home-youngstock-health .home-widgets {
   container-type: inline-size;
 }
@@ -1235,9 +1235,6 @@ html.is-pwa .pwa-refresh {
   flex: 0 0 auto;
   width: min(10rem, 100cqi);
   min-width: 0;
-  height: 7.15rem;
-  min-height: 7.15rem;
-  max-height: 7.15rem;
 }
 
 #home-youngstock-health .home-widget .widget-kicker {
@@ -1308,12 +1305,6 @@ html.is-pwa .pwa-refresh {
   #home-youngstock-health .home-widget {
     width: min(10rem, calc((100cqi - 5.85rem) / 10));
   }
-}
-
-#home-youngstock-health .home-widget[data-metric="sensehub"] .widget-icon {
-  width: 1.15rem;
-  height: 1.15rem;
-  margin-bottom: 0;
 }
 
 #home-youngstock-health .home-widget[data-metric="sensehub"] .widget-kicker {
