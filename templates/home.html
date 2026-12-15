@@ -486,6 +486,11 @@
             <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
           </a>
           {% endfor %}
+          <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="ave_days_on_farm" data-neutral="1" aria-label="Beef {{ code }} - Ave Days on Farm">
+            <p class="widget-kicker">{{ code }} - Ave Days on Farm</p>
+            <p class="widget-title" title="Average age in days at sale of beef calves sold in the last 30 days. Age is the sale date minus the birth date.">—</p>
+            <p class="widget-sub" title="Same average for beef calves sold 31 to 120 days ago">—</p>
+          </a>
         </div>
       </div>
       {% endfor %}
@@ -594,6 +599,7 @@
     dlwg_11: "dlwg_11_avg_30d_120",
     under_390: "under_390_avg_30d_120",
     calved_in: "calved_in_24_36",
+    ave_days_on_farm: "ave_days_on_farm_prior",
     sensehub: "sensehub_avg_90",
   };
 
@@ -739,11 +745,12 @@
       const decimals = tile.dataset.decimals || "";
       const format = rateMetrics.has(metric) ? formatRate : formatWhole;
       const alwaysPercent = tile.dataset.alwaysPercent === "1";
+      const neutral = alwaysPercent || tile.dataset.neutral === "1";
       const healthTile = tile.dataset.healthFigures === "1" && !gainMetrics.has(metric) && !alwaysPercent;
       const mode = healthTile ? healthMode : "count";
-      // Calved in is already a percent. Count and Both do not change it,
-      // and it has no red, yellow, or green band.
-      tile.className = alwaysPercent
+      // Calved in is already a percent. Count and Both do not change it.
+      // Neither it nor Ave Days on Farm has a red, yellow, or green band.
+      tile.className = neutral
         ? "home-widget"
         : (subKey ? `home-widget status-${status}` : "home-widget status-unknown");
       if (mode === "both") tile.classList.add("is-both");
@@ -778,7 +785,7 @@
         ? "—"
         : formatHealthPct(row ? row[`${metric}_avg_30d_120_pct`] : null);
       setFigure(sub, healthFigure(avgText, avgPct, alwaysPercent ? "count" : mode, false));
-      sub.className = alwaysPercent ? "widget-sub" : `widget-sub tone-${status}`;
+      sub.className = neutral ? "widget-sub" : `widget-sub tone-${status}`;
       const subTip = row && (row[`${subKey}_title`] || row[`${metric}_avg_title`]);
       if (subTip) sub.title = subTip;
       tile.querySelectorAll(".widget-sub[data-sub-key]").forEach((extra) => {

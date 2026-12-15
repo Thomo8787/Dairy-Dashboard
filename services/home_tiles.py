@@ -23,6 +23,10 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from services.beef_days_on_farm import (
+    apply_beef_days_on_farm,
+    herd_summary_missing_beef_days_on_farm,
+)
 from services.conception_report import conception_issues
 from services.database import AppSetting
 from services.issue_archive import present_sire_issues
@@ -312,6 +316,7 @@ def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
         _snapshot_needs_rebuild(summary)
         or _herd_summary_needs_heat_windows(summary)
         or herd_summary_missing_tai_services(summary)
+        or herd_summary_missing_beef_days_on_farm(summary)
         or not _derived_health_saved(summary)
     )
 
@@ -361,7 +366,8 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     once and saved. Heat detection saved as the newest window is replaced
     once from the same window helper as the pregnancy rate, without
     rebuilding the other tiles. A snapshot from before TAi Services gets
-    that count added and saved the same way. Services, TAi Services, days
+    that count added and saved the same way, and so does one from before
+    the beef Ave Days on Farm tile. Services, TAi Services, days
     to first service, days open, 100 day in calf, and 200 day not in calf
     are always shown green on farm rows. Percentages and the mastitis rate are
     saved with the snapshot. A later SenseHub import updates the calf
@@ -394,6 +400,13 @@ def _stored_herd_summary(db: Session) -> dict[str, Any]:
                 return _empty_herd_summary()
         if herd_summary_missing_tai_services(found):
             fill_tai_services(db, found)
+            _write(db, "herd_summary", found)
+            db.commit()
+            found = _read(db, "herd_summary")
+            if found is None:
+                return _empty_herd_summary()
+        if herd_summary_missing_beef_days_on_farm(found):
+            apply_beef_days_on_farm(db, found["beef_calves"])
             _write(db, "herd_summary", found)
             db.commit()
             found = _read(db, "herd_summary")

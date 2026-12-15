@@ -4300,7 +4300,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     includes pneumonia, displaced abomasum, and milk fever. A lactation-0
     dairy heifer under 3 months is a dairy calf, one herd total. Beef is a
     dairy bull or a beef animal at any lactation-0 age, the same four tiles
-    for ALH (including animals recorded as BNK), COF, SFR, and PRK. The
+    for ALH (including animals recorded as BNK), COF, SFR, and PRK, plus
+    the average age in days at sale of beef calves sold on that line
+    (``services.beef_days_on_farm``). The
     beef or dairy split is the one the calf pneumonia note uses. Youngstock
     is a dairy heifer from the 3-month birthday, one tile each for
     mortality, certs, scours, pneumonia, and displaced abomasum. Milk fever
@@ -4445,6 +4447,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
                 health_prior[farm][source],
             )
         beef_calves.append(row)
+    from services.beef_days_on_farm import apply_beef_days_on_farm
+
+    apply_beef_days_on_farm(db, beef_calves, today)
 
     youngstock: dict[str, Any] = {}
     for public, bands, _label, _href, _issue_metric in _YOUNGSTOCK_MEASURES:
