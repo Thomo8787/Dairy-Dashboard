@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "milk_quality/_collection_entry.html" as collection_entry %}
 
 {% block title %}Milk per Cow · {{ app_name }}{% endblock %}
 {% block page_title %}Milk per Cow{% endblock %}
@@ -101,7 +102,13 @@
       font-weight: 700;
       border-top: 2px solid #8aa888;
     }
+    .mpc-table td.over-limit { color: #b91c1c; font-weight: 700; }
     .empty-state { padding: 1.5rem; color: var(--muted); text-align: left; }
+    .message { margin-bottom: 0.75rem; }
+    .message:empty { display: none; }
+    .message.ok { color: #047857; }
+    .message.err { color: #b91c1c; }
+{{ collection_entry.styles() }}
   </style>
 {% endblock %}
 
@@ -134,6 +141,7 @@
             <label>To <span class="month-label" id="max-date-label">—</span></label>
             <input type="range" id="max-date-range" min="0" max="0" value="0" aria-label="To month">
           </div>
+          {{ collection_entry.button() }}
         </div>
         <p class="help-text">
           One row per farm and day, with a table for each month.
@@ -149,6 +157,7 @@
 
     <section class="content-panel">
       <p class="meta-line" id="meta-line">Loading…</p>
+      <p class="message" id="status-message"></p>
       <div id="month-tables">
         <div class="table-wrap">
           <table class="mpc-table">
@@ -158,9 +167,12 @@
       </div>
     </section>
   </div>
+
+  {{ collection_entry.modal(farms) }}
 {% endblock %}
 
 {% block scripts %}
+{{ collection_entry.script() }}
 <script>
 (function () {
   const farmSlicer = document.getElementById("farm-slicer");
@@ -277,13 +289,31 @@
     return weight ? total / weight : null;
   }
 
+  const SCC_LIMIT = 200;
+  const BACTOSCAN_LIMIT = 30;
+  const SCC_COL = 8;
+  const BACTOSCAN_COL = 9;
+
+  function atOrOver(value, limit) {
+    if (value == null || value === "") return false;
+    const n = Number(value);
+    return !Number.isNaN(n) && Math.round(n) >= limit;
+  }
+
+  function limitClasses(scc, bactoscan) {
+    const classes = {};
+    if (atOrOver(scc, SCC_LIMIT)) classes[SCC_COL] = "over-limit";
+    if (atOrOver(bactoscan, BACTOSCAN_LIMIT)) classes[BACTOSCAN_COL] = "over-limit";
+    return classes;
+  }
+
   const HEADERS = [
     "Farm", "Date", "Total milk", "4 day average", "Total cows", "Milk per cow",
     "Fat %", "Prot %", "SCC", "Bactoscan", "Urea",
   ];
 
   function rowCells(row) {
-    return [
+    const cells = [
       esc(row.farm || ""),
       esc(row.sample_date || ""),
       intFmt(row.total_milk),
@@ -296,10 +326,14 @@
       intFmt(row.bactoscan),
       num(row.urea_pct, 3),
     ];
+    cells.classes = limitClasses(row.scc, row.bactoscan);
+    return cells;
   }
 
   function summaryCells(rows, farm) {
-    return [
+    const scc = weighted(rows, "scc");
+    const bactoscan = weighted(rows, "bactoscan");
+    const cells = [
       esc(farm),
       "Total",
       intFmt(numbers(rows, "total_milk").reduce((sum, value) => sum + value, 0) || null),
@@ -308,20 +342,25 @@
       num(mean(rows, "milk_per_cow"), 1),
       num(weighted(rows, "butterfat_pct"), 2),
       num(weighted(rows, "protein_pct"), 2),
-      intFmt(weighted(rows, "scc")),
-      intFmt(weighted(rows, "bactoscan")),
+      intFmt(scc),
+      intFmt(bactoscan),
       num(weighted(rows, "urea_pct"), 3),
     ];
+    cells.classes = limitClasses(scc, bactoscan);
+    return cells;
+  }
+
+  function rowHtml(cells) {
+    const classes = cells.classes || {};
+    return "<tr>" + cells.map((cell, i) =>
+      classes[i] ? `<td class="${classes[i]}">${cell}</td>` : `<td>${cell}</td>`
+    ).join("") + "</tr>";
   }
 
   function tableHtml(rows, footRows) {
     const head = "<thead><tr>" + HEADERS.map((label) => `<th>${label}</th>`).join("") + "</tr></thead>";
-    const body = "<tbody>" + rows.map((row) =>
-      "<tr>" + rowCells(row).map((cell) => `<td>${cell}</td>`).join("") + "</tr>"
-    ).join("") + "</tbody>";
-    const foot = "<tfoot>" + footRows.map((cells) =>
-      "<tr>" + cells.map((cell) => `<td>${cell}</td>`).join("") + "</tr>"
-    ).join("") + "</tfoot>";
+    const body = "<tbody>" + rows.map((row) => rowHtml(rowCells(row))).join("") + "</tbody>";
+    const foot = "<tfoot>" + footRows.map(rowHtml).join("") + "</tfoot>";
     return `<div class="table-wrap"><table class="mpc-table">${head}${body}${foot}</table></div>`;
   }
 
@@ -391,6 +430,13 @@
   maxRange.addEventListener("input", updateDateLabels);
   minRange.addEventListener("change", load);
   maxRange.addEventListener("change", load);
+
+  document.addEventListener("milk-collection:saved", (e) => {
+    const msg = document.getElementById("status-message");
+    msg.textContent = e.detail.message;
+    msg.className = "message ok";
+    load();
+  });
 
   fillMonthSliders();
   load();
