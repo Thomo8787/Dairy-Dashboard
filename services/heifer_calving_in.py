@@ -25,6 +25,14 @@ is in calf now and has not calved. A fresh that DairyComp stored as an
 abort (``227 DAYS``) is not that calving. A calf who left before calving
 and is not in calf stays in the group and is not a success.
 
+All five farms are one herd. A heifer reared on one farm who calved on
+another is one animal, matched on her ear tag. Spaces, case, zeros after
+the country letters, and a missing ``UK`` do not make a different tag.
+A row with no ear tag takes the tag another row gives the same farm, cow
+ID, and birth date. Otherwise it matches her cow ID on that farm, only
+when the birth dates agree, and never a calf with a different ear tag:
+DairyComp gives a leaver's ID to a new animal.
+
 The birth window is the only events read: fresh and abort rows on or
 after the oldest birth date. The current herd file is the inventory
 snapshot, not a history.
@@ -40,7 +48,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from services.database import CowEvent, HerdBirth, HerdInventory
-from services.duplicate_animals import ear_tag_key
 from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import CATEGORY_DAIRY, category_from_birth
 
@@ -124,6 +131,15 @@ def _cow_key(cow_id: Any) -> str:
     return text
 
 
+def _tag_key(etag: Any) -> str:
+    from services.cattle_sale_pdf import normalize_etag
+
+    text = str(etag or "").strip()
+    if text.lower() in {"", "none", "nan", "?"}:
+        return ""
+    return normalize_etag(text)
+
+
 def _is_abort_calving(
     lact: Any,
     fdat: dt.date | None,
@@ -145,8 +161,9 @@ def _is_abort_calving(
 
 
 class _Calf:
-    def __init__(self, born: dt.date) -> None:
+    def __init__(self, born: dt.date, tag: str) -> None:
         self.born = born
+        self.tag = tag
         self.saw_inventory = False
         self.dairy_on_file = False
         self.real_fresh = False
@@ -208,27 +225,47 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
     farms = list(HERD_FARM_OPTIONS)
 
     calves: dict[str, _Calf] = {}
-    by_farm: dict[tuple[str, str], str] = {}
+    by_farm: dict[tuple[str, str], list[str]] = {}
 
-    def _remember(key: str, farm: str, cow_id: Any) -> None:
-        cid = _cow_key(cow_id)
-        if cid:
-            by_farm.setdefault((farm, cid), key)
-
-    def _find(farm: str, cow_id: Any, etag: Any) -> _Calf | None:
-        tag = ear_tag_key(None if etag is None else str(etag))
-        if tag:
-            found = calves.get(f"e:{tag}")
-            if found is not None:
-                return found
-        cid = _cow_key(cow_id)
-        if not cid:
-            return None
-        key = by_farm.get((str(farm), cid))
-        if key is None:
-            return None
-        return calves.get(key)
-
+    event_rows = db.execute(
+        select(
+            CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.bdat,
+            CowEvent.lact,
+            CowEvent.event,
+            CowEvent.event_date,
+            CowEvent.fdat,
+            CowEvent.remark,
+        )
+        .where(CowEvent.event.in_(("FRESH", "ABORT")))
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date >= wide_from)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
+    inventory_rows = db.execute(
+        select(
+            HerdInventory.farm,
+            HerdInventory.cow_id,
+            HerdInventory.etag,
+            HerdInventory.bdat,
+            HerdInventory.lact,
+            HerdInventory.sbrd,
+            HerdInventory.rc,
+            HerdInventory.gender,
+            HerdInventory.fdat,
+        ).where(HerdInventory.farm.in_(farms))
+    ).all()
+    tagged_event_rows = db.execute(
+        select(CowEvent.farm, CowEvent.cow_id, CowEvent.etag, CowEvent.bdat)
+        .distinct()
+        .where(CowEvent.etag.isnot(None))
+        .where(CowEvent.bdat.isnot(None))
+        .where(CowEvent.bdat >= wide_from)
+        .where(CowEvent.bdat <= wide_to)
+        .where(CowEvent.farm.in_(farms))
+    ).all()
     birth_rows = db.execute(
         select(
             HerdBirth.farm,
@@ -243,44 +280,69 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
         .where(HerdBirth.bdat <= wide_to)
         .where(HerdBirth.farm.in_(farms))
     ).all()
+
+    # Farm, cow ID, and birth date -> every ear tag seen with them.
+    tags_by_identity: dict[tuple[str, str, dt.date], set[str]] = {}
+    for farm, cow_id, etag, bdat in [
+        *tagged_event_rows,
+        *((row[0], row[1], row[2], row[3]) for row in inventory_rows),
+        *((row[0], row[1], row[2], row[3]) for row in birth_rows),
+    ]:
+        cid = _cow_key(cow_id)
+        tag = _tag_key(etag)
+        born = _as_date(bdat)
+        if cid and tag and born is not None:
+            tags_by_identity.setdefault((str(farm), cid, born), set()).add(tag)
+
+    def _row_tag(farm: str, cid: str, etag: Any, born: dt.date | None) -> str:
+        tag = _tag_key(etag)
+        if tag or not cid or born is None:
+            return tag
+        found = tags_by_identity.get((farm, cid, born), set())
+        return next(iter(found)) if len(found) == 1 else ""
+
+    def _find(farm: str, cow_id: Any, etag: Any, bdat: Any) -> _Calf | None:
+        cid = _cow_key(cow_id)
+        born = _as_date(bdat)
+        tag = _row_tag(farm, cid, etag, born)
+        if tag:
+            found = calves.get(f"e:{tag}")
+            if found is not None:
+                return found
+        if not cid:
+            return None
+        matches = [calves[key] for key in by_farm.get((farm, cid), [])]
+        if tag:
+            matches = [calf for calf in matches if not calf.tag]
+        if born is not None:
+            matches = [calf for calf in matches if calf.born == born]
+        return matches[0] if len(matches) == 1 else None
+
     for farm, cow_id, etag, bdat, cbrd, gndr in birth_rows:
         born = _as_date(bdat)
         if born is None or category_from_birth(cbrd, gndr) != CATEGORY_DAIRY:
             continue
-        tag = ear_tag_key(None if etag is None else str(etag))
         cid = _cow_key(cow_id)
+        tag = _row_tag(str(farm), cid, etag, born)
         if tag:
             key = f"e:{tag}"
         elif cid:
-            key = f"c:{farm}:{cid}"
+            key = f"c:{farm}:{cid}:{born.isoformat()}"
         else:
             continue
         calf = calves.get(key)
         if calf is None:
-            calf = _Calf(born)
+            calf = _Calf(born, tag)
             calves[key] = calf
         elif born < calf.born:
             calf.born = born
-        _remember(key, str(farm), cow_id)
+        if cid:
+            keys = by_farm.setdefault((str(farm), cid), [])
+            if key not in keys:
+                keys.append(key)
 
-    event_rows = db.execute(
-        select(
-            CowEvent.farm,
-            CowEvent.cow_id,
-            CowEvent.etag,
-            CowEvent.lact,
-            CowEvent.event,
-            CowEvent.event_date,
-            CowEvent.fdat,
-            CowEvent.remark,
-        )
-        .where(CowEvent.event.in_(("FRESH", "ABORT")))
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.event_date >= wide_from)
-        .where(CowEvent.farm.in_(farms))
-    ).all()
-    for farm, cow_id, etag, lact, event, event_date, fdat, remark in event_rows:
-        calf = _find(str(farm), cow_id, etag)
+    for farm, cow_id, etag, bdat, lact, event, event_date, fdat, remark in event_rows:
+        calf = _find(str(farm), cow_id, etag, bdat)
         if calf is None:
             continue
         day = _as_date(event_date)
@@ -293,20 +355,8 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
         if (event or "").strip().upper() == "FRESH":
             calf.real_fresh = True
 
-    inventory_rows = db.execute(
-        select(
-            HerdInventory.farm,
-            HerdInventory.cow_id,
-            HerdInventory.etag,
-            HerdInventory.lact,
-            HerdInventory.sbrd,
-            HerdInventory.rc,
-            HerdInventory.gender,
-            HerdInventory.fdat,
-        ).where(HerdInventory.farm.in_(farms))
-    ).all()
-    for farm, cow_id, etag, lact, sbrd, rc, gender, fdat in inventory_rows:
-        calf = _find(str(farm), cow_id, etag)
+    for farm, cow_id, etag, bdat, lact, sbrd, rc, gender, fdat in inventory_rows:
+        calf = _find(str(farm), cow_id, etag, bdat)
         if calf is None:
             continue
         calf.saw_inventory = True

@@ -102,12 +102,14 @@ class CalvedInCountTests(unittest.TestCase):
         remark: str = "OK",
         fdat: dt.date | None = None,
         event: str = "FRESH",
+        bdat: dt.date | None = None,
     ) -> None:
         with get_session() as db:
             db.add(
                 CowEvent(
                     cow_id=cow_id,
                     etag=etag,
+                    bdat=bdat,
                     event=event,
                     event_date=day,
                     fdat=day if fdat is None else fdat,
@@ -254,6 +256,53 @@ class CalvedInCountTests(unittest.TestCase):
         self.assertIn("8 of 12", tile["calved_in_24_36_title"])
         self.assertNotIn("calved_in_status", tile)
         self.assertNotIn("calved_in_avg_30d_120", tile)
+
+    def test_a_calving_on_any_farm_counts_once(self):
+        # Reared at COF. Her birth row has no ear tag; COF's sale line does.
+        # She calved at ALH under a new cow ID. BNK also holds her birth.
+        cof = dt.date(2024, 10, 2)
+        self._birth("4255", cof, farm="COF")
+        self._fresh("4255", dt.date(2025, 9, 1), farm="COF", etag="UK123456704255",
+                    event="SOLD", lact=0, bdat=cof)
+        self._birth("6120", cof, farm="BNK", etag="UK123456704255")
+        self._fresh("6120", dt.date(2026, 8, 3), farm="ALH", etag="UK123456704255", bdat=cof)
+
+        # Reared at SFR with a digits-only tag. Calved at BNK as UK....
+        self._birth("812", dt.date(2024, 10, 9), farm="SFR", etag="123456700812")
+        self._fresh("9812", dt.date(2026, 9, 1), farm="BNK", etag="UK123456700812")
+
+        # Reared at PRK with zeros after the country letters.
+        self._birth("77", dt.date(2024, 11, 1), farm="PRK", etag="UK0012345 600077")
+        self._fresh("6177", dt.date(2026, 9, 9), farm="ALH", etag="UK12345600077")
+
+        # Untagged on both farms of the same DairyComp: the ALH herd file
+        # gives the tag for her BNK cow ID and birth date.
+        prk = dt.date(2024, 11, 2)
+        self._birth("55", prk, farm="BNK")
+        self._inventory("55", prk, farm="BNK", etag="UK555", lact=1, rc=2,
+                        fdat=dt.date(2026, 10, 1))
+
+        with get_session() as db:
+            tile = calved_in_tile(db, TODAY)
+        self.assertEqual(tile["calved_in_born"], 4)
+        self.assertEqual(tile["calved_in_ok"], 4)
+
+    def test_a_reused_cow_id_is_not_the_calf(self):
+        # Both left unbred. ALH gave 300 to a beef-sired heifer and 301 to an
+        # older cow who calved. Neither changes the calf's result.
+        self._birth("300", dt.date(2024, 11, 5), etag="UK100000000300")
+        self._inventory("300", dt.date(2026, 6, 1), etag="UK999999990300", sbrd="AAX", rc=0)
+        self._birth("301", dt.date(2024, 11, 6), etag="UK100000000301")
+        self._fresh("301", dt.date(2026, 2, 2), etag="UK888888880301", lact=3,
+                    bdat=dt.date(2021, 3, 3))
+        # Untagged birth, untagged later animal on the same ID, other birth date.
+        self._birth("302", dt.date(2024, 11, 7))
+        self._fresh("302", dt.date(2026, 3, 3), lact=2, bdat=dt.date(2022, 1, 1))
+
+        with get_session() as db:
+            tile = calved_in_tile(db, TODAY)
+        self.assertEqual(tile["calved_in_born"], 3)
+        self.assertEqual(tile["calved_in_ok"], 0)
 
     def test_no_calves_has_no_percent(self):
         with get_session() as db:
