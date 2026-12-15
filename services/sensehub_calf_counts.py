@@ -162,10 +162,12 @@ def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str
     """Main count, 90-day average, and the titles the tile shows on hover."""
     today = today or dt.datetime.now(_UK).date()
     remember_snapshot_count(db)
-    counts = merged_daily_counts(db)
-    current = counts[max(counts)] if counts else None
+    # The tile only shows the last 90 days. Grouping the whole sample
+    # history held a sync worker on every Fertility and Home load.
     start_7 = today - dt.timedelta(days=_WEEK_DAYS - 1)
     start_90 = today - dt.timedelta(days=_QUARTER_DAYS - 1)
+    counts = merged_daily_counts(db, since=start_90)
+    current = counts[max(counts)] if counts else None
     days_7 = [counts[day] for day in sorted(counts) if start_7 <= day <= today]
     days_90 = [counts[day] for day in sorted(counts) if start_90 <= day <= today]
     if len(days_7) >= _WEEK_DAYS:
@@ -216,7 +218,7 @@ def remember_snapshot_count(db: Session) -> None:
     day = _uk_day(snapshot.fetched_at)
     if count is None or day is None:
         return
-    if day in sample_daily_counts(db):
+    if _latest_sample_on(db, day) is not None:
         return
     existing = db.scalar(
         select(SenseHubCalfDailyCount).where(SenseHubCalfDailyCount.day == day)
@@ -236,10 +238,13 @@ def remember_snapshot_count(db: Session) -> None:
     db.flush()
 
 
-def merged_daily_counts(db: Session) -> dict[dt.date, int]:
+def merged_daily_counts(db: Session, *, since: dt.date | None = None) -> dict[dt.date, int]:
     """Sample days, with a stored snapshot day only where no sample exists."""
-    counts = sample_daily_counts(db)
-    rows = db.scalars(select(SenseHubCalfDailyCount)).all()
+    counts = sample_daily_counts(db, since=since)
+    stored = select(SenseHubCalfDailyCount)
+    if since is not None:
+        stored = stored.where(SenseHubCalfDailyCount.day >= since)
+    rows = db.scalars(stored).all()
     for row in rows:
         if row.day is None or row.calf_count is None:
             continue
@@ -247,14 +252,22 @@ def merged_daily_counts(db: Session) -> dict[dt.date, int]:
     return counts
 
 
-def sample_daily_counts(db: Session) -> dict[dt.date, int]:
-    """Animals on the latest Young Stock Health sample of each stored day."""
-    grouped = db.execute(
-        select(
-            SenseHubYoungstockHealth.sampled_at,
-            func.count(),
-        ).group_by(SenseHubYoungstockHealth.sampled_at)
-    ).all()
+def sample_daily_counts(db: Session, *, since: dt.date | None = None) -> dict[dt.date, int]:
+    """Animals on the latest Young Stock Health sample of each stored day.
+
+    ``since`` limits the scan to samples on or after that day. The calf tile
+    passes the start of its 90-day window.
+    """
+    stmt = select(
+        SenseHubYoungstockHealth.sampled_at,
+        func.count(),
+    )
+    if since is not None:
+        stmt = stmt.where(
+            SenseHubYoungstockHealth.sampled_at
+            >= dt.datetime.combine(since, dt.time.min)
+        )
+    grouped = db.execute(stmt.group_by(SenseHubYoungstockHealth.sampled_at)).all()
     latest: dict[dt.date, tuple[dt.datetime, int]] = {}
     for sampled_at, count in grouped:
         if sampled_at is None:
@@ -280,12 +293,20 @@ def _uk_day(when: dt.datetime | None) -> dt.date | None:
 
 
 def _youngstock_snapshot(db: Session) -> SenseHubReportSnapshot | None:
+    """The Young Stock Health snapshot, without loading every other report."""
     expected = compact_report_name(DEFAULT_REPORT)
-    for item in db.scalars(select(SenseHubReportSnapshot)).all():
-        if compact_report_name(item.report_name) == expected:
-            return item
-        if compact_report_name(item.title) == expected:
-            return item
+    rows = db.execute(
+        select(
+            SenseHubReportSnapshot.id,
+            SenseHubReportSnapshot.report_name,
+            SenseHubReportSnapshot.title,
+        )
+    ).all()
+    for row in rows:
+        name = compact_report_name(row.report_name)
+        title = compact_report_name(row.title)
+        if name == expected or title == expected:
+            return db.get(SenseHubReportSnapshot, row.id)
     return None
 
 
