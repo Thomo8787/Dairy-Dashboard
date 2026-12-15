@@ -388,7 +388,6 @@
       <div class="home-widgets">
         {% for metric, label, href in [
           ('mortality', 'Mortality', url_for('events_deaths') ~ '?stock=calves'),
-          ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
           ('scours', 'Scours', health_disease_href('SCOURS', stock='calves')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='calves')),
         ] %}
@@ -430,7 +429,6 @@
           ('certs', 'Certs', url_for('events_sales') ~ '?reason=OFS'),
           ('scours', 'Scours', health_disease_href('SCOURS', stock='youngstock')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='youngstock')),
-          ('da', 'Displaced abomasum', health_disease_href('DA', stock='youngstock')),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" data-health-figures="1" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
@@ -479,7 +477,6 @@
         <div class="home-widgets">
           {% for metric, label, page in [
             ('mortality', 'Mortality', 'deaths'),
-            ('certs', 'Certs', 'certs'),
             ('scours', 'Scours', 'scours'),
             ('pneumonia', 'Pneumonia', 'pneumonia'),
           ] %}

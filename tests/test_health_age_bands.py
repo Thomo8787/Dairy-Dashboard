@@ -743,24 +743,29 @@ class HealthPageTests(unittest.TestCase):
             health,
         )
         self.assertIn(">3 months and over<", health)
-        self.assertIn('aria-label="Dairy calves Certs"', health)
         for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
             self.assertEqual(health.count(f'aria-label="Youngstock {label}"'), 1)
+        for label in ("Mortality", "Scours", "Pneumonia"):
             self.assertEqual(health.count(f'aria-label="Dairy calves {label}"'), 1)
+        self.assertNotIn('aria-label="Dairy calves Certs"', health)
+        self.assertNotIn('data-scope="calves" data-metric="certs"', health)
+        self.assertNotIn('data-scope="beef-calves" data-metric="certs"', health)
         self.assertIn(">Beef<", health)
         self.assertIn(">All ages<", health)
         self.assertEqual(health.count(">0-3 months<"), 1)
         beef_labels = []
         for code in ("ALH", "COF", "SFR", "PRK"):
             self.assertNotIn(f">{code} beef calves<", health)
-            for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
+            for label in ("Mortality", "Scours", "Pneumonia"):
                 beef_labels.append(f"{code} - {label}")
                 self.assertEqual(health.count(f'aria-label="Beef {code} - {label}"'), 1)
                 self.assertEqual(health.count(f">{code} - {label}<"), 1)
+            self.assertNotIn(f'aria-label="Beef {code} - Certs"', health)
+            self.assertNotIn(f">{code} - Certs<", health)
         self.assertNotIn(">BNK beef calves<", health)
         self.assertNotIn(">BNK -", health)
         self.assertIn('href="/events/deaths?farm=ALH&amp;farm=BNK&amp;stock=beef"', health)
-        self.assertIn('href="/events/sales?farm=ALH&amp;farm=BNK&amp;reason=OFS"', health)
+        self.assertNotIn('href="/events/sales?farm=ALH&amp;farm=BNK&amp;reason=OFS"', health)
         self.assertIn(
             'href="/events/disease?farm=ALH&amp;farm=BNK&amp;disease=SCOURS&amp;stock=beef"',
             health,
@@ -795,7 +800,7 @@ class HealthPageTests(unittest.TestCase):
             next_line = beef.find('class="home-farm-line"', title)
             block = beef[line: next_line if next_line != -1 else len(beef)]
             self.assertEqual(block.count('class="home-farm-line"'), 1)
-            for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
+            for label in ("Mortality", "Scours", "Pneumonia"):
                 self.assertEqual(block.count(f">{code} - {label}<"), 1)
             for other in farm_codes:
                 if other == code:
@@ -829,7 +834,9 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn(">BNK<", beef)
         self.assertNotIn("Milk fever", young)
         self.assertNotIn("disease=MF", young)
-        self.assertEqual(young.count('aria-label="Youngstock Displaced abomasum"'), 1)
+        self.assertNotIn("Displaced abomasum", young)
+        self.assertNotIn("disease=DA", young)
+        self.assertNotIn('data-scope="youngstock" data-metric="da"', health)
         self.assertIn('aria-label="Youngstock 5-8 month DLWG"', young)
         self.assertIn(">5-8 month DLWG<", young)
         self.assertNotIn(">5-8 month<", young)
@@ -850,10 +857,6 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn('data-metric="dlwg_11" data-decimals="2"', young)
         self.assertNotIn('aria-label="Dairy calves 6 month DLWG"', health)
         self.assertNotIn('aria-label="Youngstock Growth"', health)
-        self.assertIn(
-            'href="/events/disease?disease=DA&amp;stock=youngstock"',
-            young,
-        )
         self.assertIn(
             'href="/events/disease?disease=SCOURS&amp;stock=calves"',
             calves,
