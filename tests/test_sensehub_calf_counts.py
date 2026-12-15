@@ -30,7 +30,7 @@ from services.database import (  # noqa: E402
     get_session,
     init_db,
 )
-from services.home_tiles import stored_herd_summary  # noqa: E402
+from services.home_tiles import store_sensehub_calf_tiles, stored_herd_summary  # noqa: E402
 from services.sensehub_calf_counts import (  # noqa: E402
     remember_snapshot_count,
     sample_daily_counts,
@@ -310,11 +310,17 @@ class SenseHubCalfCountTests(unittest.TestCase):
                 first = stored_herd_summary(db)
                 second = stored_herd_summary(db)
         self.assertEqual(mock.call_count, 1)
-        self.assertEqual(first["calves"]["sensehub"], 4.0)
-        self.assertEqual(first["calves"]["sensehub_avg_90"], 4.0)
-        self.assertEqual(first["calves"]["sensehub_days_7"], 7)
-        self.assertEqual(second["calves"]["sensehub"], 4.0)
-        self.assertIn("sensehub", first["youngstock"])
+        self.assertIsNone(first["youngstock"]["sensehub"])
+        self.assertIsNone(second["youngstock"]["sensehub"])
+        self.assertNotIn("sensehub", first["calves"])
+        with get_session() as db:
+            store_sensehub_calf_tiles(db)
+            saved = stored_herd_summary(db)
+        self.assertEqual(mock.call_count, 1)
+        self.assertEqual(saved["calves"]["sensehub"], 4.0)
+        self.assertEqual(saved["calves"]["sensehub_avg_90"], 4.0)
+        self.assertEqual(saved["calves"]["sensehub_days_7"], 7)
+        self.assertEqual(saved["youngstock"]["sensehub"], 4.0)
 
     def test_today_counts_a_health_index_of_86_or_below_on_the_latest_sample(self):
         self._sample(

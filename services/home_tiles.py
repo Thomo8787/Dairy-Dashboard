@@ -3,9 +3,10 @@
 The page reads these snapshots instead of rebuilding them on every visit.
 The 08:00 UTC job saves every tile after the herd file, Müller, and the
 morning NML mail. A herd import saves cows in milk, the Fertility and
-Health tiles, and the Issues list again. Opening Home reads those
-snapshots and does not rebuild them. An NML import saves the milk tiles
-again, including the 19:00 UTC run.
+Health tiles, and the Issues list again. A SenseHub import saves the
+calf count onto that herd snapshot. Opening Home reads those snapshots.
+It computes a missing herd snapshot once, then reads it. An NML import
+saves the milk tiles again, including the 19:00 UTC run.
 
 Each group is its own setting, so a milk save cannot wipe a herd save.
 """
@@ -163,6 +164,128 @@ def stored_dairy_semen(db: Session) -> dict[str, Any]:
     return _public(_ensure(db, "dairy_semen"))
 
 
+def _empty_herd_summary() -> dict[str, Any]:
+    return {
+        "farms": [],
+        "youngstock": {},
+        "calves": {},
+        "beef_calves": [],
+        "dnb_heifers": [],
+    }
+
+
+def _herd_summary_needs_heat_windows(summary: dict[str, Any]) -> bool:
+    """True when heat detection is still the newest window, not PR 184.
+
+    Pregnancy rate already used the last 3 windows and the last 6 months.
+    Heat detection now uses that same ``_window_figures`` helper. A saved
+    tile whose title is the old single-window sentence is rebuilt once.
+    """
+    farms = summary.get("farms")
+    if not isinstance(farms, list):
+        return False
+    for row in farms:
+        if not isinstance(row, dict) or "heat_detection" not in row:
+            continue
+        title = str(row.get("heat_detection_title") or "")
+        if "complete 21-day heat detection" not in title:
+            return True
+    return False
+
+
+def _snapshot_needs_rebuild(summary: dict[str, Any]) -> bool:
+    return (
+        "calves" not in summary
+        or "beef_calves" not in summary
+        or youngstock_health_snapshot_is_split(summary.get("youngstock"))
+        or herd_summary_missing_weight_tiles(summary)
+        or herd_summary_missing_dnb_heifers(summary)
+        or herd_summary_dnb_heifers_need_age_rule(summary)
+        or herd_summary_missing_embryo_conception(summary)
+        or herd_summary_missing_calved_in(summary)
+        or herd_summary_missing_sensehub_calves(summary)
+    )
+
+
+def _refresh_saved_rate_windows(db: Session, summary: dict[str, Any]) -> None:
+    """Store Preg Rate and Heat Detection from the shared window helper.
+
+    This reads the saved 21-day rows only. It does not rebuild the other tiles.
+    """
+    from services.events_common import _apply_compared_value
+    from services.preg_rate_report import preg_rate_tile_sources
+
+    farms = summary.get("farms")
+    if not isinstance(farms, list):
+        return
+    codes = [str(row["farm"]) for row in farms if isinstance(row, dict) and row.get("farm")]
+    tiles = preg_rate_tile_sources(db, codes)
+    for row in farms:
+        if not isinstance(row, dict) or not row.get("farm"):
+            continue
+        tile = tiles.get(str(row["farm"]))
+        if tile is None:
+            continue
+        _apply_compared_value(
+            row,
+            "pregnancy_rate",
+            tile["pregnancy_rate"],
+            tile["pregnancy_baseline"],
+            higher_is_better=True,
+            decimals=2,
+        )
+        row["pregnancy_rate_title"] = tile["pregnancy_title"]
+        row["pregnancy_rate_avg_120_title"] = tile["pregnancy_baseline_title"]
+        _apply_compared_value(
+            row,
+            "heat_detection",
+            tile["heat_detection"],
+            tile["heat_baseline"],
+            higher_is_better=True,
+            decimals=2,
+        )
+        row["heat_detection_title"] = tile["heat_title"]
+        row["heat_detection_avg_120_title"] = tile["heat_baseline_title"]
+    _write(db, "herd_summary", summary)
+
+
+def _derived_health_saved(summary: dict[str, Any]) -> bool:
+    """True when the import already stored percentages and mastitis per 100.
+
+    Those used to be calculated on every page view, including a year of
+    cows-in-milk for the mastitis rate. The herd import stores them.
+    """
+    farms = summary.get("farms")
+    if isinstance(farms, list):
+        for row in farms:
+            if not isinstance(row, dict) or not row.get("farm"):
+                continue
+            if "cows" not in row or "mastitis_per_100" not in row:
+                return False
+    calves = summary.get("calves")
+    if isinstance(calves, dict) and calves and "animals" not in calves:
+        return False
+    young = summary.get("youngstock")
+    if (
+        isinstance(young, dict)
+        and young.get("dnb") is not None
+        and "dnb_pct" not in young
+    ):
+        return False
+    return True
+
+
+def _save_missing_health_figures(db: Session, summary: dict[str, Any]) -> dict[str, Any]:
+    """Fill percentages once, then store them. Later reads do not recalculate."""
+    summary.setdefault("youngstock", {})
+    summary.setdefault("calves", {})
+    summary.setdefault("beef_calves", [])
+    summary.setdefault("dnb_heifers", [])
+    attach_health_tile_percents(db, summary)
+    _write(db, "herd_summary", summary)
+    return _public(summary)
+
+
 def stored_herd_summary(db: Session) -> dict[str, Any]:
     """Fertility and Health tiles saved by the herd import.
 
@@ -172,59 +295,53 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     count, from before that count used the over-500-days rule, from
     before the youngstock embryo conception rate, from before the
     calved-in percent, or from before the SenseHub calf count, is rebuilt
-    once so the tiles have figures. A snapshot that still has one DNB row
-    per farm keeps those rows; they are added into the single Youngstock
-    tile when the page is read. The SenseHub count is read again from the
-    stored samples each time, so a later SenseHub pull shows without
-    another herd import.
+    once and saved. Heat detection saved as the newest window is replaced
+    once from the same window helper as the pregnancy rate, without
+    rebuilding the other tiles. Percentages and the mastitis rate are
+    saved with the snapshot. A later SenseHub import updates the calf
+    count. Opening the page only reads what was saved. Nothing saved yet
+    is computed once and stored.
     """
     found = _read(db, "herd_summary")
     if found is None:
-        return {
-            "farms": [],
-            "youngstock": {},
-            "calves": {},
-            "beef_calves": [],
-            "dnb_heifers": [],
-        }
-    if (
-        "calves" not in found
-        or "beef_calves" not in found
-        or youngstock_health_snapshot_is_split(found.get("youngstock"))
-        or herd_summary_missing_weight_tiles(found)
-        or herd_summary_missing_dnb_heifers(found)
-        or herd_summary_dnb_heifers_need_age_rule(found)
-        or herd_summary_missing_embryo_conception(found)
-        or herd_summary_missing_calved_in(found)
-        or herd_summary_missing_sensehub_calves(found)
-    ):
+        _write(db, "herd_summary", build_home_herd_summary(db))
+        found = _read(db, "herd_summary")
+        if found is None:
+            return _empty_herd_summary()
+        return _public(found)
+    if _snapshot_needs_rebuild(found):
         _write(db, "herd_summary", build_home_herd_summary(db))
         found = _read(db, "herd_summary")
     if found is None:
-        return {
-            "farms": [],
-            "youngstock": {},
-            "calves": {},
-            "beef_calves": [],
-            "dnb_heifers": [],
-        }
-    public = _public(found)
-    public.setdefault("youngstock", {})
-    public.setdefault("calves", {})
-    public.setdefault("beef_calves", [])
-    public.setdefault("dnb_heifers", [])
-    # Old snapshots have the counts and not the percentages. Each group
-    # uses the animals in that tile's herd now.
-    attach_health_tile_percents(db, public)
-    young = public.get("youngstock")
-    calf_row = public.get("calves")
-    if isinstance(young, dict) or isinstance(calf_row, dict):
-        apply_sensehub_calf_tile(
-            db,
-            young if isinstance(young, dict) else None,
-            calves=calf_row if isinstance(calf_row, dict) else None,
-        )
-    return public
+        return _empty_herd_summary()
+    if _herd_summary_needs_heat_windows(found):
+        _refresh_saved_rate_windows(db, found)
+        found = _read(db, "herd_summary")
+        if found is None:
+            return _empty_herd_summary()
+    if not _derived_health_saved(found):
+        return _save_missing_health_figures(db, _public(found))
+    return _public(found)
+
+
+def store_sensehub_calf_tiles(db: Session) -> None:
+    """Write the Dairy calves SenseHub tile onto the saved Home summary.
+
+    Called after a SenseHub import. The home page then reads this copy.
+    """
+    found = _read(db, "herd_summary")
+    if not isinstance(found, dict):
+        return
+    young = found.get("youngstock")
+    calves = found.get("calves")
+    if not isinstance(young, dict) and not isinstance(calves, dict):
+        return
+    apply_sensehub_calf_tile(
+        db,
+        young if isinstance(young, dict) else None,
+        calves=calves if isinstance(calves, dict) else None,
+    )
+    _write(db, "herd_summary", found)
 
 
 def _herd_issues_payload(db: Session) -> dict[str, Any]:

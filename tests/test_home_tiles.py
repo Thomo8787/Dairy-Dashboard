@@ -70,24 +70,21 @@ class StoredHerdTilesTests(unittest.TestCase):
         with get_session() as db:
             db.query(AppSetting).filter(AppSetting.key.like("home.tiles.%")).delete(synchronize_session=False)
 
-    def test_opening_home_does_not_rebuild_when_nothing_is_saved(self):
+    def test_a_missing_herd_summary_is_computed_once_and_then_read(self):
         mocks = self._mocks()
         with self._patched(mocks):
             with get_session() as db:
                 self.assertEqual(stored_cows_in_milk(db), {"farms": []})
-                self.assertEqual(
-                    stored_herd_summary(db),
-                    {
-                        "farms": [],
-                        "youngstock": {},
-                        "calves": {},
-                        "beef_calves": [],
-                        "dnb_heifers": [],
-                    },
-                )
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
                 self.assertEqual(stored_herd_issues(db), [])
-        for mock in mocks.values():
-            self.assertEqual(mock.call_count, 0)
+        self.assertEqual(mocks["build_home_herd_summary"].call_count, 1)
+        self.assertEqual(mocks["get_home_cows_in_milk"].call_count, 0)
+        self.assertEqual(mocks["conception_issues"].call_count, 0)
+        self.assertEqual(mocks["get_production_summary"].call_count, 0)
+        self.assertEqual(first["farms"][0]["pregnancy_rate"], 32)
+        self.assertEqual(second["farms"][0]["pregnancy_rate"], 32)
+        self.assertEqual(second["farms"][0]["conception_rate"], 41)
 
     def test_herd_update_saves_cows_fertility_health_and_issues(self):
         with self._patched(self._mocks()):
@@ -359,6 +356,124 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(first["calves"]["unweighed"], 2)
         self.assertEqual(second["youngstock"]["dlwg_6"], 0.8)
         self.assertEqual(second["youngstock"]["under_390"], 1)
+
+    def test_a_saved_summary_does_not_recalculate_on_the_next_view(self):
+        from datetime import datetime, timezone
+
+        saved = {
+            "farms": [
+                {
+                    "farm": "ALH",
+                    "pregnancy_rate": 32,
+                    "heat_detection": 69.33,
+                    "heat_detection_title": (
+                        "Average of the last 3 complete 21-day heat detection rates"
+                    ),
+                    "conception_rate": 41,
+                    "services": 80,
+                    "days_to_first_service": 72,
+                    "days_open": 110,
+                    "in_calf_100": 48,
+                    "not_in_calf_200": 12,
+                    "mortality": 2,
+                    "mastitis": 3,
+                    "cows": 400,
+                    "mastitis_per_100": 18.2,
+                    "mortality_pct": 0.5,
+                }
+            ],
+            "youngstock": {
+                **_HERD["youngstock"],
+                "animals": 30,
+                "sensehub": 11,
+            },
+            "calves": {**_HERD["calves"], "animals": 12, "sensehub": 11},
+            "beef_calves": _HERD["beef_calves"],
+            "dnb_heifers": _HERD["dnb_heifers"],
+        }
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(saved),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        with (
+            patch("services.home_tiles.build_home_herd_summary") as rebuild,
+            patch("services.home_tiles.attach_health_tile_percents") as percents,
+            patch("services.home_tiles.apply_sensehub_calf_tile") as sensehub,
+        ):
+            with get_session() as db:
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
+        rebuild.assert_not_called()
+        percents.assert_not_called()
+        sensehub.assert_not_called()
+        self.assertEqual(first["farms"][0]["heat_detection"], 69.33)
+        self.assertEqual(first["farms"][0]["pregnancy_rate"], 32)
+        self.assertEqual(first["farms"][0]["mastitis_per_100"], 18.2)
+        self.assertEqual(first["calves"]["sensehub"], 11)
+        self.assertEqual(second["farms"][0]["conception_rate"], 41)
+        self.assertEqual(second["youngstock"]["sensehub"], 11)
+
+    def test_old_heat_detection_is_rebuilt_once_with_the_shared_windows(self):
+        from datetime import datetime, timezone
+
+        old = {
+            "farms": [
+                {
+                    "farm": "ALH",
+                    "pregnancy_rate": 21,
+                    "heat_detection": 67,
+                    "heat_detection_title": "Heat detection rate for the window ending 01 Dec 2026",
+                    "conception_rate": 40,
+                    "mortality": 1,
+                    "mastitis": 2,
+                }
+            ],
+            "youngstock": _HERD["youngstock"],
+            "calves": _HERD["calves"],
+            "beef_calves": [],
+            "dnb_heifers": [],
+        }
+        tile = {
+            "pregnancy_rate": 28.5,
+            "pregnancy_baseline": 30,
+            "pregnancy_title": "Average of the last 3 complete 21-day pregnancy rates",
+            "pregnancy_baseline_title": "Average of the last 6 months",
+            "heat_detection": 69.333,
+            "heat_baseline": 64,
+            "heat_title": "Average of the last 3 complete 21-day heat detection rates",
+            "heat_baseline_title": (
+                "Average of the complete 21-day heat detection rates ending in the last 6 months"
+            ),
+        }
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(old),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        with (
+            patch("services.home_tiles.build_home_herd_summary") as rebuild,
+            patch(
+                "services.preg_rate_report.preg_rate_tile_sources",
+                return_value={"ALH": tile},
+            ) as rates,
+        ):
+            with get_session() as db:
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
+        rebuild.assert_not_called()
+        self.assertEqual(rates.call_count, 1)
+        self.assertEqual(first["farms"][0]["heat_detection"], 69.33)
+        self.assertEqual(first["farms"][0]["pregnancy_rate"], 28.5)
+        self.assertEqual(first["farms"][0]["conception_rate"], 40)
+        self.assertIn("complete 21-day heat detection", first["farms"][0]["heat_detection_title"])
+        self.assertEqual(second["farms"][0]["heat_detection"], 69.33)
 
     def test_an_issues_snapshot_without_mastitis_is_rebuilt_once(self):
         from datetime import datetime, timezone
