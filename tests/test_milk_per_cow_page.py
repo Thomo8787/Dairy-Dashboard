@@ -1,4 +1,4 @@
-"""Milk per Cow: red SCC/Bactoscan, home tiles open it per farm, and it has the Milk Collection entry."""
+"""Milk per Cow: a table per farm and month, centred red SCC/Bactoscan, home tiles, and the Milk Collection entry."""
 
 from __future__ import annotations
 
@@ -25,10 +25,10 @@ SCC = 8
 BACTOSCAN = 9
 
 
-def _row(farm, day, scc, bactoscan, litres=1000):
+def _row(farm, day, scc, bactoscan, litres=1000, month=12):
     return {
         "farm": farm,
-        "sample_date": f"2026-12-{day:02d}",
+        "sample_date": f"2026-{month:02d}-{day:02d}",
         "total_milk": litres,
         "four_day_avg": litres,
         "total_cows": 100,
@@ -126,9 +126,68 @@ class MilkPerCowPageTests(unittest.TestCase):
         self.assertEqual(totals["ALH"][BACTOSCAN]["text"], "30")
         self.assertEqual(totals["ALH"][BACTOSCAN]["cls"], "over-limit")
 
-    def test_red_cells_use_the_existing_red(self):
+    def test_one_table_per_farm_and_month_in_farm_order_newest_month_first(self):
+        rows = []
+        for month in (11, 12):
+            for farm in ("COF", "SFR", "BNK", "ALH"):
+                for day in (3, 1, 2):
+                    rows.append(
+                        _row(farm, day, scc=100, bactoscan=10, litres=1000 + day, month=month)
+                    )
+        result = self._run_table(rows)
+        tables = result["tables"]
+        self.assertEqual(
+            [(table["month"], table["farm"]) for table in tables],
+            [
+                ("2026-12", "ALH"), ("2026-12", "BNK"), ("2026-12", "SFR"), ("2026-12", "COF"),
+                ("2026-11", "ALH"), ("2026-11", "BNK"), ("2026-11", "SFR"), ("2026-11", "COF"),
+            ],
+        )
+        for table in tables:
+            self.assertEqual(table["heading"], table["farm"])
+            self.assertEqual(len(table["head"]), 1)
+            self.assertEqual(table["head"][0][SCC]["text"], "SCC")
+            self.assertEqual({cells[0]["text"] for cells in table["rows"]}, {table["farm"]})
+            month = table["month"]
+            self.assertEqual(
+                [cells[1]["text"] for cells in table["rows"]],
+                [f"{month}-01", f"{month}-02", f"{month}-03"],
+            )
+            self.assertEqual(len(table["foot"]), 1)
+            total = table["foot"][0]
+            self.assertEqual(total[0]["text"], table["farm"])
+            self.assertEqual(total[1]["text"], "Total")
+            self.assertEqual(total[2]["text"], "3,006")
+
+    def test_farm_without_rows_in_a_month_has_no_table(self):
+        result = self._run_table(
+            [
+                _row("ALH", 1, scc=100, bactoscan=10, month=12),
+                _row("SFR", 1, scc=100, bactoscan=10, month=12),
+                _row("SFR", 1, scc=100, bactoscan=10, month=11),
+            ]
+        )
+        self.assertEqual(
+            [(table["month"], table["farm"]) for table in result["tables"]],
+            [("2026-12", "ALH"), ("2026-12", "SFR"), ("2026-11", "SFR")],
+        )
+
+    def test_values_and_headers_are_centred(self):
         html = self._page("/milk-quality/milk-per-cow")
-        self.assertIn(".mpc-table td.over-limit { color: #b91c1c; font-weight: 700; }", html)
+        start = html.index("    .mpc-table th, .mpc-table td {")
+        rule = html[start : html.index("}", start)]
+        self.assertIn("text-align: center;", rule)
+        self.assertNotIn("text-align: left", html[html.index(".mpc-table {") : html.index(".empty-state")])
+        self.assertNotIn("text-align: right", html[html.index(".mpc-table {") : html.index(".empty-state")])
+
+    def test_red_cells_have_a_light_red_fill_and_red_bold_text(self):
+        html = self._page("/milk-quality/milk-per-cow")
+        start = html.index(".mpc-table td.over-limit {")
+        rule = html[start : html.index("}", start)]
+        self.assertIn("background: #fee2e2;", rule)
+        self.assertIn("--row-keep: #fee2e2;", rule)
+        self.assertIn("color: #b91c1c;", rule)
+        self.assertIn("font-weight: 700;", rule)
 
     def test_home_quality_tiles_open_milk_per_cow_for_that_farm(self):
         html = self._page("/")
