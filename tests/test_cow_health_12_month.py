@@ -273,8 +273,15 @@ class TwelveMonthToggleTests(unittest.TestCase):
         self.assertIn(">12 MONTH<", period)
         self.assertIn('data-health-period="12_month" aria-checked="true"', period)
         self.assertIn('data-health-period="30_days" aria-checked="false"', period)
-        self.assertLess(row.find("Cow Health tile figures"), row.find("Cow Health tile period"))
-        self.assertLess(row.find("Cow Health tile period"), row.find("Youngstock Health tile figures"))
+        # COUNT / % / BOTH stays last, on the right as on Youngstock Health.
+        self.assertLess(row.find("Cow Health tile period"), row.find("Cow Health tile figures"))
+        self.assertLess(row.find("Cow Health tile figures"), row.find("Youngstock Health tile figures"))
+        with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
+            styles = css.read()
+        self.assertIn(".health-controls {\n  gap: 0.4rem 0.6rem;", styles)
+        controls = row.split('class="health-display health-controls" data-health-screen="health" hidden>', 1)[1]
+        self.assertLess(controls.find("Cow Health tile period"), controls.find("Cow Health tile figures"))
+        self.assertNotIn(".health-display.health-period {", styles)
         self.assertEqual(row.count("data-health-period="), 2)
         self.assertIn('fetch("/api/events/health-tile-period"', html)
         self.assertIn('tile.closest("#home-health")', html)

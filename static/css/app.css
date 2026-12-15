@@ -768,8 +768,11 @@ html.is-pwa .pwa-refresh {
   margin-left: auto;
 }
 
-.health-display.health-period {
-  margin-left: 0.6rem;
+/* Cow Health keeps COUNT / % / BOTH on the right, where Youngstock Health
+   has it, and the period pair before it. Each pair stays on the right
+   when the row wraps. */
+.health-controls {
+  gap: 0.4rem 0.6rem;
 }
 
 .health-display[hidden] {
@@ -1108,6 +1111,44 @@ html.is-pwa .pwa-refresh {
   min-height: 7.15rem;
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
+}
+
+/* Tiles on a row are the same height. The label takes the spare height
+   and sits on the figure, and the figure and the line under it keep
+   fixed heights, so every figure is the same distance from the bottom
+   however many lines the label wraps to. A rate unit under a figure
+   overflows into the space below instead of moving the figure. */
+.home-production .home-widget .widget-kicker,
+#home-fertility .home-widget .widget-kicker,
+.home-health-screen .home-widget .widget-kicker {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.home-production .home-widget .widget-title,
+#home-fertility .home-widget .widget-title,
+.home-health-screen .home-widget .widget-title {
+  flex: 0 0 auto;
+  height: 1em;
+}
+
+.home-production .home-widget .widget-sub,
+#home-fertility .home-widget .widget-sub,
+.home-health-screen .home-widget .widget-sub {
+  flex: 0 0 auto;
+  height: 0.8rem;
+}
+
+.home-production .home-widget .widget-sub-pair,
+#home-fertility .home-widget .widget-sub-pair {
+  flex: 0 0 auto;
+}
+
+/* The 12-month view has no comparison line. It keeps that line's space. */
+.home-health-screen .home-widget .widget-sub.is-blank {
+  visibility: hidden;
 }
 
 /* Both figures use the same type size as the count and the percent.

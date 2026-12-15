@@ -80,12 +80,8 @@
     ('health', 'Cow Health tile figures'),
     ('youngstock-health', 'Youngstock Health tile figures'),
   ] %}
-  <div class="health-display" role="radiogroup" aria-label="{{ figures_label }}" data-health-screen="{{ screen }}" hidden>
-    {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
-    <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
-    {% endfor %}
-  </div>
   {% if screen == 'health' %}
+  <div class="health-display health-controls" data-health-screen="health" hidden>
   <div class="health-display health-period" role="radiogroup" aria-label="Cow Health tile period" data-health-screen="health" hidden>
     {% for period, label, tip in [
       ('30_days', '30 DAYS', 'The last 30 days, with the 90 days before that ÷ 3 underneath'),
@@ -93,6 +89,14 @@
     ] %}
     <button type="button" class="home-screen-btn{% if health_tile_period == period %} is-selected{% endif %}" role="radio" data-health-period="{{ period }}" aria-checked="{{ 'true' if health_tile_period == period else 'false' }}" title="{{ tip }}">{{ label }}</button>
     {% endfor %}
+  </div>
+  {% endif %}
+  <div class="health-display" role="radiogroup" aria-label="{{ figures_label }}" data-health-screen="{{ screen }}" hidden>
+    {% for mode, label in [('count', 'COUNT'), ('percent', '%'), ('both', 'BOTH')] %}
+    <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
+    {% endfor %}
+  </div>
+  {% if screen == 'health' %}
   </div>
   {% endif %}
   {% endfor %}
@@ -805,8 +809,10 @@
       if (!subKey) return;
       const sub = tile.querySelector(".widget-sub");
       if (!sub) return;
-      sub.hidden = yearly;
-      if (yearly) return;
+      if (yearly) {
+        sub.className = "widget-sub is-blank";
+        return;
+      }
       if (per100 && mode === "percent") {
         sub.textContent = "cases per 100 cows";
         sub.className = "widget-sub is-rate-unit";
@@ -814,8 +820,9 @@
         return;
       }
       const avgText = format(row ? row[subKey] : null, suffix, decimals);
+      // The mastitis rate has no comparison. Its half stays empty for the unit above.
       const avgPct = per100
-        ? "—"
+        ? ""
         : formatHealthPct(row ? row[`${metric}_avg_30d_120_pct`] : null);
       setFigure(sub, healthFigure(avgText, avgPct, alwaysPercent ? "count" : mode, false));
       sub.className = neutral ? "widget-sub" : `widget-sub tone-${status}`;
