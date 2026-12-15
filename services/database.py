@@ -671,6 +671,48 @@ class StockDcompCount(Base):
     captured_at = Column(DateTime(timezone=True), nullable=False)
 
 
+class StockAccrualFreeze(Base):
+    """A closed month's Stock Accruals row, fixed when the next 1st's DComp is counted.
+
+    month_start is the closed month (Nov-26 for the 1 Dec count). A pending row
+    is filled by the accrual rebuild in the same import. events holds the
+    animals behind each column, so later changes can be listed as late.
+    adjustment is Closing minus Opening and movements; it is non-zero only on
+    a backfilled month whose Closing was taken from DComp.
+    """
+
+    __tablename__ = "stock_accrual_freezes"
+    __table_args__ = (
+        UniqueConstraint(
+            "farm",
+            "stock_group",
+            "month_start",
+            name="uq_stock_accrual_freeze_farm_group_month",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False, index=True)
+    month_start = Column(Date, nullable=False, index=True)
+    status = Column(String(16), nullable=False, default="pending")
+    opening_count = Column(Integer)
+    sales = Column(JSON)
+    dairy_destinations = Column(JSON)
+    purchase_sources = Column(JSON)
+    sales_total = Column(Integer)
+    deaths = Column(Integer)
+    births = Column(Integer)
+    calvings = Column(Integer)
+    purchases = Column(Integer)
+    turned_12 = Column(Integer)
+    closing_count = Column(Integer)
+    adjustment = Column(Integer, nullable=False, default=0)
+    events = Column(JSON)
+    requested_at = Column(DateTime(timezone=True), nullable=False)
+    frozen_at = Column(DateTime(timezone=True))
+
+
 class StockPurchaseAnimal(Base):
     """Purchased animals derived from cow events (EDAT != BDAT), rebuilt on herd import."""
 

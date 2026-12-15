@@ -23,6 +23,7 @@ from services.database import (
     HerdBirth,
     HerdInventory,
     StockAccrualEventAdjustment,
+    StockAccrualFreeze,
     StockAccrualSnapshot,
     StockDcompCount,
     StockOpeningBaseline,
@@ -60,7 +61,7 @@ from services.stock_transfer_moves import (
 ACCRUAL_SALES_REASONS: tuple[str, ...] = tuple(SALES_TABLE_REASON_ORDER) + ("Transfer",)
 _ZERO_SALES = {reason: 0 for reason in ACCRUAL_SALES_REASONS}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "youngstock-age-on-1st-v8"
+ACCRUAL_LOGIC_VERSION = "month-end-freeze-v9"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
@@ -245,6 +246,7 @@ def _fetch_purchase_sources_by_month(
     stock_group: str,
     month_from: dt.date,
     month_to: dt.date,
+    events: dict[str, dict[str, dt.date | None]] | None = None,
 ) -> dict[tuple[int, int], dict[str, int]]:
     """Purchases by the other farm that has her ear tag, or OUTSIDE when none does.
 
@@ -252,6 +254,30 @@ def _fetch_purchase_sources_by_month(
     no events on any other farm's DairyComp event file. The rows are the same
     animals the Purchases count uses, including the youngstock age bands.
     """
+    pivot: dict[tuple[int, int], dict[str, int]] = {}
+    for record in _purchase_records(
+        db,
+        farms=farms,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+        events=events,
+    ):
+        arrived = record["arrived"]
+        bucket = pivot.setdefault((arrived.year, arrived.month), {})
+        bucket[record["source"]] = bucket.get(record["source"], 0) + 1
+    return pivot
+
+
+def _purchase_records(
+    db: Session,
+    *,
+    farms: list[str],
+    stock_group: str,
+    month_from: dt.date,
+    month_to: dt.date,
+    events: dict[str, dict[str, dt.date | None]] | None = None,
+) -> list[dict[str, Any]]:
     purchase_group = stock_group
     if stock_group in (STOCK_GROUP_YOUNGSTOCK_0_12, STOCK_GROUP_YOUNGSTOCK_12_PLUS):
         purchase_group = STOCK_GROUP_YOUNGSTOCK
@@ -268,8 +294,9 @@ def _fetch_purchase_sources_by_month(
         .where(joined >= month_from)
         .where(joined <= month_to)
     ).all()
-    events = _event_farms_by_etag(db)
-    pivot: dict[tuple[int, int], dict[str, int]] = {}
+    if events is None:
+        events = _event_farms_by_etag(db)
+    records: list[dict[str, Any]] = []
     for purchase_farm, etag, arrived, born in purchases:
         if arrived is None or not _purchase_in_age_band(stock_group, arrived, born):
             continue
@@ -278,9 +305,10 @@ def _fetch_purchase_sources_by_month(
             arrived,
             events.get(etag_key(etag), {}),
         )
-        bucket = pivot.setdefault((arrived.year, arrived.month), {})
-        bucket[source] = bucket.get(source, 0) + 1
-    return pivot
+        records.append(
+            {"farm": str(purchase_farm), "etag": etag, "arrived": arrived, "source": source}
+        )
+    return records
 
 
 def _attach_purchase_sources(
@@ -291,6 +319,7 @@ def _attach_purchase_sources(
     rows: list[dict[str, Any]],
     month_from: dt.date,
     month_to: dt.date,
+    events: dict[str, dict[str, dt.date | None]] | None = None,
 ) -> None:
     sources = _fetch_purchase_sources_by_month(
         db,
@@ -298,6 +327,7 @@ def _attach_purchase_sources(
         stock_group=stock_group,
         month_from=month_from,
         month_to=month_to,
+        events=events,
     )
     for row in rows:
         month = dt.date.fromisoformat(row["month_start"])
@@ -431,6 +461,27 @@ def _accrual_sales_reason_expression(stock_group: str, transfer_sale_ids: set[in
     return case(*conditions, else_=literal("CULL"))
 
 
+def _sales_scope(query, *, farm: str, stock_group: str, month_from: dt.date, month_to: dt.date):
+    sale_date = _sale_accrual_date()
+    query = (
+        _join_sale_moves(query)
+        .where(sales_classified_event_clause())
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.farm == farm)
+        .where(sale_date >= month_from)
+        .where(sale_date <= month_to)
+    )
+    return _apply_cow_event_stock_group(query, stock_group, sale_date)
+
+
+def _dairy_dest_clause():
+    return and_(
+        ~or_(ofs_sales_clause(), died_cert_clause()),
+        dairy_remark_clause(),
+        _dairy_breed_clause(),
+    )
+
+
 def _fetch_sales_by_month(
     db: Session,
     *,
@@ -443,22 +494,18 @@ def _fetch_sales_by_month(
         stock_group, _beef_transfer_sale_ids(db)
     )
     sale_date = _sale_accrual_date()
-    query = _join_sale_moves(
+    query = _sales_scope(
         select(
             extract("year", sale_date),
             extract("month", sale_date),
             reason_expr.label("reason"),
             func.count(),
-        )
+        ),
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
     )
-    query = (
-        query.where(sales_classified_event_clause())
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm == farm)
-        .where(sale_date >= month_from)
-        .where(sale_date <= month_to)
-    )
-    query = _apply_cow_event_stock_group(query, stock_group, sale_date)
     query = query.group_by(
         extract("year", sale_date),
         extract("month", sale_date),
@@ -493,25 +540,18 @@ def _fetch_dairy_dest_by_month(
     """Farm remark on dairy sales, for the same rows the Dairy column counts."""
     dest_expr = _dairy_dest_label()
     sale_date = _sale_accrual_date()
-    query = _join_sale_moves(
+    query = _sales_scope(
         select(
             extract("year", sale_date),
             extract("month", sale_date),
             dest_expr,
             func.count(),
-        )
-    )
-    query = (
-        query.where(sales_classified_event_clause())
-        .where(~or_(ofs_sales_clause(), died_cert_clause()))
-        .where(dairy_remark_clause())
-        .where(_dairy_breed_clause())
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm == farm)
-        .where(sale_date >= month_from)
-        .where(sale_date <= month_to)
-    )
-    query = _apply_cow_event_stock_group(query, stock_group, sale_date)
+        ),
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+    ).where(_dairy_dest_clause())
     query = query.group_by(
         extract("year", sale_date),
         extract("month", sale_date),
@@ -538,13 +578,43 @@ def _fetch_event_count_by_month(
     month_to: dt.date,
     lact_filter: str | None = None,
 ) -> dict[tuple[int, int], int]:
-    query = (
+    query = _event_scope(
         select(
             extract("year", CowEvent.event_date),
             extract("month", CowEvent.event_date),
             func.count(),
-        )
-        .where(CowEvent.event_date.isnot(None))
+        ),
+        farm=farm,
+        stock_group=stock_group,
+        event_type=event_type,
+        month_from=month_from,
+        month_to=month_to,
+        lact_filter=lact_filter,
+    )
+    query = query.group_by(
+        extract("year", CowEvent.event_date),
+        extract("month", CowEvent.event_date),
+    )
+
+    return {
+        (int(year), int(month)): int(count)
+        for year, month, count in db.execute(query).all()
+        if year is not None and month is not None
+    }
+
+
+def _event_scope(
+    query,
+    *,
+    farm: str,
+    stock_group: str,
+    event_type: str,
+    month_from: dt.date,
+    month_to: dt.date,
+    lact_filter: str | None = None,
+):
+    query = (
+        query.where(CowEvent.event_date.isnot(None))
         .where(CowEvent.farm == farm)
         .where(CowEvent.event_date >= month_from)
         .where(CowEvent.event_date <= month_to)
@@ -575,12 +645,71 @@ def _fetch_event_count_by_month(
         query = query.where(CowEvent.lact == 1)
     else:
         query = _apply_cow_event_stock_group(query, stock_group)
+    return query
 
-    query = query.group_by(
-        extract("year", CowEvent.event_date),
-        extract("month", CowEvent.event_date),
+
+def _dairy_heifer_birth_clause():
+    return and_(
+        or_(
+            HerdBirth.category == CATEGORY_DAIRY,
+            and_(HerdBirth.category.is_(None), HerdBirth.cbrd < BEEF_CBREED_MIN),
+        ),
+        func.upper(func.coalesce(HerdBirth.gndr, "")) == "F",
     )
 
+
+def _dairy_bull_birth_clause():
+    return and_(
+        func.upper(func.coalesce(HerdBirth.gndr, "")) == "M",
+        HerdBirth.cbrd.isnot(None),
+        HerdBirth.cbrd < BEEF_CBREED_MIN,
+    )
+
+
+def _beef_birth_clause():
+    return and_(
+        ~_dairy_bull_birth_clause(),
+        or_(
+            HerdBirth.category == CATEGORY_BEEF,
+            and_(
+                HerdBirth.category.is_(None),
+                or_(
+                    func.upper(func.coalesce(HerdBirth.gndr, "")) != "F",
+                    HerdBirth.cbrd.is_(None),
+                    HerdBirth.cbrd >= BEEF_CBREED_MIN,
+                ),
+            ),
+        ),
+    )
+
+
+def _birth_scope(query, *, farm: str, clause, month_from: dt.date, month_to: dt.date):
+    return (
+        query.where(HerdBirth.bdat.isnot(None))
+        .where(HerdBirth.farm == farm)
+        .where(clause)
+        .where(HerdBirth.bdat >= month_from)
+        .where(HerdBirth.bdat <= month_to)
+    )
+
+
+def _fetch_birth_counts(
+    db: Session, *, farm: str, clause, month_from: dt.date, month_to: dt.date
+) -> dict[tuple[int, int], int]:
+    query = _birth_scope(
+        select(
+            extract("year", HerdBirth.bdat),
+            extract("month", HerdBirth.bdat),
+            func.count(),
+        ),
+        farm=farm,
+        clause=clause,
+        month_from=month_from,
+        month_to=month_to,
+    ).group_by(
+        extract("year", HerdBirth.bdat),
+        extract("month", HerdBirth.bdat),
+    )
     return {
         (int(year), int(month)): int(count)
         for year, month, count in db.execute(query).all()
@@ -595,40 +724,8 @@ def _fetch_births_by_month(
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], int]:
-    query = (
-        select(
-            extract("year", HerdBirth.bdat),
-            extract("month", HerdBirth.bdat),
-            func.count(),
-        )
-        .where(HerdBirth.bdat.isnot(None))
-        .where(HerdBirth.farm == farm)
-        .where(
-            or_(
-                HerdBirth.category == CATEGORY_DAIRY,
-                and_(HerdBirth.category.is_(None), HerdBirth.cbrd < BEEF_CBREED_MIN),
-            )
-        )
-        .where(func.upper(func.coalesce(HerdBirth.gndr, "")) == "F")
-        .where(HerdBirth.bdat >= month_from)
-        .where(HerdBirth.bdat <= month_to)
-        .group_by(
-            extract("year", HerdBirth.bdat),
-            extract("month", HerdBirth.bdat),
-        )
-    )
-    return {
-        (int(year), int(month)): int(count)
-        for year, month, count in db.execute(query).all()
-        if year is not None and month is not None
-    }
-
-
-def _dairy_bull_birth_clause():
-    return and_(
-        func.upper(func.coalesce(HerdBirth.gndr, "")) == "M",
-        HerdBirth.cbrd.isnot(None),
-        HerdBirth.cbrd < BEEF_CBREED_MIN,
+    return _fetch_birth_counts(
+        db, farm=farm, clause=_dairy_heifer_birth_clause(), month_from=month_from, month_to=month_to
     )
 
 
@@ -639,27 +736,9 @@ def _fetch_dairy_bull_births_by_month(
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], int]:
-    query = (
-        select(
-            extract("year", HerdBirth.bdat),
-            extract("month", HerdBirth.bdat),
-            func.count(),
-        )
-        .where(HerdBirth.bdat.isnot(None))
-        .where(HerdBirth.farm == farm)
-        .where(_dairy_bull_birth_clause())
-        .where(HerdBirth.bdat >= month_from)
-        .where(HerdBirth.bdat <= month_to)
-        .group_by(
-            extract("year", HerdBirth.bdat),
-            extract("month", HerdBirth.bdat),
-        )
+    return _fetch_birth_counts(
+        db, farm=farm, clause=_dairy_bull_birth_clause(), month_from=month_from, month_to=month_to
     )
-    return {
-        (int(year), int(month)): int(count)
-        for year, month, count in db.execute(query).all()
-        if year is not None and month is not None
-    }
 
 
 def _fetch_beef_births_by_month(
@@ -669,40 +748,9 @@ def _fetch_beef_births_by_month(
     month_from: dt.date,
     month_to: dt.date,
 ) -> dict[tuple[int, int], int]:
-    query = (
-        select(
-            extract("year", HerdBirth.bdat),
-            extract("month", HerdBirth.bdat),
-            func.count(),
-        )
-        .where(HerdBirth.bdat.isnot(None))
-        .where(HerdBirth.farm == farm)
-        .where(~_dairy_bull_birth_clause())
-        .where(
-            or_(
-                HerdBirth.category == CATEGORY_BEEF,
-                and_(
-                    HerdBirth.category.is_(None),
-                    or_(
-                        func.upper(func.coalesce(HerdBirth.gndr, "")) != "F",
-                        HerdBirth.cbrd.is_(None),
-                        HerdBirth.cbrd >= BEEF_CBREED_MIN,
-                    ),
-                ),
-            )
-        )
-        .where(HerdBirth.bdat >= month_from)
-        .where(HerdBirth.bdat <= month_to)
-        .group_by(
-            extract("year", HerdBirth.bdat),
-            extract("month", HerdBirth.bdat),
-        )
+    return _fetch_birth_counts(
+        db, farm=farm, clause=_beef_birth_clause(), month_from=month_from, month_to=month_to
     )
-    return {
-        (int(year), int(month)): int(count)
-        for year, month, count in db.execute(query).all()
-        if year is not None and month is not None
-    }
 
 
 def _fetch_purchases_by_month(
@@ -767,6 +815,23 @@ def _fetch_turned_12_by_month(
     months or older enters through Purchases. One who leaves before her
     12-month birthday does not move bands.
     """
+    counts: dict[tuple[int, int], int] = {}
+    for _key, counted in _turned_12_animals(
+        db, farm=farm, month_from=month_from, month_to=month_to
+    ):
+        month = (counted.year, counted.month)
+        counts[month] = counts.get(month, 0) + 1
+    return counts
+
+
+def _turned_12_animals(
+    db: Session,
+    *,
+    farm: str,
+    month_from: dt.date,
+    month_to: dt.date,
+) -> list[tuple[str, dt.date]]:
+    """Animal key and the date her band change is counted on."""
     animals: dict[str, dict[str, dt.date | None]] = {}
     born_here: set[str] = set()
 
@@ -852,8 +917,8 @@ def _fetch_turned_12_by_month(
         if current_exit is None or event_date < current_exit:
             record["exit"] = event_date
 
-    counts: dict[tuple[int, int], int] = {}
-    for record in animals.values():
+    found: list[tuple[str, dt.date]] = []
+    for key, record in animals.items():
         bdat = record["bdat"]
         arrived = record["arrived"]
         if bdat is None or arrived is None:
@@ -867,9 +932,8 @@ def _fetch_turned_12_by_month(
         exit_date = record["exit"]
         if exit_date is not None and exit_date < birthday:
             continue
-        key = (counted.year, counted.month)
-        counts[key] = counts.get(key, 0) + 1
-    return counts
+        found.append((key, counted))
+    return found
 
 
 def _get_baseline(
@@ -1303,50 +1367,544 @@ def _compute_farm_rows(
     ]
 
 
+_COUNT_FIELDS = (
+    "opening",
+    "sales_total",
+    "deaths",
+    "births",
+    "calvings",
+    "purchases",
+    "turned_12",
+    "closing",
+)
+
+
+def _empty_figures() -> dict[str, Any]:
+    figures: dict[str, Any] = {field: 0 for field in _COUNT_FIELDS}
+    figures["sales"] = dict(_ZERO_SALES)
+    figures["dairy_destinations"] = {}
+    figures["purchase_sources"] = {}
+    return figures
+
+
+def _add_figures(total: dict[str, Any], row: dict[str, Any]) -> None:
+    for field in _COUNT_FIELDS:
+        total[field] += int(row.get(field) or 0)
+    for reason in ACCRUAL_SALES_REASONS:
+        total["sales"][reason] += int((row.get("sales") or {}).get(reason, 0))
+    for key in ("dairy_destinations", "purchase_sources"):
+        for name, count in (row.get(key) or {}).items():
+            total[key][name] = total[key].get(name, 0) + int(count)
+
+
 def _merge_farm_rows(farm_rows: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     if not farm_rows:
         return []
     if len(farm_rows) == 1:
         return farm_rows[0]
 
-    by_month: dict[str, dict[str, Any]] = {}
+    by_month: dict[str, list[dict[str, Any]]] = {}
     for rows in farm_rows:
         for row in rows:
-            month = row["month_start"]
-            if month not in by_month:
-                by_month[month] = {
-                    "month_start": month,
-                    "event_month": row["event_month"],
-                    "opening": 0,
-                    "sales": dict(_ZERO_SALES),
-                    "dairy_destinations": {},
-                    "sales_total": 0,
-                    "deaths": 0,
-                    "births": 0,
-                    "calvings": 0,
-                    "purchases": 0,
-                    "turned_12": 0,
-                    "closing": 0,
-                    "warning": False,
-                }
-            merged = by_month[month]
-            merged["opening"] += row["opening"]
-            merged["sales_total"] += row["sales_total"]
-            merged["deaths"] += row["deaths"]
-            merged["births"] += row["births"]
-            merged["calvings"] += row["calvings"]
-            merged["purchases"] += row["purchases"]
-            merged["turned_12"] += row.get("turned_12", 0)
-            merged["closing"] += row["closing"]
-            merged["warning"] = merged["warning"] or row["warning"]
-            for reason in ACCRUAL_SALES_REASONS:
-                merged["sales"][reason] += row["sales"].get(reason, 0)
-            for dest, count in (row.get("dairy_destinations") or {}).items():
-                merged["dairy_destinations"][dest] = (
-                    merged["dairy_destinations"].get(dest, 0) + int(count)
-                )
+            by_month.setdefault(row["month_start"], []).append(row)
 
-    return sorted(by_month.values(), key=lambda row: row["month_start"])
+    merged_rows: list[dict[str, Any]] = []
+    for month in sorted(by_month):
+        rows = by_month[month]
+        merged = {
+            "month_start": month,
+            "event_month": rows[0]["event_month"],
+            **_empty_figures(),
+            "warning": any(row["warning"] for row in rows),
+            "frozen": False,
+        }
+        for row in rows:
+            _add_figures(merged, row)
+        frozen_rows = [row for row in rows if row.get("frozen")]
+        if frozen_rows:
+            merged["frozen"] = len(frozen_rows) == len(rows)
+            merged["frozen_farms"] = [row["farm"] for row in frozen_rows]
+            merged["adjustment"] = sum(row.get("adjustment", 0) for row in frozen_rows)
+            merged["late_events"] = [
+                event for row in frozen_rows for event in row.get("late_events", [])
+            ]
+            live = _empty_figures()
+            for row in rows:
+                _add_figures(live, row.get("live") or row)
+            merged["live"] = live
+        merged_rows.append(merged)
+    return merged_rows
+
+
+FREEZE_PENDING = "pending"
+FREEZE_FROZEN = "frozen"
+FREEZE_BACKFILLED = "backfilled"
+
+
+def _previous_month(value: dt.date) -> dt.date:
+    month = _month_start(value)
+    if month.month == 1:
+        return dt.date(month.year - 1, 12, 1)
+    return dt.date(month.year, month.month - 1, 1)
+
+
+def _net_movement(row: dict[str, Any]) -> int:
+    """Signed change in the month. Calvings and Turned 12 already carry their sign."""
+    return (
+        -int(row["sales_total"])
+        - int(row["deaths"])
+        + int(row["births"])
+        + int(row["calvings"])
+        + int(row["purchases"])
+        + int(row.get("turned_12") or 0)
+    )
+
+
+def _event_item(
+    *,
+    cow_id: str | None,
+    etag: str | None,
+    event: str | None,
+    day: dt.date | None,
+    remark: str | None = None,
+    reason: str | None = None,
+    dest: str | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "cow_id": (cow_id or "").strip() or None,
+        "etag": (etag or "").strip() or None,
+        "event": event,
+        "date": day.isoformat() if day else None,
+    }
+    for key, value in (("remark", remark), ("reason", reason), ("dest", dest), ("source", source)):
+        if value:
+            item[key] = str(value)
+    return item
+
+
+def _month_event_details(
+    db: Session,
+    *,
+    farm: str,
+    stock_group: str,
+    month_from: dt.date,
+    month_to: dt.date,
+    events_by_etag: dict[str, dict[str, dt.date | None]] | None = None,
+) -> dict[tuple[int, int], dict[str, list[dict[str, Any]]]]:
+    """The animals behind each movement column, using the same rules as the counts."""
+    details: dict[tuple[int, int], dict[str, list[dict[str, Any]]]] = {}
+
+    def add(day: dt.date | None, column: str, item: dict[str, Any]) -> None:
+        if day is None:
+            return
+        details.setdefault((day.year, day.month), {}).setdefault(column, []).append(item)
+
+    reason_expr = _accrual_sales_reason_expression(stock_group, _beef_transfer_sale_ids(db))
+    sale_date = _sale_accrual_date()
+    dest_expr = case((_dairy_dest_clause(), _dairy_dest_label()), else_=None)
+    sales = _sales_scope(
+        select(
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event,
+            CowEvent.event_date,
+            sale_date,
+            CowEvent.remark,
+            reason_expr,
+            dest_expr,
+        ),
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+    )
+    for cow_id, etag, event, event_date, day, remark, reason, dest in db.execute(sales).all():
+        add(
+            day,
+            "sales",
+            _event_item(
+                cow_id=cow_id,
+                etag=etag,
+                event=event,
+                day=event_date,
+                remark=remark,
+                reason=reason,
+                dest=dest,
+            ),
+        )
+
+    event_columns: list[tuple[str, str, str | None]] = [("deaths", "DIED", None)]
+    if stock_group in _youngstock_groups():
+        event_columns.append(("calvings", "FRESH", "fresh_heifers"))
+    elif stock_group == STOCK_GROUP_COWS:
+        event_columns.append(("calvings", "FRESH", "fresh_cows"))
+    for column, event_type, lact_filter in event_columns:
+        query = _event_scope(
+            select(
+                CowEvent.cow_id,
+                CowEvent.etag,
+                CowEvent.event,
+                CowEvent.event_date,
+                CowEvent.remark,
+            ),
+            farm=farm,
+            stock_group=stock_group,
+            event_type=event_type,
+            month_from=month_from,
+            month_to=month_to,
+            lact_filter=lact_filter,
+        )
+        for cow_id, etag, event, event_date, remark in db.execute(query).all():
+            add(
+                event_date,
+                column,
+                _event_item(cow_id=cow_id, etag=etag, event=event, day=event_date, remark=remark),
+            )
+
+    birth_clause = None
+    if stock_group in (STOCK_GROUP_YOUNGSTOCK, STOCK_GROUP_YOUNGSTOCK_0_12):
+        birth_clause = _dairy_heifer_birth_clause()
+    elif stock_group == STOCK_GROUP_BEEF:
+        birth_clause = _beef_birth_clause()
+    elif stock_group == STOCK_GROUP_DAIRY_BULL:
+        birth_clause = _dairy_bull_birth_clause()
+    if birth_clause is not None:
+        births = _birth_scope(
+            select(HerdBirth.cow_id, HerdBirth.etag, HerdBirth.bdat),
+            farm=farm,
+            clause=birth_clause,
+            month_from=month_from,
+            month_to=month_to,
+        )
+        for cow_id, etag, bdat in db.execute(births).all():
+            add(bdat, "births", _event_item(cow_id=cow_id, etag=etag, event="BIRTH", day=bdat))
+
+    for record in _purchase_records(
+        db,
+        farms=[farm],
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+        events=events_by_etag,
+    ):
+        add(
+            record["arrived"],
+            "purchases",
+            _event_item(
+                cow_id=None,
+                etag=record["etag"],
+                event="PURCHASE",
+                day=record["arrived"],
+                source=record["source"],
+            ),
+        )
+
+    if stock_group in (STOCK_GROUP_YOUNGSTOCK_0_12, STOCK_GROUP_YOUNGSTOCK_12_PLUS):
+        for key, counted in _turned_12_animals(
+            db, farm=farm, month_from=month_from, month_to=month_to
+        ):
+            etag = key[2:] if key.startswith("e:") else None
+            cow_id = key[2:] if key.startswith("c:") else None
+            add(counted, "turned_12", _event_item(cow_id=cow_id, etag=etag, event="TURNED 12", day=counted))
+    return details
+
+
+def _event_identity(column: str, item: dict[str, Any]) -> tuple[str, ...]:
+    animal = etag_key(item.get("etag")) or (item.get("cow_id") or "")
+    return (
+        column,
+        animal,
+        item.get("event") or "",
+        item.get("date") or "",
+        item.get("reason") or "",
+        item.get("dest") or "",
+        item.get("source") or "",
+    )
+
+
+def _late_events(
+    frozen: dict[str, list[dict[str, Any]]],
+    live: dict[str, list[dict[str, Any]]],
+    farm: str,
+) -> list[dict[str, Any]]:
+    """Animals added to or gone from each column since the month was frozen.
+
+    A sale whose reason changed shows as gone from the old reason and added
+    to the new one.
+    """
+    late: list[dict[str, Any]] = []
+    for column in sorted(set(frozen) | set(live)):
+        before: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        after: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        for item in frozen.get(column, []):
+            before.setdefault(_event_identity(column, item), []).append(item)
+        for item in live.get(column, []):
+            after.setdefault(_event_identity(column, item), []).append(item)
+        for identity in sorted(set(before) | set(after)):
+            was = before.get(identity, [])
+            now = after.get(identity, [])
+            for item in now[len(was):]:
+                late.append({**item, "column": column, "change": 1, "farm": farm})
+            for item in was[len(now):]:
+                late.append({**item, "column": column, "change": -1, "farm": farm})
+    return late
+
+
+def _fill_freeze(
+    freeze: StockAccrualFreeze,
+    *,
+    row: dict[str, Any],
+    opening: int,
+    purchase_sources: dict[str, int],
+    events: dict[str, list[dict[str, Any]]],
+    frozen_at: dt.datetime,
+) -> None:
+    computed_closing = opening + _net_movement(row)
+    if freeze.status == FREEZE_BACKFILLED and freeze.closing_count is not None:
+        closing = int(freeze.closing_count)
+    else:
+        closing = computed_closing
+        freeze.status = FREEZE_FROZEN
+    freeze.opening_count = int(opening)
+    freeze.sales = {reason: int(row["sales"].get(reason, 0)) for reason in ACCRUAL_SALES_REASONS}
+    freeze.dairy_destinations = {
+        str(dest): int(count) for dest, count in (row.get("dairy_destinations") or {}).items()
+    }
+    freeze.purchase_sources = {str(name): int(count) for name, count in purchase_sources.items()}
+    freeze.sales_total = int(row["sales_total"])
+    freeze.deaths = int(row["deaths"])
+    freeze.births = int(row["births"])
+    freeze.calvings = int(row["calvings"])
+    freeze.purchases = int(row["purchases"])
+    freeze.turned_12 = int(row.get("turned_12") or 0)
+    freeze.closing_count = closing
+    freeze.adjustment = closing - computed_closing
+    freeze.events = events
+    freeze.frozen_at = frozen_at
+
+
+def _freeze_farm_group(
+    db: Session,
+    *,
+    farm: str,
+    stock_group: str,
+    farm_rows: list[dict[str, Any]],
+    events_by_etag: dict[str, dict[str, dt.date | None]],
+) -> int:
+    """Fill pending month-end freezes, and backfill months counted before freezing existed.
+
+    A backfilled month keeps today's movements and its opening, and takes
+    Closing from that month's DComp count, because the computed Closing
+    equalled DComp on the 1st by construction. The gap is kept in adjustment.
+    """
+    now = dt.datetime.now(dt.timezone.utc)
+    by_month = {
+        freeze.month_start: freeze
+        for freeze in db.scalars(
+            select(StockAccrualFreeze)
+            .where(StockAccrualFreeze.farm == farm)
+            .where(StockAccrualFreeze.stock_group == stock_group)
+        ).all()
+    }
+    for inventory_month, count in db.execute(
+        select(StockDcompCount.month_start, StockDcompCount.animal_count)
+        .where(StockDcompCount.farm == farm)
+        .where(StockDcompCount.stock_group == stock_group)
+    ).all():
+        closed = _previous_month(inventory_month)
+        if closed in by_month:
+            continue
+        backfill = StockAccrualFreeze(
+            farm=farm,
+            stock_group=stock_group,
+            month_start=closed,
+            status=FREEZE_BACKFILLED,
+            closing_count=int(count),
+            adjustment=0,
+            requested_at=now,
+        )
+        db.add(backfill)
+        by_month[closed] = backfill
+
+    todo = sorted(month for month, freeze in by_month.items() if freeze.frozen_at is None)
+    rows_by_month = {dt.date.fromisoformat(row["month_start"]): row for row in farm_rows}
+    todo = [month for month in todo if month in rows_by_month]
+    if not todo:
+        return 0
+    month_to = _last_day_of_month(todo[-1])
+    sources = _fetch_purchase_sources_by_month(
+        db,
+        farms=[farm],
+        stock_group=stock_group,
+        month_from=todo[0],
+        month_to=month_to,
+        events=events_by_etag,
+    )
+    details = _month_event_details(
+        db,
+        farm=farm,
+        stock_group=stock_group,
+        month_from=todo[0],
+        month_to=month_to,
+        events_by_etag=events_by_etag,
+    )
+    for month in todo:
+        row = rows_by_month[month]
+        previous = by_month.get(_previous_month(month))
+        if previous is not None and previous.frozen_at is not None:
+            opening = int(previous.closing_count)
+        else:
+            opening = int(row["opening"])
+        _fill_freeze(
+            by_month[month],
+            row=row,
+            opening=opening,
+            purchase_sources=sources.get(_month_key(month), {}),
+            events=details.get(_month_key(month), {}),
+            frozen_at=now,
+        )
+    db.flush()
+    return len(todo)
+
+
+def _load_freezes(
+    db: Session, farms: list[str], stock_group: str
+) -> dict[str, dict[dt.date, StockAccrualFreeze]]:
+    found: dict[str, dict[dt.date, StockAccrualFreeze]] = {farm: {} for farm in farms}
+    try:
+        rows = db.scalars(
+            select(StockAccrualFreeze)
+            .where(StockAccrualFreeze.farm.in_(farms))
+            .where(StockAccrualFreeze.stock_group == stock_group)
+            .where(StockAccrualFreeze.frozen_at.isnot(None))
+        ).all()
+    except Exception:
+        db.rollback()
+        return found
+    for freeze in rows:
+        found.setdefault(freeze.farm, {})[freeze.month_start] = freeze
+    return found
+
+
+def _row_from_freeze(freeze: StockAccrualFreeze, month_start: str, event_month: str) -> dict[str, Any]:
+    sales = dict(_ZERO_SALES)
+    for reason, count in (freeze.sales or {}).items():
+        if reason in sales:
+            sales[reason] = int(count)
+    opening = int(freeze.opening_count)
+    closing = int(freeze.closing_count)
+    return {
+        "month_start": month_start,
+        "event_month": event_month,
+        "opening": opening,
+        "sales": sales,
+        "dairy_destinations": {
+            str(dest): int(count) for dest, count in (freeze.dairy_destinations or {}).items()
+        },
+        "purchase_sources": {
+            str(name): int(count) for name, count in (freeze.purchase_sources or {}).items()
+        },
+        "sales_total": int(freeze.sales_total),
+        "deaths": int(freeze.deaths),
+        "births": int(freeze.births),
+        "calvings": int(freeze.calvings),
+        "purchases": int(freeze.purchases),
+        "turned_12": int(freeze.turned_12 or 0),
+        "closing": closing,
+        "warning": closing < 0 or opening < 0,
+    }
+
+
+def _apply_month_end_freezes(
+    db: Session,
+    *,
+    farm: str,
+    stock_group: str,
+    rows: list[dict[str, Any]],
+    freezes: dict[dt.date, StockAccrualFreeze],
+    events_by_etag: dict[str, dict[str, dt.date | None]] | None = None,
+) -> list[dict[str, Any]]:
+    """Show frozen months as frozen, and carry the frozen Closing into later months.
+
+    rows are live rows for one farm and must start at or before the first
+    frozen month shown. A frozen row carries its live figures in "live" and
+    the animals behind each difference in "late_events". Its live Opening is
+    the previous frozen month's live Closing, so every live difference is an
+    animal in the list (or the backfill adjustment).
+    """
+    months = [dt.date.fromisoformat(row["month_start"]) for row in rows]
+    frozen_months = [month for month in months if month in freezes]
+    live_details: dict[tuple[int, int], dict[str, list[dict[str, Any]]]] = {}
+    if frozen_months:
+        live_details = _month_event_details(
+            db,
+            farm=farm,
+            stock_group=stock_group,
+            month_from=frozen_months[0],
+            month_to=_last_day_of_month(frozen_months[-1]),
+            events_by_etag=events_by_etag,
+        )
+
+    shown: list[dict[str, Any]] = []
+    carried_closing: int | None = None
+    carried_live: int | None = None
+    for month, row in zip(months, rows):
+        freeze = freezes.get(month)
+        net = _net_movement(row)
+        if freeze is not None:
+            live_opening = carried_live if carried_live is not None else int(freeze.opening_count)
+            live = {
+                "opening": live_opening,
+                "sales": dict(row["sales"]),
+                "dairy_destinations": dict(row.get("dairy_destinations") or {}),
+                "purchase_sources": dict(row.get("purchase_sources") or {}),
+                "sales_total": row["sales_total"],
+                "deaths": row["deaths"],
+                "births": row["births"],
+                "calvings": row["calvings"],
+                "purchases": row["purchases"],
+                "turned_12": row.get("turned_12", 0),
+                "closing": live_opening + net,
+            }
+            frozen = _row_from_freeze(freeze, row["month_start"], row["event_month"])
+            frozen.update(
+                {
+                    "farm": farm,
+                    "frozen": True,
+                    "frozen_status": freeze.status,
+                    "frozen_at": freeze.frozen_at.isoformat(timespec="minutes")
+                    if freeze.frozen_at
+                    else None,
+                    "adjustment": int(freeze.adjustment or 0),
+                    "live": live,
+                    "late_events": _late_events(
+                        freeze.events or {}, live_details.get(_month_key(month), {}), farm
+                    ),
+                }
+            )
+            shown.append(frozen)
+            carried_closing = int(freeze.closing_count)
+            carried_live = live["closing"]
+            continue
+        if carried_closing is not None:
+            opening = carried_closing
+            closing = opening + net
+            shown.append(
+                {
+                    **row,
+                    "farm": farm,
+                    "frozen": False,
+                    "opening": opening,
+                    "closing": closing,
+                    "warning": opening < 0 or closing < 0,
+                }
+            )
+            carried_closing = closing
+            carried_live = (carried_live or 0) + net
+            continue
+        shown.append({**row, "farm": farm, "frozen": False})
+    return shown
 
 
 def _accrual_anchor_ts(db: Session) -> dt.datetime | None:
@@ -1458,30 +2016,25 @@ def _accrual_snapshot_has_data(db: Session, anchor_ts: dt.datetime) -> bool:
         return False
 
 
-def _rows_from_snapshots(
+def _farm_rows_from_snapshots(
     db: Session,
     *,
     anchor_ts: dt.datetime,
-    selected_farms: list[str],
+    farm: str,
     stock_group: str,
-    effective_from: dt.date,
-    effective_to: dt.date,
+    month_from: dt.date,
+    month_to: dt.date,
 ) -> list[dict[str, Any]]:
     snapshots = db.scalars(
         select(StockAccrualSnapshot)
         .where(StockAccrualSnapshot.anchor_import_timestamp == anchor_ts)
-        .where(StockAccrualSnapshot.farm.in_(selected_farms))
+        .where(StockAccrualSnapshot.farm == farm)
         .where(StockAccrualSnapshot.stock_group == stock_group)
-        .where(StockAccrualSnapshot.month_start >= effective_from)
-        .where(StockAccrualSnapshot.month_start <= effective_to)
-        .order_by(StockAccrualSnapshot.farm.asc(), StockAccrualSnapshot.month_start.asc())
+        .where(StockAccrualSnapshot.month_start >= month_from)
+        .where(StockAccrualSnapshot.month_start <= month_to)
+        .order_by(StockAccrualSnapshot.month_start.asc())
     ).all()
-
-    by_farm: dict[str, list[dict[str, Any]]] = {farm: [] for farm in selected_farms}
-    for snapshot in snapshots:
-        by_farm.setdefault(snapshot.farm, []).append(_snapshot_from_row(snapshot))
-
-    return _merge_farm_rows([by_farm[farm] for farm in selected_farms])
+    return [_snapshot_from_row(snapshot) for snapshot in snapshots]
 
 
 def _ensure_accrual_logic_version(db: Session) -> None:
@@ -1524,6 +2077,8 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
                 bounds_max = candidate_month
 
     rows_written = 0
+    months_frozen = 0
+    events_by_etag: dict[str, dict[str, dt.date | None]] | None = None
     for farm in farms:
         for stock_group in STOCK_GROUP_OPTIONS:
             baseline = _get_baseline(db, farm, stock_group)
@@ -1561,6 +2116,16 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
                 )
                 rows_written += 1
             db.flush()
+            if _freeze_needed(db, farm, stock_group):
+                if events_by_etag is None:
+                    events_by_etag = _event_farms_by_etag(db)
+                months_frozen += _freeze_farm_group(
+                    db,
+                    farm=farm,
+                    stock_group=stock_group,
+                    farm_rows=farm_rows,
+                    events_by_etag=events_by_etag,
+                )
             db.expire_all()
             gc.collect()
 
@@ -1574,23 +2139,52 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     return {
         "anchor_import_timestamp": anchor_ts.isoformat(timespec="seconds"),
         "rows_written": rows_written,
+        "months_frozen": months_frozen,
     }
 
 
-def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) -> int:
-    """Save the 1st-of-month inventory count. A later file does not remove it.
+def _freeze_needed(db: Session, farm: str, stock_group: str) -> bool:
+    """A pending or backfill-needed freeze exists for this farm and group."""
+    unfilled = db.scalar(
+        select(func.count())
+        .select_from(StockAccrualFreeze)
+        .where(StockAccrualFreeze.farm == farm)
+        .where(StockAccrualFreeze.stock_group == stock_group)
+        .where(StockAccrualFreeze.frozen_at.is_(None))
+    )
+    if unfilled:
+        return True
+    counted = db.scalar(
+        select(func.count())
+        .select_from(StockDcompCount)
+        .where(StockDcompCount.farm == farm)
+        .where(StockDcompCount.stock_group == stock_group)
+    ) or 0
+    frozen = db.scalar(
+        select(func.count())
+        .select_from(StockAccrualFreeze)
+        .where(StockAccrualFreeze.farm == farm)
+        .where(StockAccrualFreeze.stock_group == stock_group)
+    ) or 0
+    return counted > frozen
 
-    month_start is the inventory file's own month. The report shows that count
-    on the previous month, the month that just closed.
+
+def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) -> int:
+    """Save the 1st-of-month inventory count and ask for that month end to be frozen.
+
+    The first file dated the 1st wins; a later file the same day changes
+    nothing. month_start is the inventory file's own month. The report shows
+    that count on the previous month, the month that just closed, and the
+    accrual rebuild later in the same import freezes that month.
     """
     if inventory_date.day != 1 or not farms:
         return 0
     month = inventory_date.replace(day=1)
+    closed = _previous_month(month)
     captured_at = dt.datetime.now(dt.timezone.utc)
     written = 0
     for farm in farms:
         for stock_group in STOCK_GROUP_OPTIONS:
-            count = _inventory_count(db, farm, stock_group, on_date=inventory_date)
             existing = db.scalar(
                 select(StockDcompCount).where(
                     StockDcompCount.farm == farm,
@@ -1598,19 +2192,36 @@ def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) 
                     StockDcompCount.month_start == month,
                 )
             )
-            if existing is None:
+            if existing is not None:
+                continue
+            count = _inventory_count(db, farm, stock_group, on_date=inventory_date)
+            db.add(
+                StockDcompCount(
+                    farm=farm,
+                    stock_group=stock_group,
+                    month_start=month,
+                    animal_count=count,
+                    captured_at=captured_at,
+                )
+            )
+            freeze = db.scalar(
+                select(StockAccrualFreeze).where(
+                    StockAccrualFreeze.farm == farm,
+                    StockAccrualFreeze.stock_group == stock_group,
+                    StockAccrualFreeze.month_start == closed,
+                )
+            )
+            if freeze is None:
                 db.add(
-                    StockDcompCount(
+                    StockAccrualFreeze(
                         farm=farm,
                         stock_group=stock_group,
-                        month_start=month,
-                        animal_count=count,
-                        captured_at=captured_at,
+                        month_start=closed,
+                        status=FREEZE_PENDING,
+                        adjustment=0,
+                        requested_at=captured_at,
                     )
                 )
-            else:
-                existing.animal_count = count
-                existing.captured_at = captured_at
             written += 1
     return written
 
@@ -1712,44 +2323,67 @@ def build_stock_accruals_report(
         effective_from, effective_to = effective_to, effective_from
 
     anchor_ts = _accrual_anchor_ts(db)
-    from_snapshot = False
-    rows = None
-    if anchor_ts is not None and _accrual_snapshot_has_data(db, anchor_ts):
-        try:
-            rows = _rows_from_snapshots(
-                db,
-                anchor_ts=anchor_ts,
-                selected_farms=selected_farms,
-                stock_group=group,
-                effective_from=effective_from,
-                effective_to=effective_to,
-            )
-            from_snapshot = True
-        except Exception:
-            db.rollback()
-            rows = None
+    use_snapshot = anchor_ts is not None and _accrual_snapshot_has_data(db, anchor_ts)
+    freezes = _load_freezes(db, selected_farms, group)
+    events_by_etag = _event_farms_by_etag(db)
 
-    if rows is None:
-        per_farm = [
+    def live_rows(farm: str, load_from: dt.date) -> tuple[list[dict[str, Any]], bool]:
+        if use_snapshot:
+            try:
+                return (
+                    _farm_rows_from_snapshots(
+                        db,
+                        anchor_ts=anchor_ts,
+                        farm=farm,
+                        stock_group=group,
+                        month_from=load_from,
+                        month_to=effective_to,
+                    ),
+                    True,
+                )
+            except Exception:
+                db.rollback()
+        return (
             _compute_farm_rows(
                 db,
                 farm=farm,
                 stock_group=group,
-                display_from=effective_from,
+                display_from=load_from,
                 display_to=effective_to,
-            )
-            for farm in selected_farms
-        ]
-        rows = _merge_farm_rows(per_farm)
+            ),
+            False,
+        )
 
-    _attach_purchase_sources(
-        db,
-        farms=selected_farms,
-        stock_group=group,
-        rows=rows,
-        month_from=effective_from,
-        month_to=_last_day_of_month(effective_to),
-    )
+    from_snapshot = use_snapshot
+    per_farm: list[list[dict[str, Any]]] = []
+    for farm in selected_farms:
+        farm_freezes = freezes.get(farm, {})
+        # A frozen Closing before the window still sets the first Opening shown.
+        earlier = [month for month in farm_freezes if month < effective_from]
+        load_from = max(earlier) if earlier else effective_from
+        rows, snapshot_used = live_rows(farm, load_from)
+        from_snapshot = from_snapshot and snapshot_used
+        _attach_purchase_sources(
+            db,
+            farms=[farm],
+            stock_group=group,
+            rows=rows,
+            month_from=load_from,
+            month_to=_last_day_of_month(effective_to),
+            events=events_by_etag,
+        )
+        rows = _apply_month_end_freezes(
+            db,
+            farm=farm,
+            stock_group=group,
+            rows=rows,
+            freezes=farm_freezes,
+            events_by_etag=events_by_etag,
+        )
+        per_farm.append(
+            [row for row in rows if dt.date.fromisoformat(row["month_start"]) >= effective_from]
+        )
+    rows = _merge_farm_rows(per_farm)
     _attach_dcomp(db, farms=selected_farms, stock_group=group, rows=rows)
 
     return {
