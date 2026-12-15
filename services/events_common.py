@@ -3289,6 +3289,49 @@ def _is_embryo_service(technician: str | None, breed_code: str | None) -> bool:
     return tech == _EMBRYO_TECHNICIAN or code == _EMBRYO_BREED_CODE
 
 
+TIMED_AI_BREED_CODE = "O"
+# SFR records Timed AI under breeding code V.
+TIMED_AI_BREED_CODE_BY_FARM = {"SFR": "V"}
+
+
+def is_timed_ai_service(farm: str | None, breed_code: Any) -> bool:
+    """True when a BRED event's DairyComp B column marks it as Timed AI."""
+    code = str(breed_code or "").strip().upper()
+    if not code:
+        return False
+    return code == TIMED_AI_BREED_CODE_BY_FARM.get(str(farm or ""), TIMED_AI_BREED_CODE)
+
+
+# Farm Fertility tiles with no target colouring. Preg rate, heat detection,
+# and conception rate keep their bands. Youngstock tiles are not affected.
+FARM_FERTILITY_ALWAYS_GREEN: tuple[str, ...] = (
+    "services",
+    "tai_services",
+    "days_to_first_service",
+    "days_open",
+    "in_calf_100",
+    "not_in_calf_200",
+)
+
+
+def herd_summary_missing_tai_services(summary: Any) -> bool:
+    """True when a saved Home snapshot has a farm row without TAi Services,
+    or with colour on a tile that is now always green."""
+    if not isinstance(summary, dict):
+        return True
+    farms = summary.get("farms")
+    if not isinstance(farms, list):
+        return False
+    for row in farms:
+        if not isinstance(row, dict) or not row.get("farm"):
+            continue
+        if "tai_services" not in row:
+            return True
+        if any(row.get(f"{metric}_status") != "green" for metric in FARM_FERTILITY_ALWAYS_GREEN):
+            return True
+    return False
+
+
 def herd_summary_missing_embryo_conception(summary: Any) -> bool:
     """True when a saved Home snapshot has no youngstock embryo conception rate."""
     if not isinstance(summary, dict):
@@ -3631,6 +3674,9 @@ def _empty_home_herd_row(farm: str) -> dict[str, Any]:
         "services": 0,
         "services_avg_30d_120": 0.0,
         "services_status": "unknown",
+        "tai_services": 0,
+        "tai_services_avg_30d_120": 0.0,
+        "tai_services_status": "unknown",
         "days_to_first_service": None,
         "days_to_first_service_avg_120": None,
         "days_to_first_service_status": "unknown",
@@ -4227,6 +4273,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     farms = list(HERD_FARM_OPTIONS)
     rows = {code: _empty_home_herd_row(code) for code in farms}
     services_120 = {code: 0 for code in farms}
+    tai_120 = {code: 0 for code in farms}
 
     bred_rows = db.execute(
         select(
@@ -4236,6 +4283,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             CowEvent.lact,
             CowEvent.dim,
             CowEvent.event_date,
+            CowEvent.b,
         )
         .where(CowEvent.event == "BRED")
         .where(CowEvent.event_date.isnot(None))
@@ -4262,13 +4310,18 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     served_before_30 = set(prior_before_120)
     window_30: list[tuple] = []
     earliest_120: dict[tuple, tuple] = {}
-    for farm, cow_id, etag, lact, dim, event_date in bred_rows:
+    for farm, cow_id, etag, lact, dim, event_date, breed_code in bred_rows:
         if farm not in rows:
             continue
         event_day = _coerce_date(event_date)
         services_120[farm] += 1
+        timed_ai = is_timed_ai_service(farm, breed_code)
+        if timed_ai:
+            tai_120[farm] += 1
         if isinstance(event_day, dt.date) and event_day >= start_30:
             rows[farm]["services"] += 1
+            if timed_ai:
+                rows[farm]["tai_services"] += 1
         animal = _animal_identifier(cow_id, etag)
         # Days to first service is days after calving. Lact 0 is a heifer service.
         if not isinstance(event_day, dt.date) or animal is None or not lact or lact < 1:
@@ -4293,6 +4346,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         average = services_120[farm] / 4.0
         rows[farm]["services_avg_30d_120"] = round(average, 1)
         rows[farm]["services_status"] = _semen_status_band(rows[farm]["services"], average)
+        rows[farm]["tai_services_avg_30d_120"] = round(tai_120[farm] / 4.0, 1)
         rows[farm]["days_to_first_service"] = means_30[farm]
         rows[farm]["days_to_first_service_avg_120"] = means_120[farm]
         recent_days = means_30[farm]
@@ -4362,6 +4416,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
 
     for farm, outcome in _build_fertility_outcomes(db, farms, today).items():
         rows[farm].update(outcome)
+    for farm in farms:
+        for metric in FARM_FERTILITY_ALWAYS_GREEN:
+            rows[farm][f"{metric}_status"] = "green"
 
     youngstock.update(_build_youngstock_fertility(db, farms, today))
 

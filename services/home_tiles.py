@@ -32,6 +32,7 @@ from services.events_common import (
     build_home_herd_summary,
     health_issues,
     herd_summary_missing_embryo_conception,
+    herd_summary_missing_tai_services,
     youngstock_health_snapshot_is_split,
 )
 from services.dnb_heifers import (
@@ -215,6 +216,7 @@ def _snapshot_needs_rebuild(summary: dict[str, Any]) -> bool:
         or herd_summary_missing_dnb_heifers(summary)
         or herd_summary_dnb_heifers_need_age_rule(summary)
         or herd_summary_missing_embryo_conception(summary)
+        or herd_summary_missing_tai_services(summary)
         or herd_summary_missing_calved_in(summary)
         or herd_summary_missing_sensehub_calves(summary)
     )
@@ -352,8 +354,8 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     had their own tiles, from when youngstock still had a tile per age
     band, from before the weight tiles, from before the DNB heifer
     count, from before that count used the over-500-days rule, from
-    before the youngstock embryo conception rate, from before the
-    calved-in percent, or from before the SenseHub calf count, is rebuilt
+    before the youngstock embryo conception rate, from before the farm
+    TAi Services count, from before the calved-in percent, or from before the SenseHub calf count, is rebuilt
     once and saved. Heat detection saved as the newest window is replaced
     once from the same window helper as the pregnancy rate, without
     rebuilding the other tiles. Percentages and the mastitis rate are
