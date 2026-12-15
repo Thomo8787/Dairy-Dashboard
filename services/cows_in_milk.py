@@ -40,8 +40,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Iterable, Sequence
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, select
+from sqlalchemy.orm import Session, aliased
 
 from services.database import (
     CowEvent,
@@ -1019,6 +1019,21 @@ def _milking_arrival_intervals(
 
     keys = {key for _farm, _cow_id, key, _entered in candidates}
     history: dict[str, list[tuple[dt.date, str]]] = defaultdict(list)
+    # Only the arrival candidates need a fresh/dry history. The old query
+    # loaded every fresh and dry on the farm, then threw most of them away.
+    candidate_cow = aliased(CowEvent)
+    candidate_ids = (
+        select(candidate_cow.cow_id)
+        .where(
+            candidate_cow.farm.in_(tuple(farms)),
+            candidate_cow.cow_id.isnot(None),
+            candidate_cow.edat.isnot(None),
+            candidate_cow.bdat.isnot(None),
+            candidate_cow.edat != candidate_cow.bdat,
+            candidate_cow.lact > 0,
+        )
+        .distinct()
+    )
     rows = db.execute(
         select(
             CowEvent.id,
@@ -1031,6 +1046,7 @@ def _milking_arrival_intervals(
             CowEvent.event.in_(("FRESH", "DRY")),
             CowEvent.event_date.isnot(None),
             CowEvent.event_date <= date_max,
+            CowEvent.cow_id.in_(candidate_ids),
         )
     ).all()
     for event_id, event_farm, cow_id, etag, event, event_date in rows:
@@ -1075,6 +1091,97 @@ def _milking_arrival_intervals(
     return intervals
 
 
+def _scoped_milking_events(
+    db: Session,
+    farms: list[str],
+    date_min: dt.date,
+    date_max: dt.date,
+):
+    """Tracked events that can change a cows-in-milk count inside the window.
+
+    A cow who is not on the herd file only needs her events in the window
+    and her last event before it. That last event says whether she was
+    already in milk. A cow on the herd file also needs the events since her
+    fresh date, because that date replaces the older intervals. Animals with
+    a stock-accrual transfer keep their full history: a transfer can ignore
+    the latest event and the one before it has to remain.
+    """
+    columns = (
+        CowEvent.farm,
+        CowEvent.cow_id,
+        CowEvent.event,
+        CowEvent.event_date,
+        CowEvent.id,
+        CowEvent.etag,
+    )
+    base = (
+        CowEvent.farm.in_(farms),
+        CowEvent.event.in_(_TRACKED_EVENTS),
+        CowEvent.cow_id.isnot(None),
+        CowEvent.event_date.isnot(None),
+        CowEvent.event_date <= date_max,
+    )
+    in_window = db.execute(
+        select(*columns).where(*base, CowEvent.event_date >= date_min)
+    ).all()
+    latest = (
+        select(
+            CowEvent.farm.label("farm"),
+            CowEvent.cow_id.label("cow_id"),
+            func.max(CowEvent.event_date).label("latest"),
+        )
+        .where(*base, CowEvent.event_date < date_min)
+        .group_by(CowEvent.farm, CowEvent.cow_id)
+        .subquery()
+    )
+    before_window = db.execute(
+        select(*columns)
+        .join(
+            latest,
+            and_(
+                CowEvent.farm == latest.c.farm,
+                CowEvent.cow_id == latest.c.cow_id,
+                CowEvent.event_date == latest.c.latest,
+            ),
+        )
+        .where(*base)
+    ).all()
+    since_fresh = db.execute(
+        select(*columns)
+        .join(
+            HerdInventory,
+            and_(
+                HerdInventory.farm == CowEvent.farm,
+                HerdInventory.cow_id == CowEvent.cow_id,
+            ),
+        )
+        .where(
+            *base,
+            HerdInventory.farm.in_(farms),
+            HerdInventory.fdat.isnot(None),
+            CowEvent.event_date >= HerdInventory.fdat,
+            CowEvent.event_date < date_min,
+        )
+    ).all()
+    transfer_tags = select(StockAccrualEventAdjustment.etag).where(
+        StockAccrualEventAdjustment.etag.isnot(None)
+    ).union(
+        select(StockPurchaseAnimal.etag).where(StockPurchaseAnimal.etag.isnot(None))
+    )
+    transferred = db.execute(
+        select(*columns).where(*base, CowEvent.etag.in_(transfer_tags))
+    ).all()
+    seen: set[int] = set()
+    unique = []
+    for row in (*in_window, *before_window, *since_fresh, *transferred):
+        event_id = row[4]
+        if event_id in seen:
+            continue
+        seen.add(event_id)
+        unique.append(row)
+    return unique
+
+
 def cows_in_milk_for_dates(
     db: Session,
     farms: Iterable[str],
@@ -1104,29 +1211,7 @@ def cows_in_milk_for_dates(
 
     events = []
     if other_farms:
-        events = db.execute(
-            select(
-                CowEvent.farm,
-                CowEvent.cow_id,
-                CowEvent.event,
-                CowEvent.event_date,
-                CowEvent.id,
-                CowEvent.etag,
-            )
-            .where(
-                CowEvent.farm.in_(other_farms),
-                CowEvent.event.in_(_TRACKED_EVENTS),
-                CowEvent.cow_id.isnot(None),
-                CowEvent.event_date.isnot(None),
-                CowEvent.event_date <= date_max,
-            )
-            .order_by(
-                CowEvent.farm,
-                CowEvent.cow_id,
-                CowEvent.event_date,
-                CowEvent.id,
-            )
-        ).all()
+        events = _scoped_milking_events(db, other_farms, date_min, date_max)
 
     by_farm_cow: dict[str, dict[str, list[tuple[dt.date, str]]]] = defaultdict(
         lambda: defaultdict(list)
@@ -1605,29 +1690,7 @@ def average_days_in_milk_for_dates(
 
     events = []
     if other_farms:
-        events = db.execute(
-            select(
-                CowEvent.farm,
-                CowEvent.cow_id,
-                CowEvent.event,
-                CowEvent.event_date,
-                CowEvent.id,
-                CowEvent.etag,
-            )
-            .where(
-                CowEvent.farm.in_(other_farms),
-                CowEvent.event.in_(_TRACKED_EVENTS),
-                CowEvent.cow_id.isnot(None),
-                CowEvent.event_date.isnot(None),
-                CowEvent.event_date <= date_max,
-            )
-            .order_by(
-                CowEvent.farm,
-                CowEvent.cow_id,
-                CowEvent.event_date,
-                CowEvent.id,
-            )
-        ).all()
+        events = _scoped_milking_events(db, other_farms, date_min, date_max)
 
     by_farm_cow: dict[str, dict[str, list[tuple[dt.date, str]]]] = defaultdict(
         lambda: defaultdict(list)

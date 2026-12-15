@@ -64,10 +64,10 @@ If you prefer not to use a Blueprint:
    - Name: `dairy-dashboard`
    - Runtime: **Python 3**
    - Build command: `pip install -r requirements.txt`
-   - Start command: `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2 --worker-class gthread --threads 4`
+   - Start command: `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 1 --worker-class gthread --threads 4 --max-requests 200 --max-requests-jitter 40`
    - Health check path: `/health` (this returns immediately and does not open a database session)
 
-   The two worker processes each run four threads. A slow page keeps one thread busy. `/health` still has a free thread, so Render's 5-second check does not restart the instance. Render applied the last start-command change from `render.yaml` on its own, so a manual Blueprint sync should not be needed when this file is merged.
+   One worker process runs four threads. A slow page keeps one thread busy. `/health` still has a free thread, so Render's 5-second check does not restart the instance. The worker restarts after about 200 requests so the memory from a first-load herd snapshot is released. Render applied the last start-command change from `render.yaml` on its own, so a manual Blueprint sync should not be needed when this file is merged.
 
 3. On the web service, open **Environment** and add:
 

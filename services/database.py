@@ -1377,10 +1377,11 @@ def _normalize_database_url(url: str) -> str:
     return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
 
 
-# Two gthread workers, four threads each. One connection per thread, plus
-# overflow for a nested get_session() on the same thread. 2 x (4 + 4) = 16
-# connections for the web service. Render Postgres on plan 0.1c-256mb allows
-# 100 connections (97 on a legacy basic-256mb). Cron jobs open their own pools.
+# One gthread worker, four threads. One connection per thread, plus overflow
+# for a nested get_session() on the same thread. A recycle can briefly run a
+# second process, so 2 x (4 + 4) = 16 connections still fit. Render Postgres
+# on plan 0.1c-256mb allows 100 connections (97 on a legacy basic-256mb).
+# Cron jobs open their own pools.
 POSTGRES_POOL_SIZE = 4
 POSTGRES_MAX_OVERFLOW = 4
 

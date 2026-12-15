@@ -97,7 +97,8 @@ class HealthCheckTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         command = (
             "gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 "
-            "--workers 2 --worker-class gthread --threads 4"
+            "--workers 1 --worker-class gthread --threads 4 "
+            "--max-requests 200 --max-requests-jitter 40"
         )
         blueprint = (root / "render.yaml").read_text(encoding="utf-8")
         deploy = (root / "DEPLOY.md").read_text(encoding="utf-8")

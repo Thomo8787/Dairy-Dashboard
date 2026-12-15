@@ -70,6 +70,41 @@ class StoredHerdTilesTests(unittest.TestCase):
         with get_session() as db:
             db.query(AppSetting).filter(AppSetting.key.like("home.tiles.%")).delete(synchronize_session=False)
 
+    def test_concurrent_first_loads_share_one_compute(self):
+        import threading
+        import time
+
+        state = {"inside": 0, "overlap": 0}
+
+        def slow(_db):
+            state["inside"] += 1
+            if state["inside"] > 1:
+                state["overlap"] += 1
+            time.sleep(0.2)
+            state["inside"] -= 1
+            return json.loads(json.dumps(_HERD))
+
+        mocks = self._mocks()
+        mocks["build_home_herd_summary"] = Mock(side_effect=slow)
+        errors = []
+
+        def work():
+            try:
+                with get_session() as db:
+                    stored_herd_summary(db)
+            except Exception as exc:  # noqa: BLE001 - the assertion reports it
+                errors.append(exc)
+
+        with self._patched(mocks):
+            threads = [threading.Thread(target=work) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(state["overlap"], 0)
+        self.assertEqual(mocks["build_home_herd_summary"].call_count, 1)
+
     def test_a_missing_herd_summary_is_computed_once_and_then_read(self):
         mocks = self._mocks()
         with self._patched(mocks):
