@@ -6,7 +6,11 @@ Collection date differ, the collection day is used if it has the same sample
 and the same litres. The load day stays on the ticket. Collections shows
 Payment Date for that match, and keeps the load day when Payment Date is blank.
 
-ALH uses volume-tolerant matching (within 1000 L / 5%), sample override, and
+The sample number is the key. A portal row with a sample goes on the load
+showing that sample whenever the size class agrees, and a re-upload corrects a
+weighbridge an earlier upload put on the wrong load. Rows joined by hand with
+Match keep their weighbridge. For rows the sample does not decide, ALH uses
+volume-tolerant matching (within 1000 L / 5%), sample override, and
 provisional blank-sample order matching. Other farms match by sample ID and
 exact ticket litres only. A portal row that does not land on a load is still
 added as its own row, so the volume can be matched by hand.
@@ -162,6 +166,23 @@ def weighbridge_fits(ticket_litres: Any, bridge_litres: Any) -> bool:
     return _within_tolerance(ticket_litres, bridge_litres)
 
 
+def sample_weighbridge_fits(ticket_litres: Any, bridge_litres: Any) -> bool:
+    """True when a weighbridge matched by sample number can stay on this ticket.
+
+    The sample number decides the load, so only the size class must agree. A
+    flat 28,000 ticket keeps a 25,873 weighbridge; a small load never takes a
+    full tanker.
+    """
+    if _litres_key(ticket_litres) is None or _litres_key(bridge_litres) is None:
+        return True
+    return _is_small_litres(ticket_litres) == _is_small_litres(bridge_litres)
+
+
+def _hand_matched(row: Any) -> bool:
+    """True for a row joined with Match on Collections. Imports leave it alone."""
+    return bool(getattr(row, "match_parts", None))
+
+
 def clear_unfit_weighbridges(rows: list[Any]) -> int:
     """Drop a weighbridge that no longer belongs on its ticket litres."""
     cleared = 0
@@ -170,7 +191,12 @@ def clear_unfit_weighbridges(rows: list[Any]) -> int:
         bridge = getattr(row, "litres_weighbridge", None)
         if ticket is None or bridge is None:
             continue
-        if weighbridge_fits(ticket, bridge):
+        if _hand_matched(row):
+            continue
+        if getattr(row, "weighbridge_confirmed", False):
+            if sample_weighbridge_fits(ticket, bridge):
+                continue
+        elif weighbridge_fits(ticket, bridge):
             continue
         row.litres_weighbridge = None
         row.weighbridge_confirmed = False
@@ -318,6 +344,7 @@ def _volume_match_ticket(
         for row in rows
         if row.id is not None
         and row.id not in claimed
+        and not _hand_matched(row)
         and row.sample_date == day
         and row.litres_load is not None
         and _within_tolerance(row.litres_load, record["litres"])
@@ -468,7 +495,10 @@ def _claim_blank_by_size(
     available = [
         row
         for row in tickets
-        if row.id is not None and row.id not in claimed and row.litres_load is not None
+        if row.id is not None
+        and row.id not in claimed
+        and row.litres_load is not None
+        and not _hand_matched(row)
     ]
     available.sort(key=_ticket_sort_key)
     blanks_sorted = sorted(blanks, key=_sort_datetime)
@@ -539,6 +569,7 @@ def _match_blank_exact(
             for row in rows
             if row.id is not None
             and row.id not in claimed
+            and not _hand_matched(row)
             and row.sample_date in close
             and _litres_key(row.litres_load) == target
         ]
@@ -713,12 +744,17 @@ def _claim_sampled_records(
 ) -> int:
     """Match portal rows that have a sample number. Returns insert count.
 
+    The sample number is the key: a load showing the portal sample takes that
+    row whenever the size class agrees, however far a flat ticket estimate is
+    from the weighbridge. Litres only pick between loads when the sample does
+    not decide, and a volume match never takes a load the sample pass claimed.
     A repeated sample confirms every load that already shows it and whose litres
     fit. A load with a different sample stays provisional.
     """
     inserted = 0
-    # score, record, ticket, adopt_sample (override farm sample to Müller's)
-    pairs: list[tuple[int, dict[str, Any], NmlMilkResult, bool]] = []
+    # (sample_pass, distance), record, ticket, adopt_sample (override farm sample to Müller's)
+    pairs: list[tuple[tuple[int, int], dict[str, Any], NmlMilkResult, bool]] = []
+    need_volume: list[dict[str, Any]] = []
 
     for record in sampled:
         sample_hits = index.get(record["sample_id"], [])
@@ -730,7 +766,7 @@ def _claim_sampled_records(
             if shared is not None and shared.id is not None:
                 dist = _volume_distance(shared.litres_load, record["litres"])
                 if dist is not None:
-                    pairs.append((dist * 2, record, shared, False))
+                    pairs.append(((0, dist), record, shared, False))
                     continue
             _keep_brief(ambiguous, record, sample_hits)
             continue
@@ -740,22 +776,22 @@ def _claim_sampled_records(
             and chosen is not None
             and chosen.id is not None
             and not _is_orphan_bridge_row(chosen)
-            and _within_tolerance(chosen.litres_load, record["litres"])
+            and sample_weighbridge_fits(chosen.litres_load, record["litres"])
         ):
             dist = _volume_distance(chosen.litres_load, record["litres"])
-            if dist is not None:
-                # Closest litres win sample ownership; sample match wins ties.
-                pairs.append((dist * 2, record, chosen, False))
+            pairs.append(((0, dist or 0), record, chosen, False))
+            continue
+        need_volume.append(record)
 
-        volume_hit = _volume_match_ticket(rows, record, {})
+    sample_taken: dict[int, list[Claim]] = {
+        ticket.id: [] for _key, _record, ticket, _adopt in pairs if ticket.id is not None
+    }
+    for record in need_volume:
+        volume_hit = _volume_match_ticket(rows, record, sample_taken)
         if volume_hit is not None and volume_hit.id is not None:
             dist = _volume_distance(volume_hit.litres_load, record["litres"])
             if dist is not None:
-                already = any(
-                    item[1] is record and item[2].id == volume_hit.id for item in pairs
-                )
-                if not already:
-                    pairs.append((dist * 2 + 1, record, volume_hit, True))
+                pairs.append(((1, dist), record, volume_hit, True))
 
     pairs.sort(key=lambda item: (item[0], _sort_datetime(item[1])))
     used_records: set[int] = set()
@@ -1044,6 +1080,48 @@ def _insert_weighbridge_row(
     return row
 
 
+def _held_by_hand(hand_rows: list[NmlMilkResult], record: dict[str, Any]) -> bool:
+    """True when a row joined by hand already shows this sample near the portal day."""
+    if not hand_rows:
+        return False
+    close = _close_dates(record.get("actual_date"), record.get("payment_date"))
+    return any(row.sample_date in close for row in hand_rows)
+
+
+def _clear_stale_copies(
+    rows: list[NmlMilkResult],
+    written: list[NmlMilkResult],
+    updated_ids: set[int],
+) -> int:
+    """Clear an older copy of a portal volume that this upload put on another load.
+
+    One portal row is one collection, so its litres belong on one load. A load
+    this upload did not write that still shows the same volume within a day got
+    it from an earlier wrong match. Rows joined by hand are kept.
+    """
+    cleared = 0
+    for owner in written:
+        volume = _litres_key(owner.litres_weighbridge)
+        if volume is None or owner.sample_date is None:
+            continue
+        for other in rows:
+            if other.id is None or other.id in updated_ids or other is owner:
+                continue
+            if other.farm != owner.farm or other.litres_load is None:
+                continue
+            if _hand_matched(other) or other.sample_date is None:
+                continue
+            if abs((other.sample_date - owner.sample_date).days) > 1:
+                continue
+            if _litres_key(other.litres_weighbridge) != volume:
+                continue
+            other.litres_weighbridge = None
+            other.weighbridge_confirmed = False
+            other.payment_date = None
+            cleared += 1
+    return cleared
+
+
 def apply_muller_records(
     farm: str,
     records: list[dict[str, Any]],
@@ -1055,6 +1133,7 @@ def apply_muller_records(
 ) -> dict[str, Any]:
     """Write Müller litres onto tickets. A sample with no ticket is added as a new line."""
     updated_ids: set[int] = set()
+    written: list[NmlMilkResult] = []
     inserted = 0
     merged_orphans = 0
     temp_filled = 0
@@ -1072,6 +1151,7 @@ def apply_muller_records(
             )
             cleared = clear_unfit_weighbridges(rows)
             index: dict[str, list[NmlMilkResult]] = {}
+            hand_index: dict[str, list[NmlMilkResult]] = {}
             for row in rows:
                 if _is_orphan_bridge_row(row):
                     continue
@@ -1079,7 +1159,15 @@ def apply_muller_records(
                 sample = normalize_sample_id(shown or row.sample_id)
                 if row.sample_missing or not sample or not sample.isdigit():
                     continue
-                index.setdefault(sample, []).append(row)
+                target = hand_index if _hand_matched(row) else index
+                target.setdefault(sample, []).append(row)
+
+            # A sample Mark joined by hand keeps his weighbridge.
+            records = [
+                record
+                for record in records
+                if not _held_by_hand(hand_index.get(record["sample_id"], []), record)
+            ]
 
             claimed: dict[int, list[Claim]] = defaultdict(list)
             sampled = [record for record in records if record["sample_id"]]
@@ -1196,7 +1284,8 @@ def apply_muller_records(
                     row.sample_missing = False
                     session.flush()
 
-                if not weighbridge_fits(row.litres_load, record["litres"]):
+                fits = sample_weighbridge_fits if confirmed else weighbridge_fits
+                if not fits(row.litres_load, record["litres"]):
                     _keep_brief(unmatched, record, [row])
                     continue
                 row.litres_weighbridge = record["litres"]
@@ -1205,6 +1294,7 @@ def apply_muller_records(
                 # Collections shows the payment day when Müller sent one.
                 row.payment_date = record.get("payment_date")
                 updated_ids.add(row.id)
+                written.append(row)
                 if (
                     fill_temp
                     and record["sample_id"]
@@ -1222,6 +1312,7 @@ def apply_muller_records(
                     )
                     date_gaps.append(gap)
 
+            cleared += _clear_stale_copies(rows, written, updated_ids)
             inserted += _keep_spare_weighbridges(
                 session,
                 farm,
