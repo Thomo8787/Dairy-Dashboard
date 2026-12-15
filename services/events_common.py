@@ -4369,7 +4369,7 @@ def herd_summary_missing_cow_health_12_month(summary: Any) -> bool:
 
 # Count tiles in the other Health groups. Daily gain stays a kg/day figure.
 _CALF_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "unweighed")
-_YOUNGSTOCK_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "da", "under_390")
+_YOUNGSTOCK_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "da", "under_390", "dnb")
 _BEEF_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia")
 
 
@@ -4489,11 +4489,6 @@ def attach_health_tile_percents(db: Session, summary: dict[str, Any]) -> None:
         if not isinstance(row, dict) or not row.get("farm"):
             continue
         _attach_group_percents(row, beef_counts.get(str(row["farm"]), 0), _BEEF_COUNT_METRICS)
-    # DNB uses dairy heifers on the Youngstock farms, not the 3-month herd,
-    # and it has no average.
-    from services.dnb_heifers import apply_dnb_heifer_tile
-
-    apply_dnb_heifer_tile(summary)
 
 
 def build_home_herd_summary(db: Session) -> dict[str, Any]:
@@ -4519,12 +4514,10 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     latest weight between 150 and 250 days of age, plus daily gain to the
     weight nearest 11 months, and how many are under 390 kg at 11 months.
     Gain tiles are not divided by 3. The weight tiles do not name pens.
-    Dairy heifers who are do not breed and over 500 days of age are one
-    current count on the Youngstock tile, across the farms that section
-    covers: ALH (including animals recorded as BNK), COF, SFR, and PRK.
-    Age is days of age on the herd file. The percentage is that count
-    divided by the dairy heifers on those farms, at any age. The herd file
-    is the current animals only, so that count has no 3-month average.
+    The Youngstock DNB tile counts heifers with a DNB (do not breed) event
+    who were over 15 months old (457 days or more) on the event day,
+    across the farms that section covers: ALH (including animals recorded
+    as BNK), COF, SFR, and PRK. It compares like the other health counts.
     Dairy heifer calves that calve into the milking herd are one percent
     on that same Youngstock tile, not one tile per farm. The main figure
     is calves born 24 to 27 months ago. The figure underneath is calves
@@ -4701,15 +4694,15 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         rows[farm]["heat_detection_avg_120_title"] = tile["heat_baseline_title"]
 
     from services.health_weight_tiles import weight_health_tiles
-    from services.dnb_heifers import dnb_heifer_counts
+    from services.dnb_heifers import DNB_PRIOR_TITLE, DNB_RECENT_TITLE, dnb_event_counts
 
     calf_weight_tiles, young_weight_tiles = weight_health_tiles(db, farms, today)
     calves.update(calf_weight_tiles)
     youngstock.update(young_weight_tiles)
-    dnb_tile = dnb_heifer_counts(db)
-    youngstock["dnb"] = dnb_tile["dnb"]
-    youngstock["dnb_animals"] = dnb_tile["animals"]
-    youngstock["dnb_title"] = dnb_tile["dnb_title"]
+    dnb_recent, dnb_prior = dnb_event_counts(db, today)
+    _apply_lower_count(youngstock, "dnb", dnb_recent, dnb_prior)
+    youngstock["dnb_title"] = DNB_RECENT_TITLE
+    youngstock["dnb_avg_30d_120_title"] = DNB_PRIOR_TITLE
     from services.sensehub_calf_counts import apply_sensehub_calf_tile
 
     apply_sensehub_calf_tile(db, youngstock, today=today, calves=calves)

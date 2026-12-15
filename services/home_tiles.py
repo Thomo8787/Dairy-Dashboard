@@ -42,10 +42,7 @@ from services.events_common import (
     paint_always_green_fertility,
     youngstock_health_snapshot_is_split,
 )
-from services.dnb_heifers import (
-    herd_summary_dnb_heifers_need_age_rule,
-    herd_summary_missing_dnb_heifers,
-)
+from services.dnb_heifers import herd_summary_dnb_heifers_need_events
 from services.heifer_calving_in import herd_summary_missing_calved_in
 from services.sensehub_calf_counts import (
     apply_sensehub_calf_tile,
@@ -186,7 +183,6 @@ def _empty_herd_summary() -> dict[str, Any]:
         "youngstock": {},
         "calves": {},
         "beef_calves": [],
-        "dnb_heifers": [],
     }
 
 
@@ -220,8 +216,7 @@ def _snapshot_needs_rebuild(summary: dict[str, Any]) -> bool:
         or "beef_calves" not in summary
         or youngstock_health_snapshot_is_split(summary.get("youngstock"))
         or herd_summary_missing_weight_tiles(summary)
-        or herd_summary_missing_dnb_heifers(summary)
-        or herd_summary_dnb_heifers_need_age_rule(summary)
+        or herd_summary_dnb_heifers_need_events(summary)
         or herd_summary_missing_embryo_conception(summary)
         or herd_summary_missing_calved_in(summary)
         or herd_summary_missing_sensehub_calves(summary)
@@ -304,7 +299,6 @@ def _save_missing_health_figures(db: Session, summary: dict[str, Any]) -> dict[s
     summary.setdefault("youngstock", {})
     summary.setdefault("calves", {})
     summary.setdefault("beef_calves", [])
-    summary.setdefault("dnb_heifers", [])
     attach_health_tile_percents(db, summary)
     _write(db, "herd_summary", summary)
     return _public(summary)
@@ -362,10 +356,10 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     A snapshot from before calves were split out, from before beef calves
     had their own tiles, from when youngstock still had a tile per age
     band, from before the weight tiles, from before the DNB heifer
-    count, from before that count used the over-500-days rule, from
-    before the youngstock embryo conception rate, from before the
-    calved-in percent, from before the SenseHub calf count, or from before
-    the cow 12-month totals and retained placenta tile, is rebuilt
+    count used DNB events over 15 months of age, from before the
+    youngstock embryo conception rate, from before the calved-in percent,
+    from before the SenseHub calf count, or from before the cow 12-month
+    totals and retained placenta tile, is rebuilt
     once and saved. Heat detection saved as the newest window is replaced
     once from the same window helper as the pregnancy rate, without
     rebuilding the other tiles. A snapshot from before TAi Services gets
