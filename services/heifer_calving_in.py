@@ -20,10 +20,12 @@ dairy. When she is still on the herd file, her sire breed, sex, and
 reproductive code have to pass the same ``is_dairy_heifer`` check with
 lactation 0. Calving does not take her out of the group.
 
-She is a success when she has had a first calving into the herd, or she
-is in calf now and has not calved. A fresh that DairyComp stored as an
-abort (``227 DAYS``) is not that calving. A calf who left before calving
-and is not in calf stays in the group and is not a success.
+She is a success when she has had a first calving into the herd, she is
+in calf now, or she is still on the herd file at lactation 0 and her last
+heifer service has no pregnancy check (PREG or OPEN) after it. An abort
+that started lactation 1 is a calving; DairyComp stores it as a fresh with
+a days-pregnant remark (``227 DAYS``). A calf who left before calving
+stays in the group and is not a success, whatever her last service was.
 
 All five farms are one herd. A heifer reared on one farm who calved on
 another is one animal, matched on her ear tag. Spaces, case, zeros after
@@ -33,15 +35,14 @@ ID, and birth date. Otherwise it matches her cow ID on that farm, only
 when the birth dates agree, and never a calf with a different ear tag:
 DairyComp gives a leaver's ID to a new animal.
 
-The birth window is the only events read: fresh and abort rows on or
-after the oldest birth date. The current herd file is the inventory
+The birth window is the only events read: fresh, abort, service, and
+pregnancy check rows on or after the oldest birth date. The current herd file is the inventory
 snapshot, not a history.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import re
 from typing import Any
 
 from sqlalchemy import select
@@ -53,7 +54,6 @@ from services.herd_import_utils import CATEGORY_DAIRY, category_from_birth
 
 # Same pregnant codes the fertility tiles use (DairyComp RC 5 and 6).
 _PREGNANT_RC = (5, 6)
-_ABORT_DAYS = re.compile(r"^\d+\s+DAYS$")
 _RECENT_MONTHS = 27
 _WIDE_MONTHS = 36
 _CLOSE_MONTHS = 24
@@ -140,24 +140,13 @@ def _tag_key(etag: Any) -> str:
     return normalize_etag(text)
 
 
-def _is_abort_calving(
+def _starts_lactation_one(
     lact: Any,
     fdat: dt.date | None,
     event_date: dt.date | None,
-    name: str | None,
-    remark: str | None,
 ) -> bool:
-    """Lactation-1 calving DairyComp writes as an abort, not a fresh.
-
-    The import keeps the days-pregnant remark on a FRESH line, for example
-    ``227 DAYS``. A real fresh remark is a treatment or a name.
-    """
-    if _whole(lact) != 1 or fdat is None or event_date is None or fdat != event_date:
-        return False
-    label = (name or "").strip().upper()
-    if label == "ABORT":
-        return True
-    return label == "FRESH" and _ABORT_DAYS.match((remark or "").strip().upper()) is not None
+    """An abort that DairyComp opened lactation 1 with."""
+    return _whole(lact) == 1 and fdat is not None and fdat == event_date
 
 
 class _Calf:
@@ -168,18 +157,22 @@ class _Calf:
         self.dairy_on_file = False
         self.real_fresh = False
         self.in_calf = False
-        self.abort_dates: set[dt.date] = set()
+        self.heifer_on_file = False
         self.inventory_freshes: set[dt.date] = set()
+        self.last_service: dt.date | None = None
+        self.last_check: dt.date | None = None
 
     def calved(self) -> bool:
-        if self.real_fresh:
-            return True
-        return any(day not in self.abort_dates for day in self.inventory_freshes)
+        return self.real_fresh or bool(self.inventory_freshes)
+
+    def served_not_checked(self) -> bool:
+        if not self.heifer_on_file or self.last_service is None:
+            return False
+        return self.last_check is None or self.last_check <= self.last_service
 
     def success(self) -> bool:
-        # In calf counts only when she has not calved. Calving is already
-        # a success, so the two are not added twice.
-        return self.calved() or self.in_calf
+        # Each heifer is one success at most, whichever of these holds.
+        return self.calved() or self.in_calf or self.served_not_checked()
 
 
 def _in_window(born: dt.date, start: dt.date, end: dt.date) -> bool:
@@ -203,14 +196,16 @@ def _title(ok: int, born: int, start: dt.date, end: dt.date, span: str, today: d
     )
     rule = (
         "A dairy heifer calf is lactation 0 at birth, female, and dairy. "
-        "She counts when she has calved into the herd, or she is in calf now "
-        "and has not calved. A calf who left before calving and is not in calf "
-        "stays in the group and is not a success."
+        "She counts when she has calved into the herd, including an abort that "
+        "started her first lactation, when she is in calf now, or when she is "
+        "still here unscanned since her last service. A calf who left before "
+        "calving stays in the group and is not a success."
     )
     if born <= 0:
         return f"No dairy heifer calves born {when}. {rule}"
     return (
-        f"{ok} of {born} dairy heifer calves born {when} have calved or are in calf. {rule}"
+        f"{ok} of {born} dairy heifer calves born {when} have calved, are in calf, "
+        f"or are served and not yet scanned. {rule}"
     )
 
 
@@ -237,9 +232,8 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
             CowEvent.event,
             CowEvent.event_date,
             CowEvent.fdat,
-            CowEvent.remark,
         )
-        .where(CowEvent.event.in_(("FRESH", "ABORT")))
+        .where(CowEvent.event.in_(("FRESH", "ABORT", "BRED", "PREG", "OPEN")))
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= wide_from)
         .where(CowEvent.farm.in_(farms))
@@ -341,7 +335,7 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
             if key not in keys:
                 keys.append(key)
 
-    for farm, cow_id, etag, bdat, lact, event, event_date, fdat, remark in event_rows:
+    for farm, cow_id, etag, bdat, lact, event, event_date, fdat in event_rows:
         calf = _find(str(farm), cow_id, etag, bdat)
         if calf is None:
             continue
@@ -349,11 +343,15 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
         fresh = _as_date(fdat)
         if day is None:
             continue
-        if _is_abort_calving(lact, fresh, day, event, remark):
-            calf.abort_dates.add(day)
-            continue
-        if (event or "").strip().upper() == "FRESH":
+        name = (event or "").strip().upper()
+        if name == "FRESH" or (name == "ABORT" and _starts_lactation_one(lact, fresh, day)):
             calf.real_fresh = True
+        elif name == "BRED" and _whole(lact) in (0, None):
+            if calf.last_service is None or day > calf.last_service:
+                calf.last_service = day
+        elif name in ("PREG", "OPEN") and _whole(lact) in (0, None):
+            if calf.last_check is None or day > calf.last_check:
+                calf.last_check = day
 
     for farm, cow_id, etag, bdat, lact, sbrd, rc, gender, fdat in inventory_rows:
         calf = _find(str(farm), cow_id, etag, bdat)
@@ -370,6 +368,8 @@ def calved_in_tile(db: Session, today: dt.date | None = None) -> dict[str, Any]:
         lact_n = _whole(lact)
         if fresh is not None and lact_n is not None and lact_n >= 1:
             calf.inventory_freshes.add(fresh)
+        if lact_n == 0:
+            calf.heifer_on_file = True
 
     recent_born = recent_ok = 0
     wide_born = wide_ok = 0

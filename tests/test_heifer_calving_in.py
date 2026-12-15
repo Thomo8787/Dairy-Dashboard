@@ -2,7 +2,8 @@
 
 The main figure is calves born 24 to 27 months ago. The figure underneath
 is calves born 24 to 36 months ago. Both are the percent who have calved
-into the herd or are in calf now. The tile is always a percent.
+into the herd, are in calf now, or are served and not yet scanned. The
+tile is always a percent.
 """
 
 from __future__ import annotations
@@ -182,7 +183,7 @@ class CalvedInCountTests(unittest.TestCase):
         self._birth("coded-bull", dt.date(2024, 10, 24), etag="UKRC8")
         self._inventory("coded-bull", dt.date(2024, 10, 24), etag="UKRC8", rc=8, gender="Male")
 
-        # Abort stored as a fresh is not a calving.
+        # An abort that started lactation 1 is a calving.
         self._birth("abort", dt.date(2024, 11, 4), etag="UKABORT")
         self._fresh("abort", dt.date(2025, 6, 1), etag="UKABORT", remark="200 DAYS")
         self._inventory(
@@ -236,24 +237,26 @@ class CalvedInCountTests(unittest.TestCase):
         with get_session() as db:
             tile = calved_in_tile(db, TODAY)
 
-        # Recent: 7 successes of 10. Wide adds the 13 Sep 2024 calving and
-        # the 14 Dec 2023 leaver: 8 of 12.
+        # Recent: 8 successes of 10. Wide adds the 13 Sep 2024 calving and
+        # the 14 Dec 2023 leaver: 9 of 12.
         self.assertEqual(tile["calved_in_born"], 10)
-        self.assertEqual(tile["calved_in_ok"], 7)
-        self.assertEqual(tile["calved_in"], 70.0)
+        self.assertEqual(tile["calved_in_ok"], 8)
+        self.assertEqual(tile["calved_in"], 80.0)
         self.assertEqual(tile["calved_in_24_36_born"], 12)
-        self.assertEqual(tile["calved_in_24_36_ok"], 8)
-        self.assertEqual(tile["calved_in_24_36"], 66.7)
+        self.assertEqual(tile["calved_in_24_36_ok"], 9)
+        self.assertEqual(tile["calved_in_24_36"], 75.0)
         self.assertEqual(tile["calved_in_from"], "2024-09-14")
         self.assertEqual(tile["calved_in_to"], "2024-12-14")
         self.assertEqual(tile["calved_in_24_36_from"], "2023-12-14")
         self.assertEqual(tile["calved_in_24_36_to"], "2024-12-14")
         self.assertIn("14 Sep 2024 to 14 Dec 2024", tile["calved_in_title"])
         self.assertIn("24 to 27 months before 14 Dec 2026", tile["calved_in_title"])
-        self.assertIn("7 of 10", tile["calved_in_title"])
+        self.assertIn("8 of 10", tile["calved_in_title"])
+        self.assertIn("served and not yet scanned", tile["calved_in_title"])
+        self.assertIn("abort that started her first lactation", tile["calved_in_title"])
         self.assertIn("14 Dec 2023 to 14 Dec 2024", tile["calved_in_24_36_title"])
         self.assertIn("24 to 36 months before 14 Dec 2026", tile["calved_in_24_36_title"])
-        self.assertIn("8 of 12", tile["calved_in_24_36_title"])
+        self.assertIn("9 of 12", tile["calved_in_24_36_title"])
         self.assertNotIn("calved_in_status", tile)
         self.assertNotIn("calved_in_avg_30d_120", tile)
 
@@ -286,6 +289,50 @@ class CalvedInCountTests(unittest.TestCase):
             tile = calved_in_tile(db, TODAY)
         self.assertEqual(tile["calved_in_born"], 4)
         self.assertEqual(tile["calved_in_ok"], 4)
+
+    def test_served_and_not_yet_scanned_is_a_success(self):
+        born = dt.date(2024, 11, 10)
+        # Served, no check since. Success.
+        self._birth("s1", born, etag="UKS1")
+        self._inventory("s1", born, etag="UKS1", rc=4)
+        self._fresh("s1", dt.date(2026, 11, 20), etag="UKS1", event="BRED", lact=0)
+
+        # Checked open, served again, not checked since. Success.
+        self._birth("s2", born, etag="UKS2")
+        self._inventory("s2", born, etag="UKS2", rc=4)
+        self._fresh("s2", dt.date(2026, 9, 1), etag="UKS2", event="BRED", lact=0)
+        self._fresh("s2", dt.date(2026, 10, 5), etag="UKS2", event="OPEN", lact=0)
+        self._fresh("s2", dt.date(2026, 10, 5), etag="UKS2", event="BRED", lact=0)
+
+        # Served, then checked open. Not a success.
+        self._birth("s3", born, etag="UKS3")
+        self._inventory("s3", born, etag="UKS3", rc=3)
+        self._fresh("s3", dt.date(2026, 9, 1), etag="UKS3", event="BRED", lact=0)
+        self._fresh("s3", dt.date(2026, 10, 5), etag="UKS3", event="OPEN", lact=0)
+
+        # Served on another farm under another ID, still unscanned. Success.
+        self._birth("s4", born, farm="COF", etag="UKS4")
+        self._inventory("8004", born, farm="ALH", etag="UK S4", rc=4)
+        self._fresh("8004", dt.date(2026, 11, 1), farm="ALH", etag="UKS4", event="BRED", lact=0)
+
+        # Served, unscanned, then sold. Leavers stay not a success.
+        self._birth("s5", born, etag="UKS5")
+        self._fresh("s5", dt.date(2026, 10, 1), etag="UKS5", event="BRED", lact=0)
+
+        # Never served. Not a success.
+        self._birth("s6", born, etag="UKS6")
+        self._inventory("s6", born, etag="UKS6", rc=0)
+
+        # An early abort in lactation 0 is not a calving.
+        self._birth("s7", born, etag="UKS7")
+        self._inventory("s7", born, etag="UKS7", rc=3)
+        self._fresh("s7", dt.date(2026, 6, 1), etag="UKS7", event="ABORT", lact=0,
+                    fdat=None)
+
+        with get_session() as db:
+            tile = calved_in_tile(db, TODAY)
+        self.assertEqual(tile["calved_in_born"], 7)
+        self.assertEqual(tile["calved_in_ok"], 3)
 
     def test_a_reused_cow_id_is_not_the_calf(self):
         # Both left unbred. ALH gave 300 to a beef-sired heifer and 301 to an
