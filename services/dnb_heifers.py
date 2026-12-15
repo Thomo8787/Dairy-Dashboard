@@ -1,71 +1,63 @@
-"""Dairy heifers marked do not breed in the current herd file.
+"""Heifers assigned do not breed (DairyComp DNB event) on Youngstock Health.
 
-DairyComp reproductive code 1 is do not breed. The inventory file stores
-that as RPRO ``NO BRED``. A dairy heifer is lactation 0, female (RC is not
-8), and a dairy sire breed: blank, H, HF, HO, HOLSTEIN, or J.
+The tile counts DNB events, not the herd file. A heifer is counted when
+she was over 15 months old on the day of the DNB event. 15 months is
+15 x 30.4375 days (the repo's average month), so she must be at least 457
+days old. Heifers just under that age are often marked do not breed
+because they will be flushed, and those are left out.
 
-Some of those heifers are marked do not breed because they will be flushed.
-The tile counts only the ones over 500 days of age. Days of age is the herd
-file AGED field. The percentage still divides that count by every dairy
-heifer on the farms Youngstock covers, at any age.
+A heifer is lactation 0, not male, and not a beef breed: the event CBRD is
+blank or under 105. The farms are the ones Youngstock covers: ALH (a
+heifer recorded as BNK is counted with ALH), COF, SFR, and PRK. One heifer
+with more than one DNB event in a window is counted once in that window.
 
-The herd file is replaced on each import. This count is the current file
-only. There is no daily inventory history to average. Youngstock Health
-shows one tile for the farms that section covers, not one tile per farm.
+The main figure is the last 30 days. The figure underneath is the 90 days
+before that, divided by 3, the same comparison as the other Youngstock
+count tiles. The count is done in SQL.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Integer, case, cast, func, literal, select
 from sqlalchemy.orm import Session
 
-from services.database import HerdInventory
-from services.farms import HERD_FARM_OPTIONS
+from services.database import CowEvent
+from services.herd_import_utils import BEEF_CBREED_MIN
 from services.inventory_valuation import inventory_sbrd_is_beef
 
-_DNB_RPRO = "NO BRED"
-# Herd file AGED is days of age. Count a do-not-breed heifer only when she
-# is older than this. 500 days itself is not over 500.
-_DNB_OVER_DAYS = 500
-_DNB_TITLE = (
-    "Dairy heifers in the current herd file who are do not breed and over "
-    "500 days of age: lactation 0, female, dairy sire. "
-    "The percentage is that count divided by the dairy heifers on the farms "
-    "Youngstock covers."
+DNB_EVENT = "DNB"
+# 15 months of 30.4375 days is 456.56 days. Over that is 457 days or more.
+DNB_MIN_AGE_DAYS = 457
+DNB_RECENT_TITLE = (
+    "Heifers assigned DNB (do not breed) in the last 30 days who were over "
+    "15 months old (457 days or more) on the day of the DNB event: "
+    "lactation 0, not male, not a beef breed, on the farms Youngstock covers."
 )
+DNB_PRIOR_TITLE = (
+    "The same DNB event count for the 90 days before the last 30 ÷ 3 "
+    "(average per 30 days)"
+)
+_YOUNGSTOCK_FARMS = ("ALH", "BNK", "COF", "SFR", "PRK")
+_MALE = ("M", "MALE")
 
 
-def herd_summary_missing_dnb_heifers(summary: Any) -> bool:
-    """True when a saved Home snapshot has no DNB heifer count.
+def herd_summary_dnb_heifers_need_events(summary: Any) -> bool:
+    """True when a saved Home snapshot has no DNB event count.
 
-    The count now lives on the youngstock tile. A snapshot that still has
-    the older per-farm list is not missing: that list is added up when the
-    page is read.
+    Snapshots from before this rule counted DNB heifers in the herd file
+    and had no 3-month comparison. Those are rebuilt once.
     """
     if not isinstance(summary, dict):
         return True
     young = summary.get("youngstock")
-    if isinstance(young, dict) and "dnb" in young:
-        return False
-    return "dnb_heifers" not in summary
-
-
-def herd_summary_dnb_heifers_need_age_rule(summary: Any) -> bool:
-    """True when a saved DNB count was made before the over-500-days rule.
-
-    The title names the rule. A count with no mention of 500 days includes
-    younger heifers marked do not breed because they will be flushed. A
-    snapshot that only has the older per-farm list is not this case: that
-    list is added up when the page is read.
-    """
-    if not isinstance(summary, dict):
-        return False
-    young = summary.get("youngstock")
     if not isinstance(young, dict) or "dnb" not in young:
-        return False
-    return "500" not in str(young.get("dnb_title") or "")
+        return "dnb_heifers" not in summary
+    if "dnb_avg_30d_120" not in young:
+        return True
+    return "DNB event" not in str(young.get("dnb_title") or "")
 
 
 def _number(value: Any) -> int | None:
@@ -92,100 +84,41 @@ def is_dairy_heifer(lact: Any, sbrd: Any, rc: Any, gender: Any) -> bool:
     return not inventory_sbrd_is_beef(None if sbrd is None else str(sbrd))
 
 
-def is_dnb(rpro: Any, rc: Any) -> bool:
-    """Do not breed: RPRO NO BRED, which is DairyComp reproductive code 1."""
-    if str(rpro or "").strip().upper() == _DNB_RPRO:
-        return True
-    return _number(rc) == 1
+def _age_days_at_event(db: Session):
+    """Whole days from birth to the event, in the database's own date math."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return CowEvent.event_date - CowEvent.bdat
+    return cast(func.julianday(CowEvent.event_date) - func.julianday(CowEvent.bdat), Integer)
 
 
-def is_over_500_days(aged: Any) -> bool:
-    """True when days of age (herd file AGED) is over 500.
+def dnb_event_counts(db: Session, today: dt.date | None = None) -> tuple[int, int]:
+    """Heifers with a DNB event in the last 30 days, and in the 90 before.
 
-    A missing age is not over 500. 500 days itself is not over 500.
+    The windows match the other Health tiles: the last 30 days runs from
+    ``today - 30`` through today, and the prior 90 from ``today - 120`` up
+    to the day before that.
     """
-    days = _number(aged)
-    return days is not None and days > _DNB_OVER_DAYS
-
-
-def _whole(value: Any) -> int:
-    try:
-        return int(value) if value is not None else 0
-    except (TypeError, ValueError):
-        return 0
-
-
-def dnb_heifer_counts(db: Session) -> dict[str, Any]:
-    """Current DNB dairy heifers over 500 days old, across Youngstock farms.
-
-    The same farms the Youngstock section covers: ALH (a heifer recorded
-    as BNK is counted with ALH), COF, SFR, and PRK. ``animals`` is every
-    dairy heifer on those farms, DNB or not, at any age. That is the
-    percentage basis. Days of age is the herd file AGED field.
-    """
-    from services.events_common import BEEF_CALF_FARMS, calf_tile_farm
-
-    farms = set(BEEF_CALF_FARMS)
-    dnb = 0
-    heifers = 0
-    rows = db.execute(
-        select(
-            HerdInventory.farm,
-            HerdInventory.lact,
-            HerdInventory.sbrd,
-            HerdInventory.rc,
-            HerdInventory.gender,
-            HerdInventory.rpro,
-            HerdInventory.aged,
-        ).where(HerdInventory.farm.in_(list(HERD_FARM_OPTIONS)))
-    ).all()
-    for farm, lact, sbrd, rc, gender, rpro, aged in rows:
-        if not is_dairy_heifer(lact, sbrd, rc, gender):
-            continue
-        tile = calf_tile_farm(str(farm))
-        if tile not in farms:
-            continue
-        heifers += 1
-        if is_dnb(rpro, rc) and is_over_500_days(aged):
-            dnb += 1
-    return {"dnb": dnb, "animals": heifers, "dnb_title": _DNB_TITLE}
-
-
-def apply_dnb_heifer_tile(summary: dict[str, Any]) -> None:
-    """Put the one DNB count and its percent on the youngstock tile.
-
-    A saved snapshot may still have one row per farm. Those rows are added
-    together. The percent uses the dairy heifers on those farms. There is
-    no 3-month average.
-    """
-    from services.events_common import health_tile_percent
-
-    young = summary.get("youngstock")
-    if not isinstance(young, dict):
-        return
-    legacy = summary.get("dnb_heifers")
-    if isinstance(legacy, list):
-        dnb = 0
-        animals = 0
-        found = False
-        for row in legacy:
-            if not isinstance(row, dict) or not row.get("farm"):
-                continue
-            herd = _whole(row.get("animals"))
-            row["animals"] = herd
-            row["dnb_pct"] = health_tile_percent(row.get("dnb"), herd)
-            dnb += _whole(row.get("dnb"))
-            animals += herd
-            found = True
-        if found and "dnb" not in young:
-            young["dnb"] = dnb
-            young["dnb_animals"] = animals
-            young["dnb_title"] = _DNB_TITLE
-    if "dnb" not in young:
-        return
-    herd = _whole(young.get("dnb_animals"))
-    young["dnb_animals"] = herd
-    young["dnb_pct"] = health_tile_percent(young.get("dnb"), herd)
-    young.setdefault("dnb_title", _DNB_TITLE)
-    young.pop("dnb_avg_30d_120", None)
-    young.pop("dnb_avg_30d_120_pct", None)
+    today = today or dt.date.today()
+    start_30 = today - dt.timedelta(days=30)
+    start_120 = today - dt.timedelta(days=120)
+    farm = case((CowEvent.farm == "BNK", literal("ALH")), else_=CowEvent.farm)
+    animal = func.coalesce(CowEvent.cow_id, literal("etag:") + CowEvent.etag)
+    heifer = farm + literal("|") + animal
+    recent = func.count(func.distinct(case((CowEvent.event_date >= start_30, heifer))))
+    prior = func.count(func.distinct(case((CowEvent.event_date < start_30, heifer))))
+    row = db.execute(
+        select(recent, prior)
+        .where(CowEvent.event == DNB_EVENT)
+        .where(CowEvent.farm.in_(_YOUNGSTOCK_FARMS))
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date >= start_120)
+        .where(CowEvent.event_date <= today)
+        .where(CowEvent.bdat.isnot(None))
+        .where(_age_days_at_event(db) >= DNB_MIN_AGE_DAYS)
+        .where(CowEvent.lact == 0)
+        .where(func.upper(func.trim(func.coalesce(CowEvent.gndr, ""))).notin_(_MALE))
+        .where((CowEvent.cbrd.is_(None)) | (CowEvent.cbrd < BEEF_CBREED_MIN))
+        .where((CowEvent.cow_id.isnot(None)) | (CowEvent.etag.isnot(None)))
+    ).one()
+    return int(row[0] or 0), int(row[1] or 0)
