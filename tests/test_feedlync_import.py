@@ -998,6 +998,11 @@ class FeedPageTests(unittest.TestCase):
         block = text.split("name: fetch-feedlync-feed", 1)[1].split("envVars:", 1)[0]
         self.assertIn('schedule: "0 4 * * *"', block)
         self.assertNotIn("15 6 * * *", block)
+        web = text.split("name: dairy-dashboard", 1)[1].split("healthCheckPath:", 1)[0]
+        self.assertIn(
+            "startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2",
+            web,
+        )
 
     def test_feed_pages_require_the_feed_permission(self):
         client = dashboard.app.test_client()
