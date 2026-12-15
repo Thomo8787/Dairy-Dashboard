@@ -4343,6 +4343,8 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         )
         rows[farm]["pregnancy_rate_title"] = tile["pregnancy_title"]
         rows[farm]["pregnancy_rate_avg_120_title"] = tile["pregnancy_baseline_title"]
+        rows[farm]["pregnancy_rate_12_month"] = tile["pregnancy_12_month"]
+        rows[farm]["pregnancy_rate_12_month_title"] = tile["pregnancy_12_month_title"]
         _apply_compared_value(
             rows[farm],
             "heat_detection",
