@@ -53,9 +53,9 @@ def herd_summary_dnb_heifers_need_events(summary: Any) -> bool:
     if not isinstance(summary, dict):
         return True
     young = summary.get("youngstock")
-    if not isinstance(young, dict):
-        return True
-    if "dnb" not in young or "dnb_avg_30d_120" not in young:
+    if not isinstance(young, dict) or "dnb" not in young:
+        return "dnb_heifers" not in summary
+    if "dnb_avg_30d_120" not in young:
         return True
     return "DNB event" not in str(young.get("dnb_title") or "")
 

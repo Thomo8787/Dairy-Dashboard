@@ -203,7 +203,8 @@ class EmbryoTileTests(unittest.TestCase):
             "youngstock": {
                 **old["youngstock"],
                 "embryo_conception_rate": 61,
-                "dnb_title": "over 500 days of age",
+                "dnb_avg_30d_120": 0.3,
+                "dnb_title": "Heifers assigned DNB ... the DNB event",
                 "calved_in": 80,
                 "calved_in_24_36": 75,
                 "sensehub": None,
