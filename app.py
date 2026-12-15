@@ -111,7 +111,6 @@ from services.breeding_sires import (
 from services.database import (
     ensure_auth_ready,
     get_session,
-    health_check,
     save_dataframe,
 )
 from services.excel_parser import parse_excel_file
@@ -396,6 +395,10 @@ def _page_context(active_nav: str = "home", **extra):
 
 @app.before_request
 def ensure_database():
+    # Render allows 5 seconds for /health. Do not open a session or run the
+    # boot seed on that request. require_login also skips this endpoint.
+    if request.endpoint == "health":
+        return None
     _ensure_database()
 
 
@@ -3586,15 +3589,10 @@ def service_worker():
 
 @app.route("/health")
 def health():
-    try:
-        _ensure_database()
-        health_check()
-        return {
-            "status": "ok",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }, 200
-    except Exception as exc:
-        return {"status": "error", "detail": str(exc)}, 503
+    return {
+        "status": "ok",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }, 200
 
 
 with app.app_context():

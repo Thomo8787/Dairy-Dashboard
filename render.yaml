@@ -8,7 +8,9 @@ services:
     plan: starter
     branch: main
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2
+    # gthread so /health is served while other requests are still running.
+    # Render applied the last startCommand change from this Blueprint on its own.
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2 --worker-class gthread --threads 4
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION

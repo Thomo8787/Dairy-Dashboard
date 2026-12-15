@@ -1377,6 +1377,23 @@ def _normalize_database_url(url: str) -> str:
     return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
 
 
+# Two gthread workers, four threads each. One connection per thread, plus
+# overflow for a nested get_session() on the same thread. 2 x (4 + 4) = 16
+# connections for the web service. Render Postgres on plan 0.1c-256mb allows
+# 100 connections (97 on a legacy basic-256mb). Cron jobs open their own pools.
+POSTGRES_POOL_SIZE = 4
+POSTGRES_MAX_OVERFLOW = 4
+
+
+def _pool_kwargs(database_url: str) -> dict:
+    if database_url.startswith("sqlite:"):
+        return {}
+    return {
+        "pool_size": POSTGRES_POOL_SIZE,
+        "max_overflow": POSTGRES_MAX_OVERFLOW,
+    }
+
+
 def get_engine():
     global _engine, _SessionLocal
     if _engine is not None:
@@ -1393,11 +1410,13 @@ def get_engine():
     if database_url.startswith("sqlite:"):
         connect_args["check_same_thread"] = False
 
+    normalized = _normalize_database_url(database_url)
     _engine = create_engine(
-        _normalize_database_url(database_url),
+        normalized,
         pool_pre_ping=True,
         pool_recycle=300,
         connect_args=connect_args,
+        **_pool_kwargs(normalized),
     )
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     return _engine
@@ -1816,6 +1835,12 @@ def SessionLocal():
 
 @contextmanager
 def get_session() -> Session:
+    """Open a session for this call and close it before returning.
+
+    The engine's pool is safe to share across the gthread worker threads.
+    A session is not. scoped_session would keep one session on a reused
+    thread and hand it to the next request, so each call builds its own.
+    """
     get_engine()
     session = _SessionLocal()
     try:

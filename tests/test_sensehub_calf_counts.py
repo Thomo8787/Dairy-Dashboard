@@ -188,6 +188,59 @@ class SenseHubCalfCountTests(unittest.TestCase):
         self.assertEqual(tile["sensehub"], 20)
         self.assertIn("2 stored days", tile["sensehub_avg_90_title"])
 
+    def test_the_tile_does_not_group_samples_older_than_90_days(self):
+        self._sample(_TODAY - dt.timedelta(days=200), ["9"])
+        self._sample(_TODAY - dt.timedelta(days=10), ["1", "2", "3"])
+        from sqlalchemy import event
+
+        from services.database import get_engine
+
+        statements: list[str] = []
+
+        def before(conn, cursor, statement, parameters, context, executemany):
+            text = statement.lower()
+            if "sensehub_youngstock_health" in text and "group by" in text:
+                statements.append(text)
+
+        engine = get_engine()
+        event.listen(engine, "before_cursor_execute", before)
+        try:
+            with get_session() as db:
+                window = sample_daily_counts(db, since=_TODAY - dt.timedelta(days=89))
+                tile = sensehub_calf_tile(db, today=_TODAY)
+        finally:
+            event.remove(engine, "before_cursor_execute", before)
+        self.assertEqual(window, {_TODAY - dt.timedelta(days=10): 3})
+        self.assertEqual(tile["sensehub"], 3)
+        self.assertTrue(statements)
+        for statement in statements:
+            self.assertIn("sampled_at", statement)
+            self.assertIn(">=", statement)
+
+    def test_todays_count_does_not_group_the_whole_sample_history(self):
+        self._sample(_TODAY - dt.timedelta(days=200), ["9"], health_indexes=[10])
+        self._sample(_TODAY, ["1", "2"], health_indexes=[10, 99])
+        from sqlalchemy import event
+
+        from services.database import get_engine
+
+        grouped: list[str] = []
+
+        def before(conn, cursor, statement, parameters, context, executemany):
+            text = statement.lower()
+            if "sensehub_youngstock_health" in text and "group by" in text:
+                grouped.append(text)
+
+        engine = get_engine()
+        event.listen(engine, "before_cursor_execute", before)
+        try:
+            with get_session() as db:
+                today = sensehub_today_count(db, today=_TODAY)
+        finally:
+            event.remove(engine, "before_cursor_execute", before)
+        self.assertEqual(today["count"], 1)
+        self.assertEqual(grouped, [])
+
     def test_a_health_sample_is_kept_when_a_daily_row_disagrees(self):
         self._sample(_TODAY, ["1", "2", "3", "4", "5", "6", "7", "8"])
         with get_session() as db:
