@@ -2247,9 +2247,10 @@ def genetics_api_progress():
         return error
     trait = (request.args.get("trait") or "pli").strip()
     farms = request.args.getlist("farm") or None
+    herd = request.args.get("herd")
     try:
         with get_session() as session:
-            return jsonify(build_genomic_progress(session, trait=trait, farms=farms))
+            return jsonify(build_genomic_progress(session, trait=trait, farms=farms, herd=herd))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -2262,6 +2263,7 @@ def genetics_api_scatter():
     x_trait = (request.args.get("x_trait") or "milk_kg").strip()
     y_trait = (request.args.get("y_trait") or "pli").strip()
     farms = request.args.getlist("farm") or None
+    herd = request.args.get("herd")
     try:
         with get_session() as session:
             return jsonify(
@@ -2270,6 +2272,7 @@ def genetics_api_scatter():
                     x_trait=x_trait,
                     y_trait=y_trait,
                     farms=farms,
+                    herd=herd,
                 )
             )
     except ValueError as exc:

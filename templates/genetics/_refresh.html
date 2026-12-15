@@ -3,8 +3,8 @@
   <span class="section-label">AHDB + DairyComp import</span>
   <p class="meta-line">
     Reads <strong>Genetics/animals_ahdb.csv</strong> and current DCEXPORT inventory
-    from Parlours OneDrive. Graphs only include animals still in inventory,
-    matched on the last 12 digits of eartag / etag.
+    from Parlours OneDrive. Animals are matched on the last 12 digits of
+    eartag / etag.
     {% if herd_import_on_web %}
     Cron also runs daily at 05:00 UK time.
     {% else %}
