@@ -228,6 +228,47 @@ class MilkPerCowPageTests(unittest.TestCase):
             self.assertEqual(html.count("CollectionEntry.init("), 1, path)
             self.assertIn('document.addEventListener("milk-collection:saved"', html)
 
+    def _milk_quality_menu(self, html):
+        start = html.index('<span class="nav-sub-label">Collections</span>')
+        group = html[start : html.index("</div>", start)]
+        after = html[html.index("</div>", start) : html.index("</div>", html.index("</div>", start) + 1)]
+        return group, after
+
+    def test_sidebar_lists_milk_per_cow_first_under_collections(self):
+        from services.navigation import parent_nav_id
+
+        self.assertEqual(parent_nav_id("milk_quality_milk_per_cow"), "milk_quality")
+        html = self._page("/milk-quality/milk-per-cow")
+        group, after = self._milk_quality_menu(html)
+        labels = re.findall(r'class="nav-sub-link nav-sub-nested[^"]*"\s+href="([^"]+)"\s*>\s*([^<]+?)\s*</a>', group)
+        self.assertEqual(
+            labels,
+            [
+                ("/milk-quality/milk-per-cow", "Milk per Cow"),
+                ("/milk-quality/collections", "Collections"),
+                ("/milk-quality/collections/alh-reconcile", "ALH Reconcile"),
+                ("/milk-quality/collections/payments", "Payments"),
+            ],
+        )
+        self.assertNotIn("Milk per Cow", after)
+        self.assertEqual(html.count(">\n                          Milk per Cow\n"), 1)
+        self.assertIn(
+            'class="nav-sub-link nav-sub-nested is-active"\n'
+            '                          href="/milk-quality/milk-per-cow"',
+            group,
+        )
+        self.assertEqual(group.count("is-active"), 1)
+        self.assertIn('class="nav-sub is-open"', html[: html.index(group)][-600:])
+
+    def test_sidebar_highlights_collections_not_milk_per_cow_on_collections(self):
+        group, _ = self._milk_quality_menu(self._page("/milk-quality/collections"))
+        self.assertIn(
+            'class="nav-sub-link nav-sub-nested is-active"\n'
+            '                          href="/milk-quality/collections"',
+            group,
+        )
+        self.assertEqual(group.count("is-active"), 1)
+
     def test_saving_a_collection_reloads_the_milk_per_cow_table(self):
         result = self._run_table([_row("ALH", 1, scc=100, bactoscan=10)])
         self.assertTrue(result["reloadedAfterSave"])
