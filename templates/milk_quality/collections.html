@@ -980,6 +980,12 @@
 
   const WEIGHBRIDGE_TOLERANCE_L = 1000;
 
+  function bridgeByHand(row) {
+    // Tables saved before weighbridge_by_hand existed only know manual_match.
+    if (row.weighbridge_by_hand === undefined) return Boolean(row.manual_match);
+    return Boolean(row.weighbridge_by_hand);
+  }
+
   function weighbridgeMatch(row) {
     // Parkes has no weighbridge, so a blank figure is not a mismatch.
     if (String(row.farm || "").toUpperCase() === "PRK") return "none";
@@ -987,8 +993,8 @@
     const bridge = volumeKey(row.litres_weighbridge);
     if (litres == null && bridge == null) return "none";
     if (litres == null || bridge == null) return "mismatch";
-    // A row joined with Match is accepted, even when the litres are not exact.
-    if (row.manual_match) return "match";
+    // A weighbridge joined with Match is accepted, even when the litres are not exact.
+    if (bridgeByHand(row)) return "match";
     // ALH: sample-confirmed and within 1000 L. Other farms: exact litres only.
     if (String(row.farm || "").toUpperCase() === "ALH") {
       const within = Math.abs(litres - bridge) <= WEIGHBRIDGE_TOLERANCE_L;
@@ -1005,7 +1011,7 @@
     if (status === "none") return text;
     const alh = String(row.farm || "").toUpperCase() === "ALH";
     const mark = status === "match"
-      ? (row.manual_match
+      ? (bridgeByHand(row)
         ? '<span class="nml-mark ok" title="Matched by hand" aria-label="Weighbridge matched">✓</span>'
         : (alh
         ? '<span class="nml-mark ok" title="Sample matched; weighbridge within 1000 L of litres" aria-label="Weighbridge confirmed">✓</span>'

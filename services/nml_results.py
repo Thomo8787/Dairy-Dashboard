@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 from services.cows_in_milk import cows_in_milk_for_dates
 from services.database import AppSetting, NmlMilkResult, NmlPaymentLoad, get_session
 from services.farms import FARMS
+from services.muller_collections_import import weighbridge_by_hand
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,7 @@ def _row_to_dict(row: NmlMilkResult, *, today: dt.date | None = None) -> dict[st
         "sample_id": "" if sample_missing else _visible_sample(row),
         "sample_missing": sample_missing,
         "manual_match": bool(getattr(row, "match_parts", None)),
+        "weighbridge_by_hand": weighbridge_by_hand(row),
         "litres_load": row.litres_load,
         "litres_weighbridge": row.litres_weighbridge,
         "weighbridge_confirmed": bool(getattr(row, "weighbridge_confirmed", False)),

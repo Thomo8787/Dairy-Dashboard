@@ -7,7 +7,7 @@ weighbridge of sample 79. The Müller file has 78 at 25,873.
 from __future__ import annotations
 
 import datetime as dt
-import json
+from pathlib import Path
 import os
 import tempfile
 import unittest
@@ -26,7 +26,18 @@ database._SessionLocal = None
 from sqlalchemy import delete, select  # noqa: E402
 
 from services.database import NmlMilkResult, get_session, init_db  # noqa: E402
-from services.muller_collections_import import apply_muller_records  # noqa: E402
+from services.muller_collections_import import (  # noqa: E402
+    apply_muller_records,
+    import_muller_uploads,
+)
+from services.nml_manual import match_collection_rows  # noqa: E402
+from services.nml_results import list_nml_results, save_collections_table  # noqa: E402
+
+REAL_FILE = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "ALH_MULLER_collection_details_for_2026-12.csv"
+)
 
 D12 = dt.date(2026, 12, 12)
 D13 = dt.date(2026, 12, 13)
@@ -203,10 +214,19 @@ class WeighbridgeSampleKeyTests(unittest.TestCase):
     def test_hand_matched_weighbridge_is_kept(self) -> None:
         ids = self._tickets()
         with get_session() as session:
-            row = session.get(NmlMilkResult, ids["78"])
-            row.litres_weighbridge = 27000
-            row.weighbridge_confirmed = True
-            row.match_parts = json.dumps({"rows": []})
+            bridge = NmlMilkResult(
+                farm="ALH",
+                producer_ref="641565",
+                sample_date=D13,
+                sample_id="WB1",
+                sample_missing=True,
+                litres_weighbridge=27000,
+                source="muller",
+            )
+            session.add(bridge)
+            session.flush()
+            bridge_id = bridge.id
+        match_collection_rows([ids["78"], bridge_id])
 
         result = self._upload()
 
@@ -214,6 +234,93 @@ class WeighbridgeSampleKeyTests(unittest.TestCase):
         with get_session() as session:
             self.assertEqual(session.get(NmlMilkResult, ids["78"]).litres_weighbridge, 27000)
             self.assertEqual(session.get(NmlMilkResult, ids["79"]).litres_weighbridge, 27935)
+        self.assertTrue(self._saved_row("78")["weighbridge_by_hand"])
+
+    def _saved_row(self, sample: str) -> dict:
+        save_collections_table()
+        rows = list_nml_results(farms=["ALH"], date_from=D13, date_to=D13)["rows"]
+        hits = [row for row in rows if row["sample_id"] == sample and row["litres_load"]]
+        self.assertEqual(len(hits), 1)
+        return hits[0]
+
+    def _upload_real_file(self) -> dict:
+        return import_muller_uploads([(REAL_FILE.name, REAL_FILE.read_bytes())])
+
+    def _live_13_dec(self) -> dict[str, int]:
+        """Live state before the fix: load 1 holds 79's figure, then a spare 78 row."""
+        ids = self._tickets()
+        with get_session() as session:
+            for sample in ("78", "79"):
+                row = session.get(NmlMilkResult, ids[sample])
+                row.litres_weighbridge = 27935
+                row.weighbridge_confirmed = True
+                row.payment_date = D13
+        return ids
+
+    def test_upload_button_corrects_a_load_matched_to_its_lab_row(self) -> None:
+        ids = self._live_13_dec()
+        with get_session() as session:
+            load = session.get(NmlMilkResult, ids["78"])
+            load.butterfat_pct = None
+            load.nml_matched = False
+            lab = NmlMilkResult(
+                farm="ALH",
+                producer_ref="641565",
+                sample_date=D13,
+                sample_id="78-lab",
+                shown_sample_id="78",
+                butterfat_pct=4.95,
+                protein_pct=3.53,
+                source="nml",
+            )
+            session.add(lab)
+            session.flush()
+            lab_id = lab.id
+        match_collection_rows([ids["78"], lab_id])
+        self.assertFalse(self._saved_row("78")["weighbridge_by_hand"])
+
+        result = self._upload_real_file()
+
+        self.assertEqual(result["errors"], [])
+        with get_session() as session:
+            load1 = session.get(NmlMilkResult, ids["78"])
+            self.assertEqual(load1.litres_weighbridge, 25873)
+            self.assertEqual(load1.butterfat_pct, 4.95)
+            self.assertTrue(load1.match_parts)
+            self.assertEqual(session.get(NmlMilkResult, ids["79"]).litres_weighbridge, 27935)
+        shown = self._saved_row("78")
+        self.assertEqual(shown["litres_weighbridge"], 25873)
+        self.assertTrue(shown["manual_match"])
+        self.assertFalse(shown["weighbridge_by_hand"])
+
+    def test_upload_button_ignores_a_lab_only_row_beside_the_load(self) -> None:
+        ids = self._live_13_dec()
+        with get_session() as session:
+            session.add(
+                NmlMilkResult(
+                    farm="ALH",
+                    producer_ref="641565",
+                    sample_date=D13,
+                    sample_id="78#9",
+                    shown_sample_id="78",
+                    butterfat_pct=4.95,
+                    source="nml",
+                )
+            )
+
+        result = self._upload_real_file()
+
+        self.assertEqual(result["rows_ambiguous"], 0)
+        with get_session() as session:
+            self.assertEqual(session.get(NmlMilkResult, ids["78"]).litres_weighbridge, 25873)
+            spare = session.scalars(
+                select(NmlMilkResult).where(
+                    NmlMilkResult.sample_date == D13,
+                    NmlMilkResult.litres_load.is_(None),
+                    NmlMilkResult.litres_weighbridge.is_not(None),
+                )
+            ).all()
+            self.assertEqual(spare, [])
 
     def test_sample_match_still_rejects_a_different_size_load(self) -> None:
         ids = self._tickets()
