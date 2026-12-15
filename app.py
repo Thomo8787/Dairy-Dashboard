@@ -3332,6 +3332,7 @@ def events_api_fertility_conception():
                 request.args.get("to") or None,
                 parities=request.args.getlist("parity") or None,
                 semen=request.args.getlist("semen") or None,
+                protocols=request.args.getlist("protocol") or None,
             )
         )
 

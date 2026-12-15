@@ -107,7 +107,7 @@
     .conception-table thead th { background: #1e3a5f; color: #fff; font-weight: 600; }
     .conception-table thead th.sortable { cursor: pointer; }
     .conception-table thead th .sort-mark { margin-left: 0.25rem; font-size: 0.65rem; }
-    .parity-slicer, .semen-slicer { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+    .parity-slicer, .semen-slicer, .protocol-slicer { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
     .slicer-btn[data-value="youngstock"].selected {
       background: #e8f5e9;
       border-color: #81c784;
@@ -138,6 +138,18 @@
       color: #1b5e20;
     }
     .slicer-btn[data-value="dairy"].selected .slicer-icon { background: #2ca02c; color: #fff; }
+    .slicer-btn[data-value="tai"].selected {
+      background: #ede7f6;
+      border-color: #7e57c2;
+      color: #4527a0;
+    }
+    .slicer-btn[data-value="tai"].selected .slicer-icon { background: #7e57c2; color: #fff; }
+    .slicer-btn[data-value="heat"].selected {
+      background: #fdecea;
+      border-color: #e57373;
+      color: #b71c1c;
+    }
+    .slicer-btn[data-value="heat"].selected .slicer-icon { background: #e57373; color: #fff; }
     .conception-table tfoot td {
       background: #eef6ea;
       font-weight: 700;
@@ -192,7 +204,6 @@
             {% endif %}
           </div>
         </div>
-        {% if view != "monthly" %}
         <div class="filter-section">
           <span class="section-label">Parity</span>
           <div class="parity-slicer" id="parity-slicer" role="group" aria-label="Parity">
@@ -206,8 +217,6 @@
             </button>
           </div>
         </div>
-        {% endif %}
-        {% if view == "sire" %}
         <div class="filter-section">
           <span class="section-label">Semen</span>
           <div class="semen-slicer" id="semen-slicer" role="group" aria-label="Semen">
@@ -221,7 +230,19 @@
             </button>
           </div>
         </div>
-        {% endif %}
+        <div class="filter-section">
+          <span class="section-label">Insemination Protocol</span>
+          <div class="protocol-slicer" id="protocol-slicer" role="group" aria-label="Insemination Protocol">
+            <button type="button" class="slicer-btn selected" data-value="tai" aria-pressed="true" title="Timed AI: breeding code O in DairyComp column B (V on SFR)">
+              <span class="slicer-icon" aria-hidden="true">T</span>
+              TAi
+            </button>
+            <button type="button" class="slicer-btn selected" data-value="heat" aria-pressed="true" title="Every other service">
+              <span class="slicer-icon" aria-hidden="true">H</span>
+              Heat
+            </button>
+          </div>
+        </div>
         <div class="filter-section">
           <span class="section-label">Month range</span>
           <div class="date-inputs">
@@ -234,10 +255,12 @@
         <p class="help-text">
           Conception rate is pregnancies divided by pregnancies plus opens. SPC is those services divided by pregnancies. The 95% interval is blank below 20 diagnosed services.
           A service is only included once it is old enough for a PD: 32 days before the last main PD on ALH, 33 days on the other farms and for heifers.
+          TAi is a service with breeding code O in DairyComp column B (V on SFR). Heat is every other service.
+          Beef and dairy follow the Breedings list: a remark ending .b or .s counts, and so does a saved classification. A sire with no class is only counted while both are on.
           {% if view == "monthly" %}
-          Each farm table is cows, lactation 1 and above. WWF is WeaverWood Farm: heifer services, lactation 0, from every farm. Each table is a full 12 months ending on To. If From sits inside that block, the whole 12 months stay. Moving From into the previous 12 months adds that block underneath, newest first.
+          Each farm table is cows, lactation 1 and above, shown while Cows is on. WWF is WeaverWood Farm: heifer services, lactation 0, from every farm, shown while Youngstock is on. Each table is a full 12 months ending on To. If From sits inside that block, the whole 12 months stay. Moving From into the previous 12 months adds that block underneath, newest first.
           {% elif view == "sire" %}
-          Cows and youngstock on the selected farms are added together. Beef and dairy follow the Breedings list: a remark ending .b or .s counts, and so does a saved classification. If one bull in a match is classed, the bulls matched to it use that class. A sire with no class stays in the table only while both are on. Where names have been matched, the row keeps the name chosen first. Click a column title to sort. The table opens on conception rate, highest first.
+          Cows and youngstock on the selected farms are added together. If one bull in a match is classed, the bulls matched to it use that class. Where names have been matched, the row keeps the name chosen first. Click a column title to sort. The table opens on conception rate, highest first.
           {% else %}
           Cows and youngstock on the selected farms are added together. A service with no technician is listed as Not recorded. Where names have been matched, the row keeps the name chosen first. Click a column title to sort. The table opens on conception rate, highest first.
           {% endif %}
@@ -484,7 +507,13 @@
       : picked.length === 1
         ? "Cows on "
         : "Cows and youngstock on ";
-    const base = !farms ? "No farms selected" : (view === "monthly" ? farms : `${group}${farms}`);
+    const semen = selectedValues("semen-slicer");
+    const protocol = selectedValues("protocol-slicer");
+    const narrowed = [];
+    if (semen.length === 1) narrowed.push(semen[0] === "beef" ? "beef semen" : "dairy semen");
+    if (protocol.length === 1) narrowed.push(protocol[0] === "tai" ? "TAi services" : "heat services");
+    const extra = narrowed.length ? ` · ${narrowed.join(", ")}` : "";
+    const base = !farms ? "No farms selected" : `${view === "monthly" ? farms : `${group}${farms}`}${extra}`;
     if (mode === "match") {
       if (pickOrder.length) {
         return `${pickOrder[0]} will be the name shown. Select the other rows, then click Match again.`;
@@ -520,7 +549,9 @@
       parts.push(tableHtml("Month", table));
     });
     if (farmOpen) parts.push("</section>");
-    host.innerHTML = parts.join("");
+    host.innerHTML = parts.length
+      ? parts.join("")
+      : `<p class="meta-line">No tables match these filters. Turn on Cows for the farm tables, or WWF and Youngstock for the heifer table.</p>`;
   }
 
   const load = FilterLoad.wrap(async (signal, resetSliders) => {
@@ -530,6 +561,7 @@
     selectedFarms().forEach((farm) => params.append("farm", farm));
     selectedValues("parity-slicer").forEach((value) => params.append("parity", value));
     selectedValues("semen-slicer").forEach((value) => params.append("semen", value));
+    selectedValues("protocol-slicer").forEach((value) => params.append("protocol", value));
     if (!resetSliders && monthList.length) {
       const [lo, hi] = rangeIndexes();
       if (monthList[lo]) params.set("from", monthList[lo]);
@@ -586,6 +618,7 @@
   }
   keepOneSelected("parity-slicer");
   keepOneSelected("semen-slicer");
+  keepOneSelected("protocol-slicer");
 
   host.addEventListener("click", (event) => {
     const th = event.target.closest("thead th[data-sort]");

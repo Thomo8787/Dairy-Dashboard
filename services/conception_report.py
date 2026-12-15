@@ -38,6 +38,7 @@ from services.events_common import (
     _last_main_pd_day,
     _pd_lag_days,
     _pd_session_min,
+    is_timed_ai_service,
 )
 from services.farms import HERD_FARM_OPTIONS
 from services.issue_archive import SIRE_ISSUE_FARM
@@ -51,13 +52,15 @@ _DASH = "–"
 _YOUNGSTOCK_FARM = "WWF"
 _PARITIES = ("cows", "youngstock")
 _SEMEN = ("beef", "dairy")
+_PROTOCOLS = ("tai", "heat")
 _WILSON_Z = 1.959963984540054
 
 Counts = tuple[int, int, int, int]
+Event = tuple[dt.date, str, str | None, str | None, str | None]
 _ZERO: Counts = (0, 0, 0, 0)
 
 _CACHE: dict[str, Any] = {"stamp": None, "cube": None}
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4
 _LOW_CONCEPTION = 40
 _MIN_CONCEPTION_SERVICES = 50
 _RECENT_CONCEPTION_DAYS = 60
@@ -170,7 +173,7 @@ def _sum(rows: list[Counts]) -> Counts:
 
 
 def _outcome_after(
-    ordered: list[tuple[dt.date, str, str | None, str | None]],
+    ordered: list[Event],
     start: int,
     service_day: dt.date,
 ) -> str:
@@ -178,7 +181,7 @@ def _outcome_after(
     index = start
     last = len(ordered)
     while index < last:
-        day, name, _remark, _tech = ordered[index]
+        day, name = ordered[index][0], ordered[index][1]
         if name == "BRED" and day > service_day:
             break
         if name == "PREG":
@@ -202,27 +205,32 @@ def _outcome_after(
 
 
 def lactation_services(
-    events: list[tuple[dt.date, str, str | None, str | None]],
+    events: list[Event],
     fdat: dt.date | None,
-) -> list[tuple[dt.date, str, str, str, str]]:
-    """Services on one lactation: (date, sire, technician, outcome, semen suffix)."""
-    if fdat is not None and not any(name == "FRESH" for _day, name, _remark, _tech in events):
-        events = [(fdat, "FRESH", None, None), *events]
+    farm: str | None = None,
+) -> list[tuple[dt.date, str, str, str, str, str]]:
+    """Services on one lactation: (date, sire, technician, outcome, semen suffix, protocol).
+
+    Each event is (date, event, remark, technician, B code). Protocol is tai
+    when a BRED on that day has the farm's timed AI B code, otherwise heat.
+    """
+    if fdat is not None and not any(item[1] == "FRESH" for item in events):
+        events = [(fdat, "FRESH", None, None, None), *events]
     ordered = sorted(events, key=lambda item: (item[0], _EVENT_SORT.get(item[1], 9)))
-    fresh = next((day for day, name, _remark, _tech in ordered if name == "FRESH"), None)
+    fresh = next((item[0] for item in ordered if item[1] == "FRESH"), None)
     exit_day = next(
         (
-            day
-            for day, name, _remark, _tech in ordered
-            if name in ("SOLD", "DIED") and (fresh is None or day >= fresh)
+            item[0]
+            for item in ordered
+            if item[1] in ("SOLD", "DIED") and (fresh is None or item[0] >= fresh)
         ),
         None,
     )
-    services: list[tuple[dt.date, str, str, str, str]] = []
+    services: list[tuple[dt.date, str, str, str, str, str]] = []
     index = 0
     last = len(ordered)
     while index < last:
-        day, name, remark, tech = ordered[index]
+        day, name, remark, tech, b_code = ordered[index]
         if name != "BRED":
             index += 1
             continue
@@ -235,6 +243,7 @@ def lactation_services(
         sire = _sire_name(remark)
         semen = _remark_semen(remark)
         technician = _tech_name(tech)
+        timed = is_timed_ai_service(farm, b_code)
         nxt = index + 1
         while nxt < last and ordered[nxt][0] == day and ordered[nxt][1] == "BRED":
             extra_sire = _sire_name(ordered[nxt][2])
@@ -244,8 +253,10 @@ def lactation_services(
                 semen = _remark_semen(ordered[nxt][2])
             if extra_tech:
                 technician = extra_tech
+            timed = timed or is_timed_ai_service(farm, ordered[nxt][4])
             nxt += 1
-        services.append((day, sire, technician, _outcome_after(ordered, nxt, day), semen))
+        protocol = "tai" if timed else "heat"
+        services.append((day, sire, technician, _outcome_after(ordered, nxt, day), semen, protocol))
         index = nxt
     return services
 
@@ -345,6 +356,7 @@ def _build_cube(db: Session) -> dict[str, Any]:
             CowEvent.event_date,
             CowEvent.remark,
             CowEvent.technician,
+            CowEvent.b,
             CowEvent.fdat,
         )
         .where(CowEvent.event.in_(_FERTILITY_EVENTS))
@@ -353,10 +365,10 @@ def _build_cube(db: Session) -> dict[str, Any]:
         .where(CowEvent.farm.in_(HERD_FARM_OPTIONS))
     ).all()
 
-    grouped: dict[tuple[str, str, int], list[tuple[dt.date, str, str | None, str | None]]] = {}
+    grouped: dict[tuple[str, str, int], list[Event]] = {}
     fresh_dates: dict[tuple[str, str, int], dt.date] = {}
     allowed = set(HERD_FARM_OPTIONS)
-    for farm, cow_id, etag, lact, event, event_date, remark, technician, fdat in rows:
+    for farm, cow_id, etag, lact, event, event_date, remark, technician, b_code, fdat in rows:
         if farm not in allowed or lact is None:
             continue
         day = _coerce_date(event_date)
@@ -372,6 +384,7 @@ def _build_cube(db: Session) -> dict[str, Any]:
                 event,
                 remark if event == "BRED" else None,
                 technician if event == "BRED" else None,
+                b_code if event == "BRED" else None,
             )
         )
         if int(lact) >= 1:
@@ -385,13 +398,16 @@ def _build_cube(db: Session) -> dict[str, Any]:
     by_tech: dict[tuple[str, str, str, str], Counts] = {}
     by_sire_recent: dict[tuple[str, str, str, str], Counts] = {}
     by_tech_recent: dict[tuple[str, str, str], Counts] = {}
+    by_service: dict[tuple[str, str, str, str, str, str, str], Counts] = {}
     seen_months: set[str] = set()
     for key, events in grouped.items():
         farm = key[0]
         parity = "youngstock" if key[2] == 0 else "cows"
         cut_off = youngstock_cut if parity == "youngstock" else cow_cuts[farm]
         recent_start = cut_off - dt.timedelta(days=_RECENT_CONCEPTION_DAYS - 1)
-        for day, sire, technician, outcome, semen in lactation_services(events, fresh_dates.get(key)):
+        for day, sire, technician, outcome, semen, protocol in lactation_services(
+            events, fresh_dates.get(key), farm
+        ):
             if day > cut_off:
                 continue
             month = _month_key(day)
@@ -403,6 +419,8 @@ def _build_cube(db: Session) -> dict[str, Any]:
             by_tech[(farm, parity, month, technician)] = _add(
                 by_tech.get((farm, parity, month, technician), _ZERO), outcome
             )
+            service_key = (farm, parity, month, protocol, semen, sire, technician)
+            by_service[service_key] = _add(by_service.get(service_key, _ZERO), outcome)
             if day >= recent_start:
                 by_sire_recent[(farm, parity, semen, sire)] = _add(
                     by_sire_recent.get((farm, parity, semen, sire), _ZERO), outcome
@@ -418,6 +436,7 @@ def _build_cube(db: Session) -> dict[str, Any]:
         "technician": by_tech,
         "sire_recent": by_sire_recent,
         "technician_recent": by_tech_recent,
+        "service": by_service,
         "cutoffs": {
             "cows": {farm: cut.isoformat() for farm, cut in cow_cuts.items()},
             "youngstock": youngstock_cut.isoformat(),
@@ -595,15 +614,6 @@ def allows_semen(kind: str, selected: set[str]) -> bool:
     return kind in selected
 
 
-def _youngstock_month(cube: dict[str, Any], month: str) -> Counts:
-    return _sum(
-        [
-            cube["month"].get((farm, "youngstock", month), _ZERO)
-            for farm in HERD_FARM_OPTIONS
-        ]
-    )
-
-
 def conception_tables(
     db: Session,
     farms: list[str] | None,
@@ -611,7 +621,14 @@ def conception_tables(
     end_month: str | None,
     parities: list[str] | None = None,
     semen: list[str] | None = None,
+    protocols: list[str] | None = None,
 ) -> dict[str, Any]:
+    """Monthly, sire and technician tables for the chosen filters.
+
+    Parity, semen and insemination protocol filter every table. On the monthly
+    view, Cows keeps each farm's cow table and Youngstock keeps the WWF heifer
+    table, which adds heifers from every farm.
+    """
     cube = get_conception_cube(db)
     months: list[str] = cube["months"]
     default_start, default_end = _default_range(months)
@@ -627,16 +644,38 @@ def conception_tables(
         include_wwf = True
     chosen_parities = _chosen(parities, _PARITIES)
     chosen_semen = set(_chosen(semen, _SEMEN))
+    chosen_protocols = _chosen(protocols, _PROTOCOLS)
     classes = sire_class_map(db)
+    sire_matches = load_matches(db, "sire")
+    sire_aliases = match_map(sire_matches)
+    group_classes = match_group_classes(sire_matches, classes, suffix_classes(cube))
+
+    window = set(_months_between(start, end))
+    by_month: dict[tuple[str, str, str], Counts] = {}
+    sire_counts: dict[str, Counts] = {}
+    tech_counts: dict[str, Counts] = {}
+    for (farm, parity, month, protocol, suffix, name, technician), counts in (cube.get("service") or {}).items():
+        if parity not in chosen_parities or protocol not in chosen_protocols:
+            continue
+        kind = service_semen(name, suffix, classes, sire_aliases, group_classes)
+        if not allows_semen(kind, chosen_semen):
+            continue
+        month_key = (farm, parity, month)
+        by_month[month_key] = _sum([by_month.get(month_key, _ZERO), counts])
+        if farm not in selected or month not in window:
+            continue
+        sire_counts[name] = _sum([sire_counts.get(name, _ZERO), counts])
+        tech_counts[technician] = _sum([tech_counts.get(technician, _ZERO), counts])
+
+    def youngstock_month(month: str) -> Counts:
+        return _sum([by_month.get((farm, "youngstock", month), _ZERO) for farm in HERD_FARM_OPTIONS])
 
     month_tables = []
-    for farm in selected:
+    month_farms = selected if "cows" in chosen_parities else []
+    for farm in month_farms:
         for block_start, block_end in month_blocks(start, end):
             counts = [
-                (
-                    _long_month(month),
-                    cube["month"].get((farm, "cows", month), _ZERO),
-                )
+                (_long_month(month), by_month.get((farm, "cows", month), _ZERO))
                 for month in _months_between(block_start, block_end)
             ]
             month_tables.append(
@@ -646,10 +685,10 @@ def conception_tables(
                     **_table(counts),
                 }
             )
-    if include_wwf:
+    if include_wwf and "youngstock" in chosen_parities:
         for block_start, block_end in month_blocks(start, end):
             counts = [
-                (_long_month(month), _youngstock_month(cube, month))
+                (_long_month(month), youngstock_month(month))
                 for month in _months_between(block_start, block_end)
             ]
             month_tables.append(
@@ -659,24 +698,6 @@ def conception_tables(
                     **_table(counts),
                 }
             )
-
-    window = set(_months_between(start, end))
-    sire_matches = load_matches(db, "sire")
-    sire_aliases = match_map(sire_matches)
-    group_classes = match_group_classes(sire_matches, classes, suffix_classes(cube))
-    sire_counts: dict[str, Counts] = {}
-    tech_counts: dict[str, Counts] = {}
-    for (farm, parity, month, suffix, name), counts in cube["sire"].items():
-        if farm not in selected or parity not in chosen_parities or month not in window:
-            continue
-        kind = service_semen(name, suffix, classes, sire_aliases, group_classes)
-        if not allows_semen(kind, chosen_semen):
-            continue
-        sire_counts[name] = _sum([sire_counts.get(name, _ZERO), counts])
-    for (farm, parity, month, name), counts in cube["technician"].items():
-        if farm not in selected or parity not in chosen_parities or month not in window:
-            continue
-        tech_counts[name] = _sum([tech_counts.get(name, _ZERO), counts])
 
     tech_matches = load_matches(db, "technician")
 
