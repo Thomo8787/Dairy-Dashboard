@@ -544,14 +544,14 @@
       }
     }
 
-    async function loadAgeChart() {
+    const loadAgeChart = FilterLoad.wrap(async (signal) => {
       if (!traitsLoaded) return;
       document.getElementById("meta-line").textContent = "Loading…";
       const params = new URLSearchParams();
       params.set("trait", currentTrait);
       selectedFarms().forEach(f => params.append("farm", f));
       try {
-        const res = await fetch(PROGRESS_URL + "?" + params.toString());
+        const res = await fetch(PROGRESS_URL + "?" + params.toString(), { signal });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || err.detail || "Failed to load genomic progress");
@@ -575,13 +575,14 @@
           padX: false,
         });
       } catch (err) {
+        if (FilterLoad.isAbort(err)) return;
         if (ageChart) { ageChart.destroy(); ageChart = null; }
         document.getElementById("meta-line").textContent = "";
         showMessage(err.message, true);
       }
-    }
+    });
 
-    async function loadTraitChart() {
+    const loadTraitChart = FilterLoad.wrap(async (signal) => {
       if (!traitsLoaded) return;
       document.getElementById("meta-line-2").textContent = "Loading…";
       const params = new URLSearchParams();
@@ -589,7 +590,7 @@
       params.set("x_trait", currentXTrait);
       selectedFarms().forEach(f => params.append("farm", f));
       try {
-        const res = await fetch(SCATTER_URL + "?" + params.toString());
+        const res = await fetch(SCATTER_URL + "?" + params.toString(), { signal });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || err.detail || "Failed to load genomic scatter");
@@ -614,11 +615,12 @@
           padX: true,
         });
       } catch (err) {
+        if (FilterLoad.isAbort(err)) return;
         if (traitChart) { traitChart.destroy(); traitChart = null; }
         document.getElementById("meta-line-2").textContent = "";
         showMessage(err.message, true);
       }
-    }
+    });
 
     function loadAll() {
       showMessage("");

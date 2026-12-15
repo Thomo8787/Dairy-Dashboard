@@ -434,7 +434,7 @@
       updateActionBar();
     }
 
-    async function loadRows() {
+    const loadRows = FilterLoad.wrap(async (signal) => {
       const meta = document.getElementById("meta-line");
       const farms = selectedFarms();
       if (!farms.length) {
@@ -448,7 +448,8 @@
       meta.textContent = "Loading…";
       const params = new URLSearchParams({ status });
       farms.forEach(farm => params.append("farm", farm));
-      const res = await fetch(`/office/api/fallen-stock?${params}`);
+      const res = await fetch(`/office/api/fallen-stock?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         meta.textContent = "Could not load deaths.";
         return;
@@ -460,7 +461,7 @@
       render();
       const label = status === "archived" ? "checked off" : "to check off";
       meta.textContent = `${rows.length} ${label}. On-farm deaths only. OFS is left off this list.`;
-    }
+    });
 
     function indexFromNode(node) {
       const holder = node.closest("[data-key]");

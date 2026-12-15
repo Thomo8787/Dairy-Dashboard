@@ -687,7 +687,7 @@
         });
       }
 
-      async function loadFarmSummary() {
+      const loadFarmSummary = FilterLoad.wrap(async (signal) => {
         if (cacheByFarm[farm]) {
           renderShiftView();
           return;
@@ -710,6 +710,7 @@
         try {
           const response = await fetch(url.toString(), {
             headers: { Accept: "application/json" },
+            signal,
           });
           if (!response.ok) throw new Error(`Request failed (${response.status})`);
           const payload = await response.json();
@@ -717,11 +718,11 @@
           cacheByFarm[requestedFarm] = payload;
           renderShiftView();
         } catch (err) {
-          if (token !== summaryToken) return;
+          if (FilterLoad.isAbort(err) || token !== summaryToken) return;
           metaEl.textContent = "Could not load milking days. Try again.";
           emptyEl.hidden = false;
         }
-      }
+      });
 
       farmChips.forEach((btn) => {
         btn.addEventListener("click", () => {

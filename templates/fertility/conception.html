@@ -523,7 +523,7 @@
     host.innerHTML = parts.join("");
   }
 
-  async function load(resetSliders) {
+  const load = FilterLoad.wrap(async (signal, resetSliders) => {
     const token = ++requestId;
     status.textContent = "Loading conception results…";
     const params = new URLSearchParams();
@@ -536,19 +536,19 @@
       if (monthList[hi]) params.set("to", monthList[hi]);
     }
     try {
-      const res = await fetch("/fertility/api/conception?" + params.toString());
+      const res = await fetch("/fertility/api/conception?" + params.toString(), { signal });
       const data = await res.json().catch(() => ({}));
-      if (token !== requestId) return;
+      if (signal.aborted || token !== requestId) return;
       if (!res.ok) throw new Error(data.error || "Could not load conception results");
       if (resetSliders || !monthList.length) setupSliders(data);
       render(data);
       status.textContent = describe(data);
     } catch (err) {
-      if (token !== requestId) return;
+      if (FilterLoad.isAbort(err) || signal.aborted || token !== requestId) return;
       status.textContent = err.message || "Could not load conception results";
       host.innerHTML = "";
     }
-  }
+  });
 
   farmSlicer.addEventListener("click", (event) => {
     const btn = event.target.closest(".slicer-btn");

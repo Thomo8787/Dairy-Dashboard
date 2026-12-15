@@ -406,20 +406,22 @@
       }
     }
 
-    async function load() {
+    const load = FilterLoad.wrap(async (signal) => {
       const meta = document.getElementById("meta-line");
       const range = rangeValue();
       meta.textContent = "Loading…";
-      const res = await fetch(`/office/api/fallen-stock-invoices?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+      const res = await fetch(`/office/api/fallen-stock-invoices?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         meta.textContent = "Could not load the months.";
         return;
       }
       const payload = await res.json();
+      if (signal.aborted) return;
       months = payload.months || [];
       archivedMonths = payload.archived_months || [];
       if (archiveMonth) {
-        const archived = await fetch(`/office/api/fallen-stock-invoices?month=${encodeURIComponent(archiveMonth)}`);
+        const archived = await fetch(`/office/api/fallen-stock-invoices?month=${encodeURIComponent(archiveMonth)}`, { signal });
         archivePayload = archived.ok ? await archived.json() : null;
         if (!archivePayload || !archivePayload.archived) {
           archiveMonth = null;
@@ -429,7 +431,7 @@
       const label = range.from === range.to ? monthLabel(range.from) : `${monthLabel(range.from)} to ${monthLabel(range.to)}`;
       meta.textContent = label;
       render();
-    }
+    });
 
     document.querySelectorAll(".farm-slicer .slicer-btn").forEach(btn => {
       btn.addEventListener("click", () => {

@@ -167,7 +167,7 @@
       slider.addEventListener("input", show);
       slider.addEventListener("change", function () {
         show();
-        form.submit();
+        FilterLoad.schedule(() => form.submit());
       });
 
       const statusUrl = {{ url_for('feed_operators_status') | tojson }};

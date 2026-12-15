@@ -177,20 +177,22 @@
     }).join("");
   }
 
-  async function load() {
+  const load = FilterLoad.wrap(async (signal) => {
     meta.textContent = "Loading…";
     const params = new URLSearchParams();
     selectedFarms().forEach((f) => params.append("farm", f));
     if (yearSelect.value) params.set("fiscal_year", yearSelect.value);
     try {
-      const res = await fetch("/milk-quality/api/statements?" + params.toString());
+      const res = await fetch("/milk-quality/api/statements?" + params.toString(), { signal });
       const data = await res.json().catch(() => ({}));
+      if (signal.aborted) return;
       if (!res.ok) throw new Error(data.error || "Failed to load statements");
       render(data);
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       meta.textContent = err.message || "Failed to load statements";
     }
-  }
+  });
 
   farmSlicer.addEventListener("click", (e) => {
     const btn = e.target.closest(".slicer-btn");

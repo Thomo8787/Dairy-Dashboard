@@ -1796,28 +1796,31 @@
       renderCharts(rows);
     }
 
-    async function fetchData() {
+    const fetchData = FilterLoad.wrap(async (signal) => {
       setLoading(true);
       try {
-        const res = await fetch(`/office/api/cattle-sales?${buildQueryParams()}`);
+        const res = await fetch(`/office/api/cattle-sales?${buildQueryParams()}`, { signal });
+        if (signal.aborted) return;
         if (!res.ok) throw new Error('Failed to load');
         const payload = await res.json();
+        if (signal.aborted) return;
         allRows = payload.rows || [];
         populateMonthSelects(payload.date_bounds, { resetRange: isInitialCattleSalesLoad });
         isInitialCattleSalesLoad = false;
       } catch (err) {
+        if (FilterLoad.isAbort(err)) return;
         showCattleSalesLoadFailure();
         console.error(err);
         return;
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
       try {
         refreshView();
       } catch (err) {
         console.error(err);
       }
-    }
+    });
 
     document.querySelectorAll('#cattle-sales-table thead th').forEach(th => {
       th.addEventListener('click', () => {

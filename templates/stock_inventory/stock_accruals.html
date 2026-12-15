@@ -271,7 +271,6 @@
       dairy_bull: "Dairy bulls",
     };
     let monthList = [];
-    let loadTimer = null;
     let initialBoundsSynced = false;
     let salesExpanded = false;
     let dairyExpanded = false;
@@ -1011,7 +1010,7 @@
       renderTableFoot(rows, stockGroup);
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const meta = document.getElementById("meta-line");
       const empty = document.getElementById("empty-state");
       const wrap = document.getElementById("table-wrap");
@@ -1027,14 +1026,16 @@
       meta.classList.add("is-loading");
       meta.textContent = "Loading stock accruals…";
       try {
-        const res = await fetch(`/stock-inventory/api/stock-accruals?${buildParams()}`);
+        const res = await fetch(`/stock-inventory/api/stock-accruals?${buildParams()}`, { signal });
+        if (signal.aborted) return;
         if (!res.ok) throw new Error("load failed");
         const data = await res.json();
+        if (signal.aborted) return;
         renderFiscalYearOptions(data.fiscal_year_options || [], data.selected_fiscal_year);
         if (data.date_bounds && !initialBoundsSynced) {
           syncDateBounds(data.date_bounds);
           initialBoundsSynced = true;
-          await loadReport();
+          await loadReport.now();
           return;
         }
 
@@ -1055,19 +1056,19 @@
         cachedRows = rows;
         cachedStockGroup = data.stock_group;
         renderTable(cachedRows, cachedStockGroup);
-      } catch {
+      } catch (err) {
+        if (FilterLoad.isAbort(err)) return;
         meta.textContent = "";
         empty.style.display = "";
         empty.textContent = "Failed to load stock accruals.";
         wrap.style.display = "none";
       } finally {
-        meta.classList.remove("is-loading");
+        if (!signal.aborted) meta.classList.remove("is-loading");
       }
-    }
+    });
 
     function scheduleLoad() {
-      if (loadTimer) clearTimeout(loadTimer);
-      loadTimer = setTimeout(loadReport, 250);
+      loadReport();
     }
 
     function bindDateInputs() {

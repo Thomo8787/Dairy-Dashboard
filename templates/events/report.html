@@ -2788,7 +2788,7 @@
       lastReportData = null;
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const lactGroups = selectedLactGroups();
       const parityGroups = selectedParityGroups();
@@ -2931,11 +2931,13 @@
 
       let res;
       try {
-        res = await fetch(`/events/api/${API_SLUG}?${params}`);
-      } catch (_err) {
+        res = await fetch(`/events/api/${API_SLUG}?${params}`, { signal });
+      } catch (err) {
+        if (FilterLoad.isAbort(err)) return;
         showReportFailure("The report did not respond. Try again.");
         return;
       }
+      if (signal.aborted) return;
       if (!res.ok) {
         showReportFailure(
           res.status === 502 || res.status === 503 || res.status === 504
@@ -2946,9 +2948,10 @@
       }
 
       const data = await res.json();
+      if (signal.aborted) return;
       const shouldRefetchForUnknown = updateUnknownSemenSlicerVisibility(data);
       if (shouldRefetchForUnknown) {
-        loadReport();
+        loadReport.now();
         return;
       }
       syncProtocolOptionsFromData(data);
@@ -3032,7 +3035,7 @@
           );
           yBoundsInitialized = true;
           if (firstY) {
-            loadReport();
+            loadReport.now();
             return;
           }
         }
@@ -3056,7 +3059,7 @@
         destroyDiseaseScatterChart();
         destroyDiseaseIncidenceChart();
       }
-    }
+    });
 
     async function setSireClassification(sireCode, semenType) {
       const res = await fetch(`/events/api/breedings/sires/${encodeURIComponent(sireCode)}`, {

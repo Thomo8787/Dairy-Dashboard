@@ -731,12 +731,16 @@
     updateActionButtons();
   }
 
-  async function loadList() {
+  const loadList = FilterLoad.wrap(async (signal) => {
     const requestedFarm = farm;
     const requestedMode = mode;
     const seq = ++listSeq;
     if (listAbort) listAbort.abort();
     listAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (signal) {
+      if (signal.aborted) listAbort.abort();
+      else signal.addEventListener("abort", () => listAbort.abort(), { once: true });
+    }
     metaLine.textContent = "Loading…";
     selected.clear();
     const endpoint = isAwaiting()
@@ -773,7 +777,7 @@
       payload = { counts: {}, total: 0, rows: [], farm: requestedFarm };
       renderTable();
     }
-  }
+  });
 
   async function downloadPreview(kind) {
     if (!isPending()) return;

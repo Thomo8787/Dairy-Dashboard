@@ -1002,22 +1002,25 @@
       });
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const error = document.getElementById("weights-error");
       const errorText = document.getElementById("weights-error-text");
       error.hidden = true;
       const params = new URLSearchParams();
       selectedFarms().forEach(farm => params.append("farm", farm));
       try {
-        const response = await fetch("/events/api/weights?" + params.toString());
+        const response = await fetch("/events/api/weights?" + params.toString(), { signal });
+        if (signal.aborted) return;
         if (!response.ok) throw new Error("Could not load weights.");
         const payload = await response.json();
+        if (signal.aborted) return;
         render(payload);
       } catch (err) {
+        if (FilterLoad.isAbort(err)) return;
         errorText.textContent = "Weights could not be loaded.";
         error.hidden = false;
       }
-    }
+    });
 
     document.getElementById("weights-retry").addEventListener("click", () => loadReport());
 
