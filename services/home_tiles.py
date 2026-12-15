@@ -32,7 +32,9 @@ from services.events_common import (
     build_home_herd_summary,
     health_issues,
     herd_summary_missing_embryo_conception,
+    fill_tai_services,
     herd_summary_missing_tai_services,
+    paint_always_green_fertility,
     youngstock_health_snapshot_is_split,
 )
 from services.dnb_heifers import (
@@ -216,7 +218,6 @@ def _snapshot_needs_rebuild(summary: dict[str, Any]) -> bool:
         or herd_summary_missing_dnb_heifers(summary)
         or herd_summary_dnb_heifers_need_age_rule(summary)
         or herd_summary_missing_embryo_conception(summary)
-        or herd_summary_missing_tai_services(summary)
         or herd_summary_missing_calved_in(summary)
         or herd_summary_missing_sensehub_calves(summary)
     )
@@ -310,6 +311,7 @@ def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
     return (
         _snapshot_needs_rebuild(summary)
         or _herd_summary_needs_heat_windows(summary)
+        or herd_summary_missing_tai_services(summary)
         or not _derived_health_saved(summary)
     )
 
@@ -354,16 +356,23 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     had their own tiles, from when youngstock still had a tile per age
     band, from before the weight tiles, from before the DNB heifer
     count, from before that count used the over-500-days rule, from
-    before the youngstock embryo conception rate, from before the farm
-    TAi Services count, from before the calved-in percent, or from before the SenseHub calf count, is rebuilt
+    before the youngstock embryo conception rate, from before the
+    calved-in percent, or from before the SenseHub calf count, is rebuilt
     once and saved. Heat detection saved as the newest window is replaced
     once from the same window helper as the pregnancy rate, without
-    rebuilding the other tiles. Percentages and the mastitis rate are
+    rebuilding the other tiles. A snapshot from before TAi Services gets
+    that count added and saved the same way. Services, TAi Services, days
+    to first service, days open, 100 day in calf, and 200 day not in calf
+    are always shown green on farm rows. Percentages and the mastitis rate are
     saved with the snapshot. A later SenseHub import updates the calf
     count. Opening the page only reads what was saved. Nothing saved yet
     is computed once and stored. Threads that arrive together share that
     one compute: the second waits, then reads what the first saved.
     """
+    return paint_always_green_fertility(_stored_herd_summary(db))
+
+
+def _stored_herd_summary(db: Session) -> dict[str, Any]:
     found = _read(db, "herd_summary")
     if not _herd_summary_needs_work(found):
         return _public(found)
@@ -379,6 +388,13 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
             return _empty_herd_summary()
         if _herd_summary_needs_heat_windows(found):
             _refresh_saved_rate_windows(db, found)
+            db.commit()
+            found = _read(db, "herd_summary")
+            if found is None:
+                return _empty_herd_summary()
+        if herd_summary_missing_tai_services(found):
+            fill_tai_services(db, found)
+            _write(db, "herd_summary", found)
             db.commit()
             found = _read(db, "herd_summary")
             if found is None:

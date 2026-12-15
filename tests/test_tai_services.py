@@ -18,6 +18,7 @@ from services.database import AppSetting, CowEvent, get_session, init_db  # noqa
 from services.events_common import (  # noqa: E402
     FARM_FERTILITY_ALWAYS_GREEN,
     build_home_herd_summary,
+    fill_tai_services,
     herd_summary_missing_tai_services,
     is_timed_ai_service,
 )
@@ -120,48 +121,54 @@ class TaiServicesSummaryTests(unittest.TestCase):
         self.assertEqual(alh["conception_rate_status"], "unknown")
         self.assertEqual(summary["youngstock"]["services_status"], "unknown")
 
-    def test_saved_snapshot_with_old_colours_is_rebuilt(self):
-        coloured = {
+    def test_saved_snapshot_gets_tai_services_added_without_a_rebuild(self):
+        with get_session() as db:
+            db.add_all([_bred("ALH", "1", 5, "O"), _bred("ALH", "2", 70, "O")])
+        old = {
             "farms": [
                 {
                     "farm": "ALH",
-                    "tai_services": 2,
-                    **{f"{m}_status": "green" for m in FARM_FERTILITY_ALWAYS_GREEN},
+                    "services": 80,
                     "services_status": "red",
+                    "days_open_status": "yellow",
+                    "conception_rate": 41,
+                    "conception_rate_status": "red",
+                    "cows": 400,
+                    "mastitis_per_100": 1.0,
                 }
-            ]
-        }
-        self.assertTrue(herd_summary_missing_tai_services(coloured))
-        coloured["farms"][0]["services_status"] = "green"
-        self.assertFalse(herd_summary_missing_tai_services(coloured))
-
-    def test_saved_snapshot_without_tai_services_is_rebuilt_once(self):
-        old = {
-            "farms": [{"farm": "ALH", "services": 80}],
+            ],
             "youngstock": {},
             "calves": {},
             "beef_calves": [],
             "dnb_heifers": [],
         }
         self.assertTrue(herd_summary_missing_tai_services(old))
-        rebuilt = json.loads(json.dumps(old))
-        rebuilt["farms"][0].update(tai_services=7, tai_services_avg_30d_120=6.5)
-        rebuilt["farms"][0].update({f"{m}_status": "green" for m in FARM_FERTILITY_ALWAYS_GREEN})
-        self.assertFalse(herd_summary_missing_tai_services(rebuilt))
         with get_session() as db:
             db.add(AppSetting(key="home.tiles.herd_summary", value=json.dumps(old)))
         with (
-            patch("services.home_tiles._snapshot_needs_rebuild", side_effect=herd_summary_missing_tai_services),
+            patch("services.home_tiles._snapshot_needs_rebuild", return_value=False),
             patch("services.home_tiles._herd_summary_needs_heat_windows", return_value=False),
-            patch("services.home_tiles._derived_health_saved", return_value=True),
-            patch("services.home_tiles.build_home_herd_summary", return_value=rebuilt) as rebuild,
+            patch("services.home_tiles.build_home_herd_summary") as rebuild,
+            patch("services.home_tiles.fill_tai_services", wraps=fill_tai_services) as fill,
         ):
             with get_session() as db:
                 first = stored_herd_summary(db)
                 second = stored_herd_summary(db)
-        self.assertEqual(rebuild.call_count, 1)
-        self.assertEqual(first["farms"][0]["tai_services"], 7)
-        self.assertEqual(second["farms"][0]["tai_services_avg_30d_120"], 6.5)
+        rebuild.assert_not_called()
+        self.assertEqual(fill.call_count, 1)
+        alh = first["farms"][0]
+        self.assertEqual(alh["services"], 80)
+        self.assertEqual(alh["tai_services"], 1)
+        self.assertEqual(alh["tai_services_avg_30d_120"], 0.5)
+        for metric in FARM_FERTILITY_ALWAYS_GREEN:
+            self.assertEqual(alh[f"{metric}_status"], "green", metric)
+        self.assertEqual(alh["conception_rate_status"], "red")
+        self.assertEqual(second["farms"][0]["tai_services"], 1)
+        with get_session() as db:
+            saved = json.loads(
+                db.query(AppSetting).filter(AppSetting.key == "home.tiles.herd_summary").one().value
+            )
+        self.assertEqual(saved["farms"][0]["tai_services"], 1)
 
 
 class TaiServicesTileTests(unittest.TestCase):
