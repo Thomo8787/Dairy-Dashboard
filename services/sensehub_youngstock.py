@@ -793,8 +793,10 @@ def refresh_tags_to_remove_data(db: Session) -> dict[str, Any]:
     except Exception:
         auto_culled = 0
     from services.sensehub_calf_counts import remember_snapshot_count
+    from services.home_tiles import store_sensehub_calf_tiles
 
     remember_snapshot_count(db)
+    store_sensehub_calf_tiles(db)
     db.commit()
     return {
         "herd_saved": int(lists.get("herd_saved") or 0),
@@ -859,6 +861,10 @@ def import_youngstock_health(db: Session) -> dict[str, Any]:
         result["auto_culled"] = int(auto.get("culled") or 0)
     except Exception:
         result["auto_culled"] = 0
+    from services.home_tiles import store_sensehub_calf_tiles
+
+    store_sensehub_calf_tiles(db)
+    db.commit()
     return result
 
 

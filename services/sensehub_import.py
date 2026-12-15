@@ -126,8 +126,10 @@ def import_sensehub(db: Session) -> dict[str, Any]:
         except Exception:
             pass
         from services.sensehub_calf_counts import remember_snapshot_count
+        from services.home_tiles import store_sensehub_calf_tiles
 
         remember_snapshot_count(db)
+        store_sensehub_calf_tiles(db)
         db.commit()
         latest = fetched_at.isoformat()
         result = {
