@@ -510,6 +510,7 @@
     const semen = selectedValues("semen-slicer");
     const protocol = selectedValues("protocol-slicer");
     const narrowed = [];
+    if (view === "monthly" && picked.length === 1) narrowed.push(picked[0] === "youngstock" ? "youngstock only" : "cows only");
     if (semen.length === 1) narrowed.push(semen[0] === "beef" ? "beef semen" : "dairy semen");
     if (protocol.length === 1) narrowed.push(protocol[0] === "tai" ? "TAi services" : "heat services");
     const extra = narrowed.length ? ` · ${narrowed.join(", ")}` : "";
