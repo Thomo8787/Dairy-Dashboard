@@ -45,6 +45,16 @@ def _production_snapshot() -> dict:
 class StartupSeedTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Other test modules replace the shared engine. Put this file's
+        # database back before creating the user.
+        os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+        import services.database as database
+
+        if database._engine is not None:
+            database._engine.dispose()
+        database._engine = None
+        database._SessionLocal = None
+        database.init_db()
         create_user(
             email="startup-seed@example.com",
             password="test-pass-123",
