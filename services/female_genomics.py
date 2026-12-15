@@ -77,6 +77,13 @@ def list_females(session: Session, *, embryo_only: bool = False) -> dict[str, An
     }
 
 
+def embryo_female_hbns(session: Session, genomics: list[GenomicResult]) -> set[str]:
+    """Genomic females the Embryos register records as an ET heifer calf."""
+    by_hbn = {row.hbn: row for row in genomics if row.hbn}
+    _identity_map, cow_keys = _identities(session)
+    return set(_embryo_matches(session, by_hbn, cow_keys, _visual_index(genomics)))
+
+
 def _inventory_farms(session: Session) -> tuple[dict[str, str], dict[str, str]]:
     """Map current inventory cow numbers and eartag keys to a farm code."""
     by_id: dict[str, str] = {}

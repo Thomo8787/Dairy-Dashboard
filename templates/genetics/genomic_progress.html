@@ -68,6 +68,11 @@
       border-color: var(--accent);
       color: #fff;
     }
+    .herd-slicer .slicer-btn.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
     .farm-slicer .slicer-btn.selected .slicer-icon {
       background: #fff;
       color: var(--accent);
@@ -135,6 +140,13 @@
             {% endfor %}
           </div>
         </div>
+        <div class="filter-section">
+          <span class="section-label">Animals</span>
+          <div class="slicer-group herd-slicer" role="group" aria-label="Animals">
+            <button type="button" class="slicer-btn selected" data-value="in_herd" aria-pressed="true">In herd</button>
+            <button type="button" class="slicer-btn" data-value="all" aria-pressed="false">All animals</button>
+          </div>
+        </div>
         {% include "genetics/_refresh.html" %}
       </aside>
       <aside class="filter-panel">
@@ -142,8 +154,10 @@
         <p class="help-text">
           Top graph: the selected trait (Y) vs age in months. Bottom graph: the same
           trait (Y) vs a second selected trait (X). Farms are shown in
-          different colours; the bright pink dashed line is a line of best fit across
-          all selected animals. Only animals currently in inventory are plotted.
+          different colours and ET animals (from the Embryos register) in blue;
+          the bright pink dashed line is a line of best fit across all selected
+          animals. In herd plots animals in the current DairyComp inventory; All
+          animals adds those that have left, placed by the DairyComp births file.
         </p>
       </aside>
     </div>
@@ -213,6 +227,8 @@
     const PROGRESS_URL = {{ url_for('genetics_api_progress') | tojson }};
     const SCATTER_URL = {{ url_for('genetics_api_scatter') | tojson }};
     const BEST_FIT_COLOR = "#ff1493";
+    const ET_COLOR = "#1e90ff";
+    const HERD_STORAGE_KEY = "dairyDashboard.genomicProgressHerd";
     const DAYS_PER_MONTH = 30.4375;
     let ageChart = null;
     let traitChart = null;
@@ -242,6 +258,41 @@
           if (selected && count <= 1) return;
           btn.classList.toggle("selected", !selected);
           btn.setAttribute("aria-pressed", btn.classList.contains("selected"));
+          loadAll();
+        });
+      });
+    }
+
+    function readStoredHerd() {
+      try {
+        return sessionStorage.getItem(HERD_STORAGE_KEY) === "all" ? "all" : "in_herd";
+      } catch (_err) {
+        return "in_herd";
+      }
+    }
+
+    let currentHerd = readStoredHerd();
+
+    function applyHerdButtons() {
+      document.querySelectorAll(".herd-slicer .slicer-btn").forEach(btn => {
+        const on = btn.dataset.value === currentHerd;
+        btn.classList.toggle("selected", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
+    function bindHerdSlicer() {
+      applyHerdButtons();
+      document.querySelectorAll(".herd-slicer .slicer-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          if (btn.dataset.value === currentHerd) return;
+          currentHerd = btn.dataset.value;
+          try {
+            sessionStorage.setItem(HERD_STORAGE_KEY, currentHerd);
+          } catch (_err) {
+            /* Ignore quota / private-mode failures. */
+          }
+          applyHerdButtons();
           loadAll();
         });
       });
@@ -413,10 +464,20 @@
       const farms = selectedFarms().length ? selectedFarms() : FARM_OPTIONS;
       const tx = config.transformX || (v => v);
       const allPoints = [];
+      const etPoints = [];
       const datasets = farms.map(farm => {
         const pts = (config.points && config.points[farm]) ? config.points[farm] : [];
-        const mapped = pts.map(p => ({ x: tx(p.x), y: p.y, etag: p.etag }));
-        mapped.forEach(p => allPoints.push({ x: p.x, y: p.y }));
+        const mapped = [];
+        pts.forEach(p => {
+          const pt = { x: tx(p.x), y: p.y, etag: p.etag };
+          allPoints.push({ x: pt.x, y: pt.y });
+          if (p.et) {
+            pt.etag = (pt.etag ? pt.etag + ", " : "") + farm;
+            etPoints.push(pt);
+          } else {
+            mapped.push(pt);
+          }
+        });
         return {
           type: "scatter",
           label: farm,
@@ -426,6 +487,15 @@
           pointHoverRadius: 6,
           order: 2,
         };
+      });
+      datasets.push({
+        type: "scatter",
+        label: "ET",
+        data: etPoints,
+        backgroundColor: ET_COLOR,
+        pointRadius: 4,
+        pointHoverRadius: 6,
+        order: 1,
       });
 
       if (!allPoints.length) {
@@ -504,7 +574,9 @@
       const chart = createScatterChart(canvas, spec, false);
 
       metaEl.textContent =
-        config.count + " animal" + (config.count === 1 ? "" : "s") + " — " + yLabel;
+        config.count + " animal" + (config.count === 1 ? "" : "s") +
+        " (" + (config.etCount || 0) + " ET, " +
+        (currentHerd === "all" ? "all animals" : "in herd") + ") — " + yLabel;
 
       if (openModalCanvasId === config.canvasId) renderModalChart(config.canvasId);
       return chart;
@@ -549,6 +621,7 @@
       document.getElementById("meta-line").textContent = "Loading…";
       const params = new URLSearchParams();
       params.set("trait", currentTrait);
+      params.set("herd", currentHerd);
       selectedFarms().forEach(f => params.append("farm", f));
       try {
         const res = await fetch(PROGRESS_URL + "?" + params.toString(), { signal });
@@ -570,6 +643,7 @@
           yMin: data.y_min,
           yMax: data.y_max,
           count: data.count,
+          etCount: data.et_count,
           transformX: v => v / DAYS_PER_MONTH,
           statsXLabel: "age in months",
           padX: false,
@@ -588,6 +662,7 @@
       const params = new URLSearchParams();
       params.set("y_trait", currentTrait);
       params.set("x_trait", currentXTrait);
+      params.set("herd", currentHerd);
       selectedFarms().forEach(f => params.append("farm", f));
       try {
         const res = await fetch(SCATTER_URL + "?" + params.toString(), { signal });
@@ -611,6 +686,7 @@
           yMin: data.y_min,
           yMax: data.y_max,
           count: data.count,
+          etCount: data.et_count,
           statsXLabel: data.x_label || "trait",
           padX: true,
         });
@@ -636,6 +712,7 @@
     }
 
     bindFarmSlicers();
+    bindHerdSlicer();
     bindChartReset();
     bindChartUI();
     loadTraits().then(loadAll);

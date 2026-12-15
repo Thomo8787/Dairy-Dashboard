@@ -978,6 +978,14 @@ def _as_name(value: Any) -> str | None:
     return text
 
 
+def female_custom_index(
+    genomic: GenomicResult,
+    columns: list[dict[str, Any]] | None = None,
+) -> float | None:
+    """The female's Custom Index from the Genetics females file, as a number."""
+    return _as_float(_female_custom_index(_trait_values(genomic.traits), columns))
+
+
 def _female_custom_index(
     values: dict[str, Any],
     columns: list[dict[str, Any]] | None,
