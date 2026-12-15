@@ -330,7 +330,11 @@
           results. The cross stays, and a later NML file replaces the estimate.
           Upload Müller writes the tanker litres from a Müller CSV onto the weighbridge
           column. The date on that row is the Müller payment date. A row with no
-          payment date keeps the load date. A weighbridge that is a different size from the ticket, or more than about
+          payment date keeps the load date. A Müller row with a sample number goes on the load
+          with that sample, even when the ticket is a round estimate, as long as both are full
+          tankers or both are small loads. Uploading the file again corrects a weighbridge that
+          an earlier upload put on the wrong load. A load joined with Match keeps its weighbridge.
+          A weighbridge with no sample match that is a different size from the ticket, or more than about
           1,000 L away, is cleared so the next import can place it on the right load.
           A weighbridge that does not land on a load is added as its own row, including
           a blank sample, a repeated sample, a volume under 1,000 L, or one that could
