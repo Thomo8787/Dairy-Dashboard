@@ -80,6 +80,9 @@
     .help-text { font-size: 0.8125rem; color: var(--muted); line-height: 1.4; margin: 0; }
     .month-block { margin-bottom: 1.5rem; }
     .month-block h2 { margin: 0 0 0.45rem; font-size: 1.05rem; }
+    .farm-block { margin-bottom: 1rem; }
+    .farm-block:last-child { margin-bottom: 0; }
+    .farm-block h3 { margin: 0 0 0.35rem; font-size: 0.95rem; color: var(--muted); }
     .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
     .mpc-table {
       width: max-content;
@@ -89,20 +92,23 @@
     }
     .mpc-table th, .mpc-table td {
       padding: 0.45rem 0.75rem;
-      text-align: right;
+      text-align: center;
       border-bottom: 1px solid var(--line);
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
     }
-    .mpc-table th:nth-child(1), .mpc-table td:nth-child(1),
-    .mpc-table th:nth-child(2), .mpc-table td:nth-child(2) { text-align: left; }
     .mpc-table thead th { background: #1e3a5f; color: #fff; font-weight: 600; }
     .mpc-table tfoot td {
       background: #eef6ea;
       font-weight: 700;
       border-top: 2px solid #8aa888;
     }
-    .mpc-table td.over-limit { color: #b91c1c; font-weight: 700; }
+    .mpc-table td.over-limit {
+      --row-keep: #fee2e2;
+      background: #fee2e2;
+      color: #b91c1c;
+      font-weight: 700;
+    }
     .empty-state { padding: 1.5rem; color: var(--muted); text-align: left; }
     .message { margin-bottom: 0.75rem; }
     .message:empty { display: none; }
@@ -144,11 +150,11 @@
           {{ collection_entry.button() }}
         </div>
         <p class="help-text">
-          One row per farm and day, with a table for each month.
+          One row per day, with a table for each farm and month.
           Total milk prefers the weighbridge, otherwise the ticket.
           The 4-day average is the mean of this farm’s last up to four days with milk.
           Milk per cow is that average divided by cows in milk on that day.
-          The total row adds up Total milk for the month.
+          Each table's total row adds up Total milk for that farm and month.
           Cows, the 4-day average, and milk per cow are averages of those days.
           Fat %, protein %, SCC, Bactoscan, and urea are weighted by that day’s milk.
         </p>
@@ -181,6 +187,7 @@
   const meta = document.getElementById("meta-line");
   const host = document.getElementById("month-tables");
   const MONTH_COUNT = 36;
+  const FARM_ORDER = {{ farms | map(attribute="code") | list | tojson }};
   let monthList = [];
 
   function monthKey(d) {
@@ -378,14 +385,19 @@
       if (!byMonth.has(key)) byMonth.set(key, []);
       byMonth.get(key).push(row);
     });
+    const farmOrder = FARM_ORDER.filter((farm) => farms.includes(farm))
+      .concat(farms.filter((farm) => !FARM_ORDER.includes(farm)));
     host.innerHTML = [...byMonth.keys()].sort().reverse().map((key) => {
-      const monthRows = byMonth.get(key).slice().sort((a, b) => {
-        if (a.sample_date !== b.sample_date) return a.sample_date < b.sample_date ? -1 : 1;
-        return farms.indexOf(a.farm) - farms.indexOf(b.farm);
-      });
-      const monthFarms = farms.filter((farm) => monthRows.some((row) => row.farm === farm));
-      const foot = monthFarms.map((farm) => summaryCells(monthRows.filter((row) => row.farm === farm), farm));
-      return `<section class="month-block"><h2>${esc(monthHeading(key))}</h2>${tableHtml(monthRows, foot)}</section>`;
+      const monthRows = byMonth.get(key);
+      const farmTables = farmOrder.map((farm) => {
+        const farmRows = monthRows
+          .filter((row) => row.farm === farm)
+          .sort((a, b) => (a.sample_date < b.sample_date ? -1 : a.sample_date > b.sample_date ? 1 : 0));
+        if (!farmRows.length) return "";
+        return `<div class="farm-block" data-farm="${esc(farm)}"><h3>${esc(farm)}</h3>` +
+          `${tableHtml(farmRows, [summaryCells(farmRows, farm)])}</div>`;
+      }).join("");
+      return `<section class="month-block" data-month="${esc(key)}"><h2>${esc(monthHeading(key))}</h2>${farmTables}</section>`;
     }).join("");
   }
 

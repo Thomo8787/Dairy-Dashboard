@@ -26,7 +26,7 @@ function element(id) {
 
 const elements = {};
 const farmSlicer = element("farm-slicer");
-farmSlicer.querySelectorAll = () => ["ALH", "SFR", "COF"].map((value) => ({ dataset: { value } }));
+farmSlicer.querySelectorAll = () => ["COF", "SFR", "ALH", "BNK"].map((value) => ({ dataset: { value } }));
 elements["farm-slicer"] = farmSlicer;
 
 const documentListeners = {};
@@ -78,10 +78,24 @@ function cellsOf(html) {
   );
   await Promise.all(pending.splice(0));
 
+  const tables = [...firstHtml.matchAll(/<section class="month-block" data-month="([^"]*)">(.*?)<\/section>/g)]
+    .flatMap((month) =>
+      [...month[2].matchAll(/<div class="farm-block" data-farm="([^"]*)"><h3>(.*?)<\/h3>(.*?)<\/table><\/div><\/div>/g)]
+        .map((block) => ({
+          month: month[1],
+          farm: block[1],
+          heading: block[2],
+          head: cellsOf(block[3].split("<tbody>")[0]),
+          rows: cellsOf(block[3].split("<tbody>")[1].split("</tbody>")[0]),
+          foot: cellsOf(block[3].split("<tfoot>")[1] || ""),
+        }))
+    );
+
   process.stdout.write(
     JSON.stringify({
+      tables,
       rows: cellsOf(firstHtml),
-      tfoot: cellsOf((firstHtml.split("<tfoot>")[1] || "")),
+      tfoot: tables.flatMap((table) => table.foot),
       reloadedAfterSave: fetches > fetchesBeforeSave,
       statusMessage: elements["status-message"].textContent,
       statusClass: elements["status-message"].className,
