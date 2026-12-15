@@ -953,6 +953,57 @@ class FeedPageTests(unittest.TestCase):
         dmi.assert_called_once()
         self.assertEqual(dmi.call_args.args, ())
 
+    def test_opening_a_page_does_not_call_feedlync_or_start_the_import(self):
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        pages = (
+            "/",
+            "/feed/rate",
+            "/feed/rations",
+            "/feed/parameters",
+            "/feed/usage",
+            "/feed/operators",
+            "/feed/dmi",
+            "/milk-quality/collections?farm=ALH",
+        )
+        with (
+            patch("services.feed_import.fetch_feed_rate_rows") as rate,
+            patch("services.feed_import.fetch_usage_rows") as usage,
+            patch("services.feed_import.fetch_dmi_rows") as dmi,
+            patch("services.feed_import.fetch_operator_accuracy_rows") as operators,
+            patch("services.feed_import.subprocess.Popen") as spawned,
+            patch("services.feed_routes.start_feed_rate_import") as start_rate,
+            patch("services.feed_routes.start_feed_usage_import") as start_usage,
+            patch("services.feed_routes.start_feed_dmi_import") as start_dmi,
+            patch("services.feed_routes.start_operator_accuracy_import") as start_ops,
+        ):
+            for path in pages:
+                response = client.get(path)
+                self.assertIn(response.status_code, (200, 302), path)
+        for called in (
+            rate,
+            usage,
+            dmi,
+            operators,
+            spawned,
+            start_rate,
+            start_usage,
+            start_dmi,
+            start_ops,
+        ):
+            called.assert_not_called()
+
+    def test_feedlync_cron_runs_at_4am_utc(self):
+        text = (_ROOT / "render.yaml").read_text(encoding="utf-8")
+        block = text.split("name: fetch-feedlync-feed", 1)[1].split("envVars:", 1)[0]
+        self.assertIn('schedule: "0 4 * * *"', block)
+        self.assertNotIn("15 6 * * *", block)
+        web = text.split("name: dairy-dashboard", 1)[1].split("healthCheckPath:", 1)[0]
+        self.assertIn(
+            "startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2",
+            web,
+        )
+
     def test_feed_pages_require_the_feed_permission(self):
         client = dashboard.app.test_client()
         self._login(client, self.other.email)

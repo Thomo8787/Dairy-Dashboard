@@ -8,7 +8,7 @@ services:
     plan: starter
     branch: main
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 1
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
@@ -526,16 +526,18 @@ services:
           envVarKey: CTS_HOLDING_PRK
 
   # Feedlync feed rate, this month's dry matter intake, and this month's
-  # operator accuracy every morning. On the 2nd (UK) the script also
-  # imports the previous month's Loaded Mixes usage, dry matter intake,
-  # and operator accuracy.
-  # 06:15 UTC is still the same UK calendar date in GMT and BST.
+  # operator accuracy. On the 2nd (UK) the script also imports the previous
+  # month's Loaded Mixes usage, dry matter intake, and operator accuracy.
+  # Was 06:15 UTC (6:15am UK in winter, 7:15am UK in summer).
+  # 04:00 UTC is 4:00am UK in winter and 5:00am UK in summer, still the
+  # same UK calendar date, and done before people open the site.
+  # A page load does not start this cron and does not call Feedlync.
   - type: cron
     name: fetch-feedlync-feed
     runtime: python
     plan: starter
     branch: main
-    schedule: "15 6 * * *"
+    schedule: "0 4 * * *"
     buildCommand: pip install -r requirements.txt
     startCommand: python scripts/import_feed_data.py
     envVars:

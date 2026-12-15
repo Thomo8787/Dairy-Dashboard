@@ -64,7 +64,7 @@ If you prefer not to use a Blueprint:
    - Name: `dairy-dashboard`
    - Runtime: **Python 3**
    - Build command: `pip install -r requirements.txt`
-   - Start command: `gunicorn app:app --bind 0.0.0.0:$PORT`
+   - Start command: `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2`
    - Health check path: `/health`
 
 3. On the web service, open **Environment** and add:
