@@ -909,6 +909,93 @@ html.is-pwa .pwa-refresh {
   color: var(--muted);
 }
 
+.home-issue-more {
+  display: none;
+}
+
+/* Desktop cards: narrower, notes clamped, Archive under the note. Phones keep
+   the layout in the max-width: 560px block below. */
+@media (min-width: 561px) {
+  .home-issues-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    max-width: 44rem;
+  }
+
+  #home-issues .home-issues-group .home-farm-label {
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
+
+  .home-issue {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      "tile comment"
+      "tile more"
+      "tile action";
+    align-items: start;
+    gap: 0.35rem 0.9rem;
+    max-width: none;
+    margin: 0;
+    box-sizing: border-box;
+  }
+
+  .home-issue > .home-widget {
+    grid-area: tile;
+  }
+
+  .home-issue-comment {
+    grid-area: comment;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .home-issue-comment.is-expanded {
+    display: block;
+    -webkit-line-clamp: none;
+    line-clamp: none;
+    overflow: visible;
+  }
+
+  .home-issue-more:not([hidden]) {
+    grid-area: more;
+    display: inline-block;
+    justify-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #991b1b;
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .home-issue.is-clear .home-issue-more {
+    color: #166534;
+  }
+
+  .home-issue-action {
+    grid-area: action;
+    justify-self: start;
+    align-self: end;
+    min-height: 2.4rem;
+  }
+}
+
+@media (min-width: 1100px) {
+  .home-issues-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: calc(2 * 44rem + 0.75rem);
+  }
+}
+
 @media (max-width: 560px) {
   .home-issue {
     display: block;

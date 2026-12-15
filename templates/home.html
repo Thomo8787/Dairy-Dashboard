@@ -1137,6 +1137,7 @@
 })();
 </script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/issue-groups.js') }}"></script>
 <script>
 (() => {
   const buttons = [...document.querySelectorAll(".home-screen-switch .home-screen-btn")];
@@ -1197,7 +1198,8 @@
 
   const issuesRoot = document.getElementById("home-issues");
   if (!issuesRoot) return;
-  const knownFarms = new Set({{ farms|map(attribute='code')|list|tojson }});
+  const farmOrder = {{ farms|map(attribute='code')|list|tojson }};
+  const knownFarms = new Set(farmOrder);
   const allowedFarms = issuesRoot.dataset.issueFarms
     ? new Set(issuesRoot.dataset.issueFarms.split(",").filter(Boolean))
     : null;
@@ -1421,8 +1423,8 @@
         chunks.push(failed.milk || failed.fertility ? "Couldn't load issues." : "No issues.");
       } else {
         chunks.push(rows.length === 1 ? "1 issue." : `${rows.length} issues.`);
-        issueGroups.forEach(([title, name]) => {
-          current[name].forEach((issue) => chunks.push(issueSentence(title, issue)));
+        window.groupIssuesByFarm(current, issueGroups, farmOrder).forEach((group) => {
+          group.items.forEach((issue) => chunks.push(issueSentence(group.category, issue)));
         });
       }
     }
@@ -1463,18 +1465,29 @@
 
   function renderGroups(list, grouped, actionLabel, archivedOn) {
     list.replaceChildren();
-    issueGroups.forEach(([title, name]) => {
-      const items = grouped[name] || [];
-      if (!items.length) return;
+    window.groupIssuesByFarm(grouped, issueGroups, farmOrder).forEach((group) => {
       const section = document.createElement("section");
       section.className = "home-issues-group";
       const heading = document.createElement("h3");
       heading.className = "home-farm-label";
-      heading.textContent = title;
+      heading.textContent = group.title;
       section.append(heading);
-      items.forEach((issue) => section.append(renderIssueRow(issue, actionLabel, archivedOn)));
+      group.items.forEach((issue) => section.append(renderIssueRow(issue, actionLabel, archivedOn)));
       list.append(section);
     });
+  }
+
+  // Long notes are clamped on desktop only; "more" shows when the clamp hides text.
+  const expandedComments = new Set();
+  const commentResize = "ResizeObserver" in window
+    ? new ResizeObserver((entries) => entries.forEach((entry) => syncMoreToggle(entry.target)))
+    : null;
+
+  function syncMoreToggle(comment) {
+    const more = comment.nextElementSibling;
+    if (!more || !more.classList.contains("home-issue-more")) return;
+    const expanded = comment.classList.contains("is-expanded");
+    more.hidden = !expanded && comment.scrollHeight <= comment.clientHeight + 1;
   }
 
   function renderIssueList(errorText) {
@@ -1485,6 +1498,7 @@
     const issuesBtn = document.querySelector("[data-home-screen='issues']");
     if (loading) loading.hidden = true;
     if (!list) return;
+    if (commentResize) commentResize.disconnect();
     const { current, parked } = splitIssues();
     const cleared = clearedIssues();
     issueGroups.forEach(([, name]) => {
@@ -1544,12 +1558,30 @@
     const comment = document.createElement("p");
     comment.className = "home-issue-comment";
     comment.textContent = issue.comment || "";
+    const key = issueKey(issue);
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "home-issue-more";
+    more.hidden = true;
+    const setExpanded = (on) => {
+      comment.classList.toggle("is-expanded", on);
+      more.textContent = on ? "less" : "more";
+      more.setAttribute("aria-expanded", on ? "true" : "false");
+      if (on) expandedComments.add(key);
+      else expandedComments.delete(key);
+    };
+    setExpanded(expandedComments.has(key));
+    more.addEventListener("click", () => {
+      setExpanded(!comment.classList.contains("is-expanded"));
+      syncMoreToggle(comment);
+    });
     const action = document.createElement("button");
     action.type = "button";
     action.className = "secondary home-issue-action";
     action.textContent = actionLabel;
     action.addEventListener("click", () => setArchived(issue, archiveOn));
-    row.append(link, comment, action);
+    row.append(link, comment, more, action);
+    if (commentResize) commentResize.observe(comment);
     return row;
   }
 
