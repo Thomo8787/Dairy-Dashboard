@@ -9,9 +9,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
 from services.database import NmlMilkResult, get_session
+
+# One worker holds this while an empty database is filled. A second worker
+# waits, then sees the rows and does not load the file again.
+_BOOT_LOCK = 871_001
 
 logger = logging.getLogger(__name__)
 
@@ -160,3 +164,25 @@ def load_collections_seed(path: Path | None = None) -> dict[str, int]:
 def should_load_collections_seed() -> bool:
     url = (os.environ.get("DATABASE_URL") or "").lower()
     return "postgres" in url
+
+
+def load_collections_seed_if_empty(path: Path | None = None) -> dict[str, int]:
+    """Bootstrap an empty database. Leave rows that are already stored.
+
+    Opening the site used to read the seed and rewrite every collection row
+    in each web worker. Two workers did that together on boot, and the
+    collections page waited on those writes.
+    """
+    with get_session() as session:
+        bind = session.get_bind()
+        is_postgres = bind is not None and bind.dialect.name == "postgresql"
+        if is_postgres:
+            session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _BOOT_LOCK})
+        present = session.scalar(select(func.count()).select_from(NmlMilkResult)) or 0
+        if present:
+            logger.info("Collections seed left in place (%s rows)", present)
+            return {"inserted": 0, "updated": 0, "skipped": 1, "present": int(present)}
+        if is_postgres:
+            # Hold the lock until the other connection has committed the rows.
+            return load_collections_seed(path)
+    return load_collections_seed(path)

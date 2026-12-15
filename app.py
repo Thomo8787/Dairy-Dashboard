@@ -314,28 +314,32 @@ def _ensure_database():
         if seed_error:
             logger.error("Admin seed: %s", seed_error)
         try:
-            from services.collections_seed import load_collections_seed, should_load_collections_seed
+            from services.collections_seed import (
+                load_collections_seed_if_empty,
+                should_load_collections_seed,
+            )
 
             if should_load_collections_seed() and not getattr(app, "_collections_seed_loaded", False):
-                result = load_collections_seed()
+                result = load_collections_seed_if_empty()
                 app._collections_seed_loaded = True
                 logger.info(
-                    "Collections seed loaded: %s inserted, %s updated",
+                    "Collections seed: %s inserted, %s updated, %s already stored",
                     result.get("inserted", 0),
                     result.get("updated", 0),
+                    result.get("present", 0),
                 )
         except Exception:
             logger.exception("Collections seed import failed")
         try:
-            from services.ad_history import load_ad_history_seed, should_load_ad_history
+            from services.ad_history import load_ad_history_if_empty, should_load_ad_history
 
             if should_load_ad_history() and not getattr(app, "_ad_history_loaded", False):
-                result = load_ad_history_seed()
+                result = load_ad_history_if_empty()
                 app._ad_history_loaded = True
                 logger.info(
-                    "AD history loaded: %s inserted, %s already saved",
+                    "AD history: %s inserted, %s already stored",
                     result.get("inserted", 0),
-                    result.get("skipped", 0),
+                    result.get("present", 0),
                 )
         except Exception:
             logger.exception("AD history import failed")

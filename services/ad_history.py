@@ -16,6 +16,8 @@ import os
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
+from sqlalchemy import func, select, text
+
 from services.ad_plant import AdDailyError, parse_number, parse_time
 from services.database import AdDailyEntry, get_session
 
@@ -23,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED_PATH = ROOT / "seeds" / "ad_daily.json"
+# Distinct from the collections boot lock so the two seeds can run in order.
+_BOOT_LOCK = 871_002
 IMPORTED_BY = "spreadsheet"
 
 # Day columns on Daily Readings start at E. A to D are labels.
@@ -738,6 +742,32 @@ def load_ad_history_seed(path: Path | None = None) -> dict[str, int]:
 def should_load_ad_history() -> bool:
     url = (os.environ.get("DATABASE_URL") or "").lower()
     return "postgres" in url
+
+
+def load_ad_history_if_empty(path: Path | None = None) -> dict[str, int]:
+    """Load the spreadsheet history once. A database that already has days is left alone.
+
+    Each web worker used to parse the whole history file on boot and walk
+    every saved day. Two workers did that at the same time.
+    """
+    with get_session() as session:
+        bind = session.get_bind()
+        is_postgres = bind is not None and bind.dialect.name == "postgresql"
+        if is_postgres:
+            session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _BOOT_LOCK})
+        present = session.scalar(select(func.count()).select_from(AdDailyEntry)) or 0
+        if present:
+            logger.info("AD history left in place (%s days)", present)
+            return {
+                "inserted": 0,
+                "skipped": 1,
+                "corrected": 0,
+                "gas": 0,
+                "present": int(present),
+            }
+        if is_postgres:
+            return load_ad_history_seed(path)
+    return load_ad_history_seed(path)
 
 
 def _main() -> None:
