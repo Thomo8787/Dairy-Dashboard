@@ -22,6 +22,7 @@ import calendar
 import csv
 import datetime as dt
 import io
+import json
 import logging
 from collections import defaultdict
 from pathlib import Path
@@ -178,9 +179,28 @@ def sample_weighbridge_fits(ticket_litres: Any, bridge_litres: Any) -> bool:
     return _is_small_litres(ticket_litres) == _is_small_litres(bridge_litres)
 
 
-def _hand_matched(row: Any) -> bool:
-    """True for a row joined with Match on Collections. Imports leave it alone."""
-    return bool(getattr(row, "match_parts", None))
+def weighbridge_by_hand(row: Any) -> bool:
+    """True when this load's weighbridge came from a weighbridge row joined with Match.
+
+    Imports leave that figure alone. A load matched only to its lab row keeps
+    an imported weighbridge, which a later upload may still correct.
+    """
+    raw = getattr(row, "match_parts", None)
+    volume = _litres_key(getattr(row, "litres_weighbridge", None))
+    if not raw or volume is None:
+        return False
+    try:
+        parts = json.loads(raw).get("rows")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    if not isinstance(parts, list):
+        return False
+    return any(
+        isinstance(part, dict)
+        and _litres_key(part.get("litres_load")) is None
+        and _litres_key(part.get("litres_weighbridge")) == volume
+        for part in parts
+    )
 
 
 def clear_unfit_weighbridges(rows: list[Any]) -> int:
@@ -191,7 +211,7 @@ def clear_unfit_weighbridges(rows: list[Any]) -> int:
         bridge = getattr(row, "litres_weighbridge", None)
         if ticket is None or bridge is None:
             continue
-        if _hand_matched(row):
+        if weighbridge_by_hand(row):
             continue
         if getattr(row, "weighbridge_confirmed", False):
             if sample_weighbridge_fits(ticket, bridge):
@@ -344,7 +364,7 @@ def _volume_match_ticket(
         for row in rows
         if row.id is not None
         and row.id not in claimed
-        and not _hand_matched(row)
+        and not weighbridge_by_hand(row)
         and row.sample_date == day
         and row.litres_load is not None
         and _within_tolerance(row.litres_load, record["litres"])
@@ -498,7 +518,7 @@ def _claim_blank_by_size(
         if row.id is not None
         and row.id not in claimed
         and row.litres_load is not None
-        and not _hand_matched(row)
+        and not weighbridge_by_hand(row)
     ]
     available.sort(key=_ticket_sort_key)
     blanks_sorted = sorted(blanks, key=_sort_datetime)
@@ -569,7 +589,7 @@ def _match_blank_exact(
             for row in rows
             if row.id is not None
             and row.id not in claimed
-            and not _hand_matched(row)
+            and not weighbridge_by_hand(row)
             and row.sample_date in close
             and _litres_key(row.litres_load) == target
         ]
@@ -1080,6 +1100,28 @@ def _insert_weighbridge_row(
     return row
 
 
+def _drop_lab_rows_beside_loads(index: dict[str, list[NmlMilkResult]]) -> None:
+    """A lab-only row is not a second candidate when a load shows that sample within a day.
+
+    The lab row joins its load later; counting it here made the sample ambiguous.
+    """
+    for sample, hits in index.items():
+        load_days = [
+            row.sample_date
+            for row in hits
+            if row.litres_load is not None and row.sample_date is not None
+        ]
+        if not load_days:
+            continue
+        index[sample] = [
+            row
+            for row in hits
+            if row.litres_load is not None
+            or row.sample_date is None
+            or all(abs((row.sample_date - day).days) > 1 for day in load_days)
+        ]
+
+
 def _held_by_hand(hand_rows: list[NmlMilkResult], record: dict[str, Any]) -> bool:
     """True when a row joined by hand already shows this sample near the portal day."""
     if not hand_rows:
@@ -1109,7 +1151,7 @@ def _clear_stale_copies(
                 continue
             if other.farm != owner.farm or other.litres_load is None:
                 continue
-            if _hand_matched(other) or other.sample_date is None:
+            if weighbridge_by_hand(other) or other.sample_date is None:
                 continue
             if abs((other.sample_date - owner.sample_date).days) > 1:
                 continue
@@ -1159,19 +1201,20 @@ def apply_muller_records(
                 sample = normalize_sample_id(shown or row.sample_id)
                 if row.sample_missing or not sample or not sample.isdigit():
                     continue
-                target = hand_index if _hand_matched(row) else index
+                target = hand_index if weighbridge_by_hand(row) else index
                 target.setdefault(sample, []).append(row)
+            _drop_lab_rows_beside_loads(index)
 
             # A sample Mark joined by hand keeps his weighbridge.
-            records = [
+            to_apply = [
                 record
                 for record in records
                 if not _held_by_hand(hand_index.get(record["sample_id"], []), record)
             ]
 
             claimed: dict[int, list[Claim]] = defaultdict(list)
-            sampled = [record for record in records if record["sample_id"]]
-            blank = [record for record in records if not record["sample_id"]]
+            sampled = [record for record in to_apply if record["sample_id"]]
+            blank = [record for record in to_apply if not record["sample_id"]]
             alh = farm.upper() == "ALH"
             if alh:
                 inserted = _claim_sampled_records(
