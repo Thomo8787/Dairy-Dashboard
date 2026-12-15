@@ -437,8 +437,10 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertTrue(anchor.startswith('href="#home-youngstock-health"'))
         block = anchor.split("</a>", 1)[0]
         self.assertIn(">SenseHub<", block)
-        self.assertIn("<svg", block)
-        self.assertIn('class="widget-icon"', block)
+        # The icon would make this tile taller than the rest of its row.
+        # The SenseHub tile at the top of Home keeps its icon.
+        self.assertNotIn("<svg", block)
+        self.assertNotIn('class="widget-icon"', block)
         self.assertIn('sensehub: "sensehub_avg_90"', html)
 
     def test_today_sits_beside_dairy_semen(self):
