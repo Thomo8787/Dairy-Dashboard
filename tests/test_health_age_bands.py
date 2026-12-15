@@ -756,7 +756,7 @@ class HealthPageTests(unittest.TestCase):
         beef_labels = []
         for code in ("ALH", "COF", "SFR", "PRK"):
             self.assertNotIn(f">{code} beef calves<", health)
-            for label in ("Mortality", "Scours", "Pneumonia"):
+            for label in ("Mortality", "Scours", "Pneumonia", "Ave Days on Farm"):
                 beef_labels.append(f"{code} - {label}")
                 self.assertEqual(health.count(f'aria-label="Beef {code} - {label}"'), 1)
                 self.assertEqual(health.count(f">{code} - {label}<"), 1)
@@ -800,8 +800,12 @@ class HealthPageTests(unittest.TestCase):
             next_line = beef.find('class="home-farm-line"', title)
             block = beef[line: next_line if next_line != -1 else len(beef)]
             self.assertEqual(block.count('class="home-farm-line"'), 1)
-            for label in ("Mortality", "Scours", "Pneumonia"):
+            for label in ("Mortality", "Scours", "Pneumonia", "Ave Days on Farm"):
                 self.assertEqual(block.count(f">{code} - {label}<"), 1)
+            self.assertIn(
+                f'data-scope="beef-calves" data-farm="{code}" data-metric="ave_days_on_farm" data-neutral="1"',
+                block,
+            )
             for other in farm_codes:
                 if other == code:
                     continue
@@ -826,6 +830,12 @@ class HealthPageTests(unittest.TestCase):
         self.assertNotIn("5-8 month", calves)
         self.assertNotIn("Under 390 kg", calves)
         self.assertNotIn("Displaced abomasum", beef)
+        self.assertIn(
+            'title="Average age in days at sale of beef calves sold in the last 30 days.',
+            beef,
+        )
+        self.assertIn('title="Same average for beef calves sold 31 to 120 days ago"', beef)
+        self.assertIn('ave_days_on_farm: "ave_days_on_farm_prior"', html)
         self.assertNotIn("Growth", beef)
         self.assertNotIn("6 month DLWG", beef)
         self.assertNotIn("5-8 month", beef)

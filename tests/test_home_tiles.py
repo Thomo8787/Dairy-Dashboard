@@ -51,7 +51,15 @@ _HERD = {
         "sensehub": None,
     },
     "calves": {"scours": 4, "pneumonia": 2, "growth": 0.9, "unweighed": 0},
-    "beef_calves": [{"farm": "ALH", "scours": 1, "pneumonia": 0}],
+    "beef_calves": [
+        {
+            "farm": "ALH",
+            "scours": 1,
+            "pneumonia": 0,
+            "ave_days_on_farm": 60,
+            "ave_days_on_farm_prior": 70,
+        }
+    ],
     "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],
 }
 _ISSUES = [
@@ -455,6 +463,48 @@ class StoredHerdTilesTests(unittest.TestCase):
         self.assertEqual(first["calves"]["sensehub"], 11)
         self.assertEqual(second["farms"][0]["conception_rate"], 41)
         self.assertEqual(second["youngstock"]["sensehub"], 11)
+
+    def test_a_snapshot_without_beef_ave_days_on_farm_is_filled_once(self):
+        from datetime import datetime, timezone
+
+        saved = json.loads(json.dumps(_HERD))
+        saved["farms"][0].update({"tai_services": 0, "cows": 400, "mastitis_per_100": 1.0})
+        saved["calves"]["animals"] = 12
+        saved["youngstock"]["dnb_pct"] = 1.0
+        for row in saved["beef_calves"]:
+            row.pop("ave_days_on_farm")
+            row.pop("ave_days_on_farm_prior")
+        with get_session() as db:
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(saved),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        figures = {
+            "ave_days_on_farm": 55,
+            "ave_days_on_farm_prior": 61,
+            "ave_days_on_farm_title": "last 30",
+            "ave_days_on_farm_prior_title": "31 to 120",
+        }
+        with (
+            patch("services.home_tiles.build_home_herd_summary") as rebuild,
+            patch(
+                "services.beef_days_on_farm.beef_days_on_farm",
+                return_value={"ALH": figures},
+            ) as compute,
+        ):
+            with get_session() as db:
+                first = stored_herd_summary(db)
+                second = stored_herd_summary(db)
+        rebuild.assert_not_called()
+        self.assertEqual(compute.call_count, 1)
+        for summary in (first, second):
+            beef = summary["beef_calves"][0]
+            self.assertEqual(beef["ave_days_on_farm"], 55)
+            self.assertEqual(beef["ave_days_on_farm_prior"], 61)
+            self.assertEqual(beef["scours"], 1)
 
     def test_old_heat_detection_is_rebuilt_once_with_the_shared_windows(self):
         from datetime import datetime, timezone
