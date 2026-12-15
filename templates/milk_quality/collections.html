@@ -1362,7 +1362,7 @@
 
   document.addEventListener("milk-collection:saved", (e) => {
     showMessage(e.detail.message, false);
-    loadResults();
+    loadResults({ keepMessage: true });
   });
 
   const editModal = document.getElementById("edit-collection-modal");

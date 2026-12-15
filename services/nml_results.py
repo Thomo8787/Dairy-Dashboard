@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import math
+import threading
 from typing import Any
 
 from openpyxl import Workbook
@@ -619,29 +620,77 @@ def _read_collections_table() -> list[dict[str, Any]] | None:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _write_collections_table(rows: list[dict[str, Any]]) -> None:
-    text = json.dumps(
-        {
-            "rows": rows,
-            "saved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        }
-    )
+def _stored_build_started(raw: str | None) -> str:
+    if not raw:
+        return ""
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(parsed, dict):
+        return ""
+    return str(parsed.get("built_from") or "")
+
+
+def _write_collections_table(
+    rows: list[dict[str, Any]],
+    built_from: dt.datetime | None = None,
+) -> bool:
+    """Store the table. A build that started before the stored one is dropped.
+
+    Returns False when a newer build is already stored.
+    """
     now = dt.datetime.now(dt.timezone.utc)
+    started = (built_from or now).isoformat()
+    text = json.dumps({"rows": rows, "saved_at": now.isoformat(), "built_from": started})
     with get_session() as session:
-        stored = session.scalar(select(AppSetting).where(AppSetting.key == COLLECTIONS_TABLE_KEY))
+        stored = session.scalar(
+            select(AppSetting)
+            .where(AppSetting.key == COLLECTIONS_TABLE_KEY)
+            .with_for_update()
+        )
         if stored is None:
             session.add(AppSetting(key=COLLECTIONS_TABLE_KEY, value=text, updated_at=now))
-        else:
-            stored.value = text
-            stored.updated_at = now
+            return True
+        if built_from is not None and _stored_build_started(stored.value) > started:
+            return False
+        stored.value = text
+        stored.updated_at = now
+    return True
+
+
+# Builds in this process run one at a time, so each one reads the rows the
+# previous one committed. Builds in other processes (the Müller job) are
+# ordered by when they started reading.
+_TABLE_BUILD_LOCK = threading.Lock()
 
 
 def save_collections_table() -> int:
     """Rebuild the finished Collections table and store it. Returns the row count."""
-    rows = _assemble_collection_rows()
-    _write_collections_table(rows)
-    logger.info("Saved Collections table (%s rows)", len(rows))
+    with _TABLE_BUILD_LOCK:
+        started = dt.datetime.now(dt.timezone.utc)
+        rows = _assemble_collection_rows()
+        written = _write_collections_table(rows, built_from=started)
+    if written:
+        logger.info("Saved Collections table (%s rows)", len(rows))
+    else:
+        logger.info("Skipped an older Collections table build (%s rows)", len(rows))
     return len(rows)
+
+
+def collections_table_built_from() -> str:
+    """When the stored table's build started reading rows (ISO text), or ''."""
+    with get_session() as session:
+        stored = session.scalar(select(AppSetting).where(AppSetting.key == COLLECTIONS_TABLE_KEY))
+        return _stored_build_started(stored.value if stored is not None else None)
+
+
+def clear_collections_table() -> None:
+    """Drop the saved table so the next page open rebuilds it."""
+    with get_session() as session:
+        stored = session.scalar(select(AppSetting).where(AppSetting.key == COLLECTIONS_TABLE_KEY))
+        if stored is not None:
+            session.delete(stored)
 
 
 def repair_split_collections() -> dict[str, int]:
