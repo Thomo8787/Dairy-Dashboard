@@ -561,6 +561,144 @@ def _merge_by_quality_fingerprint(
     return merged
 
 
+def _collection_day(row: NmlMilkResult) -> dt.date | None:
+    """Date Collections shows: the Müller payment day, or the load day."""
+    payment = getattr(row, "payment_date", None)
+    if payment is not None:
+        return payment
+    return row.sample_date
+
+
+def _visible_sample_key(row: NmlMilkResult) -> str:
+    if getattr(row, "sample_missing", False):
+        return ""
+    shown = str(getattr(row, "shown_sample_id", None) or "").strip()
+    if shown:
+        return normalize_sample_id(shown)
+    return normalize_sample_id(row.sample_id)
+
+
+def _quality_slot_free(
+    index: dict[tuple[str, str], list[NmlMilkResult]],
+    row: NmlMilkResult,
+    sample_id: str,
+) -> bool:
+    target = normalize_sample_id(sample_id)
+    if not target or row.sample_date is None or not row.producer_ref:
+        return False
+    for other in index.get((row.producer_ref, target), []) or []:
+        if other is row or not _still_in_index(index, other):
+            continue
+        if other.sample_date == row.sample_date:
+            return False
+    return True
+
+
+def _adopt_plain_sample(
+    index: dict[tuple[str, str], list[NmlMilkResult]],
+    load: NmlMilkResult,
+    plain_sample: str,
+) -> None:
+    """Store the lab sample on a repeated-sample ticket once that lab row is gone.
+
+    A second load is saved as ``84#4`` so the unique key still allows the lab
+    row to keep ``84``. After the lab row is removed, the ticket can take ``84``.
+    """
+    plain = normalize_sample_id(plain_sample)
+    stored = str(load.sample_id or "")
+    if not plain or not plain.isdigit() or "#" not in stored:
+        return
+    if _visible_sample_key(load) != plain:
+        return
+    if not _quality_slot_free(index, load, plain):
+        return
+    old = load.sample_id
+    load.sample_id = plain
+    load.shown_sample_id = None
+    load.sample_missing = False
+    _rekey_row(index, load, old, plain)
+
+
+def _fold_agreed_quality(
+    session,
+    index: dict[tuple[str, str], list[NmlMilkResult]],
+    load: NmlMilkResult,
+    orphan: NmlMilkResult,
+) -> None:
+    """Keep the litres row and drop the quality-only row.
+
+    Litres and the weighbridge tick stay as they are. A red cross, where the
+    ticket litres and the weighbridge do not match, is not turned green.
+    """
+    plain_sample = normalize_sample_id(orphan.sample_id)
+    orphan_producer = orphan.producer_ref
+    orphan_day = orphan.sample_date
+    if load.litres_weighbridge is None and orphan.litres_weighbridge is not None:
+        load.litres_weighbridge = orphan.litres_weighbridge
+        load.weighbridge_confirmed = bool(getattr(orphan, "weighbridge_confirmed", False))
+    if load.temp_c is None and orphan.temp_c is not None:
+        load.temp_c = orphan.temp_c
+    confirmed = bool(getattr(load, "weighbridge_confirmed", False))
+    bridge = load.litres_weighbridge
+    litres = load.litres_load
+    _drop_orphan(session, index, orphan)
+    session.flush()
+    load.litres_load = litres
+    load.litres_weighbridge = bridge
+    load.weighbridge_confirmed = confirmed
+    if _has_volume(load) and _has_quality(load) and not getattr(load, "quality_estimated", False):
+        load.nml_matched = True
+    if plain_sample and load.producer_ref == orphan_producer and load.sample_date == orphan_day:
+        _adopt_plain_sample(index, load, plain_sample)
+
+
+def _merge_agreed_quality(
+    session,
+    index: dict[tuple[str, str], list[NmlMilkResult]],
+) -> int:
+    """Join one litres row and one quality-only row when the lab figures agree.
+
+    Same farm and the date Collections shows. A quality-only row with no litres
+    partner is left alone, so litres are never invented. Two loads that share
+    one lab result are left alone as well.
+    """
+    merged = 0
+    for orphan in [row for row in _iter_index_rows(index) if not _has_volume(row)]:
+        if not _still_in_index(index, orphan) or not _has_quality(orphan):
+            continue
+        if getattr(orphan, "quality_estimated", False):
+            continue
+        fingerprint = _quality_fingerprint(orphan)
+        if all(value is None for value in fingerprint):
+            continue
+        day = _collection_day(orphan)
+        farm = (orphan.farm or "").strip().upper()
+        if day is None or not farm:
+            continue
+        partners = [
+            row
+            for row in _iter_index_rows(index)
+            if row is not orphan
+            and _still_in_index(index, row)
+            and not getattr(row, "quality_estimated", False)
+            and (row.farm or "").strip().upper() == farm
+            and _collection_day(row) == day
+            and _has_quality(row)
+            and _quality_fingerprint(row) == fingerprint
+        ]
+        candidates = [
+            row
+            for row in partners
+            if _has_volume(row) and not _needs_sample_autofill(row)
+        ]
+        other_labs = [row for row in partners if not _has_volume(row)]
+        if len(candidates) != 1 or other_labs:
+            continue
+        _fold_agreed_quality(session, index, candidates[0], orphan)
+        merged += 1
+    return merged
+
+
 def _merge_by_volume_pairing(
     session,
     index: dict[tuple[str, str], list[NmlMilkResult]],
@@ -614,12 +752,15 @@ def _merge_orphan_nml(
 ) -> int:
     """Link lab-only NML rows onto farm collections.
 
-    Order: exact sample number (manual wins) → fingerprint repair → GAD volume pair.
-    Volume pairing is all-or-nothing for blank loads on the same calendar day.
+    Order: exact sample number (manual wins) → fingerprint repair for a blank
+    sample → litres row plus quality row when the lab figures agree → GAD
+    volume pair. Volume pairing is all-or-nothing for blank loads on the same
+    calendar day.
     """
     return (
         _merge_by_exact_sample(session, index)
         + _merge_by_quality_fingerprint(session, index)
+        + _merge_agreed_quality(session, index)
         + _merge_by_volume_pairing(session, index)
     )
 
