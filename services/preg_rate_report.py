@@ -9,6 +9,9 @@ pregnancy rate.
 The pregnancy-rate tile averages the last 3 windows that still have
 pregnancies. The figure underneath averages every such window that ends in
 the last 6 months. Both use DairyComp's pregnancy percent for each window.
+Beside the 6-month figure, the 12-month figure is the Pct Preg of the
+table's Total row: total Preg over total Pg Elig for the file's 12 months.
+Windows not yet pregnancy-checked have Pg Elig 0, so they add nothing.
 
 The heat-detection tile picks its windows the same way, from every window
 with a heat detection percent, and averages DairyComp's heat detection
@@ -179,18 +182,68 @@ def _average_title(label: str, windows: list[HerdPregRate]) -> str:
     )
 
 
-def _tile_for_rows(rows: list[HerdPregRate], *, as_of: dt.date) -> dict[str, Any]:
+def _whole_percent(part: int, whole: int) -> int:
+    """``part / whole`` as a whole percent, halves rounded up like DairyComp."""
+    return (200 * part + whole) // (2 * whole)
+
+
+def _twelve_month(rows: list[HerdPregRate], total: HerdPregRateTotal | None) -> dict[str, Any]:
+    """The Pct Preg of the table's Total row, with its Preg and Pg Elig."""
+    checked = sorted(
+        (row for row in rows if _pregnancy_known(row)), key=lambda row: row.window_date
+    )
+    span = _ending_phrase(checked) if checked else "windows"
+    if total is not None and (total.pregnancy_pct is not None or total.preg_eligible):
+        pregnant = total.pregnant
+        eligible = total.preg_eligible
+        value = total.pregnancy_pct
+        if value is None:
+            value = _whole_percent(pregnant or 0, eligible)
+        source = "the Total row's Pct Preg on the Preg Rate page"
+    elif checked:
+        pregnant = sum(row.pregnant or 0 for row in checked)
+        eligible = sum(row.preg_eligible for row in checked)
+        value = _whole_percent(pregnant, eligible)
+        source = "no Total row was imported, so this adds up the windows"
+    else:
+        return {
+            "value": None,
+            "title": "12-month pregnancy rate: no pregnancy-checked 21-day window imported",
+        }
+    counts = ""
+    if pregnant is not None and eligible:
+        counts = f" ({pregnant:,} pregnant of {eligible:,} pregnancy eligible)"
+    return {
+        "value": value,
+        "title": (
+            f"12-month pregnancy rate: total Preg ÷ total Pg Elig{counts} over the "
+            f"pregnancy-checked 21-day {span}. Same as {source}. "
+            "Windows not yet pregnancy-checked (Pg Elig 0) are left out."
+        ),
+    }
+
+
+def _labelled(label: str, title: str) -> str:
+    return f"{label}: {title[0].lower()}{title[1:]}"
+
+
+def _tile_for_rows(
+    rows: list[HerdPregRate], *, as_of: dt.date, total: HerdPregRateTotal | None = None
+) -> dict[str, Any]:
     pregnancy = _window_figures(
         rows, _pregnancy_known, "pregnancy_pct", "pregnancy rate", as_of=as_of
     )
     heat = _window_figures(
         rows, _heat_known, "heat_detection_pct", "heat detection rate", as_of=as_of
     )
+    twelve = _twelve_month(rows, total)
     return {
         "pregnancy_rate": pregnancy["value"],
         "pregnancy_baseline": pregnancy["baseline"],
-        "pregnancy_title": pregnancy["title"],
-        "pregnancy_baseline_title": pregnancy["baseline_title"],
+        "pregnancy_title": _labelled("Recent pregnancy rate (big number)", pregnancy["title"]),
+        "pregnancy_baseline_title": _labelled("6-month pregnancy rate", pregnancy["baseline_title"]),
+        "pregnancy_12_month": twelve["value"],
+        "pregnancy_12_month_title": twelve["title"],
         "heat_detection": heat["value"],
         "heat_baseline": heat["baseline"],
         "heat_title": heat["title"],
@@ -201,14 +254,19 @@ def _tile_for_rows(rows: list[HerdPregRate], *, as_of: dt.date) -> dict[str, Any
 def preg_rate_tile_sources(
     db: Session, farms: list[str], *, as_of: dt.date | None = None
 ) -> dict[str, dict[str, Any]]:
-    """Pregnancy rate and heat detection for the last 3 windows and the last 6 months.
+    """Pregnancy rate and heat detection for the last 3 windows and the last 6 months,
+    and the 12-month pregnancy rate from the table's Total row.
 
     ``as_of`` defaults to today. A window counts when its end date is on
     or before that day.
     """
     day = as_of or dt.date.today()
     grouped = _rows_by_farm(db, farms)
-    return {farm: _tile_for_rows(grouped.get(farm) or [], as_of=day) for farm in farms}
+    totals = _totals_by_farm(db, farms)
+    return {
+        farm: _tile_for_rows(grouped.get(farm) or [], as_of=day, total=totals.get(farm))
+        for farm in farms
+    }
 
 
 def _row_payload(row: HerdPregRate) -> dict[str, Any]:

@@ -223,12 +223,12 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertEqual(round(tile["pregnancy_baseline"], 2), 33.17)
         self.assertEqual(
             tile["pregnancy_title"],
-            "Average of the last 3 complete 21-day pregnancy rates, "
+            "Recent pregnancy rate (big number): average of the last 3 complete 21-day pregnancy rates, "
             "windows ending 21 Aug 2026 to 02 Oct 2026",
         )
         self.assertEqual(
             tile["pregnancy_baseline_title"],
-            "Average of the 6 complete 21-day pregnancy rates "
+            "6-month pregnancy rate: average of the 6 complete 21-day pregnancy rates "
             "ending in the last 6 months (11 Jun 2026 to 11 Dec 2026), "
             "windows ending 19 Jun 2026 to 02 Oct 2026",
         )
@@ -255,6 +255,33 @@ class ImportAndPageTests(unittest.TestCase):
             "ending in the last 6 months (11 Jun 2026 to 11 Dec 2026), "
             "windows ending 19 Jun 2026 to 13 Nov 2026",
         )
+
+    def test_twelve_month_figure_matches_the_table_total_for_every_farm(self):
+        with get_session() as db:
+            tables = pregnancy_rate_tables(db, None)["tables"]
+            tiles = preg_rate_tile_sources(db, [table["farm"] for table in tables])
+            summary = build_home_herd_summary(db)
+        for table in tables:
+            tile = tiles[table["farm"]]
+            total = table["total"]
+            self.assertEqual(tile["pregnancy_12_month"], total["pregnancy_pct"])
+            self.assertEqual(tile["pregnancy_12_month"], 31)
+            checked = [row for row in table["rows"] if row["preg_eligible"]]
+            pregnant = sum(row["pregnant"] for row in checked)
+            eligible = sum(row["preg_eligible"] for row in checked)
+            self.assertEqual((pregnant, eligible), (total["pregnant"], total["preg_eligible"]))
+            self.assertEqual(round(100 * pregnant / eligible), tile["pregnancy_12_month"])
+            title = tile["pregnancy_12_month_title"]
+            self.assertTrue(title.startswith("12-month pregnancy rate: "))
+            self.assertIn("654 pregnant of 2,124 pregnancy eligible", title)
+            self.assertIn("windows ending 21 Nov 2025 to 02 Oct 2026", title)
+            self.assertIn("Total row's Pct Preg", title)
+        for row in summary["farms"]:
+            self.assertEqual(row["pregnancy_rate_12_month"], 31)
+            self.assertEqual(
+                row["pregnancy_rate_12_month_title"], tiles[row["farm"]]["pregnancy_12_month_title"]
+            )
+            self.assertNotIn("heat_detection_12_month", row)
 
     def test_page_shows_one_table_per_farm_and_the_sample_numbers(self):
         with get_session() as db:
@@ -338,6 +365,11 @@ class ImportAndPageTests(unittest.TestCase):
             home_html.find(">Heat detection<"),
         )
         self.assertEqual(home_html.count(">Preg rate<"), 5)
+        self.assertEqual(home_html.count('data-sub-key="pregnancy_rate_12_month"'), 5)
+        self.assertEqual(home_html.count('class="widget-sub-pair"'), 5)
+        self.assertIn('title="Recent pregnancy rate (big number):', home_html)
+        self.assertIn('title="6-month pregnancy rate:', home_html)
+        self.assertIn('title="12-month pregnancy rate:', home_html)
         self.assertEqual(home_html.count(">Heat detection<"), 5)
 
         one = client.get("/fertility/pregnancy-rates?farm=COF")
@@ -360,6 +392,9 @@ class ImportAndPageTests(unittest.TestCase):
         self.assertEqual(cof["pregnancy_rate_avg_120"], _shown_rate(tile["pregnancy_baseline"]))
         self.assertEqual(cof["pregnancy_rate_title"], tile["pregnancy_title"])
         self.assertEqual(cof["pregnancy_rate_avg_120_title"], tile["pregnancy_baseline_title"])
+        self.assertEqual(cof["pregnancy_rate_12_month"], tile["pregnancy_12_month"])
+        self.assertEqual(cof["pregnancy_rate_12_month"], next(t for t in payload["tables"] if t["farm"] == "COF")["total"]["pregnancy_pct"])
+        self.assertEqual(cof["pregnancy_rate_12_month_title"], tile["pregnancy_12_month_title"])
         self.assertEqual(cof["heat_detection"], _shown_rate(tile["heat_detection"]))
         self.assertEqual(cof["heat_detection_avg_120"], _shown_rate(tile["heat_baseline"]))
         self.assertEqual(cof["heat_detection_title"], tile["heat_title"])
@@ -462,6 +497,51 @@ class TotalRowTests(unittest.TestCase):
         self.assertEqual(tables["ALH"]["rows"][0]["breed_eligible"], 100)
         self.assertEqual(len(tables["COF"]["rows"]), 2)
 
+    def test_twelve_month_figure_is_the_file_total_not_the_cycle_sum(self):
+        self._save(
+            "COF",
+            [
+                _rate_row(dt.date(2026, 9, 1), preg_eligible=100, pregnant=50, pregnancy_pct=50),
+                _rate_row(dt.date(2026, 11, 13), preg_eligible=0, pregnant=0, pregnancy_pct=0),
+            ],
+        )
+        with get_session() as db:
+            db.add(HerdPregRateTotal(farm="COF", **_FILE_TOTAL))
+        table = self._tables(["COF"])[0]
+        with get_session() as db:
+            tile = preg_rate_tile_sources(db, ["COF"], as_of=dt.date(2026, 12, 11))["COF"]
+        self.assertEqual(tile["pregnancy_12_month"], table["total"]["pregnancy_pct"])
+        self.assertEqual(tile["pregnancy_12_month"], 31)
+        self.assertIn("654 pregnant of 2,124 pregnancy eligible", tile["pregnancy_12_month_title"])
+
+    def test_twelve_month_figure_rounds_like_the_total(self):
+        self._save("ALH", [_rate_row(dt.date(2026, 9, 1), preg_eligible=8, pregnant=2, pregnancy_pct=25)])
+        with get_session() as db:
+            db.add(
+                HerdPregRateTotal(
+                    farm="ALH", breed_eligible=10, bred=5, heat_detection_pct=50,
+                    preg_eligible=200, pregnant=61, pregnancy_pct=None, aborts=0,
+                )
+            )
+        with get_session() as db:
+            tile = preg_rate_tile_sources(db, ["ALH"], as_of=dt.date(2026, 12, 11))["ALH"]
+        self.assertEqual(tile["pregnancy_12_month"], 31)
+
+    def test_twelve_month_without_a_file_total_adds_up_the_checked_windows(self):
+        self._save(
+            "SFR",
+            [
+                _rate_row(dt.date(2026, 8, 1), preg_eligible=100, pregnant=30, pregnancy_pct=30),
+                _rate_row(dt.date(2026, 8, 22), preg_eligible=50, pregnant=20, pregnancy_pct=40),
+                _rate_row(dt.date(2026, 11, 13), preg_eligible=0, pregnant=0, pregnancy_pct=0),
+            ],
+        )
+        with get_session() as db:
+            tile = preg_rate_tile_sources(db, ["SFR"], as_of=dt.date(2026, 12, 11))["SFR"]
+        self.assertEqual(tile["pregnancy_12_month"], 33)
+        self.assertIn("no Total row", tile["pregnancy_12_month_title"])
+        self.assertIn("windows ending 01 Aug 2026 to 22 Aug 2026", tile["pregnancy_12_month_title"])
+
     def test_cycles_without_a_file_total_have_no_total_row(self):
         self._save("SFR", [_rate_row(dt.date(2026, 4, 1), breed_eligible=40, bred=20)])
         table = self._tables(["SFR"])[0]
@@ -555,11 +635,13 @@ class PregnancyWindowTests(unittest.TestCase):
         self.assertIsNone(tile["pregnancy_baseline"])
         self.assertEqual(
             tile["pregnancy_title"],
-            "Average of the last complete 21-day pregnancy rate, window ending 01 Jan 2026",
+            "Recent pregnancy rate (big number): average of the last complete 21-day pregnancy rate, "
+            "window ending 01 Jan 2026",
         )
         self.assertEqual(
             tile["pregnancy_baseline_title"],
-            "No complete 21-day pregnancy rate in the last 6 months (11 Jun 2026 to 11 Dec 2026)",
+            "6-month pregnancy rate: no complete 21-day pregnancy rate in the last 6 months "
+            "(11 Jun 2026 to 11 Dec 2026)",
         )
         self.assertAlmostEqual(tile["heat_detection"], (70 + 80) / 2)
 
@@ -583,10 +665,16 @@ class PregnancyWindowTests(unittest.TestCase):
         self.assertIn("29 Feb 2024", leap["pregnancy_baseline_title"])
 
     def test_no_windows_says_so(self):
+        with get_session() as db:
+            db.query(HerdPregRateTotal).delete()
         tile = self._tile("BNK", dt.date(2026, 12, 11))
         self.assertIsNone(tile["pregnancy_rate"])
         self.assertIsNone(tile["pregnancy_baseline"])
-        self.assertEqual(tile["pregnancy_title"], "No complete 21-day pregnancy rate imported")
+        self.assertEqual(
+            tile["pregnancy_title"],
+            "Recent pregnancy rate (big number): no complete 21-day pregnancy rate imported",
+        )
+        self.assertIsNone(tile["pregnancy_12_month"])
         self.assertIn("11 Jun 2026 to 11 Dec 2026", tile["pregnancy_baseline_title"])
         self.assertIsNone(tile["heat_detection"])
         self.assertIsNone(tile["heat_baseline"])

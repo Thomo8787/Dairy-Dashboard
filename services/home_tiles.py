@@ -188,12 +188,17 @@ def _herd_summary_needs_heat_windows(summary: dict[str, Any]) -> bool:
     Pregnancy rate already used the last 3 windows and the last 6 months.
     Heat detection now uses that same ``_window_figures`` helper. A saved
     tile whose title is the old single-window sentence is rebuilt once.
+    A saved pregnancy-rate tile without the 12-month figure is too.
     """
     farms = summary.get("farms")
     if not isinstance(farms, list):
         return False
     for row in farms:
-        if not isinstance(row, dict) or "heat_detection" not in row:
+        if not isinstance(row, dict):
+            continue
+        if "pregnancy_rate" in row and "pregnancy_rate_12_month_title" not in row:
+            return True
+        if "heat_detection" not in row:
             continue
         title = str(row.get("heat_detection_title") or "")
         if "complete 21-day heat detection" not in title:
@@ -244,6 +249,8 @@ def _refresh_saved_rate_windows(db: Session, summary: dict[str, Any]) -> None:
         )
         row["pregnancy_rate_title"] = tile["pregnancy_title"]
         row["pregnancy_rate_avg_120_title"] = tile["pregnancy_baseline_title"]
+        row["pregnancy_rate_12_month"] = tile["pregnancy_12_month"]
+        row["pregnancy_rate_12_month_title"] = tile["pregnancy_12_month_title"]
         _apply_compared_value(
             row,
             "heat_detection",
