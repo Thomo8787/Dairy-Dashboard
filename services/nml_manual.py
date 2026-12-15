@@ -738,17 +738,84 @@ def _restore_row(session: Any, payload: dict[str, Any]) -> NmlMilkResult:
     return row
 
 
+def _snapshot_identity(row: NmlMilkResult, snap: dict[str, Any]) -> bool:
+    """True when this live row is the collection the saved table was showing."""
+    from services.nml_import import _collection_day, _has_volume, _visible_sample_key
+    from services.nml_pdf import normalize_sample_id
+
+    farm = (row.farm or "").strip().upper()
+    if farm != (snap.get("farm") or "").strip().upper():
+        return False
+    shown = _collection_day(row)
+    raw_day = str(snap.get("sample_date") or "")[:10]
+    if shown is None or shown.isoformat() != raw_day:
+        return False
+    visible = _visible_sample_key(row)
+    snap_sample = normalize_sample_id(str(snap.get("sample_id") or ""))
+    if not visible or visible != snap_sample:
+        return False
+    if snap.get("load_number") != row.load_number:
+        return False
+    snap_litres = snap.get("litres_load")
+    try:
+        snap_has_litres = snap_litres is not None and float(snap_litres) > 0
+    except (TypeError, ValueError):
+        snap_has_litres = False
+    return _has_volume(row) == snap_has_litres
+
+
+def _resolve_selected_rows(session: Any, ids: list[int]) -> list[NmlMilkResult]:
+    """Find the ticked rows. A saved-table id that no longer exists is matched by farm, date, and sample.
+
+    The ticket is often stored as ``76#4`` while the page shows ``76``. The
+    checkbox still sends the row id. If that id was replaced, the saved
+    Collections row identifies the live ticket.
+    """
+    found = list(session.scalars(select(NmlMilkResult).where(NmlMilkResult.id.in_(ids))).all())
+    found_ids = {row.id for row in found}
+    missing = [row_id for row_id in ids if row_id not in found_ids]
+    if not missing:
+        return found
+    from services.database import AppSetting
+    from services.nml_results import COLLECTIONS_TABLE_KEY
+
+    stored = session.scalar(select(AppSetting).where(AppSetting.key == COLLECTIONS_TABLE_KEY))
+    saved: list[dict[str, Any]] = []
+    if stored is not None and stored.value:
+        try:
+            parsed = json.loads(stored.value)
+        except (TypeError, ValueError):
+            parsed = None
+        rows = parsed.get("rows") if isinstance(parsed, dict) else None
+        if isinstance(rows, list):
+            saved = [row for row in rows if isinstance(row, dict)]
+    by_id: dict[int, dict[str, Any]] = {}
+    for item in saved:
+        raw_id = item.get("id")
+        try:
+            by_id[int(raw_id)] = item
+        except (TypeError, ValueError):
+            continue
+    live = list(session.scalars(select(NmlMilkResult)).all())
+    for row_id in missing:
+        snap = by_id.get(row_id)
+        if snap is None:
+            continue
+        hits = [row for row in live if row not in found and _snapshot_identity(row, snap)]
+        if len(hits) == 1:
+            found.append(hits[0])
+    if len(found) != len(ids):
+        raise ValueError("A selected collection could not be found.")
+    return found
+
+
 def match_collection_rows(row_ids: list[int]) -> dict[str, Any]:
     """Join the selected rows into one. The sample kept is the lab, then the weighbridge."""
     ids = [int(row_id) for row_id in row_ids]
     if len(ids) < 2 or len(set(ids)) != len(ids):
         raise ValueError("Select at least two rows to match.")
     with get_session() as session:
-        rows = list(
-            session.scalars(select(NmlMilkResult).where(NmlMilkResult.id.in_(ids))).all()
-        )
-        if len(rows) != len(ids):
-            raise ValueError("A selected collection could not be found.")
+        rows = _resolve_selected_rows(session, ids)
         if len({row.farm for row in rows}) != 1:
             raise ValueError("Match rows from the same farm.")
         loads = [row for row in rows if _has_volume(row)]

@@ -29,7 +29,13 @@ database._SessionLocal = None
 from sqlalchemy import delete, select  # noqa: E402
 
 from services.database import NmlMilkResult, get_session, init_db  # noqa: E402
-from services.nml_results import list_nml_results, save_collections_table  # noqa: E402
+from services.nml_manual import match_collection_rows  # noqa: E402
+from services.nml_results import (  # noqa: E402
+    _write_collections_table,
+    list_nml_results,
+    repair_split_collections,
+    save_collections_table,
+)
 
 ALH = "641565"
 
@@ -256,6 +262,121 @@ class AgreedQualityMatchTests(unittest.TestCase):
         self.assertEqual(len(litres), 1)
         self.assertEqual(len(quality), 1)
         self.assertEqual(quality[0]["litres_load"], None)
+
+    def test_repair_joins_rows_whose_figures_only_agree_on_screen(self) -> None:
+        """4.384 and 4.381 both print as 4.38. Fetch NML's exact compare left them split."""
+        day = dt.date(2026, 12, 11)
+        with get_session() as session:
+            session.add(
+                NmlMilkResult(
+                    farm="ALH",
+                    producer_ref=ALH,
+                    sample_date=day,
+                    sample_id="72#4",
+                    shown_sample_id="72",
+                    load_number=4,
+                    litres_load=5221,
+                    litres_weighbridge=5221,
+                    weighbridge_confirmed=True,
+                    temp_c=2.25,
+                    butterfat_pct=4.384,
+                    protein_pct=3.73,
+                    scc=169,
+                    bactoscan=67,
+                    nml_matched=True,
+                    source="manual",
+                )
+            )
+            session.add(
+                NmlMilkResult(
+                    farm="ALH",
+                    producer_ref=ALH,
+                    sample_date=day,
+                    sample_id="72",
+                    butterfat_pct=4.381,
+                    protein_pct=3.73,
+                    scc=169,
+                    bactoscan=67,
+                    urea_pct=0.022,
+                    nml_matched=False,
+                    source="nml",
+                )
+            )
+
+        first = repair_split_collections()
+        self.assertEqual(first["rows_joined"], 1)
+        shown = list_nml_results(farms=["ALH"], date_from=day, date_to=day)
+        self.assertEqual(len(shown["rows"]), 1)
+        row = shown["rows"][0]
+        self.assertEqual(row["sample_id"], "72")
+        self.assertEqual(row["load_number"], 4)
+        self.assertEqual(row["litres_load"], 5221)
+        self.assertEqual(row["litres_weighbridge"], 5221)
+        self.assertTrue(row["weighbridge_confirmed"])
+        self.assertFalse(row["manual_match"])
+        self.assertEqual(row["urea_pct"], 0.022)
+
+        second = repair_split_collections()
+        self.assertEqual(second["rows_joined"], 0)
+        again = list_nml_results(farms=["ALH"], date_from=day, date_to=day)
+        self.assertEqual(len(again["rows"]), 1)
+
+    def test_manual_match_joins_repeat_sample_ticket_and_quality_row(self) -> None:
+        day = dt.date(2026, 12, 12)
+        with get_session() as session:
+            _add_pair(session, _PAIRS[1])
+            session.flush()
+            ticket = session.scalar(
+                select(NmlMilkResult).where(NmlMilkResult.sample_id == "76#4")
+            )
+            lab = session.scalar(select(NmlMilkResult).where(NmlMilkResult.sample_id == "76"))
+            assert ticket is not None and lab is not None
+            ticket_id, lab_id = int(ticket.id), int(lab.id)
+
+        saved = match_collection_rows([ticket_id, lab_id])
+        self.assertEqual(saved["sample_id"], "76")
+        self.assertEqual(saved["rows_matched"], 2)
+        shown = list_nml_results(farms=["ALH"], date_from=day, date_to=day)
+        self.assertEqual(len(shown["rows"]), 1)
+        self.assertEqual(shown["rows"][0]["litres_load"], 3577)
+        self.assertEqual(shown["rows"][0]["litres_weighbridge"], 3577)
+        self.assertTrue(shown["rows"][0]["weighbridge_confirmed"])
+        self.assertEqual(shown["rows"][0]["load_number"], 4)
+
+    def test_manual_match_finds_a_row_whose_saved_id_has_gone(self) -> None:
+        day = dt.date(2026, 12, 12)
+        with get_session() as session:
+            _add_pair(session, _PAIRS[1])
+            session.flush()
+            lab = session.scalar(select(NmlMilkResult).where(NmlMilkResult.sample_id == "76"))
+            assert lab is not None
+            lab_id = int(lab.id)
+        _write_collections_table(
+            [
+                {
+                    "id": 999999,
+                    "farm": "ALH",
+                    "sample_date": day.isoformat(),
+                    "sample_id": "76",
+                    "load_number": 4,
+                    "litres_load": 3577,
+                }
+            ]
+        )
+
+        saved = match_collection_rows([999999, lab_id])
+        self.assertEqual(saved["rows_matched"], 2)
+        shown = list_nml_results(farms=["ALH"], date_from=day, date_to=day)
+        self.assertEqual(len(shown["rows"]), 1)
+        self.assertEqual(shown["rows"][0]["litres_load"], 3577)
+
+    def test_repair_button_is_not_run_on_startup(self) -> None:
+        app_source = (ROOT / "app.py").read_text(encoding="utf-8")
+        startup = app_source.split("def _ensure_database", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("repair_split_collections", startup)
+        page = (ROOT / "templates" / "milk_quality" / "collections.html").read_text(encoding="utf-8")
+        self.assertIn('id="repair-split-btn"', page)
+        self.assertIn("/milk-quality/api/collections/repair", page)
 
 
 if __name__ == "__main__":
