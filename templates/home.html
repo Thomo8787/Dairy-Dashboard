@@ -275,8 +275,8 @@
         </a>
         <a href="{{ url_for('fertility_pregnancy_rates') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="heat_detection" data-suffix="%" aria-label="{{ farm.code }} heat detection">
           <p class="widget-kicker">Heat detection</p>
-          <p class="widget-title" title="Latest 21-day heat detection rate">—</p>
-          <p class="widget-sub" title="Average of the 6 heat detection rates in the windows before that">—</p>
+          <p class="widget-title" title="Average of the last 3 complete 21-day heat detection rates">—</p>
+          <p class="widget-sub" title="Average of the complete 21-day heat detection rates ending in the last 6 months">—</p>
         </a>
         <a href="{{ url_for('fertility_monthly') }}?farm={{ farm.code }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="conception_rate" data-suffix="%" aria-label="{{ farm.code }} conception rate">
           <p class="widget-kicker">Conception rate</p>

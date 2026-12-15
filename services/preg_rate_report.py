@@ -9,7 +9,11 @@ pregnancy rate.
 The pregnancy-rate tile averages the last 3 windows that still have
 pregnancies. The figure underneath averages every such window that ends in
 the last 6 months. Both use DairyComp's pregnancy percent for each window.
-Heat detection still uses the newest window and the six windows before it.
+
+The heat-detection tile picks its windows the same way, from every window
+with a heat detection percent, and averages DairyComp's heat detection
+percent for each window. The newest windows count for heat detection
+because heat is known before the pregnancy check.
 """
 
 from __future__ import annotations
@@ -104,9 +108,9 @@ def _months_before(day: dt.date, months: int) -> dt.date:
     return dt.date(year, month, min(day.day, last))
 
 
-def _complete_pregnancies(rows: list[HerdPregRate], as_of: dt.date) -> list[HerdPregRate]:
-    """Pregnancy-checked windows ending on or before ``as_of``, oldest first."""
-    found = [row for row in rows if _pregnancy_known(row) and row.window_date <= as_of]
+def _complete_windows(rows: list[HerdPregRate], known, as_of: dt.date) -> list[HerdPregRate]:
+    """Windows with a ``known`` figure ending on or before ``as_of``, oldest first."""
+    found = [row for row in rows if known(row) and row.window_date <= as_of]
     found.sort(key=lambda row: row.window_date)
     return found
 
@@ -117,26 +121,49 @@ def _ending_phrase(windows: list[HerdPregRate]) -> str:
     return f"windows ending {_day(windows[0].window_date)} to {_day(windows[-1].window_date)}"
 
 
-def _pregnancy_title(windows: list[HerdPregRate]) -> str:
+def _recent_title(label: str, windows: list[HerdPregRate]) -> str:
     if not windows:
-        return "No complete 21-day pregnancy rate imported"
+        return f"No complete 21-day {label} imported"
     if len(windows) == 1:
-        return f"Average of the last complete 21-day pregnancy rate, {_ending_phrase(windows)}"
+        return f"Average of the last complete 21-day {label}, {_ending_phrase(windows)}"
     return (
-        f"Average of the last {len(windows)} complete 21-day pregnancy rates, "
+        f"Average of the last {len(windows)} complete 21-day {label}s, "
         f"{_ending_phrase(windows)}"
     )
 
 
-def _pregnancy_baseline_title(windows: list[HerdPregRate], as_of: dt.date) -> str:
+def _six_month_title(label: str, windows: list[HerdPregRate], as_of: dt.date) -> str:
     period = f"{_day(_months_before(as_of, PREGNANCY_MONTHS))} to {_day(as_of)}"
     if not windows:
-        return f"No complete 21-day pregnancy rate in the last 6 months ({period})"
-    noun = "rate" if len(windows) == 1 else "rates"
+        return f"No complete 21-day {label} in the last 6 months ({period})"
+    noun = label if len(windows) == 1 else f"{label}s"
     return (
-        f"Average of the {len(windows)} complete 21-day pregnancy {noun} "
+        f"Average of the {len(windows)} complete 21-day {noun} "
         f"ending in the last 6 months ({period}), {_ending_phrase(windows)}"
     )
+
+
+def _window_figures(
+    rows: list[HerdPregRate], known, field: str, label: str, *, as_of: dt.date
+) -> dict[str, Any]:
+    """The last 3 windows, and every window ending in the last 6 months.
+
+    Each window keeps its own DairyComp percent. Only the choice of
+    windows is shared between the pregnancy-rate and heat-detection tiles.
+    """
+    complete = _complete_windows(rows, known, as_of)
+    recent = complete[-RECENT_PREGNANCY_CYCLES:]
+    six_start = _months_before(as_of, PREGNANCY_MONTHS)
+    # The 6-month windows include the latest ones.
+    six_month = [row for row in complete if row.window_date >= six_start]
+    return {
+        "value": _mean([getattr(row, field) for row in recent if getattr(row, field) is not None]),
+        "baseline": _mean(
+            [getattr(row, field) for row in six_month if getattr(row, field) is not None]
+        ),
+        "title": _recent_title(label, recent),
+        "baseline_title": _six_month_title(label, six_month, as_of),
+    }
 
 
 def _average_title(label: str, windows: list[HerdPregRate]) -> str:
@@ -153,42 +180,31 @@ def _average_title(label: str, windows: list[HerdPregRate]) -> str:
 
 
 def _tile_for_rows(rows: list[HerdPregRate], *, as_of: dt.date) -> dict[str, Any]:
-    complete = _complete_pregnancies(rows, as_of)
-    recent = complete[-RECENT_PREGNANCY_CYCLES:]
-    six_start = _months_before(as_of, PREGNANCY_MONTHS)
-    # Same average of each window's pregnancy percent. The dates are the
-    # windows that end in the last 6 months, including the latest ones.
-    six_month = [row for row in complete if row.window_date >= six_start]
-    heat = _latest(rows, _heat_known)
-    heat_prior = _prior(rows, heat, _heat_known)
+    pregnancy = _window_figures(
+        rows, _pregnancy_known, "pregnancy_pct", "pregnancy rate", as_of=as_of
+    )
+    heat = _window_figures(
+        rows, _heat_known, "heat_detection_pct", "heat detection rate", as_of=as_of
+    )
     return {
-        "pregnancy_rate": _mean([row.pregnancy_pct for row in recent if row.pregnancy_pct is not None]),
-        "pregnancy_baseline": _mean(
-            [row.pregnancy_pct for row in six_month if row.pregnancy_pct is not None]
-        ),
-        "pregnancy_title": _pregnancy_title(recent),
-        "pregnancy_baseline_title": _pregnancy_baseline_title(six_month, as_of),
-        "heat_detection": None if heat is None else heat.heat_detection_pct,
-        "heat_baseline": _mean(
-            [row.heat_detection_pct for row in heat_prior if row.heat_detection_pct is not None]
-        ),
-        "heat_title": (
-            "No 21-day heat detection rate imported"
-            if heat is None
-            else f"Heat detection rate for the window ending {_day(heat.window_date)}"
-        ),
-        "heat_baseline_title": _average_title("heat detection rate", heat_prior),
+        "pregnancy_rate": pregnancy["value"],
+        "pregnancy_baseline": pregnancy["baseline"],
+        "pregnancy_title": pregnancy["title"],
+        "pregnancy_baseline_title": pregnancy["baseline_title"],
+        "heat_detection": heat["value"],
+        "heat_baseline": heat["baseline"],
+        "heat_title": heat["title"],
+        "heat_baseline_title": heat["baseline_title"],
     }
 
 
 def preg_rate_tile_sources(
     db: Session, farms: list[str], *, as_of: dt.date | None = None
 ) -> dict[str, dict[str, Any]]:
-    """Pregnancy rate for the last 3 cycles and the last 6 months.
+    """Pregnancy rate and heat detection for the last 3 windows and the last 6 months.
 
-    Heat detection is still the newest window and the average of the six
-    windows before it. ``as_of`` defaults to today. A window counts when
-    its end date is on or before that day.
+    ``as_of`` defaults to today. A window counts when its end date is on
+    or before that day.
     """
     day = as_of or dt.date.today()
     grouped = _rows_by_farm(db, farms)
