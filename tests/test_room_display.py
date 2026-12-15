@@ -157,6 +157,7 @@ class RoomDisplayTests(unittest.TestCase):
                 "farms": [
                     {
                         "farm": "ALH",
+                        "retained_placenta_12_month": 0,
                         "mortality": 3,
                         "mortality_avg_30d_120": 1.4,
                         "mortality_status": "red",
@@ -167,6 +168,7 @@ class RoomDisplayTests(unittest.TestCase):
                     },
                     {
                         "farm": "BNK",
+                        "retained_placenta_12_month": 0,
                         "mortality": 0,
                         "mortality_avg_30d_120": 1,
                         "mortality_status": "green",

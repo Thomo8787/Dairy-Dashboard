@@ -281,7 +281,7 @@ class SenseHubCalfCountTests(unittest.TestCase):
 
         today = dt.datetime.now(ZoneInfo("Europe/London")).date()
         old = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": _complete_youngstock(),
             "calves": {"growth": 0.9, "unweighed": 0},
             "beef_calves": [],

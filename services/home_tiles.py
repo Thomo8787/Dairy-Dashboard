@@ -31,6 +31,7 @@ from services.events_common import (
     build_dairy_semen_30d,
     build_home_herd_summary,
     health_issues,
+    herd_summary_missing_cow_health_12_month,
     herd_summary_missing_embryo_conception,
     youngstock_health_snapshot_is_split,
 )
@@ -217,6 +218,7 @@ def _snapshot_needs_rebuild(summary: dict[str, Any]) -> bool:
         or herd_summary_missing_embryo_conception(summary)
         or herd_summary_missing_calved_in(summary)
         or herd_summary_missing_sensehub_calves(summary)
+        or herd_summary_missing_cow_health_12_month(summary)
     )
 
 
@@ -353,7 +355,8 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     band, from before the weight tiles, from before the DNB heifer
     count, from before that count used the over-500-days rule, from
     before the youngstock embryo conception rate, from before the
-    calved-in percent, or from before the SenseHub calf count, is rebuilt
+    calved-in percent, from before the SenseHub calf count, or from before
+    the cow 12-month totals and retained placenta tile, is rebuilt
     once and saved. Heat detection saved as the newest window is replaced
     once from the same window helper as the pregnancy rate, without
     rebuilding the other tiles. Percentages and the mastitis rate are

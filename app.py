@@ -227,7 +227,12 @@ from services.parlour_efficiency import (
     rotation_date_bounds,
 )
 from services.nml_email import NML_LOOKBACK_DAYS
-from services.health_tile_display import health_tile_display, save_health_tile_display
+from services.health_tile_display import (
+    health_tile_display,
+    health_tile_period,
+    save_health_tile_display,
+    save_health_tile_period,
+)
 from services.home_tiles import (
     stored_cows_in_milk,
     stored_dairy_semen,
@@ -536,12 +541,14 @@ def home():
         flash("You do not have permission to view that page.", "error")
         return redirect(url_for(first_allowed_endpoint(user)))
     health_display = "count"
+    health_period = "30_days"
     try:
         with get_session() as session:
             herd_file_status = herd_file_status_by_farm(session)
             user = current_user()
             if user is not None:
                 health_display = health_tile_display(session, user.id)
+                health_period = health_tile_period(session, user.id)
     except Exception:
         logger.exception("Could not load herd file status")
         herd_file_status = {}
@@ -551,6 +558,7 @@ def home():
         farm_chart_colors=FARM_CHART_COLORS,
         herd_file_status=herd_file_status,
         health_tile_display=health_display,
+        health_tile_period=health_period,
         beef_calf_farms=BEEF_CALF_FARMS,
         beef_calf_href=beef_calf_href,
         health_disease_href=health_disease_href,
@@ -3379,6 +3387,22 @@ def events_api_health_tile_display():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"mode": mode})
+
+
+@app.route("/api/events/health-tile-period", methods=["GET", "POST"])
+def events_api_health_tile_period():
+    user, error = _events_json_user()
+    if error:
+        return error
+    with get_session() as session:
+        if request.method == "GET":
+            return jsonify({"period": health_tile_period(session, user.id)})
+        body = request.get_json(silent=True) or {}
+        try:
+            period = save_health_tile_period(session, user.id, body.get("period"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"period": period})
 
 
 @app.route("/events/api/<slug>")

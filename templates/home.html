@@ -85,6 +85,16 @@
     <button type="button" class="home-screen-btn{% if health_tile_display == mode %} is-selected{% endif %}" role="radio" data-health-display="{{ mode }}" aria-checked="{{ 'true' if health_tile_display == mode else 'false' }}">{{ label }}</button>
     {% endfor %}
   </div>
+  {% if screen == 'health' %}
+  <div class="health-display health-period" role="radiogroup" aria-label="Cow Health tile period" data-health-screen="health" hidden>
+    {% for period, label, tip in [
+      ('30_days', '30 DAYS', 'The last 30 days, with the 90 days before that ÷ 3 underneath'),
+      ('12_month', '12 MONTH', 'The total over the last 12 months'),
+    ] %}
+    <button type="button" class="home-screen-btn{% if health_tile_period == period %} is-selected{% endif %}" role="radio" data-health-period="{{ period }}" aria-checked="{{ 'true' if health_tile_period == period else 'false' }}" title="{{ tip }}">{{ label }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% endfor %}
   {% endif %}
   </div>
@@ -360,10 +370,11 @@
           ('certs', 'Certs', url_for('events_sales') ~ '?farm=' ~ farm.code ~ '&reason=OFS'),
           ('mastitis', 'Mastitis', health_disease_href('MAST', farms=[farm.code], stock='cows')),
           ('lameness', 'Lameness', health_disease_href('LAME', farms=[farm.code], stock='cows')),
+          ('retained_placenta', 'Retained placenta', health_disease_href('RP', farms=[farm.code], stock='cows')),
           ('metritis', 'Metritis', health_disease_href('METR', farms=[farm.code], stock='cows')),
+          ('milk_fever', 'Milk fever', health_disease_href('MF', farms=[farm.code], stock='cows')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', farms=[farm.code], stock='cows')),
           ('da', 'Displaced abomasum', health_disease_href('DA', farms=[farm.code], stock='cows')),
-          ('milk_fever', 'Milk fever', health_disease_href('MF', farms=[farm.code], stock='cows')),
           ('foot_trim', 'Foot trim', url_for('events_hooftrimming') ~ '?farm=' ~ farm.code),
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="{{ farm.code }} cow {{ label }}">
@@ -578,6 +589,7 @@
     mortality: "mortality_avg_30d_120",
     mastitis: "mastitis_avg_30d_120",
     lameness: "lameness_avg_30d_120",
+    retained_placenta: "retained_placenta_avg_30d_120",
     metritis: "metritis_avg_30d_120",
     certs: "certs_avg_30d_120",
     foot_trim: "foot_trim_avg_30d_120",
@@ -599,11 +611,19 @@
   const gainMetrics = new Set(["growth", "dlwg_6", "dlwg_11"]);
   const displayButtons = [...document.querySelectorAll(".health-display [data-health-display]")];
   const displayModes = new Set(["count", "percent", "both"]);
+  const periodButtons = [...document.querySelectorAll(".health-period [data-health-period]")];
+  const periods = new Set(["30_days", "12_month"]);
   let healthMode = "count";
+  let healthPeriod = "30_days";
   let herdData = null;
   displayButtons.forEach((btn) => {
     if (btn.classList.contains("is-selected") && displayModes.has(btn.dataset.healthDisplay)) {
       healthMode = btn.dataset.healthDisplay;
+    }
+  });
+  periodButtons.forEach((btn) => {
+    if (btn.classList.contains("is-selected") && periods.has(btn.dataset.healthPeriod)) {
+      healthPeriod = btn.dataset.healthPeriod;
     }
   });
 
@@ -692,6 +712,15 @@
     });
   }
 
+  function selectPeriod(period) {
+    healthPeriod = period;
+    periodButtons.forEach((btn) => {
+      const on = btn.dataset.healthPeriod === period;
+      btn.classList.toggle("is-selected", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+
   function leaveDash() {
     herdData = null;
     tiles.forEach((tile) => {
@@ -728,10 +757,12 @@
             ? (beefByFarm[tile.dataset.farm] || null)
             : byFarm[tile.dataset.farm];
       const metric = tile.dataset.metric;
-      const value = row ? row[metric] : null;
+      // Cow Health only. The 12-month total has no comparison, so no colour.
+      const yearly = healthPeriod === "12_month" && tile.closest("#home-health") !== null;
+      const value = row ? row[yearly ? `${metric}_12_month` : metric] : null;
       const title = tile.querySelector(".widget-title");
       const subKey = comparisonMetrics[metric];
-      const status = subKey && row ? (row[`${metric}_status`] || "unknown") : "unknown";
+      const status = subKey && row && !yearly ? (row[`${metric}_status`] || "unknown") : "unknown";
       const suffix = tile.dataset.suffix || "";
       const decimals = tile.dataset.decimals || "";
       const format = rateMetrics.has(metric) ? formatRate : formatWhole;
@@ -748,15 +779,15 @@
       const countText = format(value, suffix, decimals);
       const pctText = per100
         ? formatHealthNumber(row ? row.mastitis_per_100 : null)
-        : formatHealthPct(row ? row[`${metric}_pct`] : null);
+        : formatHealthPct(row ? row[yearly ? `${metric}_12_month_pct` : `${metric}_pct`] : null);
       const rateTip = per100 ? (row && row.mastitis_per_100_title) || "Cases per 100 cows" : "";
       if (title) {
         if (per100 && mode === "percent") {
-          setFigure(title, pctText);
+          setFigure(title, yearly ? mastitisRate(pctText) : pctText);
           title.title = rateTip;
         } else {
           setFigure(title, healthFigure(countText, pctText, mode, per100 && mode === "both"));
-          const topTip = row && row[`${metric}_title`];
+          const topTip = row && (yearly ? row.health_12_month_title : row[`${metric}_title`]);
           if (per100 && mode === "both" && rateTip) title.title = rateTip;
           else if (topTip) title.title = topTip;
         }
@@ -764,6 +795,8 @@
       if (!subKey) return;
       const sub = tile.querySelector(".widget-sub");
       if (!sub) return;
+      sub.hidden = yearly;
+      if (yearly) return;
       if (per100 && mode === "percent") {
         sub.textContent = "cases per 100 cows";
         sub.className = "widget-sub is-rate-unit";
@@ -806,6 +839,28 @@
 
   displayButtons.forEach((btn) => {
     btn.addEventListener("click", () => chooseMode(btn.dataset.healthDisplay));
+  });
+
+  async function choosePeriod(period) {
+    if (!periods.has(period) || period === healthPeriod) return;
+    const previous = healthPeriod;
+    selectPeriod(period);
+    renderHerd(herdData);
+    try {
+      const res = await fetch("/api/events/health-tile-period", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period }),
+      });
+      if (!res.ok) throw new Error("save failed");
+    } catch (_err) {
+      selectPeriod(previous);
+      renderHerd(herdData);
+    }
+  }
+
+  periodButtons.forEach((btn) => {
+    btn.addEventListener("click", () => choosePeriod(btn.dataset.healthPeriod));
   });
 
   async function loadHerdSummary() {

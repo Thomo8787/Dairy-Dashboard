@@ -6,7 +6,7 @@ import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from sqlalchemy import and_, case, func, literal, or_, select, text, tuple_
+from sqlalchemy import Date, String, and_, bindparam, case, cast, func, literal, or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
 from services.database import BreedingSireClassification, CowEvent, HerdBirth, HerdInventory
@@ -2454,12 +2454,14 @@ _HOME_HERD_DISEASE_KEYS = {
     "PNEU": "pneumonia",
     "DA": "da",
     "MF": "milk_fever",
+    "RP": "retained_placenta",
 }
 
 _HOME_FARM_HEALTH_METRICS = (
     "mortality",
     "mastitis",
     "lameness",
+    "retained_placenta",
     "metritis",
     "pneumonia",
     "da",
@@ -4044,7 +4046,14 @@ def attach_mastitis_per_100(db: Session, farms: list[dict[str, Any]], today: dt.
     today = today or dt.date.today()
     codes = [str(row.get("farm")) for row in farms if isinstance(row, dict) and row.get("farm")]
     start = today - dt.timedelta(days=_MASTITIS_YEAR_DAYS)
-    cases = _clinical_mastitis_cases(db, codes, start, today)
+    # A row built with the 12-month figures already has these cases from SQL.
+    saved = {
+        str(row["farm"]): row["mastitis_12_month"]
+        for row in farms
+        if isinstance(row, dict) and row.get("farm") and row.get("mastitis_12_month") is not None
+    }
+    missing = [code for code in codes if code not in saved]
+    cases = {**_clinical_mastitis_cases(db, missing, start, today), **saved} if missing else saved
     averages = _average_milking_cows(db, codes, start, today)
     for row in farms:
         if not isinstance(row, dict) or not row.get("farm"):
@@ -4055,6 +4064,201 @@ def attach_mastitis_per_100(db: Session, farms: list[dict[str, Any]], today: dt.
 
 
 _COW_HEALTH_PERCENT_METRICS = _HOME_FARM_HEALTH_METRICS + ("foot_trim",)
+COW_HEALTH_12_MONTH_TITLE = "Total over the last 12 months (365 days to today)"
+
+
+def _sql_day_number(db: Session) -> str:
+    """Whole day number of ``event_date``, so two dates subtract to days."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return "(event_date - DATE '2000-01-01')"
+    return "CAST(julianday(event_date) AS INTEGER)"
+
+
+def _sql_disease_episodes(
+    db: Session,
+    farms: list[str],
+    start: dt.date,
+    today: dt.date,
+) -> dict[str, dict[str, int]]:
+    """Cow disease episodes per farm and code, counted in the database.
+
+    The same rule as ``filter_disease_episode_records``: for one animal and
+    code, a row counts when it is more than the episode gap after the last
+    row that counted. That walk is a recursive query, so a year of events
+    is never loaded into Python. Rows with no animal always count. Only
+    episodes on a cow (lactation 1 and above) from ``start`` are returned.
+    """
+    counts: dict[str, dict[str, int]] = {farm: {} for farm in farms}
+    if not farms:
+        return counts
+    animal = "COALESCE(NULLIF(cow_id, ''), 'etag:' || NULLIF(etag, ''))"
+    sql = text(
+        f"""
+        WITH RECURSIVE ev AS (
+            SELECT farm, animal, event, lact, day_no, event_date,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY farm, animal, event ORDER BY day_no, id
+                   ) AS rn
+            FROM (
+                SELECT id, farm, event, lact, event_date,
+                       {animal} AS animal,
+                       {_sql_day_number(db)} AS day_no
+                FROM cow_events
+                WHERE event IN :codes
+                  AND event_date IS NOT NULL
+                  AND event_date >= :lookback
+                  AND event_date <= :today
+                  AND farm IN :farms
+            ) raw
+            WHERE animal IS NOT NULL
+        ),
+        walk (farm, animal, event, rn, day_no, lact, event_date, anchor, counted) AS (
+            SELECT farm, animal, event, rn, day_no, lact, event_date, day_no, 1
+            FROM ev WHERE rn = 1
+            UNION ALL
+            SELECT e.farm, e.animal, e.event, e.rn, e.day_no, e.lact, e.event_date,
+                   CASE WHEN e.day_no - w.anchor > :gap THEN e.day_no ELSE w.anchor END,
+                   CASE WHEN e.day_no - w.anchor > :gap THEN 1 ELSE 0 END
+            FROM walk w
+            JOIN ev e
+              ON e.farm = w.farm AND e.animal = w.animal
+             AND e.event = w.event AND e.rn = w.rn + 1
+        )
+        SELECT farm, event, COUNT(*) FROM walk
+        WHERE counted = 1 AND lact >= 1 AND event_date >= :start
+        GROUP BY farm, event
+        UNION ALL
+        SELECT farm, event, COUNT(*) FROM cow_events
+        WHERE event IN :codes
+          AND {animal} IS NULL
+          AND lact >= 1
+          AND event_date >= :start
+          AND event_date <= :today
+          AND farm IN :farms
+        GROUP BY farm, event
+        """
+    ).bindparams(
+        bindparam("codes", expanding=True),
+        bindparam("farms", expanding=True),
+        bindparam("lookback", type_=Date),
+        bindparam("start", type_=Date),
+        bindparam("today", type_=Date),
+    )
+    rows = db.execute(
+        sql,
+        {
+            "codes": list(_HOME_HERD_DISEASE_KEYS),
+            "farms": list(farms),
+            "lookback": start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS),
+            "start": start,
+            "today": today,
+            "gap": DEFAULT_DISEASE_EPISODE_GAP_DAYS,
+        },
+    ).all()
+    for farm, event, count in rows:
+        if farm in counts:
+            counts[farm][event] = counts[farm].get(event, 0) + int(count or 0)
+    return counts
+
+
+def cow_health_12_month_counts(
+    db: Session,
+    farms: list[str],
+    today: dt.date | None = None,
+) -> dict[str, dict[str, int]]:
+    """Each cow Health tile's total over the last 12 months, per farm.
+
+    The 30-day tile rules over 365 days to today, counted in SQL: deaths
+    and certs split the same way, disease episodes with the same gap, and
+    foot trim as the cows trimmed (a FOOTRIM, or a LAME) in that year.
+    """
+    today = today or dt.date.today()
+    start = today - dt.timedelta(days=_MASTITIS_YEAR_DAYS)
+    counts = {farm: {metric: 0 for metric in _COW_HEALTH_PERCENT_METRICS} for farm in farms}
+    if not farms:
+        return counts
+
+    remark = func.upper(func.trim(func.coalesce(CowEvent.remark, "")))
+    dest = func.upper(func.trim(func.coalesce(CowEvent.dest, "")))
+    cert = or_(
+        remark.like("CERT%"),
+        remark == "OFS",
+        *(dest.like(f"{prefix}%") for prefix in OFS_DEST_PREFIXES),
+    )
+    in_year = and_(
+        CowEvent.event_date.isnot(None),
+        CowEvent.event_date >= start,
+        CowEvent.event_date <= today,
+        CowEvent.farm.in_(list(farms)),
+        CowEvent.lact >= 1,
+    )
+    death_rows = db.execute(
+        select(
+            CowEvent.farm,
+            func.sum(case((cert, 1), else_=0)),
+            func.sum(case((and_(~cert, remark.notin_(SALES_TB_REMARKS)), 1), else_=0)),
+        )
+        .where(CowEvent.event == "DIED")
+        .where(in_year)
+        .group_by(CowEvent.farm)
+    ).all()
+    for farm, certs, deaths in death_rows:
+        if farm in counts:
+            counts[farm]["certs"] = int(certs or 0)
+            counts[farm]["mortality"] = int(deaths or 0)
+
+    trim_animal = func.coalesce(
+        func.nullif(CowEvent.cow_id, ""),
+        literal("etag:").concat(func.nullif(CowEvent.etag, "")),
+        literal("event:").concat(cast(CowEvent.id, String)),
+    )
+    trim_rows = db.execute(
+        select(CowEvent.farm, func.count(func.distinct(trim_animal)))
+        .where(CowEvent.event.in_(("FOOTRIM", "LAME")))
+        .where(in_year)
+        .group_by(CowEvent.farm)
+    ).all()
+    for farm, trimmed in trim_rows:
+        if farm in counts:
+            counts[farm]["foot_trim"] = int(trimmed or 0)
+
+    episodes = _sql_disease_episodes(db, list(farms), start, today)
+    for farm, by_code in episodes.items():
+        for code, metric in _HOME_HERD_DISEASE_KEYS.items():
+            counts[farm][metric] = by_code.get(code, 0)
+    return counts
+
+
+def attach_cow_health_12_month(
+    db: Session,
+    farms: list[dict[str, Any]],
+    today: dt.date | None = None,
+) -> None:
+    """Store each cow tile's 12-month total on its farm row."""
+    codes = [str(row.get("farm")) for row in farms if isinstance(row, dict) and row.get("farm")]
+    totals = cow_health_12_month_counts(db, codes, today)
+    for row in farms:
+        if not isinstance(row, dict) or not row.get("farm"):
+            continue
+        for metric, count in totals.get(str(row["farm"]), {}).items():
+            row[f"{metric}_12_month"] = count
+        row["health_12_month_title"] = COW_HEALTH_12_MONTH_TITLE
+
+
+def herd_summary_missing_cow_health_12_month(summary: Any) -> bool:
+    """True when a saved snapshot predates the 12-month or retained placenta figures."""
+    if not isinstance(summary, dict):
+        return False
+    farms = summary.get("farms")
+    if not isinstance(farms, list):
+        return False
+    return any(
+        isinstance(row, dict) and row.get("farm") and "retained_placenta_12_month" not in row
+        for row in farms
+    )
+
+
 # Count tiles in the other Health groups. Daily gain stays a kg/day figure.
 _CALF_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "unweighed")
 _YOUNGSTOCK_COUNT_METRICS = ("mortality", "certs", "scours", "pneumonia", "da", "under_390")
@@ -4100,6 +4304,8 @@ def attach_farm_health_percents(db: Session, farms: list[dict[str, Any]]) -> Non
                 row.get(f"{metric}_avg_30d_120"),
                 cows,
             )
+            if f"{metric}_12_month" in row:
+                row[f"{metric}_12_month_pct"] = health_tile_percent(row[f"{metric}_12_month"], cows)
     attach_mastitis_per_100(db, farms)
 
 
@@ -4329,6 +4535,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         for metric in _HOME_FARM_HEALTH_METRICS:
             _apply_lower_count(rows[farm], metric, health_30[farm][metric], health_prior[farm][metric])
         _apply_lower_count(rows[farm], "foot_trim", trim_30[farm], trim_prior[farm])
+    attach_cow_health_12_month(db, [rows[code] for code in farms], today)
 
     calves: dict[str, Any] = {}
     for source, public in _CALF_PUBLIC_METRICS:

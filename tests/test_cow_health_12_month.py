@@ -1,0 +1,314 @@
+"""Cow Health 12-month totals, the retained placenta tile, and the period toggle.
+
+Set TEST_DATABASE_URL to run these against Postgres. SQLite is the default.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import random
+import tempfile
+import unittest
+
+if os.environ.get("TEST_DATABASE_URL"):
+    os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
+else:
+    _fd, _DB_PATH = tempfile.mkstemp(prefix="cow-health-12-month-", suffix=".sqlite")
+    os.close(_fd)
+    os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+os.environ["FLASK_USE_RELOADER"] = "true"
+os.environ.pop("WERKZEUG_RUN_MAIN", None)
+
+from services.auth import create_user  # noqa: E402
+from services.database import AppSetting, CowEvent, HerdInventory, User, get_session, init_db  # noqa: E402
+from services.events_common import (  # noqa: E402
+    _clinical_mastitis_cases,
+    _sql_disease_episodes,
+    build_home_herd_summary,
+    cow_health_12_month_counts,
+    filter_disease_episode_records,
+)
+from services.health_tile_display import health_tile_period, save_health_tile_period  # noqa: E402
+from services.home_tiles import stored_herd_summary  # noqa: E402
+
+import app as dashboard  # noqa: E402
+
+
+def _clear(db) -> None:
+    db.query(CowEvent).delete()
+    db.query(HerdInventory).delete()
+    db.query(AppSetting).filter(AppSetting.key.like("home.tiles.%")).delete(
+        synchronize_session=False
+    )
+
+
+class TwelveMonthCountTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            _clear(db)
+
+    def _event(self, db, cow_id, event, days_ago, *, farm="ALH", lact=2, remark=None, dest=None, etag=None):
+        db.add(
+            CowEvent(
+                cow_id=cow_id,
+                etag=etag,
+                event=event,
+                event_date=self.today - dt.timedelta(days=days_ago),
+                lact=lact,
+                farm=farm,
+                remark=remark,
+                dest=dest,
+            )
+        )
+
+    def test_sql_episodes_match_the_python_episode_rule(self):
+        rng = random.Random(8)
+        records = []
+        with get_session() as db:
+            for index in range(400):
+                cow = f"cow-{rng.randrange(40)}"
+                event = rng.choice(("MAST", "LAME", "RP", "METR", "PNEU", "DA", "MF"))
+                days_ago = rng.randrange(0, 390)
+                lact = rng.choice((0, 1, 2, 3))
+                farm = rng.choice(("ALH", "SFR"))
+                self._event(db, cow, event, days_ago, farm=farm, lact=lact)
+                records.append(
+                    {
+                        "cow_id": cow,
+                        "etag": None,
+                        "event": event,
+                        "event_date": self.today - dt.timedelta(days=days_ago),
+                        "farm": farm,
+                        "lact": lact,
+                    }
+                )
+            # Every 5 days: day 0 counts, day 5 does not, day 10 counts again
+            # because the gap is from the last row that counted.
+            for days_ago in (100, 95, 90, 85):
+                self._event(db, "chain", "LAME", days_ago, farm="ALH")
+                records.append(
+                    {
+                        "cow_id": "chain",
+                        "etag": None,
+                        "event": "LAME",
+                        "event_date": self.today - dt.timedelta(days=days_ago),
+                        "farm": "ALH",
+                        "lact": 2,
+                    }
+                )
+            # No cow number and no tag: every row counts.
+            for _ in range(2):
+                self._event(db, None, "RP", 20, farm="SFR")
+                records.append(
+                    {
+                        "cow_id": None,
+                        "etag": None,
+                        "event": "RP",
+                        "event_date": self.today - dt.timedelta(days=20),
+                        "farm": "SFR",
+                        "lact": 2,
+                    }
+                )
+
+        start = self.today - dt.timedelta(days=365)
+        expected: dict[str, dict[str, int]] = {"ALH": {}, "SFR": {}}
+        for record in filter_disease_episode_records(records):
+            if record["lact"] < 1 or record["event_date"] < start:
+                continue
+            by_code = expected[record["farm"]]
+            by_code[record["event"]] = by_code.get(record["event"], 0) + 1
+
+        with get_session() as db:
+            found = _sql_disease_episodes(db, ["ALH", "SFR"], start, self.today)
+            python_mastitis = _clinical_mastitis_cases(db, ["ALH", "SFR"], start, self.today)
+        self.assertEqual(found, expected)
+        self.assertEqual(
+            {farm: found[farm].get("MAST", 0) for farm in found},
+            python_mastitis,
+        )
+
+    def test_each_tile_totals_the_last_12_months(self):
+        with get_session() as db:
+            self._event(db, "d1", "DIED", 10)
+            self._event(db, "d2", "DIED", 200, remark="  bvd ")
+            self._event(db, "tb", "DIED", 50, remark="TB")
+            self._event(db, "old", "DIED", 370)
+            self._event(db, "heifer", "DIED", 40, lact=0)
+            self._event(db, "c1", "DIED", 30, remark="cert 4")
+            self._event(db, "c2", "DIED", 300, dest="CNIELD")
+            self._event(db, "c3", "DIED", 100, remark="OFS")
+            self._event(db, "rp1", "RP", 5)
+            self._event(db, "rp1", "RP", 9)
+            self._event(db, "rp2", "RP", 250)
+            self._event(db, "rp3", "RP", 60, lact=0)
+            self._event(db, "rp4", "RP", 400)
+            self._event(db, "m1", "MAST", 45)
+            self._event(db, "m1", "MAST", 80)
+            self._event(db, "mf", "MF", 120)
+            self._event(db, "t1", "FOOTRIM", 20)
+            self._event(db, "t1", "FOOTRIM", 200)
+            self._event(db, "t2", "LAME", 300)
+            self._event(db, None, "FOOTRIM", 100, etag="UK123")
+            self._event(db, "t3", "FOOTRIM", 10, lact=0)
+            self._event(db, "x", "MAST", 10, farm="COF")
+            for index in range(40):
+                db.add(HerdInventory(cow_id=f"alh-{index}", farm="ALH", lact=2))
+
+        with get_session() as db:
+            counts = cow_health_12_month_counts(db, ["ALH", "COF"], self.today)
+            summary = build_home_herd_summary(db)
+        alh = counts["ALH"]
+        self.assertEqual(alh["mortality"], 2)
+        self.assertEqual(alh["certs"], 3)
+        self.assertEqual(alh["retained_placenta"], 2)
+        self.assertEqual(alh["mastitis"], 2)
+        self.assertEqual(alh["milk_fever"], 1)
+        self.assertEqual(alh["lameness"], 1)
+        self.assertEqual(alh["foot_trim"], 3)
+        self.assertEqual(alh["metritis"], 0)
+        self.assertEqual(counts["COF"]["mastitis"], 1)
+
+        row = next(item for item in summary["farms"] if item["farm"] == "ALH")
+        self.assertEqual(row["retained_placenta"], 1)
+        self.assertIn(row["retained_placenta_status"], ("green", "yellow", "red"))
+        self.assertEqual(row["retained_placenta_12_month"], 2)
+        self.assertEqual(row["retained_placenta_12_month_pct"], 5.0)
+        self.assertEqual(row["mortality_12_month"], 2)
+        self.assertEqual(row["mortality_12_month_pct"], 5.0)
+        self.assertEqual(row["certs_12_month"], 3)
+        self.assertEqual(row["foot_trim_12_month"], 3)
+        self.assertEqual(row["foot_trim_12_month_pct"], 7.5)
+        self.assertEqual(row["mastitis_12_month"], 2)
+        self.assertIn("mastitis_per_100", row)
+        self.assertIn("12 months", row["health_12_month_title"])
+        sfr = next(item for item in summary["farms"] if item["farm"] == "SFR")
+        self.assertEqual(sfr["mortality_12_month"], 0)
+        self.assertIsNone(sfr["mortality_12_month_pct"])
+
+    def test_a_snapshot_without_the_12_month_figures_is_rebuilt_once(self):
+        old = {
+            "farms": [{"farm": "ALH", "mastitis": 1, "cows": 0, "mastitis_per_100": None}],
+            "youngstock": {},
+            "calves": {},
+            "beef_calves": [],
+            "dnb_heifers": [],
+        }
+        with get_session() as db:
+            self._event(db, "rp1", "RP", 100)
+            db.add(AppSetting(key="home.tiles.herd_summary", value=json.dumps(old)))
+        with get_session() as db:
+            summary = stored_herd_summary(db)
+        alh = next(item for item in summary["farms"] if item["farm"] == "ALH")
+        self.assertEqual(alh["retained_placenta_12_month"], 1)
+        with get_session() as db:
+            saved = json.loads(
+                db.query(AppSetting).filter(AppSetting.key == "home.tiles.herd_summary").one().value
+            )
+        self.assertIn("retained_placenta_12_month", saved["farms"][0])
+
+
+class TwelveMonthToggleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        with get_session() as db:
+            _clear(db)
+            db.query(AppSetting).filter(AppSetting.key.like("health_tile_%")).delete(
+                synchronize_session=False
+            )
+            db.query(User).filter(User.email.like("cow-12-month-%")).delete(synchronize_session=False)
+        cls.keeper = create_user(
+            email="cow-12-month-keeper@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+        cls.other = create_user(
+            email="cow-12-month-other@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+
+    def _client(self, user):
+        client = dashboard.app.test_client()
+        login = client.post("/login", data={"email": user.email, "password": "test-pass-123"})
+        self.assertEqual(login.status_code, 302)
+        return client
+
+    def test_the_period_is_saved_for_that_user(self):
+        with get_session() as db:
+            self.assertEqual(health_tile_period(db, self.keeper.id), "30_days")
+            save_health_tile_period(db, self.keeper.id, "12_month")
+        with get_session() as db:
+            self.assertEqual(health_tile_period(db, self.keeper.id), "12_month")
+            self.assertEqual(health_tile_period(db, self.other.id), "30_days")
+        with self.assertRaises(ValueError):
+            with get_session() as db:
+                save_health_tile_period(db, self.keeper.id, "6_month")
+
+        client = self._client(self.keeper)
+        other = self._client(self.other)
+        self.assertEqual(client.get("/api/events/health-tile-period").get_json()["period"], "12_month")
+        saved = other.post("/api/events/health-tile-period", json={"period": "12_month"})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(other.get("/api/events/health-tile-period").get_json()["period"], "12_month")
+        back = other.post("/api/events/health-tile-period", json={"period": "30_days"})
+        self.assertEqual(back.get_json()["period"], "30_days")
+        self.assertEqual(client.get("/api/events/health-tile-period").get_json()["period"], "12_month")
+        self.assertEqual(
+            client.post("/api/events/health-tile-period", json={"period": "week"}).status_code,
+            400,
+        )
+        anon = dashboard.app.test_client()
+        self.assertEqual(anon.get("/api/events/health-tile-period").status_code, 401)
+
+        html = client.get("/").get_data(as_text=True)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        period = row.split('aria-label="Cow Health tile period"', 1)[1].split("</div>", 1)[0]
+        self.assertIn('data-health-screen="health" hidden', period)
+        self.assertIn(">30 DAYS<", period)
+        self.assertIn(">12 MONTH<", period)
+        self.assertIn('data-health-period="12_month" aria-checked="true"', period)
+        self.assertIn('data-health-period="30_days" aria-checked="false"', period)
+        self.assertLess(row.find("Cow Health tile figures"), row.find("Cow Health tile period"))
+        self.assertLess(row.find("Cow Health tile period"), row.find("Youngstock Health tile figures"))
+        self.assertEqual(row.count("data-health-period="), 2)
+        self.assertIn('fetch("/api/events/health-tile-period"', html)
+        self.assertIn('tile.closest("#home-health")', html)
+        self.assertIn("`${metric}_12_month_pct`", html)
+
+        other_html = other.get("/").get_data(as_text=True)
+        self.assertIn('data-health-period="30_days" aria-checked="true"', other_html)
+
+    def test_cow_tiles_are_in_the_new_order_with_retained_placenta(self):
+        html = self._client(self.keeper).get("/").get_data(as_text=True)
+        cow = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
+        young = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
+        order = [
+            "mortality",
+            "certs",
+            "mastitis",
+            "lameness",
+            "retained_placenta",
+            "metritis",
+            "milk_fever",
+            "pneumonia",
+            "da",
+            "foot_trim",
+        ]
+        first_farm = cow.split('class="home-farm-block"')[1]
+        positions = [first_farm.find(f'data-metric="{metric}"') for metric in order]
+        self.assertNotIn(-1, positions)
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(">Retained placenta<", first_farm)
+        self.assertIn("disease=RP", cow)
+        self.assertIn("stock=dairy", cow)
+        self.assertNotIn("retained_placenta", young)
+        self.assertNotIn("data-health-period", young)
+
+
+if __name__ == "__main__":
+    unittest.main()
