@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from services.conception_report import conception_issues
@@ -55,6 +57,12 @@ _KEYS = {
 }
 # Snapshots saved before the latest calf pneumonia notes are rebuilt once.
 _HERD_ISSUES_VERSION = "health-notes-4"
+# One home snapshot compute at a time. gthread can run several requests in
+# one process, and a second worker can run the same compute, so the lock is
+# both in-process and a Postgres advisory lock. 871001 and 871002 are the
+# startup seed locks.
+_HERD_SUMMARY_LOCK = threading.Lock()
+_HERD_SUMMARY_ADVISORY_KEY = 871003
 
 
 def _read(db: Session, name: str) -> dict[str, Any] | None:
@@ -286,6 +294,50 @@ def _save_missing_health_figures(db: Session, summary: dict[str, Any]) -> dict[s
     return _public(summary)
 
 
+def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
+    """True when this request would load the herd event history."""
+    if summary is None:
+        return True
+    return (
+        _snapshot_needs_rebuild(summary)
+        or _herd_summary_needs_heat_windows(summary)
+        or not _derived_health_saved(summary)
+    )
+
+
+def _reread_herd_summary(db: Session) -> dict[str, Any] | None:
+    """Read the snapshot again after another request may have saved it.
+
+    Commit first so this read starts a new transaction. SQLite would
+    otherwise keep the empty view from this request's first read, and a
+    rollback would drop rows the caller has already flushed.
+    """
+    db.commit()
+    return _read(db, "herd_summary")
+
+
+@contextmanager
+def _single_flight_herd_summary(db: Session):
+    """Let one thread, and one worker process, build the snapshot."""
+    with _HERD_SUMMARY_LOCK:
+        postgres = False
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            postgres = True
+            db.execute(
+                text("SELECT pg_advisory_lock(:key)"),
+                {"key": _HERD_SUMMARY_ADVISORY_KEY},
+            )
+        try:
+            yield
+        finally:
+            if postgres:
+                db.execute(
+                    text("SELECT pg_advisory_unlock(:key)"),
+                    {"key": _HERD_SUMMARY_ADVISORY_KEY},
+                )
+
+
 def stored_herd_summary(db: Session) -> dict[str, Any]:
     """Fertility and Health tiles saved by the herd import.
 
@@ -300,28 +352,33 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     rebuilding the other tiles. Percentages and the mastitis rate are
     saved with the snapshot. A later SenseHub import updates the calf
     count. Opening the page only reads what was saved. Nothing saved yet
-    is computed once and stored.
+    is computed once and stored. Threads that arrive together share that
+    one compute: the second waits, then reads what the first saved.
     """
     found = _read(db, "herd_summary")
-    if found is None:
-        _write(db, "herd_summary", build_home_herd_summary(db))
-        found = _read(db, "herd_summary")
-        if found is None:
-            return _empty_herd_summary()
+    if not _herd_summary_needs_work(found):
         return _public(found)
-    if _snapshot_needs_rebuild(found):
-        _write(db, "herd_summary", build_home_herd_summary(db))
-        found = _read(db, "herd_summary")
-    if found is None:
-        return _empty_herd_summary()
-    if _herd_summary_needs_heat_windows(found):
-        _refresh_saved_rate_windows(db, found)
-        found = _read(db, "herd_summary")
+    with _single_flight_herd_summary(db):
+        found = _reread_herd_summary(db)
+        if not _herd_summary_needs_work(found):
+            return _public(found) if found is not None else _empty_herd_summary()
+        if found is None or _snapshot_needs_rebuild(found):
+            _write(db, "herd_summary", build_home_herd_summary(db))
+            db.commit()
+            found = _read(db, "herd_summary")
         if found is None:
             return _empty_herd_summary()
-    if not _derived_health_saved(found):
-        return _save_missing_health_figures(db, _public(found))
-    return _public(found)
+        if _herd_summary_needs_heat_windows(found):
+            _refresh_saved_rate_windows(db, found)
+            db.commit()
+            found = _read(db, "herd_summary")
+            if found is None:
+                return _empty_herd_summary()
+        if not _derived_health_saved(found):
+            saved = _save_missing_health_figures(db, _public(found))
+            db.commit()
+            return saved
+        return _public(found)
 
 
 def store_sensehub_calf_tiles(db: Session) -> None:

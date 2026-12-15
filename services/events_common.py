@@ -6,7 +6,7 @@ import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from sqlalchemy import and_, case, func, literal, or_, select, text
+from sqlalchemy import and_, case, func, literal, or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
 from services.database import CowEvent, HerdBirth, HerdInventory
@@ -2912,6 +2912,86 @@ def _add_inventory_conception(
     conceptions.append((service, service, None))
 
 
+def _fertility_event_floor(prior_start: dt.date) -> dt.date:
+    """First day that can still change a fertility tile.
+
+    A cow whose day 200 falls on ``prior_start`` freshened 200 days earlier.
+    Ten extra days keep that fresh inside the scope check.
+    """
+    return prior_start - dt.timedelta(days=210)
+
+
+def _fertility_events(
+    db: Session,
+    columns: tuple,
+    *,
+    farms: list[str],
+    floor: dt.date,
+    cows: bool,
+):
+    """Fertility rows for lactations that can still change a tile.
+
+    The home snapshot used to load every breeding, pregnancy check, fresh,
+    and exit. Sold animals whose last such event is before ``floor`` cannot
+    move conception, days open, or the 100- and 200-day in-calf rates, so
+    they stay in the database and out of this list. An animal still on the
+    herd file is included, because that file can supply her fresh date.
+    """
+    if cows:
+        event_lact = CowEvent.lact >= 1
+        inventory_lact = HerdInventory.lact >= 1
+    else:
+        event_lact = CowEvent.lact == 0
+        inventory_lact = HerdInventory.lact == 0
+    shared = (
+        CowEvent.event.in_(_FERTILITY_EVENTS),
+        CowEvent.event_date.isnot(None),
+        CowEvent.farm.in_(farms),
+        event_lact,
+    )
+    # Any cow with a fertility event since the floor, plus anyone still on
+    # the herd file. Their older events stay, because the fresh that opened
+    # the lactation can be earlier than the floor. Sold cows with nothing
+    # since the floor are not in either list.
+    active = (
+        select(CowEvent.farm, CowEvent.cow_id)
+        .where(*shared, CowEvent.event_date >= floor, CowEvent.cow_id.isnot(None))
+        .distinct()
+    )
+    on_file = (
+        select(HerdInventory.farm, HerdInventory.cow_id)
+        .where(
+            HerdInventory.farm.in_(farms),
+            inventory_lact,
+            HerdInventory.cow_id.isnot(None),
+        )
+        .distinct()
+    )
+    no_number = (
+        select(CowEvent.farm, CowEvent.etag)
+        .where(
+            *shared,
+            CowEvent.event_date >= floor,
+            CowEvent.cow_id.is_(None),
+            CowEvent.etag.isnot(None),
+        )
+        .distinct()
+    )
+    return db.execute(
+        select(*columns).where(
+            *shared,
+            or_(
+                tuple_(CowEvent.farm, CowEvent.cow_id).in_(active),
+                tuple_(CowEvent.farm, CowEvent.cow_id).in_(on_file),
+                and_(
+                    CowEvent.cow_id.is_(None),
+                    tuple_(CowEvent.farm, CowEvent.etag).in_(no_number),
+                ),
+            ),
+        )
+    ).all()
+
+
 def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> dict[str, dict[str, Any]]:
     """Conception rate, days open, 100-day in calf, and 200-day not in calf.
 
@@ -2956,8 +3036,9 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
     }
     grouped: dict[tuple[str, str, int], list[tuple[dt.date, str]]] = {}
     fresh_dates: dict[tuple[str, str, int], dt.date] = {}
-    event_rows = db.execute(
-        select(
+    event_rows = _fertility_events(
+        db,
+        (
             CowEvent.farm,
             CowEvent.cow_id,
             CowEvent.etag,
@@ -2965,12 +3046,11 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
             CowEvent.event,
             CowEvent.event_date,
             CowEvent.fdat,
-        )
-        .where(CowEvent.event.in_(_FERTILITY_EVENTS))
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.lact >= 1)
-        .where(CowEvent.farm.in_(farms))
-    ).all()
+        ),
+        farms=farms,
+        floor=_fertility_event_floor(min(window[2] for window in conception_windows.values())),
+        cows=True,
+    )
     for farm, cow_id, etag, lact, event, event_date, fdat in event_rows:
         animal = _animal_identifier(cow_id, etag)
         day = _coerce_date(event_date)
@@ -3205,8 +3285,9 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
     )
     prior_end = recent_start - dt.timedelta(days=1)
 
-    event_rows = db.execute(
-        select(
+    event_rows = _fertility_events(
+        db,
+        (
             CowEvent.farm,
             CowEvent.cow_id,
             CowEvent.etag,
@@ -3215,12 +3296,11 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
             CowEvent.bdat,
             CowEvent.technician,
             CowEvent.b,
-        )
-        .where(CowEvent.event.in_(_FERTILITY_EVENTS))
-        .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.lact == 0)
-        .where(CowEvent.farm.in_(farms))
-    ).all()
+        ),
+        farms=farms,
+        floor=_fertility_event_floor(prior_start),
+        cows=False,
+    )
     grouped: dict[tuple[str, str], list[tuple[dt.date, str]]] = {}
     births: dict[tuple[str, str], dt.date] = {}
     embryo_days: dict[tuple[str, str], set[dt.date]] = {}

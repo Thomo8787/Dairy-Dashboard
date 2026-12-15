@@ -1000,7 +1000,7 @@ class FeedPageTests(unittest.TestCase):
         self.assertNotIn("15 6 * * *", block)
         web = text.split("name: dairy-dashboard", 1)[1].split("healthCheckPath:", 1)[0]
         self.assertIn(
-            "startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 2 --worker-class gthread --threads 4",
+            "startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180 --workers 1 --worker-class gthread --threads 4 --max-requests 200 --max-requests-jitter 40",
             web,
         )
 
