@@ -259,7 +259,7 @@
   let selectedShifts = new Set(["Morning", "Day", "Night"]);
   let dateList = [];
   let chart = null;
-  let loadTimer = null;
+  const chartLoads = FilterLoad.lane();
   let metrics = [];
   let rightPanCleanup = null;
 
@@ -918,11 +918,12 @@
     bindRightClickPan(chart, "xy");
   }
 
-  async function loadBoundsAndChart(resetDates) {
+  async function loadBoundsAndChart(signal, resetDates) {
     meta.textContent = "Loading…";
     try {
       const boundsRes = await fetch(
-        "/parlours/api/scatter/bounds?" + new URLSearchParams({ farm })
+        "/parlours/api/scatter/bounds?" + new URLSearchParams({ farm }),
+        { signal }
       );
       if (!boundsRes.ok) throw new Error(await boundsRes.text());
       const bounds = await boundsRes.json();
@@ -933,14 +934,15 @@
         return;
       }
       setupDateSliders(bounds.date_min, bounds.date_max, !resetDates);
-      await loadChart();
+      await loadChart(signal);
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       meta.textContent = "Failed to load";
       console.error(err);
     }
   }
 
-  async function loadChart() {
+  async function loadChart(signal) {
     const dateFrom = selectedDateFrom();
     const dateTo = selectedDateTo();
     const metric = metricSelect.value;
@@ -955,7 +957,7 @@
       shifts: [...selectedShifts].join(","),
     });
     try {
-      const res = await fetch("/parlours/api/scatter?" + params.toString());
+      const res = await fetch("/parlours/api/scatter?" + params.toString(), { signal });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.detail || "Failed to load chart");
 
@@ -997,14 +999,14 @@
       }
       renderScatterChart(data);
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       meta.textContent = err.message || "Failed to load chart";
       console.error(err);
     }
   }
 
   function scheduleLoad() {
-    if (loadTimer) clearTimeout(loadTimer);
-    loadTimer = setTimeout(() => loadChart(), 150);
+    chartLoads.schedule((signal) => loadChart(signal));
   }
 
   farmSlicer.addEventListener("click", (e) => {
@@ -1017,7 +1019,7 @@
     btn.classList.add("selected");
     btn.setAttribute("aria-pressed", "true");
     farm = btn.dataset.value;
-    loadBoundsAndChart(true);
+    chartLoads.schedule((signal) => loadBoundsAndChart(signal, true));
   });
 
   shiftSlicer.addEventListener("click", (e) => {
@@ -1067,7 +1069,7 @@
   resetZoomBtn.addEventListener("click", resetZoom);
 
   initMetrics()
-    .then(() => loadBoundsAndChart(true))
+    .then(() => chartLoads.now((signal) => loadBoundsAndChart(signal, true)))
     .catch((err) => {
       meta.textContent = "Failed to load metrics";
       console.error(err);

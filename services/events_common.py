@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import and_, case, func, literal, or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
-from services.database import CowEvent, HerdBirth, HerdInventory
+from services.database import BreedingSireClassification, CowEvent, HerdBirth, HerdInventory
 from services.farms import HERD_FARM_OPTIONS
 from services.breeding_sires import classify_semen_type, load_sire_overrides, normalize_sire_code
 from services.conception_matches import load_matches
@@ -1474,7 +1474,27 @@ def _breeding_table_key(semen_type: str, stock_group: str) -> str:
     return "unknown"
 
 
-def _fetch_breeding_records(
+def _breeding_semen_type_expr():
+    """Same rules as classify_semen_type, evaluated in the database.
+
+    A trimmed remark ending in .b / .s wins over a saved override. Anything
+    else uses the override whose sire code is the trimmed remark, or unknown.
+    """
+    remark_key = func.trim(CowEvent.remark)
+    remark_lower = func.lower(remark_key)
+    return case(
+        (remark_lower.like("%.b"), "beef"),
+        (remark_lower.like("%.s"), "dairy"),
+        else_=func.coalesce(BreedingSireClassification.semen_type, "unknown"),
+    )
+
+
+def _breeding_stock_group_expr():
+    """Lactation 0 is youngstock. A missing lactation stays with the cows."""
+    return case((CowEvent.lact == 0, "youngstock"), else_="cows")
+
+
+def _fetch_breeding_counts(
     db: Session,
     *,
     selected_farms: list[str],
@@ -1482,35 +1502,53 @@ def _fetch_breeding_records(
     effective_to: dt.date,
     selected_parity_groups: list[str] | None,
     fiscal_year: int | None,
-) -> list[tuple[str, str, str, dt.date, int | None]]:
+) -> list[tuple[str, str, str, str, int]]:
+    """Count breedings by month, farm, semen and stock group.
+
+    The graph used to pull every BRED row into Python. A slider drag started
+    one of those loads per notch, and each one held the whole window.
+    """
+    semen_type = _breeding_semen_type_expr()
+    stock_group = _breeding_stock_group_expr()
+    remark_key = func.trim(CowEvent.remark)
     query = (
         select(
             CowEvent.month_label,
             CowEvent.farm,
-            CowEvent.remark,
-            CowEvent.event_date,
-            CowEvent.lact,
+            semen_type,
+            stock_group,
+            func.count(),
+        )
+        .select_from(CowEvent)
+        .outerjoin(
+            BreedingSireClassification,
+            BreedingSireClassification.sire_code == remark_key,
         )
         .where(CowEvent.event == "BRED")
         .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.month_label.isnot(None))
+        .where(CowEvent.month_label != "")
         .where(CowEvent.farm.in_(selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
+        .group_by(CowEvent.month_label, CowEvent.farm, semen_type, stock_group)
     )
     query = _apply_parity_groups(query, selected_parity_groups)
     query = _apply_fiscal_year(query, fiscal_year)
     rows = db.execute(query).all()
-    result: list[tuple[str, str, str, dt.date, int | None]] = []
-    for month_label, farm, remark, event_date, lact in rows:
-        if not month_label or farm not in selected_farms or event_date is None:
+    result: list[tuple[str, str, str, str, int]] = []
+    for month_label, farm, semen, stock, count in rows:
+        if not month_label or farm not in selected_farms:
             continue
-        if hasattr(event_date, "date"):
-            event_date = event_date.date()
-        try:
-            lact_value = int(lact) if lact is not None else None
-        except (TypeError, ValueError):
-            lact_value = None
-        result.append((str(month_label), str(farm), str(remark or ""), event_date, lact_value))
+        result.append(
+            (
+                str(month_label),
+                str(farm),
+                str(semen or "unknown"),
+                str(stock or "cows"),
+                int(count or 0),
+            )
+        )
     return result
 
 
@@ -1885,8 +1923,7 @@ def _build_breedings_bundle(
     list[dict[str, Any]],
     dict[str, dict[str, int]],
 ]:
-    overrides = load_sire_overrides(db)
-    records = _fetch_breeding_records(
+    counts = _fetch_breeding_counts(
         db,
         selected_farms=selected_farms,
         effective_from=effective_from,
@@ -1908,17 +1945,17 @@ def _build_breedings_bundle(
         farm: {name: 0 for name in BREEDINGS_SEMEN_ORDER} for farm in selected_farms
     }
 
-    for month_label, farm, remark, event_date, lact in records:
-        semen_type = classify_semen_type(remark, overrides)
-        stock_group = _breeding_stock_group(lact)
+    for month_label, farm, semen_type, stock_group, count in counts:
+        if count <= 0:
+            continue
         if farm in available_farm_totals and semen_type in available_farm_totals[farm]:
-            available_farm_totals[farm][semen_type] += 1
+            available_farm_totals[farm][semen_type] += count
         if semen_type not in allowed_semen:
             continue
 
         farm_pivot.setdefault(month_label, _farm_zero_counts())
         if farm in farm_pivot[month_label]:
-            farm_pivot[month_label][farm] += 1
+            farm_pivot[month_label][farm] += count
 
         table_key = _breeding_table_key(semen_type, stock_group)
         series_key = _breeding_series_key(semen_type, stock_group)
@@ -1928,15 +1965,15 @@ def _build_breedings_bundle(
             farm, {name: 0 for name in BREEDINGS_TABLE_COLUMNS}
         )
         if table_key in semen_table_pivot[month_label][farm]:
-            semen_table_pivot[month_label][farm][table_key] += 1
+            semen_table_pivot[month_label][farm][table_key] += count
         if farm in semen_farm_totals and series_key in semen_farm_totals[farm]:
-            semen_farm_totals[farm][series_key] += 1
+            semen_farm_totals[farm][series_key] += count
 
         if series_key in BREEDINGS_CHART_SERIES:
             semen_chart_pivot.setdefault(
                 month_label, {name: 0 for name in BREEDINGS_CHART_SERIES}
             )
-            semen_chart_pivot[month_label][series_key] += 1
+            semen_chart_pivot[month_label][series_key] += count
 
     table_rows: list[dict[str, Any]] = []
     for month_start in _iter_month_starts(effective_from, effective_to):

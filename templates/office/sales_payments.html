@@ -596,7 +596,18 @@
     let monthList = [];
     let dateBounds = null;
     let loadController = null;
-    let dateLoadTimer = null;
+    const paymentLoads = FilterLoad.lane();
+
+    function bindRequestAbort(signal) {
+      if (!signal || !loadController) return;
+      if (signal.aborted) {
+        loadController.abort();
+        return;
+      }
+      signal.addEventListener("abort", () => {
+        if (loadController) loadController.abort();
+      }, { once: true });
+    }
     let loadingCount = 0;
     let highlightEtag = null;
     let appliedCowId = "";
@@ -668,7 +679,7 @@
             other.classList.toggle("selected", active);
             other.setAttribute("aria-pressed", active ? "true" : "false");
           });
-          refreshFilters(false);
+          requestFilters(false);
         });
       });
     }
@@ -699,7 +710,7 @@
           if (selected && count <= minSelected) return;
           btn.classList.toggle("selected", !selected);
           btn.setAttribute("aria-pressed", btn.classList.contains("selected") ? "true" : "false");
-          refreshFilters(true);
+          requestFilters(true);
         });
       });
     }
@@ -1203,11 +1214,11 @@
       renderTable();
     }
 
-    async function loadFilterOptions() {
+    async function loadFilterOptions(signal) {
       const farms = selectedFarms();
       const reasons = selectedReasons();
       if (!farms.length || !reasons.length) return null;
-      const res = await fetch(`/office/api/sales-payments/filter-options?${buildFilterOptionsParams()}`);
+      const res = await fetch(`/office/api/sales-payments/filter-options?${buildFilterOptionsParams()}`, { signal });
       if (!res.ok) return null;
       const data = await res.json();
       renderDestOptions(data.dest_options || []);
@@ -1216,7 +1227,7 @@
 
     let reloadToken = null;
 
-    async function fetchRows(dateOverride = null, { manageLoading = true, keepExisting = false, ownedReload = null } = {}) {
+    async function fetchRows(dateOverride = null, { manageLoading = true, keepExisting = false, ownedReload = null, signal = null } = {}) {
       if (ownedReload == null) reloadToken = null;
       const farms = selectedFarms();
       const reasons = selectedReasons();
@@ -1245,6 +1256,7 @@
       }
       if (loadController) loadController.abort();
       loadController = new AbortController();
+      bindRequestAbort(signal);
       if (manageLoading) setLoading(true);
       try {
         const useDateRange = dateOverride || monthList.length > 0;
@@ -1285,11 +1297,11 @@
       }
     }
 
-    async function refreshFilters(resetDateRange = true) {
+    async function refreshFilters(resetDateRange = true, signal) {
       const farms = selectedFarms();
       const reasons = selectedReasons();
       if (!farms.length || !reasons.length) {
-        await fetchRows();
+        await fetchRows(null, { signal });
         return;
       }
       setLoading(true);
@@ -1298,23 +1310,27 @@
           ? provisionalLastTwelveMonthsRange()
           : getSliderDateRange();
         const [, bounds] = await Promise.all([
-          fetchRows(provisionalRange, { manageLoading: false }),
-          loadFilterOptions(),
+          fetchRows(provisionalRange, { manageLoading: false, signal }),
+          loadFilterOptions(signal),
         ]);
+        if (signal && signal.aborted) return;
         if (bounds) syncDateBounds(bounds, resetDateRange, resetDateRange);
         else if (resetDateRange) syncDateBounds(null, true, false);
         const actualRange = getSliderDateRange();
         if (rangesDiffer(provisionalRange, actualRange)) {
-          await fetchRows(null, { manageLoading: false });
+          await fetchRows(null, { manageLoading: false, signal });
         }
       } finally {
         setLoading(false);
       }
     }
 
+    function requestFilters(resetDateRange = true) {
+      return paymentLoads.schedule((signal) => refreshFilters(resetDateRange, signal));
+    }
+
     function scheduleRowsReload() {
-      if (dateLoadTimer) clearTimeout(dateLoadTimer);
-      dateLoadTimer = setTimeout(() => fetchRows(), 250);
+      paymentLoads.schedule((signal) => fetchRows(null, { signal }));
     }
 
     function removeRowsByPaymentKeys(items) {
@@ -1713,7 +1729,7 @@
         tab.setAttribute("aria-selected", active ? "true" : "false");
       });
       selectedKeys.clear();
-      refreshFilters(true);
+      requestFilters(true);
     }
 
     function searchByCowId() {
@@ -1731,7 +1747,7 @@
       document.getElementById("cow-id-search").value = "";
       appliedCowId = "";
       highlightEtag = null;
-      refreshFilters(true);
+      requestFilters(true);
     }
 
     function readUrlParams() {
@@ -1784,7 +1800,7 @@
     document.querySelectorAll(".view-tab").forEach(tab => {
       tab.addEventListener("click", () => setStatus(tab.dataset.status));
     });
-    document.getElementById("dest-select").addEventListener("change", () => refreshFilters(true));
+    document.getElementById("dest-select").addEventListener("change", () => requestFilters(true));
     document.getElementById("clear-filters-btn").addEventListener("click", clearFilters);
     document.getElementById("cow-id-search-btn").addEventListener("click", searchByCowId);
     document.getElementById("cow-id-search").addEventListener("keydown", event => {
@@ -1832,7 +1848,7 @@
         }
         return;
       }
-      await refreshFilters(true);
+      await paymentLoads.now((signal) => refreshFilters(true, signal));
     })();
 
     {% if can_import %}

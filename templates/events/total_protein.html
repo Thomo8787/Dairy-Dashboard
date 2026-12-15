@@ -659,7 +659,7 @@
       renderSummaryPanel(`summary-${chartPrefix}`, title, block, targets);
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const breeds = selectedBreeds();
       const empty = document.getElementById("empty-state");
@@ -687,7 +687,8 @@
       if (birthRange.birth_from) params.set("birth_from", birthRange.birth_from);
       if (birthRange.birth_to) params.set("birth_to", birthRange.birth_to);
 
-      const res = await fetch(`/events/api/total-protein?${params}`);
+      const res = await fetch(`/events/api/total-protein?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         empty.style.display = "";
         empty.textContent = "Failed to load Total Protein data.";
@@ -703,7 +704,7 @@
         if (!dateBoundsInitialized) {
           syncDateControls(data.birth_bounds, true, true);
           dateBoundsInitialized = true;
-          loadReport();
+          loadReport.now();
           return;
         }
       }
@@ -748,7 +749,7 @@
 
       document.querySelector("#stp-row-total .stp-chart-side h3").textContent = combinedTitle;
       renderFarmRow("stp-row-total", "total", "total", combinedTitle, data.total, data.categories, data.targets, true);
-    }
+    });
 
     function clearFilters() {
       resetFarmSlicers();

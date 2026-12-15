@@ -279,7 +279,7 @@
   let selectedShifts = new Set(["Morning", "Day", "Night"]);
   let dateList = [];
   let chart = null;
-  let loadTimer = null;
+  const chartLoads = FilterLoad.lane();
 
   function isoFromParts(y, m, d) {
     return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -486,11 +486,12 @@
     });
   }
 
-  async function loadBoundsAndChart(resetDates) {
+  async function loadBoundsAndChart(signal, resetDates) {
     meta.textContent = "Loading…";
     try {
       const boundsRes = await fetch(
-        "/parlours/api/efficiency/bounds?" + new URLSearchParams({ farm })
+        "/parlours/api/efficiency/bounds?" + new URLSearchParams({ farm }),
+        { signal }
       );
       if (!boundsRes.ok) throw new Error(await boundsRes.text());
       const bounds = await boundsRes.json();
@@ -502,14 +503,15 @@
         return;
       }
       setupDateSliders(bounds.date_min, bounds.date_max, !resetDates);
-      await loadChart();
+      await loadChart(signal);
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       meta.textContent = "Failed to load";
       console.error(err);
     }
   }
 
-  async function loadChart() {
+  async function loadChart(signal) {
     const dateFrom = selectedDateFrom();
     const dateTo = selectedDateTo();
     if (!dateFrom || !dateTo) return;
@@ -525,7 +527,7 @@
       ma_window: String(window),
     });
     try {
-      const res = await fetch("/parlours/api/efficiency?" + params.toString());
+      const res = await fetch("/parlours/api/efficiency?" + params.toString(), { signal });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.detail || "Failed to load rotation");
       const shiftLabel =
@@ -557,14 +559,14 @@
       }
       renderChart(data);
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       meta.textContent = err.message || "Failed to load rotation";
       console.error(err);
     }
   }
 
   function scheduleLoad() {
-    if (loadTimer) clearTimeout(loadTimer);
-    loadTimer = setTimeout(() => loadChart(), 150);
+    chartLoads.schedule((signal) => loadChart(signal));
   }
 
   farmSlicer.addEventListener("click", (e) => {
@@ -577,7 +579,7 @@
     btn.classList.add("selected");
     btn.setAttribute("aria-pressed", "true");
     farm = btn.dataset.value;
-    loadBoundsAndChart(true);
+    chartLoads.schedule((signal) => loadBoundsAndChart(signal, true));
   });
 
   shiftSlicer.addEventListener("click", (e) => {
@@ -614,7 +616,7 @@
   maWindow.addEventListener("change", scheduleLoad);
   resetZoomBtn.addEventListener("click", resetZoom);
 
-  loadBoundsAndChart(true);
+  chartLoads.now((signal) => loadBoundsAndChart(signal, true));
 })();
 </script>
 {% endblock %}

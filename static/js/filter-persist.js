@@ -74,7 +74,6 @@
     if (farms.length) saveFarms(farms);
   }
 
-  const CLICK_HOLD_MS = 300;
   const multiSelectGroups = new Set(
     [...document.querySelectorAll(".farm-slicer")].filter(isAllSelected)
   );
@@ -92,9 +91,6 @@
     });
   });
 
-  let committingClick = false;
-  let pendingClick = null;
-
   function slicerButton(event) {
     const btn = event.target.closest(".farm-slicer .slicer-btn, .reason-slicer .slicer-btn");
     if (!btn) return null;
@@ -104,9 +100,7 @@
   }
 
   function commitClick(btn) {
-    committingClick = true;
     btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    committingClick = false;
   }
 
   function selectAllFarms(group) {
@@ -142,26 +136,15 @@
 
   restore();
 
-  document.addEventListener("click", (event) => {
-    if (committingClick) return;
-    const hit = slicerButton(event);
-    if (!hit) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    clearTimeout(pendingClick);
-    pendingClick = setTimeout(() => {
-      pendingClick = null;
-      commitClick(hit.btn);
-    }, CLICK_HOLD_MS);
-  }, true);
-
+  // Clicks apply immediately. Holding them used to keep only the last farm
+  // in a quick burst, so deselecting three farms changed just one. The
+  // page loader is debounced in filter-load.js; this listener only handles
+  // double-click "only this farm / reason".
   document.addEventListener("dblclick", (event) => {
     const hit = slicerButton(event);
     if (!hit) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    clearTimeout(pendingClick);
-    pendingClick = null;
     hit.group.querySelectorAll(".slicer-btn").forEach((btn) => {
       btn.classList.remove("selected");
       btn.setAttribute("aria-pressed", "false");

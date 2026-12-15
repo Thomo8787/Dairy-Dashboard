@@ -883,7 +883,7 @@
       updateViewVisibility();
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const categories = selectedCategories();
       const empty = document.getElementById("empty-state");
@@ -926,7 +926,8 @@
         )
       );
 
-      const res = await fetch(`/events/api/births?${params}`);
+      const res = await fetch(`/events/api/births?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         empty.style.display = "";
         empty.textContent = "Failed to load births data.";
@@ -951,7 +952,7 @@
           syncDateControls(data.date_bounds, true, !fiscalYear);
           dateBoundsInitialized = true;
           if (!fiscalYear) {
-            loadReport();
+            loadReport.now();
             return;
           }
         } else {
@@ -979,7 +980,7 @@
       stack.classList.remove("hidden");
       lastReportData = data;
       renderReport(data);
-    }
+    });
 
     document.querySelectorAll('input[name="view-mode"]').forEach(input => {
       input.addEventListener("change", () => {

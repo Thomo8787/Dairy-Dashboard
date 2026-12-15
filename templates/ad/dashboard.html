@@ -243,8 +243,10 @@
   toSlider.addEventListener("input", show);
   function commit() {
     show();
-    if (fromValue.value === selectedFrom && toValue.value === selectedTo) return;
-    form.submit();
+    FilterLoad.schedule(() => {
+      if (fromValue.value === selectedFrom && toValue.value === selectedTo) return;
+      form.submit();
+    });
   }
   fromSlider.addEventListener("change", commit);
   toSlider.addEventListener("change", commit);

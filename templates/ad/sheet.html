@@ -175,7 +175,11 @@
   show();
   fromSlider.addEventListener("input", show);
   toSlider.addEventListener("input", show);
-  fromSlider.addEventListener("change", () => form.submit());
-  toSlider.addEventListener("change", () => form.submit());
+  function commitRange() {
+    show();
+    FilterLoad.schedule(() => form.submit());
+  }
+  fromSlider.addEventListener("change", commitRange);
+  toSlider.addEventListener("change", commitRange);
 </script>
 {% endblock %}

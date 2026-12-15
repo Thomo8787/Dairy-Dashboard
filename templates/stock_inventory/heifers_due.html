@@ -569,7 +569,7 @@
       });
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const empty = document.getElementById("empty-state");
       const graphView = document.getElementById("graph-view");
@@ -589,7 +589,8 @@
 
       const params = appendDateParams(appendFarmParams(new URLSearchParams()));
 
-      const res = await fetch(`/stock-inventory/api/heifers-due?${params}`);
+      const res = await fetch(`/stock-inventory/api/heifers-due?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         empty.style.display = "";
         empty.textContent = "Failed to load heifers due data.";
@@ -633,7 +634,7 @@
       if (viewMode() === "graph") {
         renderChart(data);
       }
-    }
+    });
 
     document.querySelectorAll('input[name="view-mode"]').forEach(radio => {
       radio.addEventListener("change", () => {

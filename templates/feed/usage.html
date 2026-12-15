@@ -64,7 +64,7 @@
   <form class="feed-toolbar" method="get" action="{{ url_for('feed_usage') }}">
     <label>
       Month
-      <select name="month" onchange="this.form.submit()">
+      <select name="month" onchange="FilterLoad.submit(this.form)">
         {% for month in months %}
           <option value="{{ month.value }}" {% if month.value == report.month %}selected{% endif %}>{{ month.label }}</option>
         {% endfor %}
@@ -73,7 +73,7 @@
     {% if report.farms|length > 1 %}
       <label>
         Farm
-        <select name="farm" onchange="this.form.submit()">
+        <select name="farm" onchange="FilterLoad.submit(this.form)">
           <option value="" {% if not report.selected_farm %}selected{% endif %}>All farms</option>
           {% for farm in report.farms %}
             <option value="{{ farm }}" {% if farm == report.selected_farm %}selected{% endif %}>{{ farm }}</option>

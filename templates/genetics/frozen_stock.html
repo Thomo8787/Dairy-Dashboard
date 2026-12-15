@@ -227,7 +227,6 @@
     const sire1Status = document.getElementById("sire1Status");
     const sire2Status = document.getElementById("sire2Status");
     const addStock = stockForm.querySelector("button[type=submit]");
-    let parentTimer = null;
     let parentCheck = 0;
     function showParent(el, message, kind) {
       if (!message) {
@@ -240,7 +239,7 @@
       el.textContent = message;
       el.className = "parent-check wide " + kind;
     }
-    async function checkParents() {
+    async function checkParents(signal) {
       const check = ++parentCheck;
       const params = new URLSearchParams({
         dam: damInput.value.trim(),
@@ -249,8 +248,8 @@
         sire_2: sire2Input.value.trim(),
         sire_2_hbn: sire2Hbn.value,
       });
-      const response = await fetch("{{ url_for('genetics_api_stock_parents') }}?" + params);
-      if (!response.ok || check !== parentCheck) return;
+      const response = await fetch("{{ url_for('genetics_api_stock_parents') }}?" + params, { signal });
+      if (!response.ok || check !== parentCheck || (signal && signal.aborted)) return;
       const data = await response.json();
       if (check !== parentCheck) return;
       const dam = data.dam || {};
@@ -262,8 +261,7 @@
       addStock.disabled = Boolean(data.blocked);
     }
     function scheduleParents() {
-      clearTimeout(parentTimer);
-      parentTimer = setTimeout(checkParents, 250);
+      FilterLoad.schedule((signal) => checkParents(signal));
     }
     [damInput, sire1Input, sire2Input].forEach((input) => {
       input.addEventListener("input", scheduleParents);

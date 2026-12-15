@@ -584,11 +584,15 @@
     });
   }
 
-  async function loadReconcile() {
+  const loadReconcile = FilterLoad.wrap(async (signal) => {
     const requestedFarm = farm;
     const seq = ++reconcileSeq;
     if (reconcileAbort) reconcileAbort.abort();
     reconcileAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (signal) {
+      if (signal.aborted) reconcileAbort.abort();
+      else signal.addEventListener("abort", () => reconcileAbort.abort(), { once: true });
+    }
     metaLine.textContent = "Loading…";
     try {
       const qs = farmParams();
@@ -632,7 +636,7 @@
       metaLine.textContent = "Could not load reconcile data.";
       renderTables();
     }
-  }
+  });
 
   async function runSync() {
     if (!CAN_SYNC || !syncBtn) return;

@@ -151,10 +151,12 @@
       `).join("");
     }
 
-    async function loadReport(name) {
+    const loadReport = FilterLoad.wrap(async (signal, name) => {
       const url = name ? `/api/sensehub?name=${encodeURIComponent(name)}` : "/api/sensehub";
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
+      if (signal.aborted) return;
       const payload = await res.json();
+      if (signal.aborted) return;
       selectedName = payload.selected;
       const farm = payload.farm_name ? `${payload.farm_name} (${payload.farm_id})` : (payload.farm_id || "SenseHub");
       metaEl.textContent = payload.latest_import
@@ -165,7 +167,7 @@
       }
       renderList(payload);
       renderTable(payload);
-    }
+    });
 
     async function pollStatus() {
       const res = await fetch("/api/sensehub/import/status");

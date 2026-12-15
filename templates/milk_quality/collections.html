@@ -1270,12 +1270,13 @@
     }).join("");
   }
 
-  async function loadResults(options = {}) {
+  const loadResults = FilterLoad.wrap(async (signal, options = {}) => {
     if (!options.keepMessage) showMessage("");
     document.getElementById("meta-line").textContent = "Loading…";
     try {
       const res = await fetch("/milk-quality/api/results?" + buildQuery(), {
         cache: "no-store",
+        signal,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to load collections");
@@ -1289,12 +1290,13 @@
       renderTable();
       renderCharts();
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       document.getElementById("meta-line").textContent = "";
       document.getElementById("table-body").innerHTML =
         '<tr><td colspan="19" class="empty-state">Could not load collections.</td></tr>';
       showMessage(err.message || String(err), true);
     }
-  }
+  });
 
   document.querySelectorAll(".farm-slicer .slicer-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

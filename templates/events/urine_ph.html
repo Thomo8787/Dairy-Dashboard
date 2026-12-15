@@ -599,7 +599,7 @@
       renderSummaryPanel(`summary-${chartPrefix}`, title, block, targets);
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const empty = document.getElementById("empty-state");
       const stack = document.getElementById("charts-stack");
@@ -618,7 +618,8 @@
       if (eventRange.event_from) params.set("event_from", eventRange.event_from);
       if (eventRange.event_to) params.set("event_to", eventRange.event_to);
 
-      const res = await fetch(`/events/api/urine-ph?${params}`);
+      const res = await fetch(`/events/api/urine-ph?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         empty.style.display = "";
         empty.textContent = "Failed to load Urine PH data.";
@@ -634,7 +635,7 @@
         if (!dateBoundsInitialized && data.event_bounds.min && data.event_bounds.max) {
           syncDateControls(data.event_bounds, true, true);
           dateBoundsInitialized = true;
-          loadReport();
+          loadReport.now();
           return;
         }
       }
@@ -680,7 +681,7 @@
 
       document.querySelector("#stp-row-total .stp-chart-side h3").textContent = combinedTitle;
       renderFarmRow("stp-row-total", "total", "total", combinedTitle, data.total, data.categories, data.targets, true);
-    }
+    });
 
     function clearFilters() {
       resetFarmSlicers();

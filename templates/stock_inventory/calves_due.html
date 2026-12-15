@@ -761,7 +761,7 @@
       });
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const breeds = selectedBreeds();
       const empty = document.getElementById("empty-state");
@@ -795,7 +795,8 @@
 
       const params = appendDateParams(appendBreedParams(appendFarmParams(new URLSearchParams())));
 
-      const res = await fetch(`/stock-inventory/api/calves-due?${params}`);
+      const res = await fetch(`/stock-inventory/api/calves-due?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         empty.style.display = "";
         empty.textContent = "Failed to load calves due data.";
@@ -843,7 +844,7 @@
       if (viewMode() === "graph") {
         renderChart(data);
       }
-    }
+    });
 
     document.querySelectorAll('input[name="view-mode"]').forEach(radio => {
       radio.addEventListener("change", () => {

@@ -559,7 +559,7 @@
     }).join("");
   }
 
-  async function load() {
+  const load = FilterLoad.wrap(async (signal) => {
     const token = ++loadToken;
     farm = selectedFarm();
     const from = dateFromInput.value;
@@ -581,19 +581,19 @@
       date_to: to,
     });
     try {
-      const res = await fetch(`/parlours/api/stall-issues?${params}`);
+      const res = await fetch(`/parlours/api/stall-issues?${params}`, { signal });
       const data = await res.json().catch(() => ({}));
-      if (token !== loadToken) return;
+      if (signal.aborted || token !== loadToken) return;
       if (!res.ok) {
         metaLine.textContent = data.error || data.detail || "Failed to load stall issues.";
         return;
       }
       render(data);
     } catch (err) {
-      if (token !== loadToken) return;
+      if (FilterLoad.isAbort(err) || signal.aborted || token !== loadToken) return;
       metaLine.textContent = "Failed to load stall issues.";
     }
-  }
+  });
 
   tableBody.addEventListener("click", (event) => {
     const row = event.target.closest("tr.stall-row");

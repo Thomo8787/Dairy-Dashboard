@@ -540,7 +540,7 @@
       });
     }
 
-    async function loadReport() {
+    const loadReport = FilterLoad.wrap(async (signal) => {
       const farms = selectedFarms();
       const empty = document.getElementById("empty-state");
       const graphView = document.getElementById("graph-view");
@@ -564,7 +564,8 @@
       params.set("min_age", String(minAge));
       params.set("max_age", String(maxAge));
 
-      const res = await fetch(`/stock-inventory/api/heifer-inventory?${params}`);
+      const res = await fetch(`/stock-inventory/api/heifer-inventory?${params}`, { signal });
+      if (signal.aborted) return;
       if (!res.ok) {
         empty.style.display = "";
         empty.textContent = "Failed to load heifer inventory data.";
@@ -610,7 +611,7 @@
       if (viewMode() === "graph") {
         renderChart(data);
       }
-    }
+    });
 
     document.querySelectorAll('input[name="view-mode"]').forEach(radio => {
       radio.addEventListener("change", () => {

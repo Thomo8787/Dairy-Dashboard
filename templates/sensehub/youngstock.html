@@ -746,14 +746,16 @@
       });
     }
 
-    async function loadList() {
+    const loadList = FilterLoad.wrap(async (signal) => {
       const threshold = thresholdEl.value || String(DEFAULT_THRESHOLD);
       const params = new URLSearchParams({ threshold });
       if (TREATED_WITHIN_DAYS != null) {
         params.set("treated_within_days", String(TREATED_WITHIN_DAYS));
       }
-      const res = await fetch(`/api/sensehub/youngstock?${params}`);
+      const res = await fetch(`/api/sensehub/youngstock?${params}`, { signal });
+      if (signal.aborted) return;
       const payload = await res.json();
+      if (signal.aborted) return;
       const treatedBit = TREATED_WITHIN_DAYS != null
         ? ` treated in the last ${TREATED_WITHIN_DAYS} days`
         : "";
@@ -765,7 +767,7 @@
       sortKey = "etag4";
       sortDir = "asc";
       renderTable();
-    }
+    });
 
     async function openCalf(animalId) {
       const token = ++openToken;

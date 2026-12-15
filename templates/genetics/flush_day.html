@@ -197,7 +197,6 @@
       const recipientHerd = document.getElementById("recipientHerd");
       const recipientDay = document.getElementById("recipientDay");
       const addButton = dialog.querySelector("button[type=submit]");
-      let dayTimer = null;
       let dayCheck = 0;
       function showHerd(data) {
         if (!data.inventory) {
@@ -210,7 +209,7 @@
         recipientHerd.textContent = data.inventory;
         recipientHerd.className = data.found ? "recipient-herd is-found" : "recipient-herd is-missing";
       }
-      async function checkRecipientDay() {
+      async function checkRecipientDay(signal) {
         const recipientId = recipientInput.value.trim();
         const check = ++dayCheck;
         if (!recipientId) {
@@ -225,8 +224,8 @@
           batch_id: "{{ flush.id }}",
           recipient_id: recipientId,
         });
-        const response = await fetch(`{{ url_for('genetics_api_recipient_day') }}?${params}`);
-        if (!response.ok || check !== dayCheck) return;
+        const response = await fetch(`{{ url_for('genetics_api_recipient_day') }}?${params}`, { signal });
+        if (!response.ok || check !== dayCheck || (signal && signal.aborted)) return;
         const data = await response.json();
         if (check !== dayCheck) return;
         showHerd(data);
@@ -241,8 +240,7 @@
         addButton.disabled = false;
       }
       recipientInput.addEventListener("input", () => {
-        clearTimeout(dayTimer);
-        dayTimer = setTimeout(checkRecipientDay, 250);
+        FilterLoad.schedule((signal) => checkRecipientDay(signal));
       });
       if (opener && !opener.disabled && dialog.showModal) {
         opener.addEventListener("click", () => dialog.showModal());

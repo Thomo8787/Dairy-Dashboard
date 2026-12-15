@@ -280,7 +280,7 @@
     return farms.join(", ");
   }
 
-  async function load() {
+  const load = FilterLoad.wrap(async (signal) => {
     const token = ++requestId;
     const farms = selectedFarms();
     const rendered = (host.dataset.farms || "").split(",").filter(Boolean);
@@ -293,19 +293,19 @@
     const params = new URLSearchParams();
     farms.forEach((farm) => params.append("farm", farm));
     try {
-      const res = await fetch("/fertility/api/pregnancy-rates?" + params.toString());
+      const res = await fetch("/fertility/api/pregnancy-rates?" + params.toString(), { signal });
       const data = await res.json().catch(() => ({}));
-      if (token !== requestId) return;
+      if (signal.aborted || token !== requestId) return;
       if (!res.ok) throw new Error(data.error || "Could not load 21-day rates");
       const tables = data.tables || [];
       host.innerHTML = tables.map(tableHtml).join("");
       host.dataset.farms = tables.map((table) => table.farm).join(",");
       status.textContent = describe(tables.map((table) => table.farm));
     } catch (err) {
-      if (token !== requestId) return;
+      if (FilterLoad.isAbort(err) || signal.aborted || token !== requestId) return;
       status.textContent = err.message || "Could not load 21-day rates";
     }
-  }
+  });
 
   farmSlicer.addEventListener("click", (event) => {
     const btn = event.target.closest(".slicer-btn");

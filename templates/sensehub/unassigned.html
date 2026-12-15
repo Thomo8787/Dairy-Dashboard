@@ -293,16 +293,18 @@
       emptyEl.hidden = (animals || []).length > 0;
     }
 
-    async function loadList() {
+    const loadList = FilterLoad.wrap(async (signal) => {
       const categories = selectedCategories();
       const query = categories.map((item) => `category=${encodeURIComponent(item)}`).join("&");
-      const res = await fetch(`/api/sensehub/unassigned${query ? `?${query}` : ""}`);
+      const res = await fetch(`/api/sensehub/unassigned${query ? `?${query}` : ""}`, { signal });
+      if (signal.aborted) return;
       const payload = await res.json();
+      if (signal.aborted) return;
       animals = payload.animals || [];
       metaEl.textContent = `${payload.count ?? animals.length} calf(s) not assigned (missing SCR tag, or SenseHub ID not in inventory).`;
       markSortHeaders();
       renderRows(sortedAnimals());
-    }
+    });
 
     async function saveScrTag(input, statusEl) {
       if (!input || !input.dataset.key) return;

@@ -350,7 +350,7 @@
     }).join("");
   }
 
-  async function load() {
+  const load = FilterLoad.wrap(async (signal) => {
     meta.textContent = "Loading…";
     updateDateLabels();
     const params = new URLSearchParams();
@@ -365,15 +365,17 @@
     if (monthList[lo]) params.set("date_from", monthToDateFrom(monthList[lo]));
     if (monthList[hi]) params.set("date_to", monthToDateTo(monthList[hi]));
     try {
-      const res = await fetch("/milk-quality/api/milk-per-cow?" + params.toString());
+      const res = await fetch("/milk-quality/api/milk-per-cow?" + params.toString(), { signal });
       const data = await res.json().catch(() => ({}));
+      if (signal.aborted) return;
       if (!res.ok) throw new Error(data.error || "Failed to load milk per cow");
       render(data);
     } catch (err) {
+      if (FilterLoad.isAbort(err)) return;
       meta.textContent = err.message || "Failed to load milk per cow";
       host.innerHTML = '<div class="table-wrap"><table class="mpc-table"><tbody><tr><td class="empty-state">Could not load the table.</td></tr></tbody></table></div>';
     }
-  }
+  });
 
   farmSlicer.addEventListener("click", (e) => {
     const btn = e.target.closest(".slicer-btn");
