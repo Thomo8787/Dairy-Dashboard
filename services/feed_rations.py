@@ -246,15 +246,31 @@ def _pen_view(record: FeedRateRecord) -> dict[str, Any]:
     }
 
 
+def pen_identity(name: str | None) -> str | None:
+    """Key for one pen gauge. A blank name is not a pen.
+
+    A second feed of the same pen is the same gauge, even when that feed
+    differs only by case or spacing.
+    """
+    text = " ".join((name or "").split())
+    if not text:
+        return None
+    return text.casefold()
+
+
+def group_label(group_id: str) -> str:
+    return _GROUP_LABELS.get(group_id, group_id)
+
+
 def _pen_key(name: str | None, index: int) -> str:
     """Same pen, even if the second feed differs only by case or spacing.
 
     A blank name is not a pen, so those rows stay separate.
     """
-    text = " ".join((name or "").split())
-    if not text:
+    identity = pen_identity(name)
+    if identity is None:
         return f"\0{index}"
-    return text.casefold()
+    return identity
 
 
 def _sum_present(rows: list[Any], name: str) -> float | None:
