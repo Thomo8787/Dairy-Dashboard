@@ -768,6 +768,10 @@ html.is-pwa .pwa-refresh {
   margin-left: auto;
 }
 
+.health-display.health-period {
+  margin-left: 0.6rem;
+}
+
 .health-display[hidden] {
   display: none;
 }

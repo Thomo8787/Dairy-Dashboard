@@ -258,7 +258,15 @@ class HealthTilePercentTests(unittest.TestCase):
         self.assertIsNone(beef["SFR"]["mortality_pct"])
 
         payload = {
-            "farms": [{"farm": "ALH", "mortality": 0, "mortality_avg_30d_120": 0, "mortality_status": "green"}],
+            "farms": [
+                {
+                    "farm": "ALH",
+                    "mortality": 0,
+                    "mortality_avg_30d_120": 0,
+                    "mortality_status": "green",
+                    "retained_placenta_12_month": 0,
+                }
+            ],
             "youngstock": {
                 "mortality": 2,
                 "mortality_avg_30d_120": 1.0,
@@ -357,6 +365,7 @@ class HealthTilePercentTests(unittest.TestCase):
                     "mortality": 2,
                     "mortality_avg_30d_120": 1.3,
                     "mortality_status": "red",
+                    "retained_placenta_12_month": 2,
                 }
             ],
             "youngstock": {
@@ -457,7 +466,7 @@ class HealthTileChoiceTests(unittest.TestCase):
             'group.hidden = (group.dataset.healthScreen || "health") !== name',
             html,
         )
-        self.assertEqual(row.count('role="radiogroup"'), 2)
+        self.assertEqual(row.count('role="radiogroup"'), 3)
         self.assertEqual(row.count(">COUNT<"), 2)
         self.assertEqual(row.count(">BOTH<"), 2)
         self.assertNotIn("health-display-btn", html)

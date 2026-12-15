@@ -714,7 +714,7 @@ class HealthPageTests(unittest.TestCase):
             'group.hidden = (group.dataset.healthScreen || "health") !== name',
             html,
         )
-        self.assertEqual(row.count('role="radiogroup"'), 2)
+        self.assertEqual(row.count('role="radiogroup"'), 3)
         cow = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
         health = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
         self.assertNotIn(">Dairy calves<", cow)

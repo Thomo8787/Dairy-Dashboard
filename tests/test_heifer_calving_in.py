@@ -289,7 +289,7 @@ class CalvedInSnapshotTests(unittest.TestCase):
 
     def test_a_snapshot_without_the_percent_is_rebuilt_once(self):
         old = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": {
                 "mortality": 1,
                 "certs": 0,

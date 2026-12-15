@@ -136,7 +136,7 @@ class DnbCountTests(unittest.TestCase):
 
     def test_a_snapshot_without_dnb_tiles_is_rebuilt_once(self):
         old = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": {
                 "mortality": 1,
                 "certs": 0,
@@ -185,7 +185,7 @@ class DnbCountTests(unittest.TestCase):
 
     def test_a_dnb_count_from_before_the_age_rule_is_rebuilt_once(self):
         old = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": {
                 "mortality": 1,
                 "certs": 0,

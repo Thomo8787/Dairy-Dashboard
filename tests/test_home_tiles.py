@@ -27,6 +27,7 @@ _HERD = {
     "farms": [
         {
             "farm": "ALH",
+            "retained_placenta_12_month": 0,
             "pregnancy_rate": 32,
             "pregnancy_rate_12_month": 31,
             "pregnancy_rate_12_month_title": "12-month pregnancy rate",
@@ -262,7 +263,7 @@ class StoredHerdTilesTests(unittest.TestCase):
     def test_a_snapshot_from_before_calves_is_rebuilt_once(self):
         from datetime import datetime, timezone
 
-        old = {"farms": [{"farm": "ALH", "mastitis": 9}], "youngstock": {"ys_0_2": 3}}
+        old = {"farms": [{"farm": "ALH", "mastitis": 9, "retained_placenta_12_month": 0}], "youngstock": {"ys_0_2": 3}}
         with get_session() as db:
             db.add(
                 AppSetting(
@@ -272,7 +273,7 @@ class StoredHerdTilesTests(unittest.TestCase):
                 )
             )
         rebuilt = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": {
                 "mortality": 2,
                 "certs": 0,
@@ -309,7 +310,7 @@ class StoredHerdTilesTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         old = {
-            "farms": [{"farm": "ALH", "mastitis": 4}],
+            "farms": [{"farm": "ALH", "mastitis": 4, "retained_placenta_12_month": 0}],
             "youngstock": {"ys_3_6": 1, "ys_certs": 2, "conception_rate": 40},
             "calves": {"mortality": 1},
         }
@@ -322,7 +323,7 @@ class StoredHerdTilesTests(unittest.TestCase):
                 )
             )
         rebuilt = {
-            "farms": [{"farm": "ALH", "mastitis": 4}],
+            "farms": [{"farm": "ALH", "mastitis": 4, "retained_placenta_12_month": 0}],
             "youngstock": {
                 "mortality": 3,
                 "certs": 2,
@@ -357,7 +358,7 @@ class StoredHerdTilesTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         old = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": {"mortality": 1, "certs": 0, "scours": 0, "pneumonia": 0, "da": 0},
             "calves": {"scours": 1, "pneumonia": 0},
             "beef_calves": [],
@@ -371,7 +372,7 @@ class StoredHerdTilesTests(unittest.TestCase):
                 )
             )
         rebuilt = {
-            "farms": [{"farm": "ALH", "mastitis": 1}],
+            "farms": [{"farm": "ALH", "mastitis": 1, "retained_placenta_12_month": 0}],
             "youngstock": {
                 "mortality": 1,
                 "certs": 0,
@@ -409,6 +410,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             "farms": [
                 {
                     "farm": "ALH",
+                    "retained_placenta_12_month": 0,
                     "pregnancy_rate": 32,
                     "pregnancy_rate_12_month": 31,
                     "pregnancy_rate_12_month_title": "12-month pregnancy rate",
@@ -513,6 +515,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             "farms": [
                 {
                     "farm": "ALH",
+                    "retained_placenta_12_month": 0,
                     "pregnancy_rate": 21,
                     "heat_detection": 67,
                     "heat_detection_title": "Heat detection rate for the window ending 01 Dec 2026",
@@ -575,6 +578,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             "farms": [
                 {
                     "farm": "ALH",
+                    "retained_placenta_12_month": 0,
                     "pregnancy_rate": 21,
                     "heat_detection": 67,
                     "heat_detection_title": (
