@@ -265,7 +265,7 @@ class HealthTilePercentTests(unittest.TestCase):
                     "mortality": 0,
                     "mortality_avg_30d_120": 0,
                     "mortality_status": "green",
-                    "retained_placenta_12_month": 0,
+                    "retained_placenta_12_month": 0, "discharge_12_month": 0,
                 }
             ],
             "youngstock": {
@@ -366,7 +366,7 @@ class HealthTilePercentTests(unittest.TestCase):
                     "mortality": 2,
                     "mortality_avg_30d_120": 1.3,
                     "mortality_status": "red",
-                    "retained_placenta_12_month": 2,
+                    "retained_placenta_12_month": 2, "discharge_12_month": 0,
                 }
             ],
             "youngstock": {
@@ -477,7 +477,16 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertIn('data-metric="foot_trim" data-health-figures="1"', cow)
         self.assertNotIn('data-metric="foot_trim"', young)
         render = html.split("function renderHerd(data)", 1)[1].split("async function chooseMode", 1)[0]
-        self.assertIn('const alwaysGreen = metric === "foot_trim"', render)
+        self.assertIn(
+            'const alwaysGreen = [\n'
+            '        "foot_trim",\n'
+            '        "discharge",\n'
+            '        "gut_upset",\n'
+            '        "fresh_rumination",\n'
+            '        "misc_illness",\n'
+            "      ].includes(metric)",
+            render,
+        )
         self.assertIn('const status = alwaysGreen\n        ? "green"', render)
         self.assertLess(render.find("const alwaysGreen"), render.find("const mode = healthTile"))
         self.assertLess(

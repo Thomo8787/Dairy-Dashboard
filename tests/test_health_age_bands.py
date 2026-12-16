@@ -677,7 +677,10 @@ class HealthBaselineWindowTests(unittest.TestCase):
         # 4 against 1.3 would be red. Foot trim has no target colour.
         self.assertEqual(_lower_is_better_band(4, 1.3), "red")
         self.assertEqual(alh["foot_trim_status"], "green")
-        self.assertEqual(FARM_HEALTH_ALWAYS_GREEN, ("foot_trim",))
+        self.assertEqual(
+            FARM_HEALTH_ALWAYS_GREEN,
+            ("foot_trim", "discharge", "gut_upset", "fresh_rumination", "misc_illness"),
+        )
         self.assertNotIn("lameness", FARM_HEALTH_ALWAYS_GREEN)
         self.assertNotIn("mastitis", FARM_HEALTH_ALWAYS_GREEN)
         self.assertEqual({row["farm"] for row in summary["farms"]}, set(HERD_FARM_OPTIONS))

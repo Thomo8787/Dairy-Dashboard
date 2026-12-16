@@ -37,7 +37,27 @@ EVENT_PAGE_TYPES: dict[str, tuple[str, ...]] = {
     "sales": ("SOLD",),
     "deaths": ("DIED",),
     "breedings": ("BRED",),
-    "disease": ("ILL", "SCOURS", "SCOUR", "PNEU", "NAVAL", "NAVEL", "LAME", "MAST", "METR", "RP", "RESP", "INJURY", "ABORT", "DA", "MF"),
+    "disease": (
+        "ILL",
+        "SCOURS",
+        "SCOUR",
+        "PNEU",
+        "NAVAL",
+        "NAVEL",
+        "LAME",
+        "MAST",
+        "METR",
+        "RP",
+        "RESP",
+        "INJURY",
+        "ABORT",
+        "DA",
+        "MF",
+        "DISCHAR",
+        "GUTUP",
+        "FRHRUM",
+        "ILLMISC",
+    ),
     "hooftrimming": ("FOOTRIM", "LAME"),
 }
 
@@ -57,6 +77,10 @@ DISEASE_EVENT_LABELS: dict[str, str] = {
     "ABORT": "Abortion",
     "DA": "Displaced Abomasum",
     "MF": "Milk Fever",
+    "DISCHAR": "Discharge",
+    "GUTUP": "Gut Upset",
+    "FRHRUM": "Fresh Rumination",
+    "ILLMISC": "Misc Illness",
     "DIED": "Died",
 }
 
@@ -82,6 +106,10 @@ DISEASE_FILTER_OPTIONS: tuple[str, ...] = (
     "ABORT",
     "DA",
     "MF",
+    "DISCHAR",
+    "GUTUP",
+    "FRHRUM",
+    "ILLMISC",
     "DIED",
 )
 
@@ -2455,6 +2483,10 @@ _HOME_HERD_DISEASE_KEYS = {
     "DA": "da",
     "MF": "milk_fever",
     "RP": "retained_placenta",
+    "DISCHAR": "discharge",
+    "GUTUP": "gut_upset",
+    "FRHRUM": "fresh_rumination",
+    "ILLMISC": "misc_illness",
 }
 
 _HOME_FARM_HEALTH_METRICS = (
@@ -2463,6 +2495,10 @@ _HOME_FARM_HEALTH_METRICS = (
     "lameness",
     "retained_placenta",
     "metritis",
+    "discharge",
+    "gut_upset",
+    "fresh_rumination",
+    "misc_illness",
     "pneumonia",
     "da",
     "milk_fever",
@@ -3315,10 +3351,18 @@ FARM_FERTILITY_ALWAYS_GREEN: tuple[str, ...] = (
     "not_in_calf_200",
 )
 
-# Farm Cow Health tiles with no target colouring. The count, the percentage,
-# and the 12-month total stay as they are. Other cow Health tiles keep their
-# bands. Calf, beef, and youngstock tiles are not affected.
-FARM_HEALTH_ALWAYS_GREEN: tuple[str, ...] = ("foot_trim",)
+# Farm Cow Health tiles with no target colouring. Foot trim, discharge,
+# gut upset, fresh rumination, and misc illness stay green. The count,
+# the percentage, and the 12-month total stay as they are. Other cow
+# Health tiles keep their bands. Calf, beef, and youngstock tiles are
+# not affected.
+FARM_HEALTH_ALWAYS_GREEN: tuple[str, ...] = (
+    "foot_trim",
+    "discharge",
+    "gut_upset",
+    "fresh_rumination",
+    "misc_illness",
+)
 
 
 def _paint_farm_metrics_green(summary: Any, metrics: tuple[str, ...]) -> Any:
@@ -4370,14 +4414,20 @@ def attach_cow_health_12_month(
 
 
 def herd_summary_missing_cow_health_12_month(summary: Any) -> bool:
-    """True when a saved snapshot predates the 12-month or retained placenta figures."""
+    """True when a saved snapshot predates the 12-month figures or the extra cow tiles.
+
+    Retained placenta and discharge are written with the other 12-month
+    totals, so either missing key means the four tiles after metritis are
+    missing too.
+    """
     if not isinstance(summary, dict):
         return False
     farms = summary.get("farms")
     if not isinstance(farms, list):
         return False
+    needed = ("retained_placenta_12_month", "discharge_12_month")
     return any(
-        isinstance(row, dict) and row.get("farm") and "retained_placenta_12_month" not in row
+        isinstance(row, dict) and row.get("farm") and any(key not in row for key in needed)
         for row in farms
     )
 
@@ -4544,6 +4594,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     on Young Stock Health: the average of the last 7 stored days once
     those days exist, and the average of the stored days in the last 90
     underneath. A day with no stored count is left out.
+    Discharge, gut upset, fresh rumination, and misc illness are cow
+    disease episodes, counted the same way as retained placenta, over
+    the last 30 days and the last 12 months. Those four tiles stay green.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)

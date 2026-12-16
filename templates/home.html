@@ -381,6 +381,10 @@
           ('lameness', 'Lameness', health_disease_href('LAME', farms=[farm.code], stock='cows')),
           ('retained_placenta', 'Retained placenta', health_disease_href('RP', farms=[farm.code], stock='cows')),
           ('metritis', 'Metritis', health_disease_href('METR', farms=[farm.code], stock='cows')),
+          ('discharge', 'Discharge', health_disease_href('DISCHAR', farms=[farm.code], stock='cows')),
+          ('gut_upset', 'Gut Upset', health_disease_href('GUTUP', farms=[farm.code], stock='cows')),
+          ('fresh_rumination', 'Fresh Rumination', health_disease_href('FRHRUM', farms=[farm.code], stock='cows')),
+          ('misc_illness', 'Misc Illness', health_disease_href('ILLMISC', farms=[farm.code], stock='cows')),
           ('milk_fever', 'Milk fever', health_disease_href('MF', farms=[farm.code], stock='cows')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', farms=[farm.code], stock='cows')),
           ('da', 'Displaced abomasum', health_disease_href('DA', farms=[farm.code], stock='cows')),
@@ -597,6 +601,10 @@
     lameness: "lameness_avg_30d_120",
     retained_placenta: "retained_placenta_avg_30d_120",
     metritis: "metritis_avg_30d_120",
+    discharge: "discharge_avg_30d_120",
+    gut_upset: "gut_upset_avg_30d_120",
+    fresh_rumination: "fresh_rumination_avg_30d_120",
+    misc_illness: "misc_illness_avg_30d_120",
     certs: "certs_avg_30d_120",
     foot_trim: "foot_trim_avg_30d_120",
     scours: "scours_avg_30d_120",
@@ -766,13 +774,20 @@
             : byFarm[tile.dataset.farm];
       const metric = tile.dataset.metric;
       // Cow Health 12-month totals have no comparison, so no colour, except
-      // Foot trim. It has no target and stays green in 30 days and 12 months.
+      // Foot trim, Discharge, Gut Upset, Fresh Rumination, and Misc Illness.
+      // Those have no target and stay green in 30 days and 12 months.
       // COUNT, %, and BOTH share this status. The period only changes the figure.
       const yearly = healthPeriod === "12_month" && tile.closest("#home-health") !== null;
       const value = row ? row[yearly ? `${metric}_12_month` : metric] : null;
       const title = tile.querySelector(".widget-title");
       const subKey = comparisonMetrics[metric];
-      const alwaysGreen = metric === "foot_trim";
+      const alwaysGreen = [
+        "foot_trim",
+        "discharge",
+        "gut_upset",
+        "fresh_rumination",
+        "misc_illness",
+      ].includes(metric);
       const status = alwaysGreen
         ? "green"
         : (subKey && row && !yearly ? (row[`${metric}_status`] || "unknown") : "unknown");
