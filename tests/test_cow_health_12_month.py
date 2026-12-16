@@ -389,6 +389,34 @@ class TwelveMonthToggleTests(unittest.TestCase):
             "foot_trim",
         ]
         first_farm = cow.split('class="home-farm-block"')[1]
+        lines = first_farm.split('class="home-widgets"')
+        self.assertEqual(len(lines), 3)
+        first_line, second_line = lines[1], lines[2]
+        self.assertEqual(
+            [metric for metric in order if f'data-metric="{metric}"' in first_line],
+            ["mortality", "certs", "mastitis", "lameness", "retained_placenta", "metritis"],
+        )
+        self.assertEqual(
+            [metric for metric in order if f'data-metric="{metric}"' in second_line],
+            [
+                "discharge",
+                "gut_upset",
+                "fresh_rumination",
+                "misc_illness",
+                "milk_fever",
+                "pneumonia",
+                "da",
+                "foot_trim",
+            ],
+        )
+        self.assertEqual(cow.count('class="home-widgets"'), 10)
+        with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
+            styles = css.read()
+        self.assertIn(
+            "#home-health .home-widgets {\n  display: grid;\n  grid-template-columns: repeat(8, minmax(0, 1fr));",
+            styles,
+        )
+        self.assertIn("#home-health .home-widget {\n  min-width: 0;\n  max-width: none;", styles)
         positions = [first_farm.find(f'data-metric="{metric}"') for metric in order]
         self.assertNotIn(-1, positions)
         self.assertEqual(positions, sorted(positions))
