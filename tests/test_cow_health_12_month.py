@@ -394,12 +394,11 @@ class TwelveMonthToggleTests(unittest.TestCase):
         first_line, second_line = lines[1], lines[2]
         self.assertEqual(
             [metric for metric in order if f'data-metric="{metric}"' in first_line],
-            ["mortality", "certs", "mastitis", "lameness", "retained_placenta", "metritis"],
+            ["mortality", "certs", "mastitis", "lameness", "retained_placenta", "metritis", "discharge"],
         )
         self.assertEqual(
             [metric for metric in order if f'data-metric="{metric}"' in second_line],
             [
-                "discharge",
                 "gut_upset",
                 "fresh_rumination",
                 "misc_illness",
@@ -412,11 +411,10 @@ class TwelveMonthToggleTests(unittest.TestCase):
         self.assertEqual(cow.count('class="home-widgets"'), 10)
         with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
             styles = css.read()
-        self.assertIn(
-            "#home-health .home-widgets {\n  display: grid;\n  grid-template-columns: repeat(8, minmax(0, 1fr));",
-            styles,
-        )
-        self.assertIn("#home-health .home-widget {\n  min-width: 0;\n  max-width: none;", styles)
+        health_grid = styles.split("#home-health .home-widgets {", 1)[1].split("}", 1)[0]
+        self.assertIn("repeat(7, min(10rem, calc((100cqi - 3.9rem) / 7)))", health_grid)
+        self.assertIn("gap: 0.65rem;", health_grid)
+        self.assertIn("#home-health .home-widgets + .home-widgets {\n  margin-top: 0.65rem;", styles)
         positions = [first_farm.find(f'data-metric="{metric}"') for metric in order]
         self.assertNotIn(-1, positions)
         self.assertEqual(positions, sorted(positions))
