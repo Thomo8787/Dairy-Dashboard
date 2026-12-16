@@ -1123,27 +1123,29 @@ html.is-pwa .pwa-refresh {
   max-width: 10rem;
 }
 
-/* Fertility, Cow Health, and Youngstock Health share one tile width: a
-   seventh of the row, the same width as one Cow Health column. Cow Health
-   is two lines of seven. Discharge is the last tile on the top line. The
-   gap between the lines is the same 0.65rem as the gap between tiles. */
-#home-fertility .home-farm-block,
-#home-health .home-farm-block,
-#home-youngstock-health .home-farm-block,
-#home-youngstock-health .home-farm-line {
-  container-type: inline-size;
+/* Fertility, Cow Health, and Youngstock Health share one fixed tile.
+   The width does not come from how many tiles are on the row, so a Cow
+   Health tile and a Youngstock tile stay the same size. Discharge is the
+   last tile on the Cow Health top line. The gap between the lines is the
+   same 0.65rem as the gap between tiles. */
+#home-fertility,
+#home-health,
+#home-youngstock-health {
+  --home-tile-w: 9.5rem;
+  --home-tile-h: 7.55rem;
+  --home-tile-gap: 0.65rem;
 }
 
 #home-health .home-widgets {
   display: grid;
-  grid-template-columns: repeat(7, min(10rem, calc((100cqi - 3.9rem) / 7)));
-  gap: 0.65rem;
+  grid-template-columns: repeat(7, var(--home-tile-w));
+  gap: var(--home-tile-gap);
   justify-content: start;
   align-items: start;
 }
 
 #home-health .home-widgets + .home-widgets {
-  margin-top: 0.65rem;
+  margin-top: var(--home-tile-gap);
 }
 
 .home-production .home-widget,
@@ -1265,9 +1267,8 @@ html.is-pwa .pwa-refresh {
   margin-top: 0.85rem;
 }
 
-/* One tile size on Fertility, Cow Health, and Youngstock Health. The
-   heading has room for three lines, so a wrap stays inside the tile and
-   the figure under it stays the same size. */
+/* One fixed box. A wrapping heading, the mastitis "cases per 100 cows"
+   line, and a rate such as DLWG stay inside it. The figure stays 1.35rem. */
 #home-fertility .home-widgets,
 #home-youngstock-health .home-widgets {
   align-items: flex-start;
@@ -1276,14 +1277,16 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget,
 #home-health .home-widget,
 #home-youngstock-health .home-widget {
-  width: min(10rem, calc((100cqi - 3.9rem) / 7));
-  height: 6.15rem;
-  min-width: 0;
-  min-height: 0;
-  max-width: none;
-  max-height: 6.15rem;
-  flex: none;
+  width: var(--home-tile-w);
+  height: var(--home-tile-h);
+  min-width: var(--home-tile-w);
+  max-width: var(--home-tile-w);
+  min-height: var(--home-tile-h);
+  max-height: var(--home-tile-h);
+  flex: 0 0 var(--home-tile-w);
   padding: 0.5rem 0.45rem;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 #home-fertility .home-widget .widget-kicker,
@@ -1301,23 +1304,43 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget .widget-title,
 #home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title {
-  flex: 0 0 1.35rem;
-  height: 1.35rem;
-  max-height: 1.35rem;
+  flex: 0 0 3.2rem;
+  height: 3.2rem;
+  max-height: 3.2rem;
+  overflow: hidden;
   font-size: 1.35rem;
   line-height: 1;
+}
+
+#home-health .home-widget .health-rate-value,
+#home-youngstock-health .home-widget .health-rate-value,
+#home-health .home-widget .widget-title,
+#home-youngstock-health .home-widget .widget-title,
+#home-fertility .home-widget .widget-title {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+#home-health .home-widget .health-rate-unit,
+#home-youngstock-health .home-widget .health-rate-unit,
+#home-health .home-widget .widget-sub.is-rate-unit {
+  font-size: 0.8rem;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  max-width: none;
 }
 
 #home-fertility .home-widget .widget-sub,
 #home-health .home-widget .widget-sub,
 #home-youngstock-health .home-widget .widget-sub,
 #home-fertility .home-widget .widget-sub-pair {
-  flex: 0 0 0.8rem;
-  height: 0.8rem;
-  max-height: 0.8rem;
+  flex: 0 0 1.84rem;
+  height: 1.84rem;
+  max-height: 1.84rem;
   margin: 0;
+  overflow: hidden;
   font-size: 0.8rem;
-  line-height: 1;
+  line-height: 1.15;
 }
 
 #home-health .home-widget.is-both,
@@ -1330,18 +1353,6 @@ html.is-pwa .pwa-refresh {
 #home-youngstock-health .home-widget.is-both .widget-kicker {
   padding-left: 0.45rem;
   padding-right: 0.45rem;
-}
-
-@container (max-width: 51.15rem) {
-  #home-health .home-widgets {
-    grid-template-columns: repeat(auto-fill, 6.75rem);
-  }
-
-  #home-fertility .home-widget,
-  #home-health .home-widget,
-  #home-youngstock-health .home-widget {
-    width: 6.75rem;
-  }
 }
 
 #home-youngstock-health .home-widget[data-metric="sensehub"] .widget-kicker {

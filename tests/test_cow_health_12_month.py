@@ -412,9 +412,11 @@ class TwelveMonthToggleTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
             styles = css.read()
         health_grid = styles.split("#home-health .home-widgets {", 1)[1].split("}", 1)[0]
-        self.assertIn("repeat(7, min(10rem, calc((100cqi - 3.9rem) / 7)))", health_grid)
-        self.assertIn("gap: 0.65rem;", health_grid)
-        self.assertIn("#home-health .home-widgets + .home-widgets {\n  margin-top: 0.65rem;", styles)
+        self.assertIn("repeat(7, var(--home-tile-w))", health_grid)
+        self.assertIn("gap: var(--home-tile-gap);", health_grid)
+        self.assertIn("--home-tile-w: 9.5rem;", styles)
+        self.assertIn("--home-tile-h: 7.55rem;", styles)
+        self.assertIn("#home-health .home-widgets + .home-widgets {\n  margin-top: var(--home-tile-gap);", styles)
         positions = [first_farm.find(f'data-metric="{metric}"') for metric in order]
         self.assertNotIn(-1, positions)
         self.assertEqual(positions, sorted(positions))

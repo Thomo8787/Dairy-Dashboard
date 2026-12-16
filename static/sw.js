@@ -2,7 +2,7 @@
    app can paint its chrome offline. Documents and API calls stay on the
    network so signed-in pages keep showing live data. */
 
-const CACHE_NAME = "dairy-dashboard-shell-v5";
+const CACHE_NAME = "dairy-dashboard-shell-v6";
 
 const APP_SHELL = [
   "/static/offline.html",
