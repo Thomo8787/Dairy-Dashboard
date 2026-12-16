@@ -2673,7 +2673,7 @@ _BEEF_CALF_DISEASE_ISSUES = (
 # Issue metrics the Issues page files under Health. Mastitis stays one issue
 # per farm. Cow pneumonia is one issue per farm. The note names the split.
 HEALTH_ISSUE_METRICS = frozenset(
-    {"mastitis", "pneumonia", *(item[3] for item in _CALF_DISEASE_ISSUES)}
+    {"mastitis", "pneumonia", "unweighed_pen", "pen_57_unweighed", *(item[3] for item in _CALF_DISEASE_ISSUES)}
     | {item[2] for item in _BEEF_CALF_DISEASE_ISSUES}
     | {item[4] for item in _YOUNGSTOCK_MEASURES}
 )
@@ -4661,7 +4661,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     is a dairy heifer from the 3-month birthday, one tile each for
     mortality, certs, scours, pneumonia, and displaced abomasum. Milk fever
     is not a calf or youngstock tile. Dairy calves also show daily gain from
-    birth weight to a weight by 110 days of age, and how many reach 100 days
+    birth weight to a weight by 110 days of age, and how many reach 84 days
     with no weight in the 30 days up to that day. Youngstock also show daily
     gain from a stored birth weight, or else the earliest weighing, to the
     latest weight between 150 and 250 days of age, plus daily gain to the
@@ -5926,7 +5926,14 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
             episodes["ys_pneu"],
             notes,
         )
+        + _unweighed_pen_issues(db, today)
     )
+
+
+def _unweighed_pen_issues(db: Session, today: dt.date) -> list[dict[str, Any]]:
+    from services.health_weight_tiles import unweighed_pen_issues
+
+    return unweighed_pen_issues(db, today)
 
 
 def youngstock_health_snapshot_is_split(youngstock: Any) -> bool:

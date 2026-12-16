@@ -1,4 +1,4 @@
-"""Calf growth, 100-day weights, and youngstock DLWG tiles."""
+"""Calf growth, 84-day weights, and youngstock DLWG tiles."""
 
 from __future__ import annotations
 
@@ -248,28 +248,28 @@ class WeightTileTests(unittest.TestCase):
             any(issue["metric"] in {"growth", "unweighed", "dlwg_6", "dlwg_11", "under_390"} for issue in issues)
         )
 
-    def test_unweighed_counts_dairy_calves_reaching_100_days(self):
+    def test_unweighed_counts_dairy_calves_reaching_84_days(self):
         with get_session() as db:
-            self._birth(db, "plain", 100)
-            self._birth(db, "weighed", 100)
-            self._measure(db, cow_id="weighed", days_ago=10, kg="80", born_days_ago=100)
-            self._birth(db, "edge-in", 100)
-            self._measure(db, cow_id="edge-in", days_ago=30, kg="70", born_days_ago=100)
-            self._birth(db, "edge-out", 100)
-            self._measure(db, cow_id="edge-out", days_ago=31, kg="70", born_days_ago=100)
-            self._birth(db, "beef", 100, category="Beef")
-            self._birth(db, "dead", 100)
+            self._birth(db, "plain", 84)
+            self._birth(db, "weighed", 84)
+            self._measure(db, cow_id="weighed", days_ago=10, kg="80", born_days_ago=84)
+            self._birth(db, "edge-in", 84)
+            self._measure(db, cow_id="edge-in", days_ago=30, kg="70", born_days_ago=84)
+            self._birth(db, "edge-out", 84)
+            self._measure(db, cow_id="edge-out", days_ago=31, kg="70", born_days_ago=84)
+            self._birth(db, "beef", 84, category="Beef")
+            self._birth(db, "dead", 84)
             db.add(
                 CowEvent(
                     cow_id="dead",
                     event="DIED",
                     event_date=self.today - dt.timedelta(days=1),
-                    bdat=self.today - dt.timedelta(days=100),
+                    bdat=self.today - dt.timedelta(days=84),
                     lact=0,
                     farm="ALH",
                 )
             )
-            self._birth(db, "file-beef", 100)
+            self._birth(db, "file-beef", 84)
             db.add(
                 HerdInventory(
                     farm="ALH",
@@ -277,21 +277,23 @@ class WeightTileTests(unittest.TestCase):
                     category="Beef",
                     gender="Male",
                     lact=0,
-                    bdat=self.today - dt.timedelta(days=100),
+                    pen="12",
+                    bdat=self.today - dt.timedelta(days=84),
                 )
             )
-            self._birth(db, "prior", 160)
+            self._birth(db, "prior", 144)
 
         calves = self._summary()["calves"]
         self.assertEqual(calves["unweighed"], 2)
         self.assertEqual(calves["unweighed_avg_30d_120"], 0.3)
         self.assertEqual(calves["unweighed_status"], "red")
+        self.assertIn("84 days", calves["unweighed_title"])
         self.assertIn("÷ 3", calves["unweighed_avg_30d_120_title"])
         self.assertNotIn("pen", calves["unweighed_title"].lower())
 
     def test_a_measure_event_is_enough_to_know_the_birth(self):
         with get_session() as db:
-            self._measure(db, cow_id="event-only", days_ago=45, kg="60", born_days_ago=100)
+            self._measure(db, cow_id="event-only", days_ago=45, kg="60", born_days_ago=84)
         self.assertEqual(self._summary()["calves"]["unweighed"], 1)
 
     def test_youngstock_dlwg_and_under_390(self):
@@ -427,6 +429,115 @@ class WeightTileTests(unittest.TestCase):
         self.assertEqual(young["dlwg_6"], 1.0)
         self.assertIsNone(young["dlwg_6_avg_30d_120"])
         self.assertEqual(young["dlwg_6_status"], "unknown")
+
+
+class UnweighedPenIssueTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        self.today = dt.date.today()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdBirth).delete()
+            db.query(HerdInventory).delete()
+
+    def _calf(
+        self,
+        cow_id: str,
+        pen: str,
+        born_days_ago: int,
+        *,
+        lact: int = 0,
+        farm: str = "ALH",
+        category: str = "Dairy",
+        gender: str = "Female",
+        sbrd: str | None = None,
+    ) -> None:
+        with get_session() as db:
+            db.add(
+                HerdInventory(
+                    farm=farm,
+                    cow_id=cow_id,
+                    lact=lact,
+                    pen=pen,
+                    bdat=self.today - dt.timedelta(days=born_days_ago),
+                    category=category,
+                    gender=gender,
+                    sbrd=sbrd,
+                )
+            )
+
+    def _weigh(self, cow_id: str, days_ago: int, *, farm: str = "ALH") -> None:
+        with get_session() as db:
+            db.add(
+                CowEvent(
+                    cow_id=cow_id,
+                    event="MEASURE",
+                    event_date=self.today - dt.timedelta(days=days_ago),
+                    remark="80",
+                    lact=0,
+                    farm=farm,
+                )
+            )
+
+    def _issues(self):
+        with get_session() as db:
+            return health_issues(db, self.today)
+
+    def test_a_pen_raises_when_every_dairy_heifer_is_over_84_days_with_no_later_weight(self):
+        self._calf("old", "100", 90)
+        self._calf("older", "100", 120)
+        self._calf("birth-only", "100", 100)
+        self._weigh("birth-only", 100)
+        self._calf("bull", "100", 30, gender="Male")
+        self._weigh("bull", 1)
+        self._calf("beef", "100", 20, category="Beef", gender="Female")
+        self._calf("young", "101", 90)
+        self._calf("still-84", "101", 84)
+        self._calf("weighed", "102", 100)
+        self._weigh("weighed", 10)
+        self._calf("cow", "137", 400, lact=1)
+        self._calf("alone", "137", 200)
+        self._calf("outside-low", "99", 200)
+        self._calf("outside-high", "138", 200)
+        self._calf("bulls-only", "110", 200, gender="Male")
+
+        issues = [issue for issue in self._issues() if issue["metric"] == "unweighed_pen"]
+        self.assertEqual([issue["label"] for issue in issues], ["Pen 100", "Pen 137"])
+        self.assertEqual(issues[0]["farm"], "ALH")
+        self.assertEqual(issues[0]["value"], 3)
+        self.assertEqual(
+            issues[0]["comment"],
+            "Every calf in pen 100 is over 84 days and has no weight after its birth weight.",
+        )
+        self.assertEqual(
+            issues[1]["comment"],
+            "Every calf in pen 137 is over 84 days and has no weight after its birth weight.",
+        )
+
+    def test_pen_57_raises_only_when_more_than_five_calves_miss_the_last_30_days(self):
+        for index in range(5):
+            self._calf(f"stale-{index}", "57", 40)
+        issues = [issue for issue in self._issues() if issue["metric"] == "pen_57_unweighed"]
+        self.assertEqual(issues, [])
+
+        self._calf("sixth", "57", 20)
+        self._calf("recent", "57", 50)
+        self._weigh("recent", 30)
+        self._calf("just-out", "57", 60)
+        self._weigh("just-out", 31)
+        self._calf("other-pen", "58", 30)
+
+        issues = [issue for issue in self._issues() if issue["metric"] == "pen_57_unweighed"]
+        self.assertEqual(len(issues), 1)
+        issue = issues[0]
+        self.assertEqual(issue["farm"], "ALH")
+        self.assertEqual(issue["label"], "Pen 57")
+        self.assertEqual(issue["value"], 7)
+        self.assertEqual(
+            issue["comment"],
+            "More than 5 calves in pen 57 have not had a weight in the previous 30 days.",
+        )
+        self.assertFalse(any(row["metric"] == "unweighed_pen" for row in self._issues()))
 
 
 if __name__ == "__main__":
