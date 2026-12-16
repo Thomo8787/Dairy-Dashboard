@@ -460,6 +460,9 @@ def get_production_summary(*, as_of: dt.date | None = None) -> dict[str, Any]:
         "bactoscan_chart": _build_quality_chart(
             trend, window_end=completed_through, key="bactoscan"
         ),
+        "scc_days": _build_quality_chart(
+            trend, window_end=completed_through, key="scc"
+        ),
         "milk_temp_days": _build_quality_chart(
             trend, window_end=completed_through, key="temp_c", days=4, dp=1
         ),
