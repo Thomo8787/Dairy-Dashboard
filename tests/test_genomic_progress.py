@@ -38,6 +38,7 @@ IN_HERD = "222222222222"
 LEFT = "333333333333"
 NO_INDEX = "444444444444"
 LEFT_NO_BIRTH = "555555555555"
+LEFT_ET = "666666666666"
 
 
 def _genomic(hbn: str, visual: str, pli: float, index: float | None) -> GenomicResult:
@@ -90,11 +91,13 @@ class GenomicProgressTests(unittest.TestCase):
                     _genomic(LEFT, "103", 500, 600),
                     _genomic(NO_INDEX, "104", 50, None),
                     _genomic(LEFT_NO_BIRTH, "105", 70, 700),
+                    _genomic(LEFT_ET, "106", 80, 90),
                     HerdInventory(farm="ALH", cow_id="101", etag=f"UK{IN_HERD_ET}", bdat=dt.date(2024, 1, 1)),
                     HerdInventory(farm="BNK", cow_id="102", etag=f"UK {IN_HERD}", bdat=dt.date(2023, 1, 1)),
                     HerdInventory(farm="ALH", cow_id="104", etag=f"UK{NO_INDEX}", bdat=dt.date(2024, 6, 1)),
                     HerdBirth(farm="ALH", cow_id="101", etag=f"UK{IN_HERD_ET}", bdat=dt.date(2024, 1, 1)),
                     HerdBirth(farm="ALH", cow_id="103", etag=f"UK{LEFT}", bdat=dt.date(2022, 6, 1)),
+                    HerdBirth(farm="SFR", cow_id="106", etag=f"UK{LEFT_ET}", bdat=dt.date(2021, 4, 1)),
                 ]
             )
             batch = EmbryoBatch(kind="flush", dam="DONOR", sire_1="SIRE")
@@ -114,6 +117,15 @@ class GenomicProgressTests(unittest.TestCase):
                     outcome="bull",
                     calf_id="102",
                     calf_sex="M",
+                )
+            )
+            batch.implants.append(
+                EmbryoImplant(
+                    recipient_id="902",
+                    implant_date=dt.date(2021, 1, 1),
+                    outcome="live_heifer",
+                    calf_id="106",
+                    calf_sex="F",
                 )
             )
             session.add(batch)
@@ -162,23 +174,37 @@ class GenomicProgressTests(unittest.TestCase):
             scatter = build_genomic_scatter(session, x_trait="custom_index", y_trait="pli", herd="all")
             bnk_only = build_genomic_progress(session, trait="pli", farms=["BNK"], herd="all")
         self.assertEqual(set(_by_cow(in_herd)), {IN_HERD_ET, IN_HERD, NO_INDEX})
-        self.assertEqual(set(_by_cow(everyone)), {IN_HERD_ET, IN_HERD, NO_INDEX, LEFT})
-        left = _by_cow(everyone)[LEFT]
+        self.assertEqual(set(_by_cow(everyone)), {IN_HERD_ET, IN_HERD, NO_INDEX, LEFT, LEFT_ET})
+        points = _by_cow(everyone)
+        left = points[LEFT]
         self.assertIn(left, everyone["points"]["ALH"])
         self.assertEqual(left["x"], (dt.date.today() - dt.date(2022, 6, 1)).days)
-        self.assertEqual(everyone["count"], 4)
-        self.assertEqual(scatter["count"], 3)
+        self.assertFalse(left["in_herd"])
+        self.assertFalse(left["et"])
+        self.assertTrue(points[IN_HERD]["in_herd"])
+        self.assertTrue(points[IN_HERD_ET]["in_herd"])
+        left_et = points[LEFT_ET]
+        self.assertFalse(left_et["in_herd"])
+        self.assertTrue(left_et["et"])
+        self.assertEqual(everyone["count"], 5)
+        self.assertEqual(scatter["count"], 4)
         self.assertEqual(set(_by_cow(bnk_only)), {IN_HERD})
 
     def test_et_animals_come_from_the_embryos_register(self):
         with get_session() as session:
             age = build_genomic_progress(session, trait="custom_index", herd="all")
             scatter = build_genomic_scatter(session, x_trait="custom_index", y_trait="pli")
-        for payload in (age, scatter):
-            points = _by_cow(payload)
-            self.assertTrue(points[IN_HERD_ET]["et"])
-            self.assertFalse(points[IN_HERD]["et"])
-            self.assertEqual(payload["et_count"], 1)
+        age_points = _by_cow(age)
+        self.assertTrue(age_points[IN_HERD_ET]["et"])
+        self.assertTrue(age_points[LEFT_ET]["et"])
+        self.assertFalse(age_points[LEFT_ET]["in_herd"])
+        self.assertFalse(age_points[IN_HERD]["et"])
+        self.assertEqual(age["et_count"], 2)
+        scatter_points = _by_cow(scatter)
+        self.assertTrue(scatter_points[IN_HERD_ET]["et"])
+        self.assertFalse(scatter_points[IN_HERD]["et"])
+        self.assertNotIn(LEFT_ET, scatter_points)
+        self.assertEqual(scatter["et_count"], 1)
 
     def test_api_passes_the_herd_toggle_and_defaults_to_in_herd(self):
         everyone = self.client.get("/genetics/api/genomic-progress?trait=custom_index&herd=all").get_json()
@@ -187,17 +213,31 @@ class GenomicProgressTests(unittest.TestCase):
         scatter = self.client.get(
             "/genetics/api/genomic-scatter?x_trait=custom_index&y_trait=pli&herd=all"
         ).get_json()
-        self.assertEqual((everyone["herd"], everyone["count"]), ("all", 3))
+        self.assertEqual((everyone["herd"], everyone["count"]), ("all", 4))
         self.assertEqual((default["herd"], default["count"]), ("in_herd", 2))
         self.assertEqual(unknown["herd"], "in_herd")
-        self.assertEqual((scatter["count"], scatter["et_count"]), (3, 1))
+        self.assertEqual((scatter["count"], scatter["et_count"]), (4, 2))
+        omitted = self.client.get("/genetics/api/genomic-progress").get_json()
+        omitted_scatter = self.client.get("/genetics/api/genomic-scatter").get_json()
+        self.assertEqual(omitted["trait"], "custom_index")
+        self.assertEqual(omitted_scatter["y_trait"], "custom_index")
+        self.assertEqual(omitted_scatter["x_trait"], "milk_kg")
 
     def test_page_has_the_herd_toggle_and_et_legend(self):
         html = self.client.get("/genetics/genomic-progress").get_data(as_text=True)
         self.assertIn('class="slicer-group herd-slicer"', html)
         self.assertIn('data-value="in_herd"', html)
         self.assertIn("All animals", html)
-        self.assertIn('label: "ET"', html)
+        self.assertIn('const DEFAULT_Y_TRAIT = "custom_index";', html)
+        self.assertIn('const DEFAULT_X_TRAIT = "milk_kg";', html)
+        self.assertIn('scatterSeries("In herd"', html)
+        self.assertIn('scatterSeries("Left herd"', html)
+        self.assertIn('scatterSeries("ET"', html)
+        self.assertIn('const IN_HERD_COLOR = "#16a34a";', html)
+        self.assertIn('const LEFT_HERD_COLOR = "#dc2626";', html)
+        self.assertIn('const ET_COLOR = "#1e90ff";', html)
+        self.assertIn("if (p.et) etPoints.push(pt);", html)
+        self.assertNotIn("FARM_COLORS", html)
         self.assertIn('params.set("herd", currentHerd)', html)
 
 
