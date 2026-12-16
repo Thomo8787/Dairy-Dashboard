@@ -39,8 +39,8 @@ from services.events_common import (
     herd_summary_missing_embryo_conception,
     fill_tai_services,
     herd_summary_missing_tai_services,
-    paint_always_green_cow_health,
     paint_always_green_fertility,
+    paint_always_green_health,
     youngstock_health_snapshot_is_split,
 )
 from services.dnb_heifers import herd_summary_dnb_heifers_need_events
@@ -367,14 +367,16 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     that count added and saved the same way, and so does one from before
     the beef Ave Days on Farm tile. Services, TAi Services, days
     to first service, days open, 100 day in calf, and 200 day not in calf
-    are always shown green on farm rows, and so are discharge, gut upset,
-    fresh rumination, and misc illness. Percentages and the mastitis rate are
-    saved with the snapshot. A later SenseHub import updates the calf
-    count. Opening the page only reads what was saved. Nothing saved yet
-    is computed once and stored. Threads that arrive together share that
+    are always shown green on farm rows, and so are Cow Health Foot trim,
+    discharge, gut upset, fresh rumination, and misc illness. Percentages
+    and the mastitis rate are saved with the snapshot. A later
+    SenseHub import updates the calf count. Opening the page only reads
+    what was saved. Nothing saved yet is computed once and stored. Threads
+    that arrive together share that
     one compute: the second waits, then reads what the first saved.
     """
-    return paint_always_green_cow_health(paint_always_green_fertility(_stored_herd_summary(db)))
+    summary = _stored_herd_summary(db)
+    return paint_always_green_health(paint_always_green_fertility(summary))
 
 
 def _stored_herd_summary(db: Session) -> dict[str, Any]:
