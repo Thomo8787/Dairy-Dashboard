@@ -14,6 +14,7 @@ import math
 import statistics
 from typing import Any, NamedTuple
 
+from services.bactoscan import cap_bactoscan
 from services.production_summary import (
     _LONG_WINDOW_DAYS,
     _SHORT_WINDOW_DAYS,
@@ -229,11 +230,19 @@ def _fat_red(recent: Any) -> bool:
     return d7 <= _FAT_LOW
 
 
+def _capped_bactoscan(value: Any) -> float | None:
+    """Score used when deciding a BactoScan issue. Above 50 counts as 50."""
+    number = _num(value)
+    if number is None:
+        return None
+    return cap_bactoscan(number)
+
+
 def _bactoscan_red(average: Any, daily_values: list[float | None]) -> bool:
     avg = _num(average)
     if avg is not None and avg >= _BACTO_HIGH:
         return True
-    recent = list(daily_values)[-3:]
+    recent = [_capped_bactoscan(value) for value in list(daily_values)[-3:]]
     if len(recent) < 3:
         return False
     return all(value is not None and value >= _BACTO_HIGH for value in recent)

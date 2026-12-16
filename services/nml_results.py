@@ -20,6 +20,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from sqlalchemy import func, select
 
+from services.bactoscan import cap_bactoscan
 from services.cows_in_milk import cows_in_milk_for_dates
 from services.database import AppSetting, NmlMilkResult, NmlPaymentLoad, get_session
 from services.farms import FARMS
@@ -378,7 +379,10 @@ def _weighted_avg(rows: list[Any], metric: str, digits: int = 2) -> float | None
         litres = _load_weight(row)
         if value is None or litres is None:
             continue
-        total += float(value) * litres
+        number = float(value)
+        if metric == "bactoscan":
+            number = cap_bactoscan(number)
+        total += number * litres
         weight += litres
     if weight <= 0:
         return None

@@ -17,6 +17,7 @@ from collections import defaultdict
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from services.bactoscan import cap_bactoscan
 from services.cows_in_milk import average_days_in_milk_for_dates, cows_in_milk_for_dates
 from services.database import get_session
 from services.farms import HERD_FARM_OPTIONS
@@ -65,15 +66,23 @@ def _metric_window(
     window_end: dt.date,
     as_int: bool = False,
 ) -> dict[str, Any]:
-    """Mean of ``key`` over ``days`` calendar days ending on ``window_end``."""
+    """Mean of ``key`` over ``days`` calendar days ending on ``window_end``.
+
+    A BactoScan above 50 counts as 50 here. The day's own figure is unchanged.
+    """
     start = window_end - dt.timedelta(days=days - 1)
-    values = [
-        float(point[key])
-        for point in points
-        if point.get(key) is not None
-        and (day := _parse_day(point.get("date"))) is not None
-        and start <= day <= window_end
-    ]
+    values: list[float] = []
+    for point in points:
+        raw = point.get(key)
+        if raw is None:
+            continue
+        day = _parse_day(point.get("date"))
+        if day is None or day < start or day > window_end:
+            continue
+        number = float(raw)
+        if key == "bactoscan":
+            number = cap_bactoscan(number)
+        values.append(number)
     if as_int:
         value: float | int | None = round(sum(values) / len(values)) if values else None
     else:

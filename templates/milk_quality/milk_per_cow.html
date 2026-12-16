@@ -283,14 +283,20 @@
     return values.reduce((sum, value) => sum + value, 0) / values.length;
   }
 
+  // Keep in step with services/bactoscan.py. The month total counts a
+  // BactoScan above 50 as 50. The day's own cell stays the real score.
+  const BACTOSCAN_CALC_CAP = 50;
+
   function weighted(rows, field) {
     let total = 0;
     let weight = 0;
     rows.forEach((row) => {
-      const value = row[field];
+      const raw = row[field];
       const litres = Number(row.total_milk);
-      if (value == null || value === "" || !litres) return;
-      total += Number(value) * litres;
+      if (raw == null || raw === "" || !litres) return;
+      let value = Number(raw);
+      if (field === "bactoscan" && value > BACTOSCAN_CALC_CAP) value = BACTOSCAN_CALC_CAP;
+      total += value * litres;
       weight += litres;
     });
     return weight ? total / weight : null;

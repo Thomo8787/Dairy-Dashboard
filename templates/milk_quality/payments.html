@@ -241,12 +241,19 @@
     }[ch]));
   }
 
+  // Keep in step with services/bactoscan.py. The payment average counts a
+  // BactoScan above 50 as 50. The load's own cell stays the real score.
+  const BACTOSCAN_CALC_CAP = 50;
+
   function mean(rows, field) {
     const values = rows
       .map((row) => row[field])
       .filter((value) => value != null && value !== "")
       .map(Number)
-      .filter((value) => !Number.isNaN(value));
+      .filter((value) => !Number.isNaN(value))
+      .map((value) => (
+        field === "bactoscan" && value > BACTOSCAN_CALC_CAP ? BACTOSCAN_CALC_CAP : value
+      ));
     if (!values.length) return null;
     return values.reduce((sum, value) => sum + value, 0) / values.length;
   }

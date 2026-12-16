@@ -99,6 +99,7 @@ def list_milk_per_cow(
                     "butterfat_pct": _round_or_none(point.get("butterfat_pct"), 2),
                     "protein_pct": _round_or_none(point.get("protein_pct"), 2),
                     "scc": _round_or_none(point.get("scc"), 0),
+                    # Real daily score, including values over 50. Totals cap those.
                     "bactoscan": _round_or_none(point.get("bactoscan"), 0),
                     "urea_pct": _round_or_none(point.get("urea_pct"), 3),
                     "collection_count": int(point.get("collection_count") or 0),

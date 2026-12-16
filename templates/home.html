@@ -986,6 +986,18 @@
     return d7 <= 3.6 ? "red" : "unknown";
   }
 
+  // Keep in step with services/bactoscan.py. A score above 50 counts as 50
+  // when the tile decides if BactoScan is an issue. The chart still plots
+  // the real daily score.
+  const BACTOSCAN_CALC_CAP = 50;
+
+  function capBactoscanScore(value) {
+    if (value === null || value === undefined || value === "") return value;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= BACTOSCAN_CALC_CAP) return n;
+    return BACTOSCAN_CALC_CAP;
+  }
+
   function bactoscanStatus(dailyValues, average) {
     if (average !== null && average !== undefined && average !== "") {
       const avg = Number(average);
@@ -994,7 +1006,7 @@
     const recent = (dailyValues || []).slice(-3);
     if (recent.length < 3) return "unknown";
     const high = recent.every((value) => {
-      const n = Number(value);
+      const n = capBactoscanScore(value);
       return value !== null && value !== undefined && value !== "" && Number.isFinite(n) && n >= 30;
     });
     return high ? "red" : "unknown";
