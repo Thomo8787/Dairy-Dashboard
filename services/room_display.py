@@ -156,6 +156,7 @@ def _production_page(db: Session, code: str) -> dict[str, Any]:
     recent = milk.get("d7") if isinstance(milk.get("d7"), dict) else {}
     baseline = milk.get("d30") if isinstance(milk.get("d30"), dict) else {}
     bacto_days = _chart_series(production, "bactoscan_chart", code)
+    scc_days = _chart_series(production, "scc_days", code)
     temp_days = _chart_series(production, "milk_temp_days", code)
     specs = (
         ("milk_per_cow", "Milk / cow", recent.get("milk_per_cow"), baseline.get("milk_per_cow"), 1),
@@ -173,7 +174,12 @@ def _production_page(db: Session, code: str) -> dict[str, Any]:
         shown = _fmt_dp(value, places) if places else _fmt_int(value)
         other = _fmt_dp(compare, places) if places else _fmt_int(compare)
         metrics.append(
-            _metric(label, shown, other, _production_status(key, value, compare, bacto_days, temp_days))
+            _metric(
+                label,
+                shown,
+                other,
+                _production_status(key, value, compare, bacto_days, temp_days, scc_days),
+            )
         )
     return {"title": "Production", "note": _MILK_NOTE, "metrics": metrics}
 
@@ -358,10 +364,10 @@ def _health_metrics(row: dict | None, tiles: tuple, *, percents: bool = False) -
     return metrics
 
 
-def _production_status(key, value, compare, bacto_days, temp_days) -> str:
+def _production_status(key, value, compare, bacto_days, temp_days, scc_days=None) -> str:
     if key == "milk_per_cow" and _milk_per_cow_red(value, compare):
         return "red"
-    if key == "scc" and _scc_red(value, compare):
+    if key == "scc" and _scc_red(value, compare, scc_days):
         return "red"
     if key == "butterfat_pct" and _fat_red(value):
         return "red"

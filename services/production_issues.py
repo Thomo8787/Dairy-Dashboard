@@ -27,6 +27,9 @@ from services.production_summary import (
 _MILK_DROP = 0.045
 _SCC_LEVEL = 180
 _SCC_RISE = 0.30
+# Each of the 7 days ending yesterday must be strictly over this.
+# 200 on the nose does not count, and one high day does not make a run.
+_SCC_RUN = 200
 _FAT_LOW = 3.6
 _BACTO_HIGH = 30
 _TEMP_HIGH = 4.0
@@ -189,7 +192,29 @@ def _milk_per_cow_red(recent: Any, baseline: Any) -> bool:
     return (d30 - d7) / d30 > _MILK_DROP
 
 
-def _scc_red(recent: Any, baseline: Any) -> bool:
+def _scc_run_red(daily_values: list[float | None] | None) -> bool:
+    """True when every day in the 7-day window is strictly over 200.
+
+    The values are the litre-weighted daily SCC for the calendar days ending
+    yesterday, oldest first. A missing day, or a day at 200 or under, breaks
+    the run. A single day over 200 does not.
+    """
+    if not daily_values:
+        return False
+    window = list(daily_values)[-_SHORT_WINDOW_DAYS:]
+    if len(window) < _SHORT_WINDOW_DAYS:
+        return False
+    return all(value is not None and value > _SCC_RUN for value in window)
+
+
+def _scc_red(
+    recent: Any,
+    baseline: Any,
+    daily_values: list[float | None] | None = None,
+) -> bool:
+    """Red when the 7-day average is above 180 and 30% up, or seven days are each over 200."""
+    if _scc_run_red(daily_values):
+        return True
     d7 = _num(recent)
     d30 = _num(baseline)
     if d7 is None or d30 is None or d30 <= 0:
@@ -884,11 +909,14 @@ def _scc_comment(
         others = f" The other days were {_fmt_range(quiet, 0)}." if quiet else ""
         return f"SCC was {_fmt_num(value, 0)} on {_fmt_date(day)}.{others}{rise}" + detail
     if len(high) >= 2:
-        return (
-            f"SCC was above {_SCC_LEVEL} on {_day_count_phrase(len(high), len(_present(series)) or len(high))}."
-            f"{rise}"
-            + detail
-        )
+        if _scc_run_red([value for _day, value in series]):
+            opener = f"SCC was over {_SCC_RUN} on each of the last {_SHORT_WINDOW_DAYS} days."
+        else:
+            opener = (
+                f"SCC was above {_SCC_LEVEL} on "
+                f"{_day_count_phrase(len(high), len(_present(series)) or len(high))}."
+            )
+        return opener + rise + detail
     return f"SCC is above {_SCC_LEVEL}.{rise}" + detail
 
 
@@ -970,11 +998,17 @@ def build_production_issues(
                 points, window_end=window_end, days=4, key="temp_c", dp=1
             )
         ]
+        scc_series = [
+            value
+            for _day, value in _calendar_values(
+                points, window_end=window_end, days=_SHORT_WINDOW_DAYS, key="scc", dp=0
+            )
+        ]
         flags = (
             ("milk_per_cow", _milk_per_cow_red(d7.get("milk_per_cow"), d30.get("milk_per_cow"))),
             ("butterfat_pct", _fat_red(d7.get("butterfat_pct"))),
             ("bactoscan", _bactoscan_red(d7.get("bactoscan"), bactoscan_series)),
-            ("scc", _scc_red(d7.get("scc"), d30.get("scc"))),
+            ("scc", _scc_red(d7.get("scc"), d30.get("scc"), scc_series)),
             ("milk_temp", _temp_red(temp_series)),
         )
         for metric, is_red in flags:

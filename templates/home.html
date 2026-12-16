@@ -958,7 +958,19 @@
     return (d30 - d7) / d30 > 0.045 ? "red" : "unknown";
   }
 
-  function sccStatus(recent, baseline) {
+  // Seven calendar days ending yesterday. A gap, or a day at 200 or under, breaks it.
+  function sccRun(dailyValues) {
+    const days = (dailyValues || []).slice(-7);
+    if (days.length < 7) return false;
+    return days.every((value) => {
+      if (value === null || value === undefined || value === "") return false;
+      const n = Number(value);
+      return Number.isFinite(n) && n > 200;
+    });
+  }
+
+  function sccStatus(recent, baseline, dailyValues) {
+    if (sccRun(dailyValues)) return "red";
     if (recent === null || recent === undefined || recent === "") return "unknown";
     if (baseline === null || baseline === undefined || baseline === "") return "unknown";
     const d7 = Number(recent);
@@ -1110,6 +1122,7 @@
         (data.farms || []).map((f) => [String(f.farm || "").toUpperCase(), f])
       );
       const bactoscanSeries = (data.bactoscan_chart && data.bactoscan_chart.series) || {};
+      const sccSeries = (data.scc_days && data.scc_days.series) || {};
       const milkTempSeries = (data.milk_temp_days && data.milk_temp_days.series) || {};
       farmBlocks.forEach((block) => {
         const farm = (block.dataset.productionFarm || "").toUpperCase();
@@ -1131,7 +1144,7 @@
             setStatus(widget, milkPerCowStatus(d7[metric], d30[metric]));
           }
           if (metric === "scc") {
-            setStatus(widget, sccStatus(d7[metric], d30[metric]));
+            setStatus(widget, sccStatus(d7[metric], d30[metric], sccSeries[farm]));
           }
           if (metric === "butterfat_pct") {
             setStatus(widget, fatStatus(d7[metric]));
