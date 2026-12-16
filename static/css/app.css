@@ -1267,8 +1267,9 @@ html.is-pwa .pwa-refresh {
   margin-top: 0.85rem;
 }
 
-/* One fixed box. A wrapping heading, the mastitis "cases per 100 cows"
-   line, and a rate such as DLWG stay inside it. The figure stays 1.35rem. */
+/* One fixed box. The heading, the figure, and the line under it share the
+   height, so spare space is not left above the figure. A wrapping heading,
+   the mastitis unit, and a rate such as DLWG stay inside the box. */
 #home-fertility .home-widgets,
 #home-youngstock-health .home-widgets {
   align-items: flex-start;
@@ -1284,6 +1285,9 @@ html.is-pwa .pwa-refresh {
   min-height: var(--home-tile-h);
   max-height: var(--home-tile-h);
   flex: 0 0 var(--home-tile-w);
+  justify-content: space-evenly;
+  align-items: center;
+  gap: 0;
   padding: 0.5rem 0.45rem;
   overflow: hidden;
   box-sizing: border-box;
@@ -1292,9 +1296,10 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget .widget-kicker,
 #home-health .home-widget .widget-kicker,
 #home-youngstock-health .home-widget .widget-kicker {
-  flex: 0 0 2.45rem;
-  height: 2.45rem;
-  max-height: 2.45rem;
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
+  justify-content: center;
   overflow: hidden;
   font-size: 0.7rem;
   line-height: 1.15;
@@ -1304,9 +1309,9 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget .widget-title,
 #home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title {
-  flex: 0 0 3.2rem;
-  height: 3.2rem;
-  max-height: 3.2rem;
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
   overflow: hidden;
   font-size: 1.35rem;
   line-height: 1;
@@ -1334,9 +1339,9 @@ html.is-pwa .pwa-refresh {
 #home-health .home-widget .widget-sub,
 #home-youngstock-health .home-widget .widget-sub,
 #home-fertility .home-widget .widget-sub-pair {
-  flex: 0 0 1.84rem;
-  height: 1.84rem;
-  max-height: 1.84rem;
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
   margin: 0;
   overflow: hidden;
   font-size: 0.8rem;
