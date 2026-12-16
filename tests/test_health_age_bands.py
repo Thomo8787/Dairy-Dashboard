@@ -679,7 +679,14 @@ class HealthBaselineWindowTests(unittest.TestCase):
         self.assertEqual(alh["foot_trim_status"], "green")
         self.assertEqual(
             FARM_HEALTH_ALWAYS_GREEN,
-            ("foot_trim", "discharge", "gut_upset", "fresh_rumination", "misc_illness"),
+            (
+                "foot_trim",
+                "heifer_metritis",
+                "discharge",
+                "gut_upset",
+                "fresh_rumination",
+                "misc_illness",
+            ),
         )
         self.assertNotIn("lameness", FARM_HEALTH_ALWAYS_GREEN)
         self.assertNotIn("mastitis", FARM_HEALTH_ALWAYS_GREEN)

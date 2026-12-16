@@ -173,6 +173,7 @@ class TwelveMonthCountTests(unittest.TestCase):
         self.assertEqual(alh["lameness"], 1)
         self.assertEqual(alh["foot_trim"], 3)
         self.assertEqual(alh["metritis"], 0)
+        self.assertEqual(alh["heifer_metritis"], 0)
         self.assertEqual(counts["COF"]["mastitis"], 1)
 
         row = next(item for item in summary["farms"] if item["farm"] == "ALH")
@@ -194,6 +195,34 @@ class TwelveMonthCountTests(unittest.TestCase):
         sfr = next(item for item in summary["farms"] if item["farm"] == "SFR")
         self.assertEqual(sfr["mortality_12_month"], 0)
         self.assertIsNone(sfr["mortality_12_month_pct"])
+
+    def test_heifer_metritis_counts_lactation_1_only_and_stays_green(self):
+        with get_session() as db:
+            self._event(db, "h1", "METR", 5, lact=1)
+            self._event(db, "h1", "METR", 8, lact=1)
+            self._event(db, "h2", "METR", 12, lact=1)
+            self._event(db, "cow", "METR", 6, lact=2)
+            self._event(db, "older", "METR", 40, lact=3)
+            self._event(db, "calf", "METR", 4, lact=0)
+            self._event(db, "year", "METR", 200, lact=1)
+            self._event(db, "old-cow", "METR", 180, lact=4)
+            for index in range(10):
+                db.add(HerdInventory(cow_id=f"herd-{index}", farm="ALH", lact=2))
+
+        with get_session() as db:
+            counts = cow_health_12_month_counts(db, ["ALH"], self.today)
+            summary = build_home_herd_summary(db)
+        self.assertEqual(counts["ALH"]["heifer_metritis"], 3)
+        self.assertEqual(counts["ALH"]["metritis"], 6)
+        row = next(item for item in summary["farms"] if item["farm"] == "ALH")
+        self.assertEqual(row["heifer_metritis"], 2)
+        self.assertEqual(row["metritis"], 3)
+        self.assertEqual(row["heifer_metritis_avg_30d_120"], 0.0)
+        self.assertEqual(row["heifer_metritis_12_month"], 3)
+        self.assertEqual(row["heifer_metritis_pct"], 20.0)
+        self.assertEqual(row["heifer_metritis_12_month_pct"], 30.0)
+        self.assertEqual(row["heifer_metritis_status"], "green")
+        self.assertNotEqual(row["metritis_status"], "green")
 
     def test_a_snapshot_without_the_12_month_figures_is_rebuilt_once(self):
         old = {
@@ -438,6 +467,7 @@ class TwelveMonthToggleTests(unittest.TestCase):
             "lameness",
             "retained_placenta",
             "metritis",
+            "heifer_metritis",
             "discharge",
             "gut_upset",
             "fresh_rumination",
@@ -453,7 +483,16 @@ class TwelveMonthToggleTests(unittest.TestCase):
         first_line, second_line = lines[1], lines[2]
         self.assertEqual(
             [metric for metric in order if f'data-metric="{metric}"' in first_line],
-            ["mortality", "certs", "mastitis", "lameness", "retained_placenta", "metritis", "discharge"],
+            [
+                "mortality",
+                "certs",
+                "mastitis",
+                "lameness",
+                "retained_placenta",
+                "metritis",
+                "heifer_metritis",
+                "discharge",
+            ],
         )
         self.assertEqual(
             [metric for metric in order if f'data-metric="{metric}"' in second_line],
@@ -471,7 +510,7 @@ class TwelveMonthToggleTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
             styles = css.read()
         health_grid = styles.split("#home-health .home-widgets {", 1)[1].split("}", 1)[0]
-        self.assertIn("repeat(7, var(--home-tile-w))", health_grid)
+        self.assertIn("repeat(8, var(--home-tile-w))", health_grid)
         self.assertIn("gap: var(--home-tile-gap);", health_grid)
         self.assertIn("--home-tile-w: 9.5rem;", styles)
         self.assertIn("--home-tile-h: 7.55rem;", styles)
@@ -486,7 +525,10 @@ class TwelveMonthToggleTests(unittest.TestCase):
         self.assertIn(">Misc Illness<", first_farm)
         self.assertNotIn(">Transition Fail<", cow)
         self.assertNotIn('data-metric="transition_fail"', cow)
-        self.assertLess(first_farm.find(">Metritis<"), first_farm.find(">Discharge<"))
+        self.assertLess(first_farm.find(">Metritis<"), first_farm.find(">Heifer Metritis<"))
+        self.assertLess(first_farm.find(">Heifer Metritis<"), first_farm.find(">Discharge<"))
+        self.assertIn("disease=METR", first_farm)
+        self.assertIn("lact=1", first_farm)
         self.assertLess(first_farm.find(">Misc Illness<"), first_farm.find(">Milk fever<"))
         self.assertIn("disease=RP", cow)
         self.assertIn("disease=DISCHAR", cow)
