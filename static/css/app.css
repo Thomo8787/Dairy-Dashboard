@@ -1138,7 +1138,7 @@ html.is-pwa .pwa-refresh {
 
 #home-health .home-widgets {
   display: grid;
-  grid-template-columns: repeat(7, var(--home-tile-w));
+  grid-template-columns: repeat(8, var(--home-tile-w));
   gap: var(--home-tile-gap);
   justify-content: start;
   align-items: start;

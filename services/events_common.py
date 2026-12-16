@@ -2536,6 +2536,7 @@ _HOME_FARM_HEALTH_METRICS = (
     "lameness",
     "retained_placenta",
     "metritis",
+    "heifer_metritis",
     "discharge",
     "gut_upset",
     "fresh_rumination",
@@ -3392,13 +3393,15 @@ FARM_FERTILITY_ALWAYS_GREEN: tuple[str, ...] = (
     "not_in_calf_200",
 )
 
-# Farm Cow Health tiles with no target colouring. Foot trim, discharge,
-# gut upset, fresh rumination, and misc illness stay green. The count,
+# Farm Cow Health tiles with no target colouring. Foot trim, heifer
+# metritis, discharge, gut upset, fresh rumination, and misc illness stay
+# green. The count,
 # the percentage, and the 12-month total stay as they are. Other cow
 # Health tiles keep their bands. Calf, beef, and youngstock tiles are
 # not affected.
 FARM_HEALTH_ALWAYS_GREEN: tuple[str, ...] = (
     "foot_trim",
+    "heifer_metritis",
     "discharge",
     "gut_upset",
     "fresh_rumination",
@@ -4066,6 +4069,10 @@ def _count_home_health(
         if cow_metric is not None and _is_cow_lact(record.get("lact")):
             in_recent = event_day >= start_30
             _count_health_window(health_30, health_prior, farm, cow_metric, in_30=in_recent)
+            if event == "METR" and record.get("lact") == 1:
+                _count_health_window(
+                    health_30, health_prior, farm, "heifer_metritis", in_30=in_recent
+                )
             if in_recent:
                 episode = _health_episode(record)
                 if event == "MAST":
@@ -4302,6 +4309,10 @@ def _sql_disease_episodes(
     farms: list[str],
     start: dt.date,
     today: dt.date,
+    *,
+    codes: tuple[str, ...] | None = None,
+    lact_min: int = 1,
+    lact_max: int = 99,
 ) -> dict[str, dict[str, int]]:
     """Cow disease episodes per farm and code, counted in the database.
 
@@ -4309,7 +4320,8 @@ def _sql_disease_episodes(
     code, a row counts when it is more than the episode gap after the last
     row that counted. That walk is a recursive query, so a year of events
     is never loaded into Python. Rows with no animal always count. Only
-    episodes on a cow (lactation 1 and above) from ``start`` are returned.
+    episodes on a cow from ``start`` are returned. The lactation bounds
+    default to every cow lactation. Heifer metritis asks for lactation 1.
     """
     counts: dict[str, dict[str, int]] = {farm: {} for farm in farms}
     if not farms:
@@ -4348,13 +4360,14 @@ def _sql_disease_episodes(
              AND e.event = w.event AND e.rn = w.rn + 1
         )
         SELECT farm, event, COUNT(*) FROM walk
-        WHERE counted = 1 AND lact >= 1 AND event_date >= :start
+        WHERE counted = 1 AND lact >= :lact_min AND lact <= :lact_max
+          AND event_date >= :start
         GROUP BY farm, event
         UNION ALL
         SELECT farm, event, COUNT(*) FROM cow_events
         WHERE event IN :codes
           AND {animal} IS NULL
-          AND lact >= 1
+          AND lact >= :lact_min AND lact <= :lact_max
           AND event_date >= :start
           AND event_date <= :today
           AND farm IN :farms
@@ -4370,12 +4383,16 @@ def _sql_disease_episodes(
     rows = db.execute(
         sql,
         {
-            "codes": list(dict.fromkeys((*_HOME_HERD_DISEASE_KEYS, *gut_upset_event_codes()))),
+            "codes": list(
+                dict.fromkeys(codes or (*_HOME_HERD_DISEASE_KEYS, *gut_upset_event_codes()))
+            ),
             "farms": list(farms),
             "lookback": start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS),
             "start": start,
             "today": today,
             "gap": DEFAULT_DISEASE_EPISODE_GAP_DAYS,
+            "lact_min": lact_min,
+            "lact_max": lact_max,
         },
     ).all()
     for farm, event, count in rows:
@@ -4450,6 +4467,11 @@ def cow_health_12_month_counts(
         for code, metric in _HOME_HERD_DISEASE_KEYS.items():
             source = gut_upset_event_code(farm) if code == GUT_UPSET_EVENT else code
             counts[farm][metric] = by_code.get(source, 0)
+    heifer = _sql_disease_episodes(
+        db, list(farms), start, today, codes=("METR",), lact_min=1, lact_max=1
+    )
+    for farm, by_code in heifer.items():
+        counts[farm]["heifer_metritis"] = by_code.get("METR", 0)
     return counts
 
 
@@ -4491,7 +4513,7 @@ def herd_summary_missing_cow_health_12_month(summary: Any) -> bool:
     farms = summary.get("farms")
     if not isinstance(farms, list):
         return False
-    needed = ("retained_placenta_12_month", "discharge_12_month")
+    needed = ("retained_placenta_12_month", "discharge_12_month", "heifer_metritis_12_month")
     return any(
         isinstance(row, dict) and row.get("farm") and any(key not in row for key in needed)
         for row in farms
