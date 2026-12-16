@@ -1,8 +1,9 @@
-"""Youngstock Health SenseHub tile: 7-day and 90-day calf counts.
+"""Youngstock Health SenseHub tile: calves aged 86 days or below.
 
-The count is the animals on Young Stock Health. Sample history is one count
-per day, the latest sample that day. A report snapshot with no samples is
-stored on the day it was pulled. Days that were never stored stay empty.
+The big number is the average of those calves per stored day over the last
+30 days. The small number is the same average over the 90 days before that.
+A day with no sample is left out. Sample history is the latest sample that
+day. A report snapshot with no samples is stored on the day it was pulled.
 """
 
 from __future__ import annotations
@@ -80,11 +81,14 @@ class SenseHubCalfCountTests(unittest.TestCase):
         hour: int = 12,
         health_index: float | None = 90,
         health_indexes: list[float | None] | None = None,
+        age_days: int | None = 30,
+        ages: list[int | None] | None = None,
     ) -> None:
         sampled = dt.datetime(day.year, day.month, day.day, hour)
         with get_session() as db:
             for index, animal_id in enumerate(animal_ids):
                 value = health_index if health_indexes is None else health_indexes[index]
+                age = age_days if ages is None else ages[index]
                 db.add(
                     SenseHubYoungstockHealth(
                         animal_id=animal_id,
@@ -92,6 +96,7 @@ class SenseHubCalfCountTests(unittest.TestCase):
                         sampled_at=sampled,
                         slot="midday",
                         health_index=value,
+                        age_days=age,
                     )
                 )
 
@@ -114,10 +119,10 @@ class SenseHubCalfCountTests(unittest.TestCase):
             stored = db.query(SenseHubCalfDailyCount).count()
         self.assertIsNone(tile["sensehub"])
         self.assertIsNone(tile["sensehub_avg_90"])
-        self.assertEqual(tile["sensehub_days_7"], 0)
+        self.assertEqual(tile["sensehub_days_30"], 0)
         self.assertEqual(tile["sensehub_days_90"], 0)
         self.assertEqual(stored, 0)
-        self.assertIn("7 days are stored", tile["sensehub_title"])
+        self.assertIn("last 30 days", tile["sensehub_title"])
 
     def test_a_snapshot_is_stored_on_its_pull_day_and_not_on_the_days_between(self):
         self._snapshot(
@@ -137,13 +142,29 @@ class SenseHubCalfCountTests(unittest.TestCase):
                 for row in db.query(SenseHubCalfDailyCount).all()
             }
         self.assertEqual(days, {dt.date(2026, 12, 11): 3})
-        self.assertEqual(first["sensehub"], 3)
-        self.assertEqual(first["sensehub_avg_90"], 3.0)
-        self.assertEqual(first["sensehub_days_7"], 1)
-        self.assertEqual(first["sensehub_days_90"], 1)
-        self.assertEqual(second["sensehub"], 3)
-        self.assertIn("Current SenseHub calf count", first["sensehub_title"])
-        self.assertIn("1 stored day", first["sensehub_avg_90_title"])
+        self.assertIsNone(first["sensehub"])
+        self.assertIsNone(first["sensehub_avg_90"])
+        self.assertEqual(first["sensehub_days_30"], 0)
+        self.assertEqual(first["sensehub_days_90"], 0)
+        self.assertIsNone(second["sensehub"])
+        self.assertIn("last 30 days", first["sensehub_title"])
+
+    def test_a_snapshot_with_ages_counts_calves_of_86_days_or_below(self):
+        self._snapshot(
+            dt.datetime(2026, 12, 14, 9, 0),
+            [
+                {"AnimalID": "111111", "AgeInDays": 86},
+                {"AnimalID": "222222", "AgeInDays": 10},
+                {"AnimalID": "222222 - PT", "AgeInDays": 1},
+                {"AnimalID": "333333", "AgeInDays": 87},
+                {"AnimalID": "444444", "AgeInDays": None},
+            ],
+        )
+        with get_session() as db:
+            tile = sensehub_calf_tile(db, today=_TODAY)
+        self.assertEqual(tile["sensehub"], 2.0)
+        self.assertEqual(tile["sensehub_days_30"], 1)
+        self.assertIsNone(tile["sensehub_avg_90"])
 
     def test_the_latest_sample_that_day_is_the_count(self):
         self._sample(dt.date(2026, 12, 14), ["1", "2", "3", "4", "5"], hour=6)
@@ -151,41 +172,44 @@ class SenseHubCalfCountTests(unittest.TestCase):
         with get_session() as db:
             self.assertEqual(sample_daily_counts(db), {dt.date(2026, 12, 14): 2})
             tile = sensehub_calf_tile(db, today=_TODAY)
-        self.assertEqual(tile["sensehub"], 2)
-        self.assertEqual(tile["sensehub_days_7"], 1)
+        self.assertEqual(tile["sensehub"], 2.0)
+        self.assertEqual(tile["sensehub_days_30"], 1)
 
-    def test_six_stored_days_keep_the_current_count_on_top(self):
-        for offset, count in enumerate((4, 6, 8, 10, 12, 14), start=1):
-            day = _TODAY - dt.timedelta(days=7 - offset)
-            self._sample(day, [str(index) for index in range(count)])
+    def test_the_last_30_days_average_young_calves_and_not_the_latest_day(self):
+        self._sample(_TODAY, ["a", "b", "old", "blank"], ages=[10, 86, 87, None])
+        self._sample(_TODAY - dt.timedelta(days=10), ["c", "d", "e"])
+        self._sample(_TODAY - dt.timedelta(days=29), ["f"])
+        self._sample(_TODAY - dt.timedelta(days=30), ["g", "h", "i", "j"])
         with get_session() as db:
             tile = sensehub_calf_tile(db, today=_TODAY)
-        self.assertEqual(tile["sensehub_days_7"], 6)
-        self.assertEqual(tile["sensehub"], 14)
-        self.assertIn("Current SenseHub calf count", tile["sensehub_title"])
+        self.assertEqual(tile["sensehub_days_30"], 3)
+        self.assertEqual(tile["sensehub"], 2.0)
+        self.assertEqual(tile["sensehub_days_90"], 1)
+        self.assertEqual(tile["sensehub_avg_90"], 4.0)
+        self.assertIn("last 30 days", tile["sensehub_title"])
+        self.assertIn("2", tile["sensehub_title"])
+        self.assertIn("90 days before", tile["sensehub_avg_90_title"])
 
-    def test_seven_stored_days_average_the_week_and_not_the_latest_day(self):
-        counts = [10, 11, 10, 11, 10, 11, 10]
-        for offset, count in enumerate(counts):
-            day = _TODAY - dt.timedelta(days=6 - offset)
-            self._sample(day, [str(index) for index in range(count)])
+    def test_a_latest_sample_of_older_calves_counts_as_zero_that_day(self):
+        self._sample(_TODAY, ["old"], hour=18, ages=[90])
+        self._sample(_TODAY, ["young"], hour=6, ages=[20])
+        self._sample(_TODAY - dt.timedelta(days=1), ["a", "b"])
         with get_session() as db:
             tile = sensehub_calf_tile(db, today=_TODAY)
-        self.assertEqual(tile["sensehub_days_7"], 7)
-        self.assertEqual(tile["sensehub"], 10.4)
-        self.assertNotEqual(tile["sensehub"], 10)
-        self.assertIn("last 7 days", tile["sensehub_title"])
-        self.assertIn("10.4", tile["sensehub_title"])
+        self.assertEqual(tile["sensehub_days_30"], 2)
+        self.assertEqual(tile["sensehub"], 1.0)
 
-    def test_the_90_day_average_skips_days_with_no_count_and_days_older_than_90(self):
-        self._sample(_TODAY - dt.timedelta(days=89), [str(index) for index in range(10)])
-        self._sample(_TODAY - dt.timedelta(days=87), [str(index) for index in range(20)])
-        self._sample(_TODAY - dt.timedelta(days=90), [str(index) for index in range(100)])
+    def test_the_prior_90_days_skip_empty_days_and_days_before_that_window(self):
+        self._sample(_TODAY - dt.timedelta(days=10), [str(index) for index in range(4)])
+        self._sample(_TODAY - dt.timedelta(days=40), [str(index) for index in range(10)])
+        self._sample(_TODAY - dt.timedelta(days=50), [str(index) for index in range(20)])
+        self._sample(_TODAY - dt.timedelta(days=120), [str(index) for index in range(100)])
         with get_session() as db:
             tile = sensehub_calf_tile(db, today=_TODAY)
+        self.assertEqual(tile["sensehub_days_30"], 1)
+        self.assertEqual(tile["sensehub"], 4.0)
         self.assertEqual(tile["sensehub_days_90"], 2)
         self.assertEqual(tile["sensehub_avg_90"], 15.0)
-        self.assertEqual(tile["sensehub"], 20)
         self.assertIn("2 stored days", tile["sensehub_avg_90_title"])
 
     def test_the_tile_does_not_group_samples_older_than_90_days(self):
@@ -211,7 +235,7 @@ class SenseHubCalfCountTests(unittest.TestCase):
         finally:
             event.remove(engine, "before_cursor_execute", before)
         self.assertEqual(window, {_TODAY - dt.timedelta(days=10): 3})
-        self.assertEqual(tile["sensehub"], 3)
+        self.assertEqual(tile["sensehub"], 3.0)
         self.assertTrue(statements)
         for statement in statements:
             self.assertIn("sampled_at", statement)
@@ -254,7 +278,7 @@ class SenseHubCalfCountTests(unittest.TestCase):
         with get_session() as db:
             tile = sensehub_calf_tile(db, today=_TODAY)
             stored = db.query(SenseHubCalfDailyCount).one()
-        self.assertEqual(tile["sensehub"], 8)
+        self.assertEqual(tile["sensehub"], 8.0)
         self.assertEqual(stored.calf_count, 99)
 
     def test_a_later_pull_the_same_day_updates_the_stored_snapshot_count(self):
@@ -318,8 +342,8 @@ class SenseHubCalfCountTests(unittest.TestCase):
             saved = stored_herd_summary(db)
         self.assertEqual(mock.call_count, 1)
         self.assertEqual(saved["calves"]["sensehub"], 4.0)
-        self.assertEqual(saved["calves"]["sensehub_avg_90"], 4.0)
-        self.assertEqual(saved["calves"]["sensehub_days_7"], 7)
+        self.assertIsNone(saved["calves"]["sensehub_avg_90"])
+        self.assertEqual(saved["calves"]["sensehub_days_30"], 7)
         self.assertEqual(saved["youngstock"]["sensehub"], 4.0)
 
     def test_today_counts_a_health_index_of_86_or_below_on_the_latest_sample(self):
