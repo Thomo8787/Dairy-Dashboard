@@ -1129,11 +1129,10 @@ html.is-pwa .pwa-refresh {
   max-width: 10rem;
 }
 
-/* Fertility, Cow Health, and Youngstock Health share one fixed tile.
-   The width does not come from how many tiles are on the row, so a Cow
-   Health tile and a Youngstock tile stay the same size. Discharge is the
-   last tile on the Cow Health top line. The gap between the lines is the
-   same 0.65rem as the gap between tiles. */
+/* Fertility and Youngstock keep one fixed tile. Cow Health uses that
+   same tile until eight of them would be wider than the page, then those
+   tiles shrink together so Mortality through Discharge stay on one line.
+   The gap between the lines is the same 0.65rem as the gap between tiles. */
 #home-fertility,
 #home-health,
 #home-youngstock-health {
@@ -1144,8 +1143,10 @@ html.is-pwa .pwa-refresh {
 
 #home-health .home-widgets {
   display: grid;
-  grid-template-columns: repeat(8, var(--home-tile-w));
+  grid-template-columns: repeat(8, minmax(0, var(--home-tile-w)));
   gap: var(--home-tile-gap);
+  width: min(100%, calc(8 * var(--home-tile-w) + 7 * var(--home-tile-gap)));
+  min-width: 0;
   justify-content: start;
   align-items: start;
 }
@@ -1320,6 +1321,16 @@ html.is-pwa .pwa-refresh {
   padding: 0.28rem 0.45rem;
   overflow: hidden;
   box-sizing: border-box;
+}
+
+/* Eight Cow Health tiles share the row. They stay the shared tile width
+   when the page is wide enough, and shrink together when it is not, so
+   Discharge stays on the first line instead of dropping below it. */
+#home-health .home-widget {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 auto;
 }
 
 #home-fertility .home-widget .widget-kicker,

@@ -510,7 +510,11 @@ class TwelveMonthToggleTests(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
             styles = css.read()
         health_grid = styles.split("#home-health .home-widgets {", 1)[1].split("}", 1)[0]
-        self.assertIn("repeat(8, var(--home-tile-w))", health_grid)
+        self.assertIn("repeat(8, minmax(0, var(--home-tile-w)))", health_grid)
+        self.assertIn(
+            "width: min(100%, calc(8 * var(--home-tile-w) + 7 * var(--home-tile-gap)))",
+            health_grid,
+        )
         self.assertIn("gap: var(--home-tile-gap);", health_grid)
         self.assertIn("--home-tile-w: 9.5rem;", styles)
         self.assertIn("--home-tile-h: 7.55rem;", styles)
