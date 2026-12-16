@@ -729,15 +729,23 @@ html.is-pwa .pwa-refresh {
 
 .home-screen-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.4rem;
   margin: 1.35rem 0 0.75rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
-/* The tabs join this row, so the figure buttons can sit on the right. */
+/* Tabs stay one group on the left, so the period pair can take the
+   gap between that group and the figure buttons. */
 .home-screen-switch {
-  display: contents;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .home-screen-btn {
@@ -752,6 +760,7 @@ html.is-pwa .pwa-refresh {
   padding: 0.4rem 0.9rem;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .home-screen-btn.is-selected {
@@ -762,17 +771,26 @@ html.is-pwa .pwa-refresh {
 
 .health-display {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 0.4rem;
   margin-left: auto;
 }
 
-/* Cow Health keeps COUNT / % / BOTH on the right, where Youngstock Health
-   has it, and the period pair before it. Each pair stays on the right
-   when the row wraps. */
-.health-controls {
-  gap: 0.4rem 0.6rem;
+/* Cow Health: 30 Days and 12 Month are centred in the gap between the
+   tabs and Count / % / Both. Those three stay on the right, in the same
+   place as Youngstock Health. With the period pair hidden, the figure
+   buttons keep margin-left: auto and sit on the right by themselves.
+   Production and Fertility have no period pair, so the row stays the tabs. */
+.home-screen-row:has(> .health-period:not([hidden])) > .health-period {
+  flex: 1 0 auto;
+  justify-content: center;
+  margin-left: 0;
+}
+
+.home-screen-row:has(> .health-period:not([hidden])) > .health-display:not(.health-period):not([hidden]) {
+  margin-left: 0;
 }
 
 .health-display[hidden] {
