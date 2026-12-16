@@ -523,6 +523,8 @@
   let baseSummary = {};
   const IQR_FACTOR = 1.5;
   const IQR_METRICS = new Set(["scc", "bactoscan"]);
+  // Keep in step with services/bactoscan.py. Averages use 50 for a higher score.
+  const BACTOSCAN_CALC_CAP = 50;
   const CHART_DEFS = [
     ["chart-per-cow", "litres_per_cow", "Milk / cow", "Milk / cow (L)"],
     ["chart-butterfat", "butterfat_pct", "Butterfat", "Butterfat (%)"],
@@ -776,14 +778,23 @@
     return items;
   }
 
-  function capItems(items, metric) {
-    if (!excludeOutliers || !IQR_METRICS.has(metric)) return items;
-    const fences = iqrFences(items.map((item) => item.v));
-    if (!fences) return items;
+  function capBactoscanItems(items, metric) {
+    if (metric !== "bactoscan") return items;
     return items.map((item) => ({
+      v: item.v > BACTOSCAN_CALC_CAP ? BACTOSCAN_CALC_CAP : item.v,
+      w: item.w,
+    }));
+  }
+
+  function capItems(items, metric) {
+    if (!excludeOutliers || !IQR_METRICS.has(metric)) return capBactoscanItems(items, metric);
+    const fences = iqrFences(items.map((item) => item.v));
+    if (!fences) return capBactoscanItems(items, metric);
+    const clamped = items.map((item) => ({
       v: Math.min(fences.hi, Math.max(fences.lo, item.v)),
       w: item.w,
     }));
+    return capBactoscanItems(clamped, metric);
   }
 
   function summaryWithOutliers(summary) {
@@ -811,8 +822,9 @@
     let weight = 0;
     for (let j = 0; j <= endIdx; j++) {
       if (dates[j] >= start && dates[j] <= dates[endIdx]) {
-        const value = points[j][metric];
+        let value = points[j][metric];
         if (value == null) continue;
+        if (metric === "bactoscan" && value > BACTOSCAN_CALC_CAP) value = BACTOSCAN_CALC_CAP;
         const litres = Number(points[j].litres);
         const dayWeight = Number.isFinite(litres) && litres > 0 ? litres : 1;
         sum += value * dayWeight;
@@ -869,6 +881,7 @@
     let byDate;
     if (mode === "avg") byDate = rollingByDate(points, metric, [6, 7]);
     else if (mode === "avg30") byDate = rollingByDate(points, metric, [30]);
+    // Raw mode is the day's own figure, including a BactoScan over 50.
     else byDate = points.reduce((acc, p) => { acc[p.date] = p[metric]; return acc; }, {});
     return labels.map((d) => (byDate[d] === undefined ? null : byDate[d]));
   }

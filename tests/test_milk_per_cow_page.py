@@ -126,6 +126,43 @@ class MilkPerCowPageTests(unittest.TestCase):
         self.assertEqual(totals["ALH"][BACTOSCAN]["text"], "30")
         self.assertEqual(totals["ALH"][BACTOSCAN]["cls"], "over-limit")
 
+    def test_bactoscan_over_50_counts_as_50_in_the_month_total_only(self):
+        result = self._run_table(
+            [
+                _row("ALH", 1, scc=100, bactoscan=80),
+                _row("ALH", 2, scc=400, bactoscan=20),
+                _row("SFR", 1, scc=100, bactoscan=50),
+                _row("SFR", 2, scc=100, bactoscan=20),
+                _row("COF", 1, scc=100, bactoscan=49),
+                _row("COF", 2, scc=100, bactoscan=21),
+                _row("BNK", 1, scc=100, bactoscan=51),
+                _row("BNK", 2, scc=100, bactoscan=21),
+            ]
+        )
+        body = {
+            (cells[0]["text"], cells[1]["text"]): cells
+            for cells in result["rows"]
+            if cells and cells[1]["text"] != "Total" and cells[0]["text"] != "Farm"
+        }
+        self.assertEqual(body[("ALH", "2026-12-01")][BACTOSCAN]["text"], "80")
+        self.assertEqual(body[("ALH", "2026-12-01")][BACTOSCAN]["cls"], "over-limit")
+        self.assertEqual(body[("ALH", "2026-12-02")][BACTOSCAN]["text"], "20")
+        self.assertEqual(body[("ALH", "2026-12-02")][BACTOSCAN]["cls"], "")
+        self.assertEqual(body[("BNK", "2026-12-01")][BACTOSCAN]["text"], "51")
+        self.assertEqual(body[("BNK", "2026-12-01")][BACTOSCAN]["cls"], "over-limit")
+
+        totals = {cells[0]["text"]: cells for cells in result["tfoot"]}
+        # 80 counts as 50, so the total matches a day that really was 50.
+        self.assertEqual(totals["ALH"][BACTOSCAN]["text"], "35")
+        self.assertEqual(totals["SFR"][BACTOSCAN]["text"], "35")
+        self.assertEqual(totals["ALH"][BACTOSCAN]["cls"], "over-limit")
+        # 49 stays 49. 51 counts as 50, so that total is one higher.
+        self.assertEqual(totals["COF"][BACTOSCAN]["text"], "35")
+        self.assertEqual(totals["BNK"][BACTOSCAN]["text"], "36")
+        # SCC is not capped.
+        self.assertEqual(totals["ALH"][SCC]["text"], "250")
+        self.assertEqual(body[("ALH", "2026-12-02")][SCC]["text"], "400")
+
     def test_one_table_per_farm_and_month_in_farm_order_newest_month_first(self):
         rows = []
         for month in (11, 12):

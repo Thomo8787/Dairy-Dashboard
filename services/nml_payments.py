@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from services.bactoscan import cap_bactoscan
 from services.database import NmlMilkResult, NmlPaymentLoad, get_session
 from services.farms import HERD_FARM_OPTIONS
 
@@ -121,7 +122,15 @@ def _month_averages(
 
 
 def _plain_mean(rows: list[Any], field: str) -> float | None:
-    values = [float(getattr(row, field)) for row in rows if getattr(row, field, None) is not None]
+    values: list[float] = []
+    for row in rows:
+        raw = getattr(row, field, None)
+        if raw is None:
+            continue
+        number = float(raw)
+        if field == "bactoscan":
+            number = cap_bactoscan(number)
+        values.append(number)
     if not values:
         return None
     return sum(values) / len(values)
