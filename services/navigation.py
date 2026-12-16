@@ -335,17 +335,17 @@ NAV_ITEMS = [
         "permission": "perm_milk_quality",
         "children": [
             {
+                "id": "milk_quality_milk_per_cow",
+                "label": "Milk per Cow",
+                "endpoint": "milk_quality_milk_per_cow",
+                "permission": "perm_milk_quality",
+            },
+            {
                 "id": "milk_quality_collections_group",
                 "label": "Collections",
                 "endpoint": "milk_quality_collections",
                 "permission": "perm_milk_quality",
                 "children": [
-                    {
-                        "id": "milk_quality_milk_per_cow",
-                        "label": "Milk per Cow",
-                        "endpoint": "milk_quality_milk_per_cow",
-                        "permission": "perm_milk_quality",
-                    },
                     {
                         "id": "milk_quality_collections",
                         "label": "Collections",

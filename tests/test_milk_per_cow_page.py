@@ -234,34 +234,71 @@ class MilkPerCowPageTests(unittest.TestCase):
         after = html[html.index("</div>", start) : html.index("</div>", html.index("</div>", start) + 1)]
         return group, after
 
-    def test_sidebar_lists_milk_per_cow_first_under_collections(self):
-        from services.navigation import parent_nav_id
+    def test_sidebar_lists_milk_per_cow_above_collections(self):
+        from services.navigation import NAV_ITEMS, parent_nav_id
 
+        milk = next(item for item in NAV_ITEMS if item["id"] == "milk_quality")
+        self.assertEqual(
+            [(child["id"], child["label"]) for child in milk["children"]],
+            [
+                ("milk_quality_milk_per_cow", "Milk per Cow"),
+                ("milk_quality_collections_group", "Collections"),
+                ("milk_quality_statements", "Statements"),
+            ],
+        )
+        self.assertNotIn("children", milk["children"][0])
+        group_item = milk["children"][1]
+        self.assertEqual(
+            [(child["id"], child["label"]) for child in group_item["children"]],
+            [
+                ("milk_quality_collections", "Collections"),
+                ("milk_quality_alh_reconcile", "ALH Reconcile"),
+                ("milk_quality_payments", "Payments"),
+            ],
+        )
         self.assertEqual(parent_nav_id("milk_quality_milk_per_cow"), "milk_quality")
+
         html = self._page("/milk-quality/milk-per-cow")
         group, after = self._milk_quality_menu(html)
-        labels = re.findall(r'class="nav-sub-link nav-sub-nested[^"]*"\s+href="([^"]+)"\s*>\s*([^<]+?)\s*</a>', group)
+        before = html[: html.index('<span class="nav-sub-label">Collections</span>')]
+        labels = re.findall(
+            r'class="nav-sub-link nav-sub-nested[^"]*"\s+href="([^"]+)"\s*>\s*([^<]+?)\s*</a>',
+            group,
+        )
         self.assertEqual(
             labels,
             [
-                ("/milk-quality/milk-per-cow", "Milk per Cow"),
                 ("/milk-quality/collections", "Collections"),
                 ("/milk-quality/collections/alh-reconcile", "ALH Reconcile"),
                 ("/milk-quality/collections/payments", "Payments"),
             ],
         )
+        self.assertNotIn("Milk per Cow", group)
         self.assertNotIn("Milk per Cow", after)
-        self.assertEqual(html.count(">\n                          Milk per Cow\n"), 1)
-        self.assertIn(
-            'class="nav-sub-link nav-sub-nested is-active"\n'
-            '                          href="/milk-quality/milk-per-cow"',
-            group,
+        self.assertIn('href="/milk-quality/statements"', after)
+        self.assertLess(
+            before.index('href="/milk-quality/milk-per-cow"'),
+            before.index('<div class="nav-sub-group">'),
         )
-        self.assertEqual(group.count("is-active"), 1)
-        self.assertIn('class="nav-sub is-open"', html[: html.index(group)][-600:])
+        self.assertIn(
+            'class="nav-sub-link is-active"\n'
+            '                      href="/milk-quality/milk-per-cow"',
+            before,
+        )
+        self.assertNotIn("nav-sub-nested", before[before.rindex("<a") : before.index(">\n                      Milk per Cow\n")])
+        self.assertEqual(html.count(">\n                      Milk per Cow\n"), 1)
+        self.assertEqual(group.count("is-active"), 0)
+        self.assertIn('class="nav-sub is-open"', before[-800:])
 
     def test_sidebar_highlights_collections_not_milk_per_cow_on_collections(self):
-        group, _ = self._milk_quality_menu(self._page("/milk-quality/collections"))
+        html = self._page("/milk-quality/collections")
+        group, _ = self._milk_quality_menu(html)
+        before = html[: html.index('<span class="nav-sub-label">Collections</span>')]
+        self.assertIn(
+            'class="nav-sub-link "\n                      href="/milk-quality/milk-per-cow"',
+            before,
+        )
+        self.assertNotIn("Milk per Cow", group)
         self.assertIn(
             'class="nav-sub-link nav-sub-nested is-active"\n'
             '                          href="/milk-quality/collections"',
