@@ -2024,6 +2024,12 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("--fill: 90.50", html)
         self.assertIn(">905.0<", html)
         self.assertLess(html.index("KW per Hour Produced"), html.index("Gas Yield"))
+        kw_card = html[html.index('data-ad-summary="kw-per-hour"'):html.index('data-ad-summary="gas-yield"')]
+        self.assertLess(kw_card.index("ad-kw-gauge-ring"), kw_card.index("KW per Hour Produced"))
+        self.assertLess(kw_card.index("KW per Hour Produced"), kw_card.index('class="ad-summary-figure"'))
+        self.assertIn('class="ad-summary-figure">905.0</p>', kw_card)
+        self.assertIn('class="ad-summary-label">kW</p>', kw_card)
+        self.assertIn('class="ad-kw-gauge-hole"></div>', kw_card)
 
         with get_session() as db:
             # 12,000 + 10,824 = 22,824 kWh / 24 = 951.0, above 950.

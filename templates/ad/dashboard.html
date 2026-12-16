@@ -13,15 +13,14 @@
     <section class="ad-sheet-block" aria-label="Summary">
       <ul class="ad-summary-tiles">
         <li class="ad-summary-tile" data-ad-summary="kw-per-hour" data-tone="{{ ad_heat.summary.kw_per_hour.tone }}">
-          <p class="ad-summary-kicker">KW per Hour Produced</p>
-          <div class="ad-kw-gauge tone-{{ ad_heat.summary.kw_per_hour.tone }}" style="--fill: {{ '%.2f'|format(ad_heat.summary.kw_per_hour.fill) }};">
+          <div class="ad-kw-gauge tone-{{ ad_heat.summary.kw_per_hour.tone }}" style="--fill: {{ '%.2f'|format(ad_heat.summary.kw_per_hour.fill) }};" aria-hidden="true">
             <div class="ad-kw-gauge-ring">
-              <div class="ad-kw-gauge-hole">
-                <span class="ad-kw-gauge-value">{% if ad_heat.summary.kw_per_hour.value %}{{ ad_heat.summary.kw_per_hour.value }}{% else %}—{% endif %}</span>
-                <span class="ad-kw-gauge-unit">kW</span>
-              </div>
+              <div class="ad-kw-gauge-hole"></div>
             </div>
           </div>
+          <p class="ad-summary-kicker">KW per Hour Produced</p>
+          <p class="ad-summary-figure">{% if ad_heat.summary.kw_per_hour.value %}{{ ad_heat.summary.kw_per_hour.value }}{% else %}—{% endif %}</p>
+          <p class="ad-summary-label">kW</p>
           {% if ad_heat.summary.kw_per_hour.day %}<p class="ad-summary-day">{{ ad_heat.summary.kw_per_hour.day }}</p>{% endif %}
           <p class="ad-summary-note">{{ ad_heat.summary.kw_per_hour.note }}</p>
         </li>
