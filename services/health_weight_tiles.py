@@ -1,8 +1,8 @@
 """Health tiles that read MEASURE weights.
 
 Kilograms on a MEASURE are the number in the remark. Dairy calf growth also
-reads birth weight from herd_births, stored from BRTHW. Nothing here is
-split by pen.
+reads birth weight from herd_births, stored from BRTHW. The tiles are not
+split by pen. Pen issues are separate and use the current herd file.
 
 Dairy calves are lactation 0 and dairy, the same group as the other
 dairy-calf tiles. Their growth rate is the daily gain from birth weight to
@@ -13,12 +13,18 @@ last 30 days. The earlier window is the 90 days before that. A calf counts
 in the window that contains that later weight. The earlier figure is already
 a daily rate, so it is not divided by 3.
 
-A dairy calf is also counted on the day they turn 100. That day is after
-the under-3-month band, so the count uses the same dairy identity (lactation
-0, dairy, not beef) on the day they reach 100. They count when no MEASURE
-weight falls in the 30 days up to and including that day. The recent count
-is how many of those days fall in the last 30 days. The earlier figure is
-how many fall in the 90 days before that, divided by 3.
+A dairy calf is also counted on the day they turn 84. The count uses the
+same dairy identity (lactation 0, dairy, not beef) on the day they reach 84.
+They count when no MEASURE weight falls in the 30 days up to and including
+that day. The recent count is how many of those days fall in the last 30
+days. The earlier figure is how many fall in the 90 days before that,
+divided by 3. A birth weight does not count as that MEASURE.
+
+A pen issue is separate from the tile. It is raised when every calf currently
+in that pen is over 84 days and has no MEASURE after the birth date. Another
+issue is raised when more than 5 calves currently in pen 57 have no MEASURE
+in the 30 days up to and including today. A cow is not a calf. Birth weight
+is not a weighing for either issue.
 
 Youngstock are lactation 0 and over 3 months. The 5-8 month gain uses the
 latest MEASURE between 150 and 250 days of age, including both of those
@@ -64,7 +70,9 @@ _FIVE_EIGHT_MIN_DAYS = 150
 _FIVE_EIGHT_MAX_DAYS = 250
 _ELEVEN_MONTH_DAYS = 335
 _INSEMINATION_KG = 390.0
-_HUNDRED_DAYS = 100
+_WEIGH_DAY = 84
+_PEN_57 = 57
+_PEN_57_LIMIT = 5
 _CALF_GROWTH_MAX_AGE_DAYS = 110
 
 CALF_WEIGHT_METRICS = ("growth", "unweighed")
@@ -79,7 +87,7 @@ _GROWTH_PRIOR_TITLE = (
     "by 110 days of age, weighed in the 90 days before that"
 )
 _UNWEIGHED_RECENT_TITLE = (
-    "Dairy calves who reached 100 days in the last 30 days "
+    "Dairy calves who reached 84 days in the last 30 days "
     "with no weight in the 30 days up to that day"
 )
 _UNWEIGHED_PRIOR_TITLE = "Same count over the 90 days before that ÷ 3"
@@ -161,7 +169,7 @@ def weight_health_tiles(
         _GROWTH_RECENT_TITLE,
         _GROWTH_PRIOR_TITLE,
     )
-    recent_100, prior_100 = _unweighed_at_100(db, farms, grouped, today, start_30, start_120)
+    recent_100, prior_100 = _unweighed_at_day(db, farms, grouped, today, start_30, start_120)
     _apply_lower_count(calves, "unweighed", recent_100, prior_100)
     calves["unweighed_title"] = _UNWEIGHED_RECENT_TITLE
     calves["unweighed_avg_30d_120_title"] = _UNWEIGHED_PRIOR_TITLE
@@ -661,7 +669,7 @@ def _birth_kind(cbrd: Any, gndr: Any, category: str | None) -> str | None:
     return _event_calf_kind(cbrd, gndr)
 
 
-def _unweighed_at_100(
+def _unweighed_at_day(
     db: Session,
     farms: list[str],
     grouped: dict[tuple[str, str], list[_Sample]],
@@ -669,8 +677,8 @@ def _unweighed_at_100(
     start_30: dt.date,
     start_120: dt.date,
 ) -> tuple[int, int]:
-    born_from = start_120 - dt.timedelta(days=_HUNDRED_DAYS)
-    born_to = today - dt.timedelta(days=_HUNDRED_DAYS)
+    born_from = start_120 - dt.timedelta(days=_WEIGH_DAY)
+    born_to = today - dt.timedelta(days=_WEIGH_DAY)
     animals: dict[tuple[str, str], _Born] = {}
     _remember_event_births(db, farms, animals, born_from, born_to)
     _remember_birth_file(db, farms, animals, born_from, born_to)
@@ -687,14 +695,14 @@ def _unweighed_at_100(
             continue
         if animal.lact is not None and animal.lact >= 1:
             continue
-        day_100 = animal.born + dt.timedelta(days=_HUNDRED_DAYS)
+        weigh_day = animal.born + dt.timedelta(days=_WEIGH_DAY)
         exit_day = exits.get(key)
-        if exit_day is not None and exit_day < day_100:
+        if exit_day is not None and exit_day < weigh_day:
             continue
-        lookback = day_100 - dt.timedelta(days=30)
-        if any(lookback <= day <= day_100 for day in weight_days.get(key, ())):
+        lookback = weigh_day - dt.timedelta(days=30)
+        if any(lookback <= day <= weigh_day for day in weight_days.get(key, ())):
             continue
-        slot = _window(day_100, start_30, start_120, today)
+        slot = _window(weigh_day, start_30, start_120, today)
         if slot == "recent":
             recent += 1
         elif slot == "prior":
@@ -830,3 +838,180 @@ def _exit_days(
         if current is None or day < current:
             exits[key] = day
     return exits
+
+
+class _PenCalf(NamedTuple):
+    farm: str
+    pen: int
+    key: tuple[str, str]
+    born: dt.date | None
+
+
+def unweighed_pen_issues(db: Session, today: dt.date | None = None) -> list[dict[str, Any]]:
+    """Pen issues that sit beside the Not weighed tile.
+
+    One issue per pen when every calf in it is over 84 days and has no
+    MEASURE after the birth date. A separate issue when more than 5 calves
+    in pen 57 have no MEASURE in the 30 days up to and including today.
+    """
+    today = today or dt.date.today()
+    calves = _pen_calves(db)
+    if not calves:
+        return []
+    later, recent = _pen_weight_days(db, today)
+    issues = _pens_all_unweighed(calves, later, today)
+    pen_57 = _pen_57_issue(calves, recent)
+    if pen_57 is not None:
+        issues.append(pen_57)
+    return issues
+
+
+def _pen_calves(db: Session) -> list[_PenCalf]:
+    """Lactation-0 animals on the current herd file, in a numbered pen."""
+    from services.farms import HERD_FARM_OPTIONS
+    from services.cows_in_milk import pen_number
+
+    rows = db.execute(
+        select(
+            HerdInventory.farm,
+            HerdInventory.cow_id,
+            HerdInventory.etag,
+            HerdInventory.bdat,
+            HerdInventory.lact,
+            HerdInventory.pen,
+        ).where(HerdInventory.farm.in_(list(HERD_FARM_OPTIONS)))
+    ).all()
+    calves: list[_PenCalf] = []
+    for farm, cow_id, etag, bdat, lact, pen in rows:
+        if _lact_number(lact) != 0:
+            continue
+        number = pen_number(pen)
+        key = _animal_key(farm, cow_id, etag)
+        if number is None or key is None:
+            continue
+        born = _coerce_date(bdat)
+        calves.append(
+            _PenCalf(
+                farm=str(farm),
+                pen=number,
+                key=key,
+                born=born if isinstance(born, dt.date) else None,
+            )
+        )
+    return calves
+
+
+def _pen_weight_days(
+    db: Session,
+    today: dt.date,
+) -> tuple[dict[tuple[str, str], set[dt.date]], dict[tuple[str, str], set[dt.date]]]:
+    """MEASURE days after birth, and MEASURE days in the last 30 days.
+
+    The kilograms are the number in the remark. A birth weight is not a
+    MEASURE, and a MEASURE on the birth date is not after the birth weight.
+    """
+    from services.farms import HERD_FARM_OPTIONS
+
+    start_30 = today - dt.timedelta(days=30)
+    rows = db.execute(
+        select(
+            CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event_date,
+            CowEvent.remark,
+        )
+        .where(CowEvent.event == "MEASURE")
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.farm.in_(list(HERD_FARM_OPTIONS)))
+    ).all()
+    later: dict[tuple[str, str], set[dt.date]] = {}
+    recent: dict[tuple[str, str], set[dt.date]] = {}
+    for farm, cow_id, etag, event_date, remark in rows:
+        day = _coerce_date(event_date)
+        key = _animal_key(farm, cow_id, etag)
+        if _weight_kg(remark) is None or not isinstance(day, dt.date) or key is None:
+            continue
+        if day > today:
+            continue
+        later.setdefault(key, set()).add(day)
+        if start_30 <= day <= today:
+            recent.setdefault(key, set()).add(day)
+    return later, recent
+
+
+def _pens_all_unweighed(
+    calves: list[_PenCalf],
+    later: dict[tuple[str, str], set[dt.date]],
+    today: dt.date,
+) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, int], list[_PenCalf]] = {}
+    for calf in calves:
+        grouped.setdefault((calf.farm, calf.pen), []).append(calf)
+    issues: list[dict[str, Any]] = []
+    for farm, pen in sorted(grouped):
+        group = grouped[(farm, pen)]
+        if not all(_is_over_84_without_later_weight(calf, later, today) for calf in group):
+            continue
+        count = len(group)
+        issues.append(
+            {
+                "farm": farm,
+                "metric": "unweighed_pen",
+                "label": f"Pen {pen}",
+                "value": count,
+                "baseline": count,
+                "value_text": str(count),
+                "baseline_text": "all unweighed",
+                "value_title": "Calves currently in this pen",
+                "baseline_title": "Every calf is over 84 days and has no weight after its birth weight",
+                "comment": (
+                    f"Every calf in pen {pen} is over 84 days "
+                    "and has no weight after its birth weight."
+                ),
+                "href": "/events/weights",
+            }
+        )
+    return issues
+
+
+def _is_over_84_without_later_weight(
+    calf: _PenCalf,
+    later: dict[tuple[str, str], set[dt.date]],
+    today: dt.date,
+) -> bool:
+    if calf.born is None:
+        return False
+    if (today - calf.born).days <= _WEIGH_DAY:
+        return False
+    return not any(day > calf.born for day in later.get(calf.key, ()))
+
+
+def _pen_57_issue(
+    calves: list[_PenCalf],
+    recent: dict[tuple[str, str], set[dt.date]],
+) -> dict[str, Any] | None:
+    """More than 5 calves in pen 57 with no weight in the previous 30 days."""
+    in_pen = [calf for calf in calves if calf.pen == _PEN_57]
+    stale = [calf for calf in in_pen if calf.key not in recent]
+    if len(stale) <= _PEN_57_LIMIT:
+        return None
+    count = len(stale)
+    farms = sorted({calf.farm for calf in stale})
+    farm = farms[0] if len(farms) == 1 else "Pen 57"
+    return {
+        "farm": farm,
+        "metric": "pen_57_unweighed",
+        "label": "Pen 57",
+        "value": count,
+        "baseline": _PEN_57_LIMIT,
+        "value_text": str(count),
+        "baseline_text": "more than 5",
+        "value_title": "Calves in pen 57 with no weight in the previous 30 days",
+        "baseline_title": "Raised when more than 5 calves in pen 57 have not been weighed in those 30 days",
+        "comment": (
+            "More than 5 calves in pen 57 have not had a weight "
+            "in the previous 30 days."
+        ),
+        "href": "/events/weights",
+    }

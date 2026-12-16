@@ -64,7 +64,7 @@ _KEYS = {
     "herd_issues": "home.tiles.herd_issues",
 }
 # Snapshots saved before the latest calf pneumonia notes are rebuilt once.
-_HERD_ISSUES_VERSION = "health-notes-4"
+_HERD_ISSUES_VERSION = "unweighed-pens-1"
 # One home snapshot compute at a time. gthread can run several requests in
 # one process, and a second worker can run the same compute, so the lock is
 # both in-process and a Postgres advisory lock. 871001 and 871002 are the
