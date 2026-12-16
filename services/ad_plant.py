@@ -1024,6 +1024,12 @@ GAS_YIELD_KEYS = ("chp_gas_flow", "biogas_boiler_1_gas", "biogas_boiler_2_gas")
 GAS_YIELD_NOTE = "CHP and boiler gas meters, today minus yesterday."
 PLANT_EFFICIENCY_NOTE = "Heat used divided by heat produced."
 FEED_COST_NOTE = "Feed quantities at the price in force that day."
+# CHP 1 is the cumulative export meter "CHP 1 Export (733) Meter" (fit_meter, kWh).
+# CHP 2 is "CHP 2 Export KW" (chp_2_export). KW per hour is the day's movement
+# on both, added together and divided by 24. The ring fills to 1000 kW.
+KW_EXPORT_KEYS = ("fit_meter", "chp_2_export")
+KW_PER_HOUR_NOTE = "CHP 1 and CHP 2 export, today minus yesterday, divided by 24."
+KW_RING_MAX = Decimal(1000)
 DIGESTER_TEMP_KEYS = ("tt1", "tt2", "tt3")
 GAS_HOLDER_KEYS = ("digestate_gas_holder", "lt8")
 LIMIT_LOW_COLOUR = "#0b3d91"
@@ -1073,6 +1079,7 @@ def _blank_tile(note: str, unit: str) -> dict:
 
 def _blank_summary() -> dict:
     return {
+        "kw_per_hour": _kw_tile(None),
         "gas_yield": _blank_tile(GAS_YIELD_NOTE, "m³/day"),
         "plant_efficiency": _blank_tile(PLANT_EFFICIENCY_NOTE, "%"),
         "feed_cost": _blank_tile(FEED_COST_NOTE, "£"),
@@ -1109,6 +1116,10 @@ def _gas_meter_present(readings: dict) -> bool:
     return any(key in readings and readings.get(key) not in (None, "") for key in GAS_YIELD_KEYS)
 
 
+def _chp_export_present(readings: dict) -> bool:
+    return any(key in readings and readings.get(key) not in (None, "") for key in KW_EXPORT_KEYS)
+
+
 def _gas_yield_text(readings: dict, previous: dict, has_previous: bool) -> str | None:
     """Whole m³ for the day. Unknown when a non-zero meter has no previous day."""
     parts = [
@@ -1117,6 +1128,18 @@ def _gas_yield_text(readings: dict, previous: dict, has_previous: bool) -> str |
     if any(part is None for part in parts):
         return None
     return str(round_half_away_from_zero(sum(parts, Decimal(0))))
+
+
+def _kw_per_hour_text(readings: dict, previous: dict, has_previous: bool) -> str | None:
+    """One decimal kW. Unknown when a non-zero export meter has no previous day."""
+    parts = [
+        _meter_difference(readings.get(key), previous.get(key), has_previous) for key in KW_EXPORT_KEYS
+    ]
+    if any(part is None for part in parts):
+        return None
+    per_hour = sum(parts, Decimal(0)) / Decimal(24)
+    rounded = per_hour.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.1f}"
 
 
 def _plain_limit(value):
@@ -1195,6 +1218,49 @@ def _plant_charts(parameters: dict, range_label: str) -> list[dict]:
     ]
 
 
+def _grouped_tenths(value: Decimal) -> str:
+    sign = "-" if value < 0 else ""
+    whole, frac = f"{abs(value):.1f}".split(".")
+    return f"{sign}{int(whole):,}.{frac}"
+
+
+def _kw_tone(shown: Decimal) -> str:
+    """Green above 950, amber above 900, red at 900 and below."""
+    if shown > Decimal(950):
+        return "green"
+    if shown > Decimal(900):
+        return "amber"
+    return "red"
+
+
+def _kw_fill(shown: Decimal) -> float:
+    """How full the ring is, as a percent of 1000 kW."""
+    if shown <= 0:
+        return 0.0
+    percent = shown / KW_RING_MAX * Decimal(100)
+    if percent > 100:
+        percent = Decimal(100)
+    return float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _kw_tile(point) -> dict:
+    if point is None or point.get("kw_per_hour") in (None, ""):
+        tile = _blank_tile(KW_PER_HOUR_NOTE, "kW")
+        tile["tone"] = "unknown"
+        tile["fill"] = 0
+        return tile
+    shown = Decimal(str(point["kw_per_hour"]))
+    return {
+        "value": _grouped_tenths(shown),
+        "unit": "kW",
+        "day": point.get("day_label") or "",
+        "iso": point.get("iso") or "",
+        "note": KW_PER_HOUR_NOTE,
+        "tone": _kw_tone(shown),
+        "fill": _kw_fill(shown),
+    }
+
+
 def _grouped_pounds(text: str | None) -> str | None:
     if not text:
         return None
@@ -1216,9 +1282,11 @@ def _dashboard_summary(points: list[dict]) -> dict:
         (point for point in reversed(points) if point.get("feed_cost") not in (None, "")),
         None,
     )
+    kw_point = next((point for point in reversed(points) if point.get("kw_present")), None)
     feed_cost = _tile_from(cost_point, "feed_cost", "£", FEED_COST_NOTE)
     feed_cost["value"] = _grouped_pounds(feed_cost["value"])
     return {
+        "kw_per_hour": _kw_tile(kw_point),
         "gas_yield": _tile_from(gas_point, "gas_yield", "m³/day", GAS_YIELD_NOTE, grouped=True),
         "plant_efficiency": _tile_from(efficiency_point, "percent_used", "%", PLANT_EFFICIENCY_NOTE),
         "feed_cost": feed_cost,
@@ -1521,7 +1589,9 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
     The same days carry digester temperature, both gas holder levels and
     feedrate. Gas Yield is the CHP gas flow meter plus the two biogas boiler
     gas flows. Plant Efficiency is that day's own % Used, before the graph
-    average. Feed cost uses the price in force on that day.
+    average. Feed cost uses the price in force on that day. KW per hour is
+    the CHP 1 export meter plus the CHP 2 export meter, today minus
+    yesterday, divided by 24.
     """
     today = _as_date(today) if today is not None else date.today()
     earliest = _first_heat_day(session)
@@ -1607,6 +1677,8 @@ def heat_balance_chart(session, raw_from=None, raw_to=None, today: date | None =
                     "feedrate_hmi": _rounded_text("feedrate_hmi", readings),
                     "gas_present": _gas_meter_present(readings),
                     "gas_yield": _gas_yield_text(readings, previous_readings, has_previous),
+                    "kw_present": _chp_export_present(readings),
+                    "kw_per_hour": _kw_per_hour_text(readings, previous_readings, has_previous),
                     "feed_cost": _pounds_text(feed_cost_pounds(feeds, priced, day)),
                 }
             )
