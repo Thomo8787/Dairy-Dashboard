@@ -716,9 +716,9 @@ class HealthPageTests(unittest.TestCase):
         self.assertLess(nav.find(">Youngstock Health<"), nav.find(">Issues"))
         self.assertNotIn(">Health<", nav)
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
-        self.assertIn(">COUNT<", row)
+        self.assertIn(">Count<", row)
         self.assertIn(">%</button>", row)
-        self.assertIn(">BOTH<", row)
+        self.assertIn(">Both<", row)
         self.assertIn('aria-label="Cow Health tile figures" data-health-screen="health" hidden', row)
         self.assertIn(
             'aria-label="Youngstock Health tile figures" data-health-screen="youngstock-health" hidden',

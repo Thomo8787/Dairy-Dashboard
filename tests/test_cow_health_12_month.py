@@ -330,18 +330,32 @@ class TwelveMonthToggleTests(unittest.TestCase):
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
         period = row.split('aria-label="Cow Health tile period"', 1)[1].split("</div>", 1)[0]
         self.assertIn('data-health-screen="health" hidden', period)
-        self.assertIn(">30 DAYS<", period)
-        self.assertIn(">12 MONTH<", period)
+        self.assertIn(">30 Days<", period)
+        self.assertIn(">12 Month<", period)
         self.assertIn('data-health-period="12_month" aria-checked="true"', period)
         self.assertIn('data-health-period="30_days" aria-checked="false"', period)
-        # COUNT / % / BOTH stays last, on the right as on Youngstock Health.
+        # 30 Days and 12 Month sit in the gap. Count / % / Both stays after
+        # them, on the right as on Youngstock Health.
         self.assertLess(row.find("Cow Health tile period"), row.find("Cow Health tile figures"))
         self.assertLess(row.find("Cow Health tile figures"), row.find("Youngstock Health tile figures"))
+        self.assertNotIn("health-controls", row)
         with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
             styles = css.read()
-        self.assertIn(".health-controls {\n  gap: 0.4rem 0.6rem;", styles)
-        controls = row.split('class="health-display health-controls" data-health-screen="health" hidden>', 1)[1]
-        self.assertLess(controls.find("Cow Health tile period"), controls.find("Cow Health tile figures"))
+        self.assertIn(
+            ".home-screen-row:has(> .health-period:not([hidden])) > .health-period {\n"
+            "  flex: 1 0 auto;\n"
+            "  justify-content: center;\n"
+            "  margin-left: 0;\n"
+            "}",
+            styles,
+        )
+        self.assertIn(
+            ".home-screen-row:has(> .health-period:not([hidden])) > .health-display:not(.health-period):not([hidden]) {\n"
+            "  margin-left: 0;\n"
+            "}",
+            styles,
+        )
+        self.assertNotIn(".health-controls {", styles)
         self.assertNotIn(".health-display.health-period {", styles)
         # Tiles size to their content, so a row's label area is its longest label.
         self.assertNotIn("min-height: 7.15rem", styles)

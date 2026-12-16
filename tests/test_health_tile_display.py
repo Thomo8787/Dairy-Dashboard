@@ -453,9 +453,9 @@ class HealthTileChoiceTests(unittest.TestCase):
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
         cow = html.split('id="home-health"', 1)[1].split("</section>", 1)[0]
         young = html.split('id="home-youngstock-health"', 1)[1].split("</section>", 1)[0]
-        self.assertIn(">COUNT<", row)
+        self.assertIn(">Count<", row)
         self.assertIn(">%</button>", row)
-        self.assertIn(">BOTH<", row)
+        self.assertIn(">Both<", row)
         self.assertIn('data-health-display="both" aria-checked="true"', row)
         self.assertIn('class="home-screen-btn is-selected"', row)
         self.assertIn('aria-label="Cow Health tile figures" data-health-screen="health" hidden', row)
@@ -468,8 +468,8 @@ class HealthTileChoiceTests(unittest.TestCase):
             html,
         )
         self.assertEqual(row.count('role="radiogroup"'), 3)
-        self.assertEqual(row.count(">COUNT<"), 2)
-        self.assertEqual(row.count(">BOTH<"), 2)
+        self.assertEqual(row.count(">Count<"), 2)
+        self.assertEqual(row.count(">Both<"), 2)
         self.assertNotIn("health-display-btn", html)
         self.assertNotIn('role="radiogroup"', cow)
         self.assertNotIn('role="radiogroup"', young)
