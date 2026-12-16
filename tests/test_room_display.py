@@ -154,6 +154,7 @@ class RoomDisplayTests(unittest.TestCase):
         _save(
             "home.tiles.herd_summary",
             {
+                "gut_upset_codes": "cof-gutups",
                 "farms": [
                     {
                         "farm": "ALH",
