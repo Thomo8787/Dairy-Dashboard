@@ -1980,6 +1980,113 @@ class AdDailyTests(unittest.TestCase):
         self.assertEqual(swapped["slider"]["from"], older.isoformat())
         self.assertEqual(swapped["slider"]["to"], today.isoformat())
 
+    def test_kw_per_hour_is_chp1_plus_chp2_divided_by_twenty_four(self):
+        # 9 and 10 Dec 2026 are the stored CHP 1 export (fit_meter) and
+        # CHP 2 export readings. 12,046 + 9,675 = 21,721 kWh, / 24 = 905.0.
+        import app as dashboard
+        from services.auth import create_user, get_user_by_email
+
+        with get_session() as db:
+            save_day(
+                db,
+                date(2026, 12, 9),
+                readings={"chp_heat": "10", "fit_meter": "44453217", "chp_2_export": "9069979"},
+            )
+            save_day(
+                db,
+                date(2026, 12, 10),
+                readings={"chp_heat": "22", "fit_meter": "44465263", "chp_2_export": "9079654"},
+            )
+            chart = heat_balance_chart(db, today=date(2026, 12, 16))
+        by_day = {point["iso"]: point for point in chart["points"]}
+        self.assertEqual(by_day["2026-12-10"]["kw_per_hour"], "905.0")
+        tile = chart["summary"]["kw_per_hour"]
+        self.assertEqual(tile["value"], "905.0")
+        self.assertEqual(tile["tone"], "amber")
+        self.assertEqual(tile["fill"], 90.5)
+        self.assertEqual(tile["day"], "10 Dec 2026")
+        self.assertEqual(tile["note"], "CHP 1 and CHP 2 export, today minus yesterday, divided by 24.")
+
+        email = "ad-kw@example.com"
+        if get_user_by_email(email) is None:
+            create_user(email=email, password="test-pass-123", permissions={"perm_ad": True})
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        page = client.get("/ad/dashboard")
+        html = page.get_data(as_text=True)
+        self.assertIn('data-ad-summary="kw-per-hour"', html)
+        self.assertIn("tone-amber", html)
+        self.assertIn("--fill: 90.50", html)
+        self.assertIn(">905.0<", html)
+        self.assertLess(html.index("KW per Hour Produced"), html.index("Gas Yield"))
+
+        with get_session() as db:
+            # 12,000 + 10,824 = 22,824 kWh / 24 = 951.0, above 950.
+            save_day(
+                db,
+                date(2026, 12, 11),
+                readings={"chp_heat": "24", "fit_meter": "44477263", "chp_2_export": "9090478"},
+            )
+            # 22,800 kWh / 24 = 950.0. Equal to 950 stays amber.
+            save_day(
+                db,
+                date(2026, 12, 12),
+                readings={"chp_heat": "26", "fit_meter": "44500063", "chp_2_export": "9090478"},
+            )
+            # 21,600 kWh / 24 = 900.0. Equal to 900 is red.
+            save_day(
+                db,
+                date(2026, 12, 13),
+                readings={"chp_heat": "28", "fit_meter": "44521663", "chp_2_export": "9090478"},
+            )
+            # 21,602 kWh / 24 = 900.1, the first tenth above 900.
+            save_day(
+                db,
+                date(2026, 12, 14),
+                readings={"chp_heat": "30", "fit_meter": "44543265", "chp_2_export": "9090478"},
+            )
+            # CHP 2 left blank counts as no movement: 2,400 / 24 = 100.0.
+            save_day(
+                db,
+                date(2026, 12, 15),
+                readings={"chp_heat": "32", "fit_meter": "44545665"},
+            )
+            green = heat_balance_chart(db, "2026-12-11", "2026-12-11", today=date(2026, 12, 16))
+            exact = heat_balance_chart(db, "2026-12-12", "2026-12-12", today=date(2026, 12, 16))
+            red = heat_balance_chart(db, "2026-12-13", "2026-12-13", today=date(2026, 12, 16))
+            just_over = heat_balance_chart(db, "2026-12-14", "2026-12-14", today=date(2026, 12, 16))
+            blank_chp2 = heat_balance_chart(db, "2026-12-15", "2026-12-15", today=date(2026, 12, 16))
+            opening = heat_balance_chart(db, "2026-12-09", "2026-12-09", today=date(2026, 12, 16))
+        self.assertEqual(green["summary"]["kw_per_hour"]["value"], "951.0")
+        self.assertEqual(green["summary"]["kw_per_hour"]["tone"], "green")
+        self.assertEqual(green["summary"]["kw_per_hour"]["fill"], 95.1)
+        self.assertEqual(exact["summary"]["kw_per_hour"]["value"], "950.0")
+        self.assertEqual(exact["summary"]["kw_per_hour"]["tone"], "amber")
+        self.assertEqual(exact["summary"]["kw_per_hour"]["fill"], 95.0)
+        self.assertEqual(red["summary"]["kw_per_hour"]["value"], "900.0")
+        self.assertEqual(red["summary"]["kw_per_hour"]["tone"], "red")
+        self.assertEqual(red["summary"]["kw_per_hour"]["fill"], 90.0)
+        self.assertEqual(just_over["summary"]["kw_per_hour"]["value"], "900.1")
+        self.assertEqual(just_over["summary"]["kw_per_hour"]["tone"], "amber")
+        self.assertEqual(just_over["summary"]["kw_per_hour"]["fill"], 90.01)
+        self.assertEqual(blank_chp2["summary"]["kw_per_hour"]["value"], "100.0")
+        self.assertEqual(blank_chp2["summary"]["kw_per_hour"]["tone"], "red")
+        self.assertIsNone(opening["points"][0]["kw_per_hour"])
+        self.assertTrue(opening["points"][0]["kw_present"])
+        self.assertIsNone(opening["summary"]["kw_per_hour"]["value"])
+        self.assertEqual(opening["summary"]["kw_per_hour"]["tone"], "unknown")
+
+        green_page = client.get("/ad/dashboard?from=2026-12-11&to=2026-12-11")
+        green_html = green_page.get_data(as_text=True)
+        self.assertIn("tone-green", green_html)
+        self.assertIn(">951.0<", green_html)
+        self.assertIn("--fill: 95.10", green_html)
+
     def test_dashboard_graphs_produced_used_and_percent(self):
         import app as dashboard
         from services.auth import create_user, get_user_by_email
@@ -2051,10 +2158,17 @@ class AdDailyTests(unittest.TestCase):
         self.assertIn("11.93", row)
         self.assertIn("97.79", row)
         self.assertNotIn("17.70", row)
+        self.assertIn("KW per Hour Produced", html)
         self.assertIn("Gas Yield", html)
         self.assertIn("Plant Efficiency", html)
         self.assertIn("Cost Analysis", html)
+        self.assertLess(html.index("KW per Hour Produced"), html.index("Gas Yield"))
+        self.assertLess(html.index("Gas Yield"), html.index("Plant Efficiency"))
+        self.assertLess(html.index("Plant Efficiency"), html.index("Cost Analysis"))
         self.assertEqual(html.count('class="ad-summary-icon"'), 3)
+        self.assertEqual(html.count("ad-kw-gauge-ring"), 1)
+        self.assertIn('data-ad-summary="kw-per-hour"', html)
+        self.assertLess(html.index('data-ad-summary="kw-per-hour"'), html.index('data-ad-summary="gas-yield"'))
         self.assertIn('data-ad-summary="gas-yield"', html)
         self.assertIn('data-ad-summary="plant-efficiency"', html)
         self.assertIn('data-ad-summary="feed-cost"', html)

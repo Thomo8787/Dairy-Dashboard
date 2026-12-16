@@ -12,6 +12,19 @@
   {% if ad_heat.points %}
     <section class="ad-sheet-block" aria-label="Summary">
       <ul class="ad-summary-tiles">
+        <li class="ad-summary-tile" data-ad-summary="kw-per-hour" data-tone="{{ ad_heat.summary.kw_per_hour.tone }}">
+          <p class="ad-summary-kicker">KW per Hour Produced</p>
+          <div class="ad-kw-gauge tone-{{ ad_heat.summary.kw_per_hour.tone }}" style="--fill: {{ '%.2f'|format(ad_heat.summary.kw_per_hour.fill) }};">
+            <div class="ad-kw-gauge-ring">
+              <div class="ad-kw-gauge-hole">
+                <span class="ad-kw-gauge-value">{% if ad_heat.summary.kw_per_hour.value %}{{ ad_heat.summary.kw_per_hour.value }}{% else %}—{% endif %}</span>
+                <span class="ad-kw-gauge-unit">kW</span>
+              </div>
+            </div>
+          </div>
+          {% if ad_heat.summary.kw_per_hour.day %}<p class="ad-summary-day">{{ ad_heat.summary.kw_per_hour.day }}</p>{% endif %}
+          <p class="ad-summary-note">{{ ad_heat.summary.kw_per_hour.note }}</p>
+        </li>
         <li class="ad-summary-tile" data-ad-summary="gas-yield">
           <svg class="ad-summary-icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
             <path fill="#1a2a1f" d="M7.6 16.6h16.8V27c0 1-3.75 1.85-8.4 1.85s-8.4-.85-8.4-1.85V16.6z"/>
