@@ -20,11 +20,12 @@ that day. The recent count is how many of those days fall in the last 30
 days. The earlier figure is how many fall in the 90 days before that,
 divided by 3. A birth weight does not count as that MEASURE.
 
-A pen issue is separate from the tile. It is raised when every calf currently
-in that pen is over 84 days and has no MEASURE after the birth date. Another
-issue is raised when more than 5 calves currently in pen 57 have no MEASURE
-in the 30 days up to and including today. A cow is not a calf. Birth weight
-is not a weighing for either issue.
+Pen issues are separate from the tile and appear only on the Issues page.
+One issue is raised for a pen from 100 to 137 when every dairy female calf
+in it is over 84 days and has no MEASURE after the birth date. A bull, a
+beef calf, and a cow are not in that group. Another issue is raised when
+more than 5 calves currently in pen 57 have no MEASURE in the 30 days up to
+and including today. Birth weight is not a weighing for either issue.
 
 Youngstock are lactation 0 and over 3 months. The 5-8 month gain uses the
 latest MEASURE between 150 and 250 days of age, including both of those
@@ -73,6 +74,8 @@ _INSEMINATION_KG = 390.0
 _WEIGH_DAY = 84
 _PEN_57 = 57
 _PEN_57_LIMIT = 5
+_DAIRY_HEIFER_PEN_MIN = 100
+_DAIRY_HEIFER_PEN_MAX = 137
 _CALF_GROWTH_MAX_AGE_DAYS = 110
 
 CALF_WEIGHT_METRICS = ("growth", "unweighed")
@@ -845,14 +848,16 @@ class _PenCalf(NamedTuple):
     pen: int
     key: tuple[str, str]
     born: dt.date | None
+    dairy_female: bool
 
 
 def unweighed_pen_issues(db: Session, today: dt.date | None = None) -> list[dict[str, Any]]:
-    """Pen issues that sit beside the Not weighed tile.
+    """Issues for the Issues page. They are not Home tiles.
 
-    One issue per pen when every calf in it is over 84 days and has no
-    MEASURE after the birth date. A separate issue when more than 5 calves
-    in pen 57 have no MEASURE in the 30 days up to and including today.
+    One issue per pen from 100 to 137 when every dairy female calf in it is
+    over 84 days and has no MEASURE after the birth date. A separate issue
+    when more than 5 calves in pen 57 have no MEASURE in the 30 days up to
+    and including today.
     """
     today = today or dt.date.today()
     calves = _pen_calves(db)
@@ -867,7 +872,11 @@ def unweighed_pen_issues(db: Session, today: dt.date | None = None) -> list[dict
 
 
 def _pen_calves(db: Session) -> list[_PenCalf]:
-    """Lactation-0 animals on the current herd file, in a numbered pen."""
+    """Lactation-0 animals on the current herd file, in a numbered pen.
+
+    ``dairy_female`` is the same dairy calf as the Not weighed tile: lactation
+    0, not a bull, and not a beef breed. A cow is already left out.
+    """
     from services.farms import HERD_FARM_OPTIONS
     from services.cows_in_milk import pen_number
 
@@ -879,10 +888,13 @@ def _pen_calves(db: Session) -> list[_PenCalf]:
             HerdInventory.bdat,
             HerdInventory.lact,
             HerdInventory.pen,
+            HerdInventory.category,
+            HerdInventory.sbrd,
+            HerdInventory.gender,
         ).where(HerdInventory.farm.in_(list(HERD_FARM_OPTIONS)))
     ).all()
     calves: list[_PenCalf] = []
-    for farm, cow_id, etag, bdat, lact, pen in rows:
+    for farm, cow_id, etag, bdat, lact, pen, category, sbrd, gender in rows:
         if _lact_number(lact) != 0:
             continue
         number = pen_number(pen)
@@ -896,6 +908,7 @@ def _pen_calves(db: Session) -> list[_PenCalf]:
                 pen=number,
                 key=key,
                 born=born if isinstance(born, dt.date) else None,
+                dairy_female=_inventory_kind(category, sbrd, gender, lact) == "dairy",
             )
         )
     return calves
@@ -947,6 +960,10 @@ def _pens_all_unweighed(
 ) -> list[dict[str, Any]]:
     grouped: dict[tuple[str, int], list[_PenCalf]] = {}
     for calf in calves:
+        if not calf.dairy_female:
+            continue
+        if calf.pen < _DAIRY_HEIFER_PEN_MIN or calf.pen > _DAIRY_HEIFER_PEN_MAX:
+            continue
         grouped.setdefault((calf.farm, calf.pen), []).append(calf)
     issues: list[dict[str, Any]] = []
     for farm, pen in sorted(grouped):

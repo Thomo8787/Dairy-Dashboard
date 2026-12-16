@@ -440,7 +440,18 @@ class UnweighedPenIssueTests(unittest.TestCase):
             db.query(HerdBirth).delete()
             db.query(HerdInventory).delete()
 
-    def _calf(self, cow_id: str, pen: str, born_days_ago: int, *, lact: int = 0, farm: str = "ALH") -> None:
+    def _calf(
+        self,
+        cow_id: str,
+        pen: str,
+        born_days_ago: int,
+        *,
+        lact: int = 0,
+        farm: str = "ALH",
+        category: str = "Dairy",
+        gender: str = "Female",
+        sbrd: str | None = None,
+    ) -> None:
         with get_session() as db:
             db.add(
                 HerdInventory(
@@ -449,8 +460,9 @@ class UnweighedPenIssueTests(unittest.TestCase):
                     lact=lact,
                     pen=pen,
                     bdat=self.today - dt.timedelta(days=born_days_ago),
-                    category="Dairy",
-                    gender="Female",
+                    category=category,
+                    gender=gender,
+                    sbrd=sbrd,
                 )
             )
 
@@ -471,29 +483,35 @@ class UnweighedPenIssueTests(unittest.TestCase):
         with get_session() as db:
             return health_issues(db, self.today)
 
-    def test_a_pen_raises_when_every_calf_is_over_84_days_with_no_later_weight(self):
-        self._calf("old", "12", 90)
-        self._calf("older", "12", 120)
-        self._calf("birth-only", "12", 100)
+    def test_a_pen_raises_when_every_dairy_heifer_is_over_84_days_with_no_later_weight(self):
+        self._calf("old", "100", 90)
+        self._calf("older", "100", 120)
+        self._calf("birth-only", "100", 100)
         self._weigh("birth-only", 100)
-        self._calf("young", "13", 90)
-        self._calf("still-84", "13", 84)
-        self._calf("weighed", "14", 100)
+        self._calf("bull", "100", 30, gender="Male")
+        self._weigh("bull", 1)
+        self._calf("beef", "100", 20, category="Beef", gender="Female")
+        self._calf("young", "101", 90)
+        self._calf("still-84", "101", 84)
+        self._calf("weighed", "102", 100)
         self._weigh("weighed", 10)
-        self._calf("cow", "15", 400, lact=1)
-        self._calf("alone", "15", 200)
+        self._calf("cow", "137", 400, lact=1)
+        self._calf("alone", "137", 200)
+        self._calf("outside-low", "99", 200)
+        self._calf("outside-high", "138", 200)
+        self._calf("bulls-only", "110", 200, gender="Male")
 
         issues = [issue for issue in self._issues() if issue["metric"] == "unweighed_pen"]
-        self.assertEqual([issue["label"] for issue in issues], ["Pen 12", "Pen 15"])
+        self.assertEqual([issue["label"] for issue in issues], ["Pen 100", "Pen 137"])
         self.assertEqual(issues[0]["farm"], "ALH")
         self.assertEqual(issues[0]["value"], 3)
         self.assertEqual(
             issues[0]["comment"],
-            "Every calf in pen 12 is over 84 days and has no weight after its birth weight.",
+            "Every calf in pen 100 is over 84 days and has no weight after its birth weight.",
         )
         self.assertEqual(
             issues[1]["comment"],
-            "Every calf in pen 15 is over 84 days and has no weight after its birth weight.",
+            "Every calf in pen 137 is over 84 days and has no weight after its birth weight.",
         )
 
     def test_pen_57_raises_only_when_more_than_five_calves_miss_the_last_30_days(self):
