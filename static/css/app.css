@@ -1123,6 +1123,38 @@ html.is-pwa .pwa-refresh {
   max-width: 10rem;
 }
 
+/* Cow Health is two lines. The first ends at Metritis. Discharge through
+   Foot trim is the second line. Both lines use the same eight columns, so
+   Displaced abomasum and Foot trim match the other tiles. The first line
+   leaves the last two columns empty. A narrow screen keeps that size by
+   wrapping inside each line instead of shrinking the tiles. */
+#home-health .home-farm-block {
+  container-type: inline-size;
+}
+
+#home-health .home-widgets {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+@container (max-width: 58.55rem) {
+  #home-health .home-widgets {
+    grid-template-columns: repeat(auto-fill, 6.75rem);
+    justify-content: start;
+  }
+}
+
+#home-health .home-widgets + .home-widgets {
+  margin-top: 0.65rem;
+}
+
+#home-health .home-widget {
+  min-width: 0;
+  max-width: none;
+  width: auto;
+  flex: none;
+}
+
 .home-production .home-widget,
 #home-fertility .home-widget,
 .home-health-screen .home-widget {
