@@ -17,6 +17,8 @@ from services.auth import create_user  # noqa: E402
 from services.database import CowEvent, HerdInventory, get_session, init_db  # noqa: E402
 from services.events_common import (  # noqa: E402
     DISEASE_FILTER_OPTIONS,
+    FARM_HEALTH_ALWAYS_GREEN,
+    _lower_is_better_band,
     _rearing_age_band,
     _short_day,
     build_events_page_report,
@@ -27,6 +29,7 @@ from services.events_common import (  # noqa: E402
     health_issues,
     youngstock_health_issues,
 )
+from services.farms import HERD_FARM_OPTIONS  # noqa: E402
 
 
 def _birthday(on: dt.date, months: int) -> dt.date:
@@ -671,7 +674,15 @@ class HealthBaselineWindowTests(unittest.TestCase):
         alh = next(row for row in summary["farms"] if row["farm"] == "ALH")
         self.assertEqual(alh["foot_trim"], 4)
         self.assertEqual(alh["foot_trim_avg_30d_120"], 1.3)
-        self.assertEqual(alh["foot_trim_status"], "red")
+        # 4 against 1.3 would be red. Foot trim has no target colour.
+        self.assertEqual(_lower_is_better_band(4, 1.3), "red")
+        self.assertEqual(alh["foot_trim_status"], "green")
+        self.assertEqual(FARM_HEALTH_ALWAYS_GREEN, ("foot_trim",))
+        self.assertNotIn("lameness", FARM_HEALTH_ALWAYS_GREEN)
+        self.assertNotIn("mastitis", FARM_HEALTH_ALWAYS_GREEN)
+        self.assertEqual({row["farm"] for row in summary["farms"]}, set(HERD_FARM_OPTIONS))
+        for row in summary["farms"]:
+            self.assertEqual(row["foot_trim_status"], "green", row["farm"])
 
 
 class HealthPageTests(unittest.TestCase):
