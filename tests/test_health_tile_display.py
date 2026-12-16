@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from decimal import Decimal
+from unittest.mock import patch
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="health-display-", suffix=".sqlite")
 os.close(_fd)
@@ -473,6 +474,18 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertNotIn('role="radiogroup"', cow)
         self.assertNotIn('role="radiogroup"', young)
         self.assertIn('data-health-figures="1"', cow)
+        self.assertIn('data-metric="foot_trim" data-health-figures="1"', cow)
+        self.assertNotIn('data-metric="foot_trim"', young)
+        render = html.split("function renderHerd(data)", 1)[1].split("async function chooseMode", 1)[0]
+        self.assertIn('const alwaysGreen = metric === "foot_trim"', render)
+        self.assertIn('const status = alwaysGreen\n        ? "green"', render)
+        self.assertLess(render.find("const alwaysGreen"), render.find("const mode = healthTile"))
+        self.assertLess(
+            render.find("`home-widget status-${status}`"),
+            render.find('if (mode === "both")'),
+        )
+        self.assertLess(render.find("`home-widget status-${status}`"), render.find("if (yearly)"))
+        self.assertIn("subKey && row && !yearly", render)
         self.assertNotIn(
             'data-metric="scours" data-health-figures="1" aria-label="Dairy calves Scours"',
             cow,
@@ -513,3 +526,82 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertEqual(client.get("/api/events/health-tile-display").get_json()["mode"], "percent")
         anon = dashboard.app.test_client()
         self.assertEqual(anon.get("/api/events/health-tile-display").status_code, 401)
+
+
+class FootTrimAlwaysGreenTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(AppSetting).filter(AppSetting.key.like("home.tiles.%")).delete(
+                synchronize_session=False
+            )
+
+    def test_a_saved_red_or_amber_foot_trim_is_served_green_with_the_same_numbers(self):
+        old = {
+            "farms": [
+                {
+                    "farm": "ALH",
+                    "foot_trim": 9,
+                    "foot_trim_avg_30d_120": 1.3,
+                    "foot_trim_status": "red",
+                    "foot_trim_pct": 4.5,
+                    "foot_trim_avg_30d_120_pct": 0.7,
+                    "foot_trim_12_month": 40,
+                    "foot_trim_12_month_pct": 20.0,
+                    "mastitis": 3,
+                    "mastitis_status": "red",
+                    "services_status": "red",
+                    "cows": 200,
+                    "mastitis_per_100": 12.0,
+                    "retained_placenta_12_month": 1,
+                    "tai_services": 2,
+                },
+                {
+                    "farm": "BNK",
+                    "foot_trim": 2,
+                    "foot_trim_avg_30d_120": 2.0,
+                    "foot_trim_status": "yellow",
+                    "foot_trim_pct": 1.0,
+                    "foot_trim_12_month": 8,
+                    "foot_trim_12_month_pct": 4.0,
+                    "mastitis_status": "yellow",
+                    "cows": 100,
+                    "mastitis_per_100": 1.0,
+                    "retained_placenta_12_month": 0,
+                    "tai_services": 0,
+                },
+            ],
+            "youngstock": {},
+            "calves": {},
+            "beef_calves": [],
+        }
+        with get_session() as db:
+            db.add(AppSetting(key="home.tiles.herd_summary", value=json.dumps(old)))
+        with (
+            patch("services.home_tiles._snapshot_needs_rebuild", return_value=False),
+            patch("services.home_tiles._herd_summary_needs_heat_windows", return_value=False),
+            patch("services.home_tiles.herd_summary_missing_tai_services", return_value=False),
+            patch("services.home_tiles.herd_summary_missing_beef_days_on_farm", return_value=False),
+            patch("services.home_tiles._derived_health_saved", return_value=True),
+            patch("services.home_tiles.build_home_herd_summary") as rebuild,
+        ):
+            with get_session() as db:
+                summary = stored_herd_summary(db)
+        rebuild.assert_not_called()
+        alh, bnk = summary["farms"]
+        self.assertEqual(alh["foot_trim"], 9)
+        self.assertEqual(alh["foot_trim_avg_30d_120"], 1.3)
+        self.assertEqual(alh["foot_trim_pct"], 4.5)
+        self.assertEqual(alh["foot_trim_avg_30d_120_pct"], 0.7)
+        self.assertEqual(alh["foot_trim_12_month"], 40)
+        self.assertEqual(alh["foot_trim_12_month_pct"], 20.0)
+        self.assertEqual(alh["foot_trim_status"], "green")
+        self.assertEqual(bnk["foot_trim"], 2)
+        self.assertEqual(bnk["foot_trim_avg_30d_120"], 2.0)
+        self.assertEqual(bnk["foot_trim_12_month"], 8)
+        self.assertEqual(bnk["foot_trim_12_month_pct"], 4.0)
+        self.assertEqual(bnk["foot_trim_status"], "green")
+        self.assertEqual(alh["mastitis"], 3)
+        self.assertEqual(alh["mastitis_status"], "red")
+        self.assertEqual(bnk["mastitis_status"], "yellow")
+        self.assertEqual(alh["services_status"], "green")

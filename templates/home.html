@@ -765,12 +765,17 @@
             ? (beefByFarm[tile.dataset.farm] || null)
             : byFarm[tile.dataset.farm];
       const metric = tile.dataset.metric;
-      // Cow Health only. The 12-month total has no comparison, so no colour.
+      // Cow Health 12-month totals have no comparison, so no colour, except
+      // Foot trim. It has no target and stays green in 30 days and 12 months.
+      // COUNT, %, and BOTH share this status. The period only changes the figure.
       const yearly = healthPeriod === "12_month" && tile.closest("#home-health") !== null;
       const value = row ? row[yearly ? `${metric}_12_month` : metric] : null;
       const title = tile.querySelector(".widget-title");
       const subKey = comparisonMetrics[metric];
-      const status = subKey && row && !yearly ? (row[`${metric}_status`] || "unknown") : "unknown";
+      const alwaysGreen = metric === "foot_trim";
+      const status = alwaysGreen
+        ? "green"
+        : (subKey && row && !yearly ? (row[`${metric}_status`] || "unknown") : "unknown");
       const suffix = tile.dataset.suffix || "";
       const decimals = tile.dataset.decimals || "";
       const format = rateMetrics.has(metric) ? formatRate : formatWhole;

@@ -3315,17 +3315,32 @@ FARM_FERTILITY_ALWAYS_GREEN: tuple[str, ...] = (
     "not_in_calf_200",
 )
 
+# Farm Cow Health tiles with no target colouring. The count, the percentage,
+# and the 12-month total stay as they are. Other cow Health tiles keep their
+# bands. Calf, beef, and youngstock tiles are not affected.
+FARM_HEALTH_ALWAYS_GREEN: tuple[str, ...] = ("foot_trim",)
 
-def paint_always_green_fertility(summary: Any) -> Any:
-    """Set the always-green farm Fertility tiles to green on a Home summary."""
+
+def _paint_farm_metrics_green(summary: Any, metrics: tuple[str, ...]) -> Any:
+    """Set named farm-row statuses to green. Counts and averages stay put."""
     farms = summary.get("farms") if isinstance(summary, dict) else None
     if not isinstance(farms, list):
         return summary
     for row in farms:
         if isinstance(row, dict) and row.get("farm"):
-            for metric in FARM_FERTILITY_ALWAYS_GREEN:
+            for metric in metrics:
                 row[f"{metric}_status"] = "green"
     return summary
+
+
+def paint_always_green_fertility(summary: Any) -> Any:
+    """Set the always-green farm Fertility tiles to green on a Home summary."""
+    return _paint_farm_metrics_green(summary, FARM_FERTILITY_ALWAYS_GREEN)
+
+
+def paint_always_green_health(summary: Any) -> Any:
+    """Set the always-green farm Cow Health tiles to green on a Home summary."""
+    return _paint_farm_metrics_green(summary, FARM_HEALTH_ALWAYS_GREEN)
 
 
 def herd_summary_missing_tai_services(summary: Any) -> bool:
@@ -4718,7 +4733,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         "beef_calves": beef_calves,
     }
     attach_health_tile_percents(db, summary)
-    return paint_always_green_fertility(summary)
+    return paint_always_green_health(paint_always_green_fertility(summary))
 
 
 def youngstock_health_by_farm(db: Session) -> dict[str, dict[str, Any]]:
