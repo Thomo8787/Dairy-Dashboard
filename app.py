@@ -156,6 +156,8 @@ from services.female_genomics import list_females
 from services.custom_indexes import reset_index_settings, save_index_settings
 from services.genetics_colours import BULL_COLOURS_KEY, FEMALE_COLOURS_KEY, save_colour_rules
 from services.genomic_progress import (
+    DEFAULT_X_TRAIT,
+    DEFAULT_Y_TRAIT,
     build_genomic_progress,
     build_genomic_scatter,
     genetics_template_extras,
@@ -2245,7 +2247,7 @@ def genetics_api_progress():
     user, error = _genetics_json_user()
     if error:
         return error
-    trait = (request.args.get("trait") or "pli").strip()
+    trait = (request.args.get("trait") or DEFAULT_Y_TRAIT).strip()
     farms = request.args.getlist("farm") or None
     herd = request.args.get("herd")
     try:
@@ -2260,8 +2262,8 @@ def genetics_api_scatter():
     user, error = _genetics_json_user()
     if error:
         return error
-    x_trait = (request.args.get("x_trait") or "milk_kg").strip()
-    y_trait = (request.args.get("y_trait") or "pli").strip()
+    x_trait = (request.args.get("x_trait") or DEFAULT_X_TRAIT).strip()
+    y_trait = (request.args.get("y_trait") or DEFAULT_Y_TRAIT).strip()
     farms = request.args.getlist("farm") or None
     herd = request.args.get("herd")
     try:

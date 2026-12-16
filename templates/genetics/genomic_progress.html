@@ -153,11 +153,12 @@
         <h2>About</h2>
         <p class="help-text">
           Top graph: the selected trait (Y) vs age in months. Bottom graph: the same
-          trait (Y) vs a second selected trait (X). Farms are shown in
-          different colours and ET animals (from the Embryos register) in blue;
-          the bright pink dashed line is a line of best fit across all selected
-          animals. In herd plots animals in the current DairyComp inventory; All
-          animals adds those that have left, placed by the DairyComp births file.
+          trait (Y) vs a second selected trait (X). Animals still in the herd are
+          green, and ET animals (from the Embryos register) are blue. All animals
+          also plots those that have left, in red; an ET animal that has left stays
+          blue. The bright pink dashed line is a line of best fit across all selected
+          animals. In herd uses the current DairyComp inventory; leavers are placed
+          by the DairyComp births file.
         </p>
       </aside>
     </div>
@@ -222,18 +223,21 @@
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js" crossorigin="anonymous"></script>
   <script>
     const FARM_OPTIONS = {{ farm_options | tojson }};
-    const FARM_COLORS = {{ farm_colors | tojson }};
+    const DEFAULT_Y_TRAIT = {{ default_y_trait | tojson }};
+    const DEFAULT_X_TRAIT = {{ default_x_trait | tojson }};
     const TRAITS_URL = {{ url_for('genetics_api_traits') | tojson }};
     const PROGRESS_URL = {{ url_for('genetics_api_progress') | tojson }};
     const SCATTER_URL = {{ url_for('genetics_api_scatter') | tojson }};
     const BEST_FIT_COLOR = "#ff1493";
+    const IN_HERD_COLOR = "#16a34a";
+    const LEFT_HERD_COLOR = "#dc2626";
     const ET_COLOR = "#1e90ff";
     const HERD_STORAGE_KEY = "dairyDashboard.genomicProgressHerd";
     const DAYS_PER_MONTH = 30.4375;
     let ageChart = null;
     let traitChart = null;
-    let currentTrait = "pli";
-    let currentXTrait = "milk_kg";
+    let currentTrait = DEFAULT_Y_TRAIT;
+    let currentXTrait = DEFAULT_X_TRAIT;
     let traitsLoaded = false;
     const chartSpecs = {};
     let modalChart = null;
@@ -385,9 +389,10 @@
                 label(context) {
                   if (context.dataset.type === "line") return undefined;
                   const raw = context.raw || {};
-                  const etag = raw.etag ? " (" + raw.etag + ")" : "";
+                  const detail = [raw.etag, raw.farm].filter(Boolean).join(", ");
+                  const suffix = detail ? " (" + detail + ")" : "";
                   return context.dataset.label + ": " + spec.xLabel + " " +
-                    formatNumber(raw.x, 1) + ", " + spec.yLabel + " " + raw.y + etag;
+                    formatNumber(raw.x, 1) + ", " + spec.yLabel + " " + raw.y + suffix;
                 },
               },
             },
@@ -449,6 +454,18 @@
       });
     }
 
+    function scatterSeries(label, data, color, order) {
+      return {
+        type: "scatter",
+        label: label,
+        data: data,
+        backgroundColor: color,
+        pointRadius: 4,
+        pointHoverRadius: 6,
+        order: order,
+      };
+    }
+
     /**
      * Render a scatter chart with a bright-pink line of best fit drawn in front.
      * config: { canvasId, titleId, statsId, metaId, emptyId, chart, xLabel, yLabel,
@@ -464,39 +481,27 @@
       const farms = selectedFarms().length ? selectedFarms() : FARM_OPTIONS;
       const tx = config.transformX || (v => v);
       const allPoints = [];
+      const inHerdPoints = [];
+      const leftHerdPoints = [];
       const etPoints = [];
-      const datasets = farms.map(farm => {
+      farms.forEach(farm => {
         const pts = (config.points && config.points[farm]) ? config.points[farm] : [];
-        const mapped = [];
         pts.forEach(p => {
-          const pt = { x: tx(p.x), y: p.y, etag: p.etag };
+          const pt = { x: tx(p.x), y: p.y, etag: p.etag, farm: farm };
           allPoints.push({ x: pt.x, y: pt.y });
-          if (p.et) {
-            pt.etag = (pt.etag ? pt.etag + ", " : "") + farm;
-            etPoints.push(pt);
-          } else {
-            mapped.push(pt);
-          }
+          // ET stays blue even after the animal has left the herd.
+          if (p.et) etPoints.push(pt);
+          else if (currentHerd === "all" && p.in_herd === false) leftHerdPoints.push(pt);
+          else inHerdPoints.push(pt);
         });
-        return {
-          type: "scatter",
-          label: farm,
-          data: mapped,
-          backgroundColor: FARM_COLORS[farm] || "#888",
-          pointRadius: 4,
-          pointHoverRadius: 6,
-          order: 2,
-        };
       });
-      datasets.push({
-        type: "scatter",
-        label: "ET",
-        data: etPoints,
-        backgroundColor: ET_COLOR,
-        pointRadius: 4,
-        pointHoverRadius: 6,
-        order: 1,
-      });
+      const datasets = [
+        scatterSeries("In herd", inHerdPoints, IN_HERD_COLOR, 2),
+      ];
+      if (currentHerd === "all") {
+        datasets.push(scatterSeries("Left herd", leftHerdPoints, LEFT_HERD_COLOR, 2));
+      }
+      datasets.push(scatterSeries("ET", etPoints, ET_COLOR, 1));
 
       if (!allPoints.length) {
         canvas.hidden = true;
@@ -591,15 +596,15 @@
         const data = await res.json();
         const traits = data.traits || [];
         ySelect.innerHTML = traits.map(t =>
-          '<option value="' + t.key + '"' + (t.key === "pli" ? " selected" : "") + ">" +
+          '<option value="' + t.key + '"' + (t.key === DEFAULT_Y_TRAIT ? " selected" : "") + ">" +
           escapeHtml(t.label) + "</option>"
         ).join("");
         xSelect.innerHTML = traits.map(t =>
-          '<option value="' + t.key + '"' + (t.key === "milk_kg" ? " selected" : "") + ">" +
+          '<option value="' + t.key + '"' + (t.key === DEFAULT_X_TRAIT ? " selected" : "") + ">" +
           escapeHtml(t.label) + "</option>"
         ).join("");
-        currentTrait = ySelect.value || "pli";
-        currentXTrait = xSelect.value || "milk_kg";
+        currentTrait = ySelect.value || DEFAULT_Y_TRAIT;
+        currentXTrait = xSelect.value || DEFAULT_X_TRAIT;
         traitsLoaded = true;
         ySelect.addEventListener("change", () => {
           currentTrait = ySelect.value;
@@ -611,8 +616,10 @@
         });
       } catch (err) {
         showMessage(err.message, true);
-        ySelect.innerHTML = '<option value="pli">PLI</option>';
-        xSelect.innerHTML = '<option value="milk_kg">Milk KG</option>';
+        ySelect.innerHTML = '<option value="' + DEFAULT_Y_TRAIT + '">Custom Index</option>';
+        xSelect.innerHTML = '<option value="' + DEFAULT_X_TRAIT + '">Milk KG</option>';
+        currentTrait = DEFAULT_Y_TRAIT;
+        currentXTrait = DEFAULT_X_TRAIT;
       }
     }
 

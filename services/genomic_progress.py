@@ -13,7 +13,7 @@ from services.animal_proof import female_custom_index
 from services.database import GenomicResult, HerdBirth, HerdInventory
 from services.events_common import normalize_farms
 from services.events_pages import farm_titles
-from services.farms import FARM_CHART_COLORS, HERD_FARM_OPTIONS
+from services.farms import HERD_FARM_OPTIONS
 from services.female_genomics import embryo_female_hbns
 from services.genomic_import import eartag_match_key, load_female_columns
 
@@ -45,6 +45,8 @@ GENOMIC_TRAITS: tuple[dict[str, str], ...] = (
 
 _TRAIT_BY_KEY = {t["key"]: t for t in GENOMIC_TRAITS}
 CUSTOM_INDEX_KEY = "custom_index"
+DEFAULT_Y_TRAIT = CUSTOM_INDEX_KEY
+DEFAULT_X_TRAIT = "milk_kg"
 
 
 def _value_reader(db: Session, trait_meta: dict[str, str]) -> Callable[[GenomicResult], float | None]:
@@ -68,8 +70,9 @@ def genetics_template_extras() -> dict[str, Any]:
     return {
         "page_heading": "Genomic Progress",
         "farm_options": list(HERD_FARM_OPTIONS),
-        "farm_colors": FARM_CHART_COLORS,
         "farm_titles": farm_titles(),
+        "default_y_trait": DEFAULT_Y_TRAIT,
+        "default_x_trait": DEFAULT_X_TRAIT,
     }
 
 
@@ -88,6 +91,7 @@ class _Animal:
     bdat: dt.date | None
     genomic: GenomicResult
     et: bool
+    in_herd: bool
 
 
 def _genomic_animals(db: Session, selected_farms: list[str], herd: str) -> list[_Animal]:
@@ -112,7 +116,9 @@ def _genomic_animals(db: Session, selected_farms: list[str], herd: str) -> list[
             continue
         seen.add(match_key)
         if farm in selected_farms:
-            out.append(_Animal(farm, (etag or "").strip(), bdat, genomic, match_key in et_hbns))
+            out.append(
+                _Animal(farm, (etag or "").strip(), bdat, genomic, match_key in et_hbns, True)
+            )
     if herd != HERD_ALL:
         return out
 
@@ -136,13 +142,21 @@ def _genomic_animals(db: Session, selected_farms: list[str], herd: str) -> list[
                 bdat or genomic.dob,
                 genomic,
                 match_key in et_hbns,
+                False,
             )
         )
     return out
 
 
 def _point(animal: _Animal, x: float, y: float) -> dict[str, Any]:
-    return {"x": x, "y": y, "etag": animal.etag, "cow_id": animal.genomic.hbn, "et": animal.et}
+    return {
+        "x": x,
+        "y": y,
+        "etag": animal.etag,
+        "cow_id": animal.genomic.hbn,
+        "et": animal.et,
+        "in_herd": animal.in_herd,
+    }
 
 
 def _et_count(points: dict[str, list[dict[str, Any]]]) -> int:
