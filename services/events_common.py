@@ -117,6 +117,12 @@ DISEASE_FILTER_OPTIONS: tuple[str, ...] = (
 # one disease: the Scours filter, the tiles, the issues, and the 7-day gap.
 SCOURS_EVENT_CODES: tuple[str, ...] = ("SCOURS", "SCOUR")
 
+# COF records gut upset as GUTUPS. ALH, BNK, SFR, and PRK use GUTUP.
+# The Gut Upset tile and the Gut Upset filter count that farm's code only.
+GUT_UPSET_EVENT = "GUTUP"
+GUT_UPSET_EVENT_BY_FARM: dict[str, str] = {"COF": "GUTUPS"}
+GUT_UPSET_CODES_VERSION = "cof-gutups"
+
 DEFAULT_DISEASE_EPISODE_GAP_DAYS = 7
 
 # Minimum days between counted episodes for the same cow and disease type.
@@ -369,6 +375,33 @@ def normalize_disease_type(disease: str | None) -> str | None:
     if disease not in DISEASE_FILTER_OPTIONS:
         return None
     return disease
+
+
+def gut_upset_event_code(farm: str | None) -> str:
+    """DairyComp gut-upset event for this farm. COF is GUTUPS; the others are GUTUP."""
+    return GUT_UPSET_EVENT_BY_FARM.get(str(farm or "").strip().upper(), GUT_UPSET_EVENT)
+
+
+def gut_upset_event_codes() -> tuple[str, ...]:
+    """Every gut-upset spelling the tiles and the disease page read."""
+    return tuple(dict.fromkeys((GUT_UPSET_EVENT, *GUT_UPSET_EVENT_BY_FARM.values())))
+
+
+def gut_upset_event_clause(farms: list[str]):
+    """SQL match for each farm's own gut-upset code."""
+    grouped: dict[str, list[str]] = {}
+    for farm in farms:
+        grouped.setdefault(gut_upset_event_code(farm), []).append(farm)
+    parts = [
+        and_(CowEvent.event == code, CowEvent.farm.in_(farm_codes))
+        for code, farm_codes in grouped.items()
+        if farm_codes
+    ]
+    if not parts:
+        return CowEvent.event == GUT_UPSET_EVENT
+    if len(parts) == 1:
+        return parts[0]
+    return or_(*parts)
 
 
 def disease_episode_code(event: str | None) -> str:
@@ -812,6 +845,9 @@ def _fetch_disease_event_records(
     selected_stock_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     db_event_types = disease_db_event_types(event_types)
+    include_gut_upset = GUT_UPSET_EVENT in db_event_types
+    if include_gut_upset:
+        db_event_types = tuple(code for code in db_event_types if code != GUT_UPSET_EVENT)
     mastitis_kind = None
     if event_types == ("MAST_UDD",):
         mastitis_kind = "uddermint"
@@ -825,8 +861,13 @@ def _fetch_disease_event_records(
             if non_died
             else death_report_event_clause()
         )
-    else:
+    elif db_event_types:
         event_clause = CowEvent.event.in_(list(db_event_types))
+    else:
+        event_clause = None
+    if include_gut_upset:
+        gut_clause = gut_upset_event_clause(selected_farms)
+        event_clause = gut_clause if event_clause is None else or_(event_clause, gut_clause)
     events_query = (
         select(
             CowEvent.cow_id,
@@ -3969,7 +4010,16 @@ def _count_home_health(
         )
         .where(
             CowEvent.event.in_(
-                (*_HOME_HERD_DISEASE_KEYS, *_REARING_DISEASE_CODES, *SCOURS_EVENT_CODES)
+                tuple(
+                    dict.fromkeys(
+                        (
+                            *_HOME_HERD_DISEASE_KEYS,
+                            *_REARING_DISEASE_CODES,
+                            *SCOURS_EVENT_CODES,
+                            *gut_upset_event_codes(),
+                        )
+                    )
+                )
             )
         )
         .where(CowEvent.event_date.isnot(None))
@@ -4004,9 +4054,14 @@ def _count_home_health(
     for record in kept:
         event_day = _disease_event_date(record)
         farm = record.get("farm")
-        event = disease_episode_code(record.get("event"))
+        recorded = str(record.get("event") or "").strip().upper()
+        event = disease_episode_code(recorded)
         if not isinstance(event_day, dt.date) or farm not in health_30 or event_day < start_120:
             continue
+        if recorded in gut_upset_event_codes():
+            if recorded != gut_upset_event_code(str(farm)):
+                continue
+            event = GUT_UPSET_EVENT
         cow_metric = _HOME_HERD_DISEASE_KEYS.get(event)
         if cow_metric is not None and _is_cow_lact(record.get("lact")):
             in_recent = event_day >= start_30
@@ -4315,7 +4370,7 @@ def _sql_disease_episodes(
     rows = db.execute(
         sql,
         {
-            "codes": list(_HOME_HERD_DISEASE_KEYS),
+            "codes": list(dict.fromkeys((*_HOME_HERD_DISEASE_KEYS, *gut_upset_event_codes()))),
             "farms": list(farms),
             "lookback": start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS),
             "start": start,
@@ -4393,7 +4448,8 @@ def cow_health_12_month_counts(
     episodes = _sql_disease_episodes(db, list(farms), start, today)
     for farm, by_code in episodes.items():
         for code, metric in _HOME_HERD_DISEASE_KEYS.items():
-            counts[farm][metric] = by_code.get(code, 0)
+            source = gut_upset_event_code(farm) if code == GUT_UPSET_EVENT else code
+            counts[farm][metric] = by_code.get(source, 0)
     return counts
 
 
@@ -4411,6 +4467,16 @@ def attach_cow_health_12_month(
         for metric, count in totals.get(str(row["farm"]), {}).items():
             row[f"{metric}_12_month"] = count
         row["health_12_month_title"] = COW_HEALTH_12_MONTH_TITLE
+
+
+def herd_summary_missing_cof_gut_upset(summary: Any) -> bool:
+    """True when a saved snapshot still counts GUTUP for COF.
+
+    COF gut upset is GUTUPS. A snapshot from before that code is rebuilt once.
+    """
+    if not isinstance(summary, dict):
+        return False
+    return summary.get("gut_upset_codes") != GUT_UPSET_CODES_VERSION
 
 
 def herd_summary_missing_cow_health_12_month(summary: Any) -> bool:
@@ -4597,6 +4663,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     Discharge, gut upset, fresh rumination, and misc illness are cow
     disease episodes, counted the same way as retained placenta, over
     the last 30 days and the last 12 months. Those four tiles stay green.
+    Gut upset is GUTUP on ALH, BNK, SFR, and PRK, and GUTUPS on COF.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
@@ -4784,6 +4851,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         "youngstock": youngstock,
         "calves": calves,
         "beef_calves": beef_calves,
+        "gut_upset_codes": GUT_UPSET_CODES_VERSION,
     }
     attach_health_tile_percents(db, summary)
     return paint_always_green_health(paint_always_green_fertility(summary))

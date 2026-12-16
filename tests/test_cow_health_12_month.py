@@ -24,7 +24,9 @@ os.environ.pop("WERKZEUG_RUN_MAIN", None)
 from services.auth import create_user  # noqa: E402
 from services.database import AppSetting, CowEvent, HerdInventory, User, get_session, init_db  # noqa: E402
 from services.events_common import (  # noqa: E402
+    EVENT_PAGE_TYPES,
     _clinical_mastitis_cases,
+    _fetch_disease_event_records,
     _sql_disease_episodes,
     build_home_herd_summary,
     cow_health_12_month_counts,
@@ -215,6 +217,7 @@ class TwelveMonthCountTests(unittest.TestCase):
         self.assertIn("retained_placenta_12_month", saved["farms"][0])
         self.assertIn("discharge_12_month", saved["farms"][0])
         self.assertNotIn("transition_fail_12_month", saved["farms"][0])
+        self.assertEqual(saved.get("gut_upset_codes"), "cof-gutups")
 
     def test_the_four_tiles_count_like_retained_placenta_and_stay_green(self):
         with get_session() as db:
@@ -270,6 +273,62 @@ class TwelveMonthCountTests(unittest.TestCase):
             "misc_illness",
         } for issue in issues))
         self.assertNotIn("transition_fail", {issue["metric"] for issue in issues})
+
+    def test_cof_gut_upset_counts_gutups_and_the_other_farms_count_gutup(self):
+        with get_session() as db:
+            # Two GUTUPS inside 7 days are one episode. A GUTUP on COF does not count.
+            self._event(db, "cof-new", "GUTUPS", 2, farm="COF")
+            self._event(db, "cof-new", "GUTUPS", 4, farm="COF")
+            self._event(db, "cof-old-code", "GUTUP", 3, farm="COF")
+            self._event(db, "cof-year", "GUTUPS", 40, farm="COF")
+            self._event(db, "alh-code", "GUTUP", 1, farm="ALH")
+            self._event(db, "alh-other", "GUTUPS", 1, farm="ALH")
+            self._event(db, "bnk", "GUTUP", 6, farm="BNK")
+            self._event(db, "sfr", "GUTUP", 8, farm="SFR")
+            self._event(db, "prk", "GUTUP", 9, farm="PRK")
+            for index in range(10):
+                db.add(HerdInventory(cow_id=f"cof-{index}", farm="COF", lact=2))
+
+        with get_session() as db:
+            summary = build_home_herd_summary(db)
+            filtered = _fetch_disease_event_records(
+                db,
+                event_types=("GUTUP",),
+                selected_farms=["COF", "ALH"],
+                effective_from=self.today - dt.timedelta(days=30),
+                effective_to=self.today,
+                selected_parity_groups=None,
+                fiscal_year=None,
+                selected_stock_groups=["dairy"],
+            )
+            everything = _fetch_disease_event_records(
+                db,
+                event_types=EVENT_PAGE_TYPES["disease"],
+                selected_farms=["COF"],
+                effective_from=self.today - dt.timedelta(days=365),
+                effective_to=self.today,
+                selected_parity_groups=None,
+                fiscal_year=None,
+                selected_stock_groups=["dairy"],
+            )
+        by_farm = {row["farm"]: row for row in summary["farms"]}
+        self.assertEqual(summary["gut_upset_codes"], "cof-gutups")
+        self.assertEqual(by_farm["COF"]["gut_upset"], 1)
+        self.assertEqual(by_farm["COF"]["gut_upset_12_month"], 2)
+        self.assertEqual(by_farm["COF"]["gut_upset_status"], "green")
+        self.assertEqual(by_farm["ALH"]["gut_upset"], 1)
+        self.assertEqual(by_farm["ALH"]["gut_upset_12_month"], 1)
+        self.assertEqual(by_farm["ALH"]["gut_upset_status"], "green")
+        self.assertEqual(by_farm["BNK"]["gut_upset"], 1)
+        self.assertEqual(by_farm["SFR"]["gut_upset"], 1)
+        self.assertEqual(by_farm["PRK"]["gut_upset"], 1)
+        codes = {(row["farm"], row["event"]) for row in filtered}
+        self.assertIn(("COF", "GUTUPS"), codes)
+        self.assertNotIn(("COF", "GUTUP"), codes)
+        self.assertIn(("ALH", "GUTUP"), codes)
+        self.assertNotIn(("ALH", "GUTUPS"), codes)
+        self.assertTrue(any(row["event"] == "GUTUPS" for row in everything))
+        self.assertFalse(any(row["event"] == "GUTUP" for row in everything))
 
 
 class TwelveMonthToggleTests(unittest.TestCase):

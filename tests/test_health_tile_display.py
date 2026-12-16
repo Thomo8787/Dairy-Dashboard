@@ -259,6 +259,7 @@ class HealthTilePercentTests(unittest.TestCase):
         self.assertIsNone(beef["SFR"]["mortality_pct"])
 
         payload = {
+            "gut_upset_codes": "cof-gutups",
             "farms": [
                 {
                     "farm": "ALH",
@@ -360,6 +361,7 @@ class HealthTilePercentTests(unittest.TestCase):
 
     def test_a_saved_count_still_becomes_a_percentage(self):
         payload = {
+            "gut_upset_codes": "cof-gutups",
             "farms": [
                 {
                     "farm": "ALH",

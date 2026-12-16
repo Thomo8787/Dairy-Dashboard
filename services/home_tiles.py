@@ -35,6 +35,8 @@ from services.events_common import (
     build_dairy_semen_30d,
     build_home_herd_summary,
     health_issues,
+    GUT_UPSET_CODES_VERSION,
+    herd_summary_missing_cof_gut_upset,
     herd_summary_missing_cow_health_12_month,
     herd_summary_missing_embryo_conception,
     fill_tai_services,
@@ -222,6 +224,7 @@ def _snapshot_needs_rebuild(summary: dict[str, Any]) -> bool:
         or herd_summary_missing_calved_in(summary)
         or herd_summary_missing_sensehub_calves(summary)
         or herd_summary_missing_cow_health_12_month(summary)
+        or herd_summary_missing_cof_gut_upset(summary)
     )
 
 
@@ -368,7 +371,8 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     the beef Ave Days on Farm tile. Services, TAi Services, days
     to first service, days open, 100 day in calf, and 200 day not in calf
     are always shown green on farm rows, and so are Cow Health Foot trim,
-    discharge, gut upset, fresh rumination, and misc illness. Percentages
+    discharge, gut upset, fresh rumination, and misc illness. Gut upset
+    is GUTUP except on COF, where it is GUTUPS. Percentages
     and the mastitis rate are saved with the snapshot. A later
     SenseHub import updates the calf count. Opening the page only reads
     what was saved. Nothing saved yet is computed once and stored. Threads
@@ -388,7 +392,10 @@ def _stored_herd_summary(db: Session) -> dict[str, Any]:
         if not _herd_summary_needs_work(found):
             return _public(found) if found is not None else _empty_herd_summary()
         if found is None or _snapshot_needs_rebuild(found):
-            _write(db, "herd_summary", build_home_herd_summary(db))
+            built = build_home_herd_summary(db)
+            if isinstance(built, dict):
+                built["gut_upset_codes"] = GUT_UPSET_CODES_VERSION
+            _write(db, "herd_summary", built)
             db.commit()
             found = _read(db, "herd_summary")
         if found is None:

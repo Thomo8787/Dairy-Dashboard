@@ -24,6 +24,7 @@ from services.home_tiles import (  # noqa: E402
 
 _COWS = {"as_of": "2026-12-04", "farms": [{"farm": "ALH", "today": 420, "d30": 410}]}
 _HERD = {
+    "gut_upset_codes": "cof-gutups",
     "farms": [
         {
             "farm": "ALH",
@@ -407,6 +408,7 @@ class StoredHerdTilesTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         saved = {
+            "gut_upset_codes": "cof-gutups",
             "farms": [
                 {
                     "farm": "ALH",
@@ -512,6 +514,7 @@ class StoredHerdTilesTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         old = {
+            "gut_upset_codes": "cof-gutups",
             "farms": [
                 {
                     "farm": "ALH",
@@ -575,6 +578,7 @@ class StoredHerdTilesTests(unittest.TestCase):
         from datetime import datetime, timezone
 
         old = {
+            "gut_upset_codes": "cof-gutups",
             "farms": [
                 {
                     "farm": "ALH",
