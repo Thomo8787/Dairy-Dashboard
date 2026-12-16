@@ -11,9 +11,11 @@ The report snapshot keeps only the latest pull. When that pull's day has
 no sample, the count is stored on that day in sensehub_calf_daily_counts
 and later pulls add their own day. Earlier days are not filled in.
 
-The main figure is the average of the last 7 calendar days once all 7
-are stored. Until then it is the current count. The line underneath is
-the average of the stored days in the last 90.
+The main figure is the average number of calves aged 86 days or below,
+per stored day, over the last 30 days. The line underneath is that same
+daily average over the 90 days before that. A day with no sample is left
+out. An animal with no age, or older than 86 days, is not counted. 86 days
+is included.
 """
 
 from __future__ import annotations
@@ -34,8 +36,9 @@ from services.sensehub_api import DEFAULT_REPORT, compact_report_name
 from services.sensehub_youngstock import DEFAULT_THRESHOLD, _to_float, normalize_animal_id
 
 _UK = ZoneInfo("Europe/London")
-_WEEK_DAYS = 7
-_QUARTER_DAYS = 90
+_MAX_CALF_AGE_DAYS = 86
+_RECENT_DAYS = 30
+_PRIOR_DAYS = 90
 
 
 def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
@@ -159,50 +162,151 @@ def _snapshot_health_index_count(
 
 
 def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
-    """Main count, 90-day average, and the titles the tile shows on hover."""
+    """Average calves aged 86 days or below, last 30 days and the 90 before."""
     today = today or dt.datetime.now(_UK).date()
     remember_snapshot_count(db)
-    # The tile only shows the last 90 days. Grouping the whole sample
-    # history held a sync worker on every Fertility and Home load.
-    start_7 = today - dt.timedelta(days=_WEEK_DAYS - 1)
-    start_90 = today - dt.timedelta(days=_QUARTER_DAYS - 1)
-    counts = merged_daily_counts(db, since=start_90)
-    current = counts[max(counts)] if counts else None
-    days_7 = [counts[day] for day in sorted(counts) if start_7 <= day <= today]
-    days_90 = [counts[day] for day in sorted(counts) if start_90 <= day <= today]
-    if len(days_7) >= _WEEK_DAYS:
-        main: int | float | None = _average(days_7)
+    recent_start = today - dt.timedelta(days=_RECENT_DAYS - 1)
+    prior_start = recent_start - dt.timedelta(days=_PRIOR_DAYS)
+    # Grouping the whole sample history held a sync worker on every Home load.
+    counts = young_calf_daily_counts(db, since=prior_start)
+    snapshot_day, snapshot_count = _snapshot_young_count(db)
+    if (
+        snapshot_day is not None
+        and snapshot_count is not None
+        and prior_start <= snapshot_day <= today
+        and snapshot_day not in counts
+    ):
+        counts[snapshot_day] = snapshot_count
+    recent = [counts[day] for day in sorted(counts) if recent_start <= day <= today]
+    prior = [counts[day] for day in sorted(counts) if prior_start <= day < recent_start]
+    if recent:
+        main: float | None = _average(recent)
         title = (
-            "Average number of calves on SenseHub over the last 7 days "
-            f"({_average(days_7):g}). "
-            "Each day is the number of animals on the latest stored "
-            "Young Stock Health sample that day."
+            "Average number of calves aged 86 days or below, per day, "
+            f"over the last 30 days ({main:g}). "
+            f"{len(recent)} stored days. Days with no sample are left out."
         )
     else:
-        main = current
+        main = None
         title = (
-            "Current SenseHub calf count. "
-            "The 7-day average starts once 7 days are stored. "
-            "Days with no stored count are left out."
+            "No stored SenseHub sample in the last 30 days with calves "
+            "aged 86 days or below."
         )
-    if days_90:
-        average_90: float | None = _average(days_90)
+    if prior:
+        average_90: float | None = _average(prior)
         title_90 = (
-            f"Average of {len(days_90)} stored days in the last 90 "
-            f"({average_90:g}). "
-            "Days with no stored count are left out."
+            "Same daily average over the 90 days before that "
+            f"({average_90:g} across {len(prior)} stored days). "
+            "Days with no sample are left out."
         )
     else:
         average_90 = None
-        title_90 = "No stored daily SenseHub calf counts in the last 90 days."
+        title_90 = "No stored SenseHub sample in the 90 days before the last 30."
     return {
         "sensehub": main,
         "sensehub_title": title,
         "sensehub_avg_90": average_90,
         "sensehub_avg_90_title": title_90,
-        "sensehub_days_7": len(days_7),
-        "sensehub_days_90": len(days_90),
+        "sensehub_days_30": len(recent),
+        "sensehub_days_90": len(prior),
     }
+
+
+def young_calf_daily_counts(db: Session, *, since: dt.date | None = None) -> dict[dt.date, int]:
+    """Calves aged 86 days or below on the latest sample of each stored day.
+
+    The latest sample that day is the list, including when it has no calf
+    of that age. An animal with no age is left out. 86 days is included.
+    """
+    latest = _latest_sample_times(db, since=since)
+    if not latest:
+        return {}
+    stmt = (
+        select(SenseHubYoungstockHealth.sampled_at, func.count())
+        .where(SenseHubYoungstockHealth.sampled_at.in_(list(latest.values())))
+        .where(SenseHubYoungstockHealth.age_days.is_not(None))
+        .where(SenseHubYoungstockHealth.age_days >= 0)
+        .where(SenseHubYoungstockHealth.age_days <= _MAX_CALF_AGE_DAYS)
+    )
+    if since is not None:
+        stmt = stmt.where(
+            SenseHubYoungstockHealth.sampled_at >= dt.datetime.combine(since, dt.time.min)
+        )
+    counted = db.execute(stmt.group_by(SenseHubYoungstockHealth.sampled_at)).all()
+    by_time = {sampled_at: int(count or 0) for sampled_at, count in counted}
+    return {day: by_time.get(sampled_at, 0) for day, sampled_at in latest.items()}
+
+
+def _latest_sample_times(db: Session, *, since: dt.date | None) -> dict[dt.date, dt.datetime]:
+    stmt = select(SenseHubYoungstockHealth.sampled_at)
+    if since is not None:
+        stmt = stmt.where(
+            SenseHubYoungstockHealth.sampled_at >= dt.datetime.combine(since, dt.time.min)
+        )
+    latest: dict[dt.date, dt.datetime] = {}
+    for sampled_at in db.scalars(stmt).all():
+        if sampled_at is None:
+            continue
+        day = sampled_at.date()
+        previous = latest.get(day)
+        if previous is None or sampled_at > previous:
+            latest[day] = sampled_at
+    return latest
+
+
+def _snapshot_young_count(db: Session) -> tuple[dt.date | None, int | None]:
+    """Young calves on the latest report pull, when that day has no sample.
+
+    The pull counts only when its rows carry an age. A stored total with no
+    ages is not used.
+    """
+    snapshot = _youngstock_snapshot(db)
+    if snapshot is None:
+        return None, None
+    day = _uk_day(snapshot.fetched_at)
+    if day is None or _latest_sample_on(db, day) is not None:
+        return day, None
+    payload = snapshot.payload if isinstance(snapshot.payload, dict) else {}
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        return day, None
+    saw_age = False
+    seen: set[str] = set()
+    count = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if "AgeInDays" in row:
+            raw = row["AgeInDays"]
+        elif "age_days" in row:
+            raw = row["age_days"]
+        else:
+            continue
+        saw_age = True
+        animal_id = normalize_animal_id(
+            row.get("AnimalID") or row.get("animal_id") or row.get("raw_animal_id")
+        )
+        if not animal_id or animal_id in seen:
+            continue
+        seen.add(animal_id)
+        age = _to_int(raw)
+        if age is not None and 0 <= age <= _MAX_CALF_AGE_DAYS:
+            count += 1
+    if not saw_age:
+        return day, None
+    return day, count
+
+
+def _to_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or not number.is_integer():
+        return None
+    return int(number)
 
 
 def remember_snapshot_count(db: Session) -> None:

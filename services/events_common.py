@@ -4678,10 +4678,11 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     heifer counts when she has calved into the herd, or she is in calf
     now and has not calved. A calf who left before calving and is not in
     calf stays in the group and is not a success. The tile is always a
-    percent. The SenseHub tile on Dairy calves is the number of calves
-    on Young Stock Health: the average of the last 7 stored days once
-    those days exist, and the average of the stored days in the last 90
-    underneath. A day with no stored count is left out.
+    percent. The SenseHub tile on Dairy calves is the average number of calves
+    aged 86 days or below, per day, over the last 30 days. The figure
+    underneath is that same daily average over the 90 days before that.
+    A day with no sample is left out. An animal with no age, or older
+    than 86 days, is not counted.
     Discharge, gut upset, fresh rumination, and misc illness are cow
     disease episodes, counted the same way as retained placenta, over
     the last 30 days and the last 12 months. Those four tiles stay green.
