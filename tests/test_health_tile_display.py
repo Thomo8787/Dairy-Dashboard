@@ -264,7 +264,7 @@ class HealthTilePercentTests(unittest.TestCase):
                     "mortality": 0,
                     "mortality_avg_30d_120": 0,
                     "mortality_status": "green",
-                    "retained_placenta_12_month": 0,
+                    "retained_placenta_12_month": 0, "discharge_12_month": 0,
                 }
             ],
             "youngstock": {
@@ -365,7 +365,7 @@ class HealthTilePercentTests(unittest.TestCase):
                     "mortality": 2,
                     "mortality_avg_30d_120": 1.3,
                     "mortality_status": "red",
-                    "retained_placenta_12_month": 2,
+                    "retained_placenta_12_month": 2, "discharge_12_month": 0,
                 }
             ],
             "youngstock": {

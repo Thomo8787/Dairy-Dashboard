@@ -39,6 +39,7 @@ from services.events_common import (
     herd_summary_missing_embryo_conception,
     fill_tai_services,
     herd_summary_missing_tai_services,
+    paint_always_green_cow_health,
     paint_always_green_fertility,
     youngstock_health_snapshot_is_split,
 )
@@ -359,20 +360,21 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     count used DNB events over 15 months of age, from before the
     youngstock embryo conception rate, from before the calved-in percent,
     from before the SenseHub calf count, or from before the cow 12-month
-    totals and retained placenta tile, is rebuilt
+    totals, retained placenta, or the tiles after metritis, is rebuilt
     once and saved. Heat detection saved as the newest window is replaced
     once from the same window helper as the pregnancy rate, without
     rebuilding the other tiles. A snapshot from before TAi Services gets
     that count added and saved the same way, and so does one from before
     the beef Ave Days on Farm tile. Services, TAi Services, days
     to first service, days open, 100 day in calf, and 200 day not in calf
-    are always shown green on farm rows. Percentages and the mastitis rate are
+    are always shown green on farm rows, and so are discharge, gut upset,
+    fresh rumination, misc illness, and transition fail. Percentages and the mastitis rate are
     saved with the snapshot. A later SenseHub import updates the calf
     count. Opening the page only reads what was saved. Nothing saved yet
     is computed once and stored. Threads that arrive together share that
     one compute: the second waits, then reads what the first saved.
     """
-    return paint_always_green_fertility(_stored_herd_summary(db))
+    return paint_always_green_cow_health(paint_always_green_fertility(_stored_herd_summary(db)))
 
 
 def _stored_herd_summary(db: Session) -> dict[str, Any]:
