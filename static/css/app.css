@@ -1123,36 +1123,27 @@ html.is-pwa .pwa-refresh {
   max-width: 10rem;
 }
 
-/* Cow Health is two lines. The first ends at Metritis. Discharge through
-   Foot trim is the second line. Both lines use the same eight columns, so
-   Displaced abomasum and Foot trim match the other tiles. The first line
-   leaves the last two columns empty. A narrow screen keeps that size by
-   wrapping inside each line instead of shrinking the tiles. */
-#home-health .home-farm-block {
+/* Fertility, Cow Health, and Youngstock Health share one tile width: a
+   seventh of the row, the same width as one Cow Health column. Cow Health
+   is two lines of seven. Discharge is the last tile on the top line. The
+   gap between the lines is the same 0.65rem as the gap between tiles. */
+#home-fertility .home-farm-block,
+#home-health .home-farm-block,
+#home-youngstock-health .home-farm-block,
+#home-youngstock-health .home-farm-line {
   container-type: inline-size;
 }
 
 #home-health .home-widgets {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-}
-
-@container (max-width: 58.55rem) {
-  #home-health .home-widgets {
-    grid-template-columns: repeat(auto-fill, 6.75rem);
-    justify-content: start;
-  }
+  grid-template-columns: repeat(7, min(10rem, calc((100cqi - 3.9rem) / 7)));
+  gap: 0.65rem;
+  justify-content: start;
+  align-items: start;
 }
 
 #home-health .home-widgets + .home-widgets {
   margin-top: 0.65rem;
-}
-
-#home-health .home-widget {
-  min-width: 0;
-  max-width: none;
-  width: auto;
-  flex: none;
 }
 
 .home-production .home-widget,
@@ -1274,86 +1265,82 @@ html.is-pwa .pwa-refresh {
   margin-top: 0.85rem;
 }
 
-/* Cow Health puts nine tiles on a row, so flex-grow sets their width.
-   Dairy calves, youngstock, and beef have fewer tiles and would stretch.
-   Each one takes the same column and type size as a Cow Health tile. */
+/* One tile size on Fertility, Cow Health, and Youngstock Health. The
+   heading has room for three lines, so a wrap stays inside the tile and
+   the figure under it stays the same size. */
+#home-fertility .home-widgets,
 #home-youngstock-health .home-widgets {
-  container-type: inline-size;
+  align-items: flex-start;
 }
 
+#home-fertility .home-widget,
+#home-health .home-widget,
 #home-youngstock-health .home-widget {
-  flex: 0 0 auto;
-  width: min(10rem, 100cqi);
+  width: min(10rem, calc((100cqi - 3.9rem) / 7));
+  height: 6.15rem;
   min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: 6.15rem;
+  flex: none;
+  padding: 0.5rem 0.45rem;
 }
 
+#home-fertility .home-widget .widget-kicker,
+#home-health .home-widget .widget-kicker,
 #home-youngstock-health .home-widget .widget-kicker {
+  flex: 0 0 2.45rem;
+  height: 2.45rem;
+  max-height: 2.45rem;
+  overflow: hidden;
   font-size: 0.7rem;
   line-height: 1.15;
+  letter-spacing: 0.06em;
 }
 
+#home-fertility .home-widget .widget-title,
+#home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title {
+  flex: 0 0 1.35rem;
+  height: 1.35rem;
+  max-height: 1.35rem;
   font-size: 1.35rem;
   line-height: 1;
 }
 
-#home-youngstock-health .home-widget .widget-sub {
+#home-fertility .home-widget .widget-sub,
+#home-health .home-widget .widget-sub,
+#home-youngstock-health .home-widget .widget-sub,
+#home-fertility .home-widget .widget-sub-pair {
+  flex: 0 0 0.8rem;
+  height: 0.8rem;
+  max-height: 0.8rem;
+  margin: 0;
   font-size: 0.8rem;
   line-height: 1;
 }
 
-/* How many Cow Health tiles fit at 6.75rem with a 0.65rem gap, then share that row. */
-@container (min-width: 14.15rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 0.65rem) / 2));
-  }
+#home-health .home-widget.is-both,
+#home-youngstock-health .home-widget.is-both {
+  padding-left: 0;
+  padding-right: 0;
 }
 
-@container (min-width: 21.55rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 1.3rem) / 3));
-  }
+#home-health .home-widget.is-both .widget-kicker,
+#home-youngstock-health .home-widget.is-both .widget-kicker {
+  padding-left: 0.45rem;
+  padding-right: 0.45rem;
 }
 
-@container (min-width: 28.95rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 1.95rem) / 4));
+@container (max-width: 51.15rem) {
+  #home-health .home-widgets {
+    grid-template-columns: repeat(auto-fill, 6.75rem);
   }
-}
 
-@container (min-width: 36.35rem) {
+  #home-fertility .home-widget,
+  #home-health .home-widget,
   #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 2.6rem) / 5));
-  }
-}
-
-@container (min-width: 43.75rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 3.25rem) / 6));
-  }
-}
-
-@container (min-width: 51.15rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 3.9rem) / 7));
-  }
-}
-
-@container (min-width: 58.55rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 4.55rem) / 8));
-  }
-}
-
-@container (min-width: 65.95rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 5.2rem) / 9));
-  }
-}
-
-@container (min-width: 73.35rem) {
-  #home-youngstock-health .home-widget {
-    width: min(10rem, calc((100cqi - 5.85rem) / 10));
+    width: 6.75rem;
   }
 }
 
@@ -1422,70 +1409,8 @@ html.is-pwa .pwa-refresh {
 }
 
 @media (max-width: 560px) {
-  .home-production .home-widget,
-  #home-fertility .home-widget,
-  .home-health-screen .home-widget {
+  .home-production .home-widget {
     max-width: none;
-  }
-
-  /* Cow Health drops the 10rem cap here, so these tiles do too. */
-  #home-youngstock-health .home-widget {
-    width: 100cqi;
-    max-width: none;
-  }
-
-  @container (min-width: 14.15rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 0.65rem) / 2);
-    }
-  }
-
-  @container (min-width: 21.55rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 1.3rem) / 3);
-    }
-  }
-
-  @container (min-width: 28.95rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 1.95rem) / 4);
-    }
-  }
-
-  @container (min-width: 36.35rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 2.6rem) / 5);
-    }
-  }
-
-  @container (min-width: 43.75rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 3.25rem) / 6);
-    }
-  }
-
-  @container (min-width: 51.15rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 3.9rem) / 7);
-    }
-  }
-
-  @container (min-width: 58.55rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 4.55rem) / 8);
-    }
-  }
-
-  @container (min-width: 65.95rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 5.2rem) / 9);
-    }
-  }
-
-  @container (min-width: 73.35rem) {
-    #home-youngstock-health .home-widget {
-      width: calc((100cqi - 5.85rem) / 10);
-    }
   }
 }
 
