@@ -368,7 +368,7 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     the beef Ave Days on Farm tile. Services, TAi Services, days
     to first service, days open, 100 day in calf, and 200 day not in calf
     are always shown green on farm rows, and so are discharge, gut upset,
-    fresh rumination, misc illness, and transition fail. Percentages and the mastitis rate are
+    fresh rumination, and misc illness. Percentages and the mastitis rate are
     saved with the snapshot. A later SenseHub import updates the calf
     count. Opening the page only reads what was saved. Nothing saved yet
     is computed once and stored. Threads that arrive together share that

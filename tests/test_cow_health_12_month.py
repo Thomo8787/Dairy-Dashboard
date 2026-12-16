@@ -185,7 +185,7 @@ class TwelveMonthCountTests(unittest.TestCase):
         self.assertEqual(row["foot_trim_12_month_pct"], 7.5)
         self.assertEqual(row["discharge_12_month"], 0)
         self.assertEqual(row["gut_upset_12_month"], 0)
-        self.assertEqual(row["transition_fail_12_month"], 0)
+        self.assertNotIn("transition_fail", row)
         self.assertEqual(row["mastitis_12_month"], 2)
         self.assertIn("mastitis_per_100", row)
         self.assertIn("12 months", row["health_12_month_title"])
@@ -214,9 +214,9 @@ class TwelveMonthCountTests(unittest.TestCase):
             )
         self.assertIn("retained_placenta_12_month", saved["farms"][0])
         self.assertIn("discharge_12_month", saved["farms"][0])
-        self.assertIn("transition_fail_12_month", saved["farms"][0])
+        self.assertNotIn("transition_fail_12_month", saved["farms"][0])
 
-    def test_the_five_tiles_count_like_retained_placenta_and_stay_green(self):
+    def test_the_four_tiles_count_like_retained_placenta_and_stay_green(self):
         with get_session() as db:
             # Three days apart is one episode. Nine days apart is two.
             self._event(db, "a", "DISCHAR", 2)
@@ -248,14 +248,12 @@ class TwelveMonthCountTests(unittest.TestCase):
         self.assertEqual(row["gut_upset_12_month"], 6)
         self.assertEqual(row["fresh_rumination"], 1)
         self.assertEqual(row["misc_illness"], 1)
-        self.assertEqual(row["transition_fail"], 1)
-        self.assertEqual(row["transition_fail_12_month"], 1)
+        self.assertNotIn("transition_fail", row)
         for metric in (
             "discharge",
             "gut_upset",
             "fresh_rumination",
             "misc_illness",
-            "transition_fail",
         ):
             self.assertEqual(row[f"{metric}_status"], "green", metric)
         sfr = next(item for item in summary["farms"] if item["farm"] == "SFR")
@@ -270,8 +268,8 @@ class TwelveMonthCountTests(unittest.TestCase):
             "gut_upset",
             "fresh_rumination",
             "misc_illness",
-            "transition_fail",
         } for issue in issues))
+        self.assertNotIn("transition_fail", {issue["metric"] for issue in issues})
 
 
 class TwelveMonthToggleTests(unittest.TestCase):
@@ -371,7 +369,6 @@ class TwelveMonthToggleTests(unittest.TestCase):
             "gut_upset",
             "fresh_rumination",
             "misc_illness",
-            "transition_fail",
             "milk_fever",
             "pneumonia",
             "da",
@@ -386,27 +383,30 @@ class TwelveMonthToggleTests(unittest.TestCase):
         self.assertIn(">Gut Upset<", first_farm)
         self.assertIn(">Fresh Rumination<", first_farm)
         self.assertIn(">Misc Illness<", first_farm)
-        self.assertIn(">Transition Fail<", first_farm)
+        self.assertNotIn(">Transition Fail<", cow)
+        self.assertNotIn('data-metric="transition_fail"', cow)
         self.assertLess(first_farm.find(">Metritis<"), first_farm.find(">Discharge<"))
-        self.assertLess(first_farm.find(">Transition Fail<"), first_farm.find(">Milk fever<"))
+        self.assertLess(first_farm.find(">Misc Illness<"), first_farm.find(">Milk fever<"))
         self.assertIn("disease=RP", cow)
         self.assertIn("disease=DISCHAR", cow)
         self.assertIn("disease=GUTUP", cow)
         self.assertIn("disease=FRHRUM", cow)
         self.assertIn("disease=ILLMISC", cow)
-        self.assertIn("disease=TRANSF", cow)
+        self.assertNotIn("disease=TRANSF", cow)
         self.assertIn("stock=dairy", cow)
         self.assertIn('discharge: "discharge_avg_30d_120"', html)
-        self.assertIn('transition_fail: "transition_fail_avg_30d_120"', html)
+        self.assertNotIn('transition_fail: "transition_fail_avg_30d_120"', html)
         self.assertNotIn("retained_placenta", young)
         self.assertNotIn('data-metric="discharge"', young)
-        self.assertNotIn('data-metric="transition_fail"', young)
         self.assertNotIn("data-health-period", young)
         disease = self._client(self.keeper).get("/events/disease?farm=ALH&disease=FRHRUM&stock=dairy")
+        disease_html = disease.get_data(as_text=True)
         self.assertIn(
             '<option value="FRHRUM" selected>Fresh Rumination</option>',
-            disease.get_data(as_text=True),
+            disease_html,
         )
+        self.assertNotIn("Transition Fail", disease_html)
+        self.assertNotIn('value="TRANSF"', disease_html)
 
 
 if __name__ == "__main__":

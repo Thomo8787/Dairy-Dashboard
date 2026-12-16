@@ -57,7 +57,6 @@ EVENT_PAGE_TYPES: dict[str, tuple[str, ...]] = {
         "GUTUP",
         "FRHRUM",
         "ILLMISC",
-        "TRANSF",
     ),
     "hooftrimming": ("FOOTRIM", "LAME"),
 }
@@ -82,7 +81,6 @@ DISEASE_EVENT_LABELS: dict[str, str] = {
     "GUTUP": "Gut Upset",
     "FRHRUM": "Fresh Rumination",
     "ILLMISC": "Misc Illness",
-    "TRANSF": "Transition Fail",
     "DIED": "Died",
 }
 
@@ -112,7 +110,6 @@ DISEASE_FILTER_OPTIONS: tuple[str, ...] = (
     "GUTUP",
     "FRHRUM",
     "ILLMISC",
-    "TRANSF",
     "DIED",
 )
 
@@ -2490,7 +2487,6 @@ _HOME_HERD_DISEASE_KEYS = {
     "GUTUP": "gut_upset",
     "FRHRUM": "fresh_rumination",
     "ILLMISC": "misc_illness",
-    "TRANSF": "transition_fail",
 }
 
 _HOME_FARM_HEALTH_METRICS = (
@@ -2503,7 +2499,6 @@ _HOME_FARM_HEALTH_METRICS = (
     "gut_upset",
     "fresh_rumination",
     "misc_illness",
-    "transition_fail",
     "pneumonia",
     "da",
     "milk_fever",
@@ -3375,12 +3370,11 @@ COW_HEALTH_ALWAYS_GREEN: tuple[str, ...] = (
     "gut_upset",
     "fresh_rumination",
     "misc_illness",
-    "transition_fail",
 )
 
 
 def paint_always_green_cow_health(summary: Any) -> Any:
-    """Set Discharge through Transition Fail to green on a Home summary."""
+    """Set Discharge, Gut Upset, Fresh Rumination, and Misc Illness to green."""
     farms = summary.get("farms") if isinstance(summary, dict) else None
     if not isinstance(farms, list):
         return summary
@@ -4421,7 +4415,7 @@ def herd_summary_missing_cow_health_12_month(summary: Any) -> bool:
     """True when a saved snapshot predates the 12-month figures or the extra cow tiles.
 
     Retained placenta and discharge are written with the other 12-month
-    totals, so either missing key means the five tiles after metritis are
+    totals, so either missing key means the four tiles after metritis are
     missing too.
     """
     if not isinstance(summary, dict):
@@ -4598,10 +4592,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     on Young Stock Health: the average of the last 7 stored days once
     those days exist, and the average of the stored days in the last 90
     underneath. A day with no stored count is left out.
-    Discharge, gut upset, fresh rumination, misc illness, and transition
-    fail are cow disease episodes, counted the same way as retained
-    placenta, over the last 30 days and the last 12 months. Those five
-    tiles stay green.
+    Discharge, gut upset, fresh rumination, and misc illness are cow
+    disease episodes, counted the same way as retained placenta, over
+    the last 30 days and the last 12 months. Those four tiles stay green.
     """
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
