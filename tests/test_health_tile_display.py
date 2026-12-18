@@ -482,6 +482,7 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertIn(
             'const alwaysGreen = [\n'
             '        "foot_trim",\n'
+            '        "heifer_metritis",\n'
             '        "discharge",\n'
             '        "gut_upset",\n'
             '        "fresh_rumination",\n'
@@ -519,6 +520,16 @@ class HealthTileChoiceTests(unittest.TestCase):
         self.assertIn("cases per 100 cows", html)
         self.assertIn("row.mastitis_per_100", html)
         self.assertIn('metric === "mastitis"', html)
+        with open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "app.css")) as css:
+            styles = css.read()
+        # Both figures use the tile width. A one-line heading must not shrink that column.
+        self.assertIn(
+            "#home-health .home-widget.is-both,\n"
+            "#home-youngstock-health .home-widget.is-both {\n"
+            "  grid-template-columns: minmax(0, 1fr);\n"
+            "  justify-content: stretch;\n",
+            styles,
+        )
         self.assertNotIn('data-health-figures="1" aria-label="Dairy calves DLWG"', young)
         self.assertNotIn('data-health-figures="1" aria-label="Youngstock 5-8 month DLWG"', young)
         self.assertNotIn('data-health-figures="1" aria-label="Youngstock 11 month DLWG"', young)
