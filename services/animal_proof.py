@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 
 from services.bull_upload import load_bull_upload
 from services.database import AhdbBull, GenomicResult, HerdBirth, _clean_bull_name
+from services.embryos import format_date
+from services.female_genomics import female_dob
 from services.genomic_import import eartag_match_key, load_female_columns
 
 _FEMALE_FIELDS = (
@@ -353,6 +355,7 @@ def load_animal_proof(session: Session, kind: str, animal_id: str) -> dict[str, 
         if genomic is None:
             return None
         proof = build_female_proof(genomic, load_female_columns(session))
+        proof["dob"] = format_date(female_dob(session, genomic))
         _link_female_pedigree(session, genomic, proof)
         return proof
     return None
@@ -405,7 +408,7 @@ def build_female_proof(
     if sire:
         values["sire_name"] = sire
     title = _female_title(genomic)
-    return _proof(
+    proof = _proof(
         title,
         [],
         _index_values(values, columns),
@@ -413,6 +416,8 @@ def build_female_proof(
         custom_index=_format_index(_female_custom_index(values, columns), digits=2),
         hide_blank_ce=True,
     )
+    proof["dob"] = format_date(genomic.dob)
+    return proof
 
 
 def _proof(

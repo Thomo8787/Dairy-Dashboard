@@ -3,6 +3,9 @@
 {% block title %}{{ proof.title }} · {{ app_name }}{% endblock %}
 {% block page_title %}
   <span class="proof-name">{{ proof.title }}</span>
+  {% if proof.dob is defined %}
+  <span class="proof-dob">{{ proof.dob }}</span>
+  {% endif %}
   <span class="proof-ci">
     <span class="proof-ci-label">Custom Index</span>
     <span class="proof-ci-value">{{ proof.custom_index or "" }}</span>
@@ -42,11 +45,17 @@
       white-space: nowrap;
     }
     .proof-name,
+    .proof-dob,
     .proof-ci-label,
     .proof-ci-value {
       font-size: 1.55rem;
       font-weight: 700;
       line-height: 1.1;
+    }
+    .proof-dob {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
     }
     .proof-ci {
       display: inline-flex;
@@ -188,6 +197,7 @@
     .bar-word { color: #243128; font-size: 0.84rem; }
     @media (max-width: 640px) {
       .proof-name,
+      .proof-dob,
       .proof-ci-label,
       .proof-ci-value { font-size: 1.15rem; }
       .proof-card { padding: 0.8rem 0.7rem 0.25rem; }

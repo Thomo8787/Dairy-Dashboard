@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import tempfile
@@ -521,7 +522,8 @@ class ProofPageTests(unittest.TestCase):
         self.assertIn('class="proof-name">KEEPER<', html)
         self.assertIn("Custom Index", html)
         self.assertIn('class="proof-ci-value"></span>', html)
-        self.assertIn(".proof-name,\n    .proof-ci-label,\n    .proof-ci-value {\n      font-size: 1.55rem;", html)
+        self.assertIn(".proof-name,\n    .proof-dob,\n    .proof-ci-label,\n    .proof-ci-value {\n      font-size: 1.55rem;", html)
+        self.assertNotIn('class="proof-dob"', html)
         self.assertIn("flex-wrap: nowrap;", html)
         self.assertIn(".proof-ci {\n      display: inline-flex;\n      flex-direction: row;", html)
         self.assertNotIn("flex-direction: column;", html)
@@ -623,6 +625,9 @@ class ProofPageTests(unittest.TestCase):
         self.assertNotIn("Rel", _html_row(female_html, "Milk (Kgs)"))
         self.assertNotIn("Rel ", female_html)
         self.assertIn('class="proof-name">4521<', female_html)
+        self.assertIn('class="proof-dob"></span>', female_html)
+        self.assertLess(female_html.index('class="proof-name">4521<'), female_html.index('class="proof-dob">'))
+        self.assertLess(female_html.index('class="proof-dob">'), female_html.index('class="proof-ci"'))
         self.assertIn('class="btn proof-back"', female_html)
         self.assertIn("Back to Females", female_html)
         self.assertIn("/genetics/females", female_html)
@@ -1017,6 +1022,71 @@ class ProofPageTests(unittest.TestCase):
         html = self.client.get("/genetics/proof/female/123456789012").get_data(as_text=True)
         self.assertTrue(_html_row(html, "DAM").endswith("<strong>DAM</strong>"))
         self.assertTrue(_html_row(html, "MGD").endswith("<strong>MGD</strong>"))
+
+    def test_heifer_proof_header_shows_the_stored_date_of_birth(self):
+        with get_session() as session:
+            session.add(
+                GenomicResult(
+                    hbn="185618561856",
+                    visual_id="1856",
+                    eartag="UK185618561856",
+                    dob=dt.date(2024, 3, 12),
+                    sire_name="T-SPRUCE HARMONY-ET",
+                    traits=json.dumps({"customindex": 690}),
+                )
+            )
+            session.add(
+                GenomicResult(
+                    hbn="185718571857",
+                    visual_id="1857",
+                    eartag="UK185718571857",
+                    sire_name="T-SPRUCE HARMONY-ET",
+                    traits=json.dumps({"customindex": 690}),
+                )
+            )
+            session.add(
+                HerdBirth(
+                    cow_id="1857",
+                    etag="UK185718571857",
+                    bdat=dt.date(2024, 4, 5),
+                    farm="SFR",
+                )
+            )
+            session.add(
+                GenomicResult(
+                    hbn="185818581858",
+                    visual_id="1858",
+                    eartag="UK185818581858",
+                    traits=json.dumps({"customindex": 100}),
+                )
+            )
+
+        stored = self.client.get("/genetics/proof/female/185618561856?from=flushes")
+        self.assertEqual(stored.status_code, 200)
+        stored_html = stored.get_data(as_text=True)
+        self.assertIn("Back to Upcoming flushes", stored_html)
+        self.assertIn('class="proof-name">1856<', stored_html)
+        self.assertIn('class="proof-dob">12 Mar 2024</span>', stored_html)
+        self.assertIn('class="proof-ci-value">690</span>', stored_html)
+        self.assertLess(stored_html.index('class="proof-name">1856<'), stored_html.index('class="proof-dob">12 Mar 2024'))
+        self.assertLess(stored_html.index('class="proof-dob">12 Mar 2024'), stored_html.index(">Custom Index<"))
+        self.assertIn("T-SPRUCE HARMONY-ET", stored_html)
+
+        from_birth = self.client.get("/genetics/proof/female/185718571857?from=flushes")
+        birth_html = from_birth.get_data(as_text=True)
+        self.assertIn('class="proof-name">1857<', birth_html)
+        self.assertIn('class="proof-dob">5 Apr 2024</span>', birth_html)
+        self.assertLess(birth_html.index('class="proof-name">1857<'), birth_html.index('class="proof-dob">5 Apr 2024'))
+        self.assertLess(birth_html.index('class="proof-dob">5 Apr 2024'), birth_html.index(">Custom Index<"))
+
+        missing = self.client.get("/genetics/proof/female/185818581858?from=flushes")
+        missing_html = missing.get_data(as_text=True)
+        self.assertIn('class="proof-name">1858<', missing_html)
+        self.assertIn('class="proof-dob"></span>', missing_html)
+        self.assertNotIn("Unknown", missing_html)
+        self.assertNotIn("—", missing_html.split('class="proof-dob">', 1)[1][:40])
+        self.assertLess(missing_html.index('class="proof-name">1858<'), missing_html.index('class="proof-dob">'))
+        self.assertLess(missing_html.index('class="proof-dob">'), missing_html.index(">Custom Index<"))
 
 
 if __name__ == "__main__":

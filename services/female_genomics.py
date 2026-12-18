@@ -90,6 +90,23 @@ def embryo_female_hbns(session: Session, genomics: list[GenomicResult]) -> set[s
     return set(_embryo_matches(session, by_hbn, cow_keys, _visual_index(genomics)))
 
 
+def female_dob(session: Session, genomic: GenomicResult) -> dt.date | None:
+    """The date of birth the Females list already shows for this heifer."""
+    stored = _as_date(genomic.dob)
+    if stored is not None:
+        return stored
+    identities, cow_keys = _identities(session)
+    identity = identities.get(genomic.hbn or "")
+    if identity is not None and identity.bdat is not None:
+        return identity.bdat
+    genomics = list(session.scalars(select(GenomicResult)).all())
+    by_hbn = {row.hbn: row for row in genomics if row.hbn}
+    embryo = _embryo_matches(session, by_hbn, cow_keys, _visual_index(genomics)).get(
+        genomic.hbn or ""
+    )
+    return _resolved_dob(genomic, identity, embryo)
+
+
 def _inventory_farms(session: Session) -> tuple[dict[str, str], dict[str, str]]:
     """Map current inventory cow numbers and eartag keys to a farm code."""
     by_id: dict[str, str] = {}
@@ -239,9 +256,7 @@ def _row(
     visual_id = _norm_id(genomic.visual_id) or cow_id
     eartag = (genomic.eartag or (identity.etag if identity else "") or "").strip()
     animal = visual_id or (genomic.animal_name or "").strip() or eartag
-    dob = _as_date(genomic.dob) or (identity.bdat if identity else None)
-    if dob is None and embryo is not None:
-        dob = _as_date(embryo.calf_dob)
+    dob = _resolved_dob(genomic, identity, embryo)
     batch = embryo.batch if embryo is not None else None
     herd_farm = _herd_farm(genomic, identity, farm_by_id, farm_by_tag)
     row: dict[str, Any] = {
@@ -287,6 +302,17 @@ def _norm_id(value: Any) -> str:
     if text.endswith(".0"):
         text = text[:-2]
     return text
+
+
+def _resolved_dob(
+    genomic: GenomicResult,
+    identity: _Identity | None,
+    embryo: EmbryoImplant | None,
+) -> dt.date | None:
+    dob = _as_date(genomic.dob) or (identity.bdat if identity else None)
+    if dob is None and embryo is not None:
+        dob = _as_date(embryo.calf_dob)
+    return dob
 
 
 def _as_date(value: Any) -> dt.date | None:
