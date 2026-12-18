@@ -89,27 +89,24 @@
       </form>
     </section>
 
+    {% set show_recipients = flush.grades_recorded and flush.viable %}
+    {% if show_recipients %}
     <section class="embryo-panel">
       <div class="embryo-head">
         <div>
           <h2>Recipients</h2>
-          <p>{{ flush.fresh_count }} implanted fresh{% if flush.viable is not none %} of {{ flush.viable }} grade 1 and grade 2{% endif %}</p>
+          <p>{{ flush.fresh_count }} implanted fresh of {{ flush.viable }} grade 1 and grade 2</p>
         </div>
         <div class="embryo-actions">
-          {% if flush.grades_recorded %}
-            <button
-              class="btn{% if flush.all_implanted %} is-implanted{% endif %}"
-              type="button"
-              id="openRecip"
-              {% if flush.all_implanted %}disabled aria-disabled="true" title="All embryos are implanted"{% endif %}
-            >Add recipient</button>
-          {% endif %}
+          <button
+            class="btn{% if flush.all_implanted %} is-implanted{% endif %}"
+            type="button"
+            id="openRecip"
+            {% if flush.all_implanted %}disabled aria-disabled="true" title="All embryos are implanted"{% endif %}
+          >Add recipient</button>
           <a class="btn" href="{{ url_for('genetics_flushes') }}">Save</a>
         </div>
       </div>
-      {% if not flush.grades_recorded %}
-        <p class="embryo-note">Save the embryo counts, then add recipient IDs.</p>
-      {% endif %}
       {% if flush.implants %}
         <div class="recipient-list">
           {% for row in flush.implants if row.is_fresh %}
@@ -126,10 +123,11 @@
             </div>
           {% endfor %}
         </div>
-      {% elif flush.grades_recorded %}
+      {% else %}
         <p class="empty">No recipients yet.</p>
       {% endif %}
     </section>
+    {% endif %}
 
     {% if flush.ask_freeze %}
       <section class="embryo-panel">
@@ -164,7 +162,14 @@
     {% endif %}
   </div>
 
-  {% if flush.grades_recorded %}
+  {% if show_recipients %}
+    <dialog class="embryo-dialog" id="implantedDialog" {% if add_recipient and flush.all_implanted %}open{% endif %}>
+      <h2>All embryos Implanted</h2>
+      <div class="embryo-actions">
+        <a class="btn" href="{{ url_for('genetics_flushes') }}">Save</a>
+        <button class="btn ghost" type="button" data-close-implanted>Back</button>
+      </div>
+    </dialog>
     <dialog class="embryo-dialog" id="recipDialog" {% if add_recipient and not flush.all_implanted %}open{% endif %}>
       <h2>Add recipient</h2>
       <p class="embryo-note">{{ flush.dam }} · {{ flush.sire_label }}</p>
@@ -193,6 +198,20 @@
       </form>
     </dialog>
     <script>
+      const implantedDialog = document.getElementById("implantedDialog");
+      const implantedBack = implantedDialog && implantedDialog.querySelector("[data-close-implanted]");
+      if (implantedBack) {
+        implantedBack.addEventListener("click", () => {
+          implantedDialog.close();
+          if (window.history.replaceState) {
+            window.history.replaceState({}, "", window.location.pathname);
+          }
+        });
+      }
+      if (implantedDialog && implantedDialog.hasAttribute("open") && implantedDialog.showModal) {
+        implantedDialog.close();
+        implantedDialog.showModal();
+      }
       const dialog = document.getElementById("recipDialog");
       const opener = document.getElementById("openRecip");
       const recipientInput = dialog.querySelector("[name=recipient_id]");
