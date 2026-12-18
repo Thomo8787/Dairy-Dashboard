@@ -12,9 +12,9 @@ if (start < 0 || end < 0 || end <= start) {
 const bactoscanStatus = new Function(`${source.slice(start, end)}\nreturn bactoscanStatus;`)();
 
 process.stdout.write(JSON.stringify({
-  oneBadDay: bactoscanStatus([20, 20, 20, 20, 20, 20, 200], 24),
-  highRun: bactoscanStatus([10, 10, 10, 10, 40, 45, 80], 25),
-  cappedAverageStillHigh: bactoscanStatus([40, 40, 40, 40, 10, 10, 80], 33),
+  oneBadDay: bactoscanStatus([20, 20, 20, 20, 10, 10, 200], 23),
+  highRun: bactoscanStatus([10, 10, 10, 10, 40, 45, 80], 45),
+  cappedAverageStillHigh: bactoscanStatus([10, 10, 10, 10, 40, 40, 80], 43),
   fifty: bactoscanStatus([50, 50, 50], null),
   under: bactoscanStatus([29, 29, 29], null),
 }));

@@ -17,7 +17,7 @@ from services.bactoscan import cap_bactoscan
 from services.nml_payments import _plain_mean
 from services.nml_results import _build_trend, _weighted_avg
 from services.production_issues import _bactoscan_red, build_production_issues
-from services.production_summary import _bundle_for_days
+from services.production_summary import _build_quality_chart, _bundle_for_days
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _WINDOW_END = dt.date(2026, 12, 7)
@@ -80,21 +80,47 @@ class AverageTests(unittest.TestCase):
 
         week = _bundle_for_days(points, 7, window_end=dt.date(2026, 12, 2))
         month = _bundle_for_days(points, 30, window_end=dt.date(2026, 12, 2))
-        # 7-day days are 80 and 20. 80 counts as 50, so the mean is 35.
+        # Headline days are 80 and 20. 80 counts as 50, so the mean is 35.
         self.assertEqual(week["bactoscan"], 35)
+        self.assertEqual(week["windows"]["bactoscan"]["from"], "2026-11-30")
+        self.assertEqual(week["windows"]["bactoscan"]["to"], "2026-12-02")
         self.assertEqual(week["scc"], 150)
         # 30-day also includes 20 Nov at 40: (40 + 50 + 20) / 3.
         self.assertEqual(month["bactoscan"], 37)
         self.assertEqual(month["scc"], 133)
+        chart = _build_quality_chart(
+            {"ALH": points}, window_end=dt.date(2026, 12, 2), key="bactoscan"
+        )
+        self.assertEqual(chart["series"]["ALH"][-2:], [80, 20])
+
+    def test_headline_uses_the_last_three_days_not_the_week(self) -> None:
+        points = [_point(day, 80) for day in range(1, 5)] + [
+            _point(day, 20) for day in range(5, 8)
+        ]
+        week = _bundle_for_days(points, 7, window_end=_WINDOW_END)
+        month = _bundle_for_days(points, 30, window_end=_WINDOW_END)
+        # Last 3 days are 20, 20, 20. The four earlier 80s stay out of the headline.
+        self.assertEqual(week["bactoscan"], 20)
+        self.assertEqual(week["windows"]["bactoscan"]["days_with_data"], 3)
+        self.assertEqual(week["scc"], 100)
+        # 30-day still counts those 80s as 50: (50 * 4 + 20 * 3) / 7.
+        self.assertEqual(month["bactoscan"], 37)
 
     def test_a_day_of_50_matches_a_day_of_80_and_49_does_not(self) -> None:
         def averaged(scores: list[float]) -> int | None:
-            points = [_point(day, score) for day, score in enumerate(scores, start=1)]
+            start = _WINDOW_END.day - len(scores) + 1
+            points = [
+                _point(start + offset, score) for offset, score in enumerate(scores)
+            ]
             return _bundle_for_days(points, 7, window_end=_WINDOW_END)["bactoscan"]
 
-        self.assertEqual(averaged([20, 50]), 35)
+        self.assertEqual(averaged([21, 50, 21]), 31)
+        self.assertEqual(averaged([21, 80, 21]), 31)
+        self.assertEqual(averaged([21, 49, 21]), 30)
         self.assertEqual(averaged([20, 80]), 35)
         self.assertEqual(averaged([20, 49]), 34)
+        # Uncapped, 21, 80 and 21 would average 41. The cap keeps 80 at 50.
+        self.assertNotEqual(averaged([21, 80, 21]), 41)
 
     def test_collections_and_payment_month_means_cap_bactoscan_only(self) -> None:
         loads = [_load(80, 400), _load(20, 100)]
@@ -126,25 +152,27 @@ class IssueTests(unittest.TestCase):
         return bundle, [issue for issue in issues if issue["metric"] == "bactoscan"]
 
     def test_one_day_of_200_does_not_raise_a_bactoscan_issue(self) -> None:
-        bundle, issues = self._issues([20, 20, 20, 20, 20, 20, 200])
-        self.assertEqual(bundle["bactoscan"], 24)
+        bundle, issues = self._issues([20, 20, 20, 20, 10, 10, 200])
+        # Last 3 days: 10, 10, 200. 200 counts as 50, so the headline is 23.
+        # Uncapped it would be 73 and the tile would go red.
+        self.assertEqual(bundle["bactoscan"], 23)
         self.assertEqual(bundle["scc"], 100)
         self.assertEqual(issues, [])
-        self.assertFalse(_bactoscan_red(bundle["bactoscan"], [20, 20, 20, 20, 20, 20, 200]))
+        self.assertFalse(_bactoscan_red(bundle["bactoscan"], [20, 20, 20, 20, 10, 10, 200]))
 
     def test_a_high_run_still_flags_and_the_note_keeps_the_real_day(self) -> None:
         bundle, issues = self._issues([10, 10, 10, 10, 40, 45, 80])
-        self.assertEqual(bundle["bactoscan"], 25)
+        self.assertEqual(bundle["bactoscan"], 45)
         self.assertEqual(len(issues), 1)
         self.assertIn("80", issues[0]["comment"])
         self.assertNotIn("(50)", issues[0]["comment"])
         self.assertTrue(_bactoscan_red(bundle["bactoscan"], [10, 10, 10, 10, 40, 45, 80]))
 
     def test_a_capped_average_still_over_30_flags(self) -> None:
-        bundle, issues = self._issues([40, 40, 40, 40, 10, 10, 80])
-        self.assertEqual(bundle["bactoscan"], 33)
+        bundle, issues = self._issues([10, 10, 10, 10, 40, 40, 80])
+        self.assertEqual(bundle["bactoscan"], 43)
         self.assertEqual(len(issues), 1)
-        self.assertEqual(issues[0]["value"], 33)
+        self.assertEqual(issues[0]["value"], 43)
         self.assertIn("80", issues[0]["comment"])
         self.assertNotIn("(50)", issues[0]["comment"])
 
