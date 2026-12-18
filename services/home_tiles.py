@@ -3,8 +3,8 @@
 The page reads these snapshots instead of rebuilding them on every visit.
 The 08:00 UTC job saves every tile after the herd file, Müller, and the
 morning NML mail. A herd import saves cows in milk, the Fertility and
-Health tiles, and the Issues list again. A SenseHub import saves the
-calf count onto that herd snapshot. Opening Home reads those snapshots.
+Health tiles, and the Issues list again. That same save writes the
+Youngstock SenseHub daily counts. Opening Home reads those snapshots.
 It computes a missing herd snapshot once, then reads it. An NML import
 saves the milk tiles again, including the 19:00 UTC run.
 
@@ -48,9 +48,8 @@ from services.events_common import (
 from services.dnb_heifers import herd_summary_dnb_heifers_need_events
 from services.heifer_calving_in import herd_summary_missing_calved_in
 from services.sensehub_calf_counts import (
-    apply_sensehub_calf_tile,
     herd_summary_missing_sensehub_calves,
-    herd_summary_sensehub_windows_are_stale,
+    remember_snapshot_count,
 )
 from services.health_weight_tiles import herd_summary_missing_weight_tiles
 from services.production_summary import get_home_cows_in_milk, get_production_summary
@@ -100,10 +99,16 @@ def _write(db: Session, name: str, payload: dict[str, Any]) -> None:
 
 
 def refresh_home_tiles(db: Session, *, parts: str = "all") -> None:
-    """Recompute stored Home tiles. ``parts`` is ``all``, ``herd``, or ``milk``."""
+    """Recompute stored Home tiles. ``parts`` is ``all``, ``herd``, or ``milk``.
+
+    The herd save also writes the Youngstock SenseHub daily counts, then
+    stores their 7-day and 30-day averages on the herd snapshot. A milk
+    save does not. Opening Home does not call this.
+    """
     if parts in ("all", "milk"):
         _write(db, "production", get_production_summary())
     if parts in ("all", "herd"):
+        remember_snapshot_count(db)
         _write(db, "cows_in_milk", get_home_cows_in_milk())
         _write(db, "dairy_semen", build_dairy_semen_30d(db))
         _write(db, "herd_summary", build_home_herd_summary(db))
@@ -318,7 +323,6 @@ def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
         or _herd_summary_needs_heat_windows(summary)
         or herd_summary_missing_tai_services(summary)
         or herd_summary_missing_beef_days_on_farm(summary)
-        or herd_summary_sensehub_windows_are_stale(summary)
         or not _derived_health_saved(summary)
     )
 
@@ -375,11 +379,11 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     are always shown green on farm rows, and so are Cow Health Foot trim,
     discharge, gut upset, fresh rumination, and misc illness. Gut upset
     is GUTUP except on COF, where it is GUTUPS. Percentages
-    and the mastitis rate are saved with the snapshot. A later
-    SenseHub import updates the calf count. A saved SenseHub tile from
-    the old 90-day comparison, or from an earlier day, is refreshed
-    without rebuilding the other tiles. Opening the page otherwise
-    only reads what was saved. Nothing saved yet is computed once and stored. Threads
+    and the mastitis rate are saved with the snapshot. The Youngstock
+    SenseHub averages are whatever the Home tile save last stored.
+    Opening the page only reads what was saved. It does not rebuild the
+    SenseHub daily counts. Nothing saved
+    yet is computed once and stored. Threads
     that arrive together share that
     one compute: the second waits, then reads what the first saved.
     """
@@ -424,44 +428,11 @@ def _stored_herd_summary(db: Session) -> dict[str, Any]:
             found = _read(db, "herd_summary")
             if found is None:
                 return _empty_herd_summary()
-        if herd_summary_sensehub_windows_are_stale(found):
-            young = found.get("youngstock")
-            calves = found.get("calves")
-            apply_sensehub_calf_tile(
-                db,
-                young if isinstance(young, dict) else None,
-                calves=calves if isinstance(calves, dict) else None,
-            )
-            _write(db, "herd_summary", found)
-            db.commit()
-            found = _read(db, "herd_summary")
-            if found is None:
-                return _empty_herd_summary()
         if not _derived_health_saved(found):
             saved = _save_missing_health_figures(db, _public(found))
             db.commit()
             return saved
         return _public(found)
-
-
-def store_sensehub_calf_tiles(db: Session) -> None:
-    """Write the Dairy calves SenseHub tile onto the saved Home summary.
-
-    Called after a SenseHub import. The home page then reads this copy.
-    """
-    found = _read(db, "herd_summary")
-    if not isinstance(found, dict):
-        return
-    young = found.get("youngstock")
-    calves = found.get("calves")
-    if not isinstance(young, dict) and not isinstance(calves, dict):
-        return
-    apply_sensehub_calf_tile(
-        db,
-        young if isinstance(young, dict) else None,
-        calves=calves if isinstance(calves, dict) else None,
-    )
-    _write(db, "herd_summary", found)
 
 
 def _herd_issues_payload(db: Session) -> dict[str, Any]:

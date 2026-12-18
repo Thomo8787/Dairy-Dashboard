@@ -1,23 +1,25 @@
-"""SenseHub calf counts for the Dairy calves tile and today's homepage count.
+"""SenseHub counts for the Dairy calves tile and today's homepage count.
 
-The count is the number of animals aged 86 days or under on the Young
-Stock Health by Age All report. That is the list this app already saves.
+Both counts use the Young Stock Health index. An animal counts when
+``health_index`` is 86 or below. Age is not used.
 
 Each row in sensehub_youngstock_health is one animal at one sample time.
 A day with samples uses the latest sample that day. That day's count is
 stored in sensehub_calf_daily_counts. A day with no sample is left out.
 
 The report snapshot keeps only the latest pull. When that pull's day has
-no sample and the rows carry an age, that day's count is stored too.
-Earlier days are not filled in.
+no sample and the rows carry a health index, that day's count is stored
+too. Earlier days are not filled in.
 
-The table keeps only the last 30 days. Rows older than that are deleted
-when the count is stored or the tile is read.
+The table keeps only the last 30 days. The Home tile save writes those
+rows from the health index, once, with the other Home tiles. An older
+age-based count is replaced then. Opening Home only reads the rows.
+Rows older than 30 days are deleted when the save runs.
 
 The main figure is the average of those stored daily counts over the last
 7 days. The line underneath is the same average over the last 30 days.
-A day with no stored count is left out. An animal with no age, or older
-than 86 days, is not counted. 86 days is included.
+A day with no stored count is left out. An animal with no health index,
+or an index above 86, is not counted. 86 is included.
 """
 
 from __future__ import annotations
@@ -38,9 +40,10 @@ from services.sensehub_api import DEFAULT_REPORT, compact_report_name
 from services.sensehub_youngstock import DEFAULT_THRESHOLD, _to_float, normalize_animal_id
 
 _UK = ZoneInfo("Europe/London")
-_MAX_CALF_AGE_DAYS = 86
 _RECENT_DAYS = 7
 _HISTORY_DAYS = 30
+# Saved Home snapshots from the age-based tile do not carry this marker.
+_SENSEHUB_BASIS = "health_index"
 
 
 def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
@@ -49,24 +52,6 @@ def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
         return True
     young = summary.get("youngstock")
     return not (isinstance(young, dict) and "sensehub" in young)
-
-
-def herd_summary_sensehub_windows_are_stale(summary: Any) -> bool:
-    """True when a saved Home snapshot still has the old 90-day SenseHub figure."""
-    if not isinstance(summary, dict):
-        return False
-    calves = summary.get("calves")
-    young = summary.get("youngstock")
-    for row in (calves, young):
-        if not isinstance(row, dict) or "sensehub" not in row:
-            continue
-        if "sensehub_avg_30" not in row or "sensehub_avg_90" in row:
-            return True
-        as_of = row.get("sensehub_as_of")
-        today = dt.datetime.now(_UK).date().isoformat()
-        if as_of != today:
-            return True
-    return False
 
 
 def apply_sensehub_calf_tile(
@@ -190,26 +175,30 @@ def _snapshot_health_index_count(
 
 
 def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
-    """Average calves aged 86 days or below, last 7 days and last 30 days."""
+    """Average stored health-index counts, last 7 days over the last 30.
+
+    This only reads ``sensehub_calf_daily_counts``. It does not scan samples
+    or write that table. The Home tile save writes the rows.
+    """
     today = today or dt.datetime.now(_UK).date()
-    remember_snapshot_count(db, today=today)
     recent_start = today - dt.timedelta(days=_RECENT_DAYS - 1)
     history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
     counts = stored_young_calf_daily_counts(db, since=history_start, until=today)
     recent = [counts[day] for day in sorted(counts) if recent_start <= day <= today]
     history = [counts[day] for day in sorted(counts) if history_start <= day <= today]
+    limit = _threshold_label(DEFAULT_THRESHOLD)
     if recent:
         main: float | None = _average(recent)
         title = (
-            "Average number of calves aged 86 days or below, per day, "
-            f"over the last 7 days ({main:g}). "
+            "Average number of animals with a health index of "
+            f"{limit} or below, per day, over the last 7 days ({main:g}). "
             f"{len(recent)} stored days. Days with no sample are left out."
         )
     else:
         main = None
         title = (
-            "No stored SenseHub sample in the last 7 days with calves "
-            "aged 86 days or below."
+            "No stored SenseHub sample in the last 7 days with a health index "
+            f"of {limit} or below."
         )
     if history:
         average_30: float | None = _average(history)
@@ -229,14 +218,16 @@ def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str
         "sensehub_days_7": len(recent),
         "sensehub_days_30": len(history),
         "sensehub_as_of": today.isoformat(),
+        "sensehub_basis": _SENSEHUB_BASIS,
     }
 
 
 def young_calf_daily_counts(db: Session, *, since: dt.date | None = None) -> dict[dt.date, int]:
-    """Calves aged 86 days or below on the latest sample of each stored day.
+    """Animals at a health index of 86 or below on each day's latest sample.
 
-    The latest sample that day is the list, including when it has no calf
-    of that age. An animal with no age is left out. 86 days is included.
+    The latest sample that day is the list, including when nobody is at or
+    below the index. An animal with no health index is left out. 86 is
+    included. Age is not used. This is the same rule as today's tile.
     """
     latest = _latest_sample_times(db, since=since)
     if not latest:
@@ -244,9 +235,8 @@ def young_calf_daily_counts(db: Session, *, since: dt.date | None = None) -> dic
     stmt = (
         select(SenseHubYoungstockHealth.sampled_at, func.count())
         .where(SenseHubYoungstockHealth.sampled_at.in_(list(latest.values())))
-        .where(SenseHubYoungstockHealth.age_days.is_not(None))
-        .where(SenseHubYoungstockHealth.age_days >= 0)
-        .where(SenseHubYoungstockHealth.age_days <= _MAX_CALF_AGE_DAYS)
+        .where(SenseHubYoungstockHealth.health_index.is_not(None))
+        .where(SenseHubYoungstockHealth.health_index <= DEFAULT_THRESHOLD)
     )
     if since is not None:
         stmt = stmt.where(
@@ -275,10 +265,10 @@ def _latest_sample_times(db: Session, *, since: dt.date | None) -> dict[dt.date,
 
 
 def _snapshot_young_count(db: Session) -> tuple[dt.date | None, int | None]:
-    """Young calves on the latest report pull, when that day has no sample.
+    """Health-index count on the latest report pull, when that day has no sample.
 
-    The pull counts only when its rows carry an age. A stored total with no
-    ages is not used.
+    The pull counts only when its rows carry a health index. A stored total
+    with no index, including an age-only pull, is not used.
     """
     snapshot = _youngstock_snapshot(db)
     if snapshot is None:
@@ -286,56 +276,20 @@ def _snapshot_young_count(db: Session) -> tuple[dt.date | None, int | None]:
     day = _uk_day(snapshot.fetched_at)
     if day is None or _latest_sample_on(db, day) is not None:
         return day, None
-    payload = snapshot.payload if isinstance(snapshot.payload, dict) else {}
-    rows = payload.get("rows")
-    if not isinstance(rows, list):
-        return day, None
-    saw_age = False
-    seen: set[str] = set()
-    count = 0
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if "AgeInDays" in row:
-            raw = row["AgeInDays"]
-        elif "age_days" in row:
-            raw = row["age_days"]
-        else:
-            continue
-        saw_age = True
-        animal_id = normalize_animal_id(
-            row.get("AnimalID") or row.get("animal_id") or row.get("raw_animal_id")
-        )
-        if not animal_id or animal_id in seen:
-            continue
-        seen.add(animal_id)
-        age = _to_int(raw)
-        if age is not None and 0 <= age <= _MAX_CALF_AGE_DAYS:
-            count += 1
-    if not saw_age:
-        return day, None
-    return day, count
-
-
-def _to_int(value: Any) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    if number != number or not number.is_integer():
-        return None
-    return int(number)
+    return day, _snapshot_health_index_count(db, day, DEFAULT_THRESHOLD)
 
 
 def remember_snapshot_count(db: Session, *, today: dt.date | None = None) -> None:
-    """Store the last 30 days of animals aged 86 or under, then drop older rows.
+    """Store the last 30 days of health-index counts, then drop older rows.
 
-    A day with a health sample uses the latest sample that day. A day with
-    no sample uses the report snapshot only when that pull is for the same
-    day and its rows carry an age. A day that was never pulled is not
-    created. Rows older than 30 days, and rows after today, are deleted.
+    The Home tile save calls this with the other herd tiles. Opening Home
+    does not. A day with a health sample uses the latest sample that day.
+    A day with no sample uses the report snapshot only when that pull is
+    for the same day and its rows carry a health index. A stored age-based
+    count is overwritten, and a day that no longer has a health-index
+    count is deleted, so the averages do not keep the old calf-age numbers.
+    A day that was never pulled is not created. Rows older than 30 days,
+    and rows after today, are deleted.
     """
     today = today or dt.datetime.now(_UK).date()
     history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
@@ -394,7 +348,7 @@ def stored_young_calf_daily_counts(
     since: dt.date | None = None,
     until: dt.date | None = None,
 ) -> dict[dt.date, int]:
-    """Stored daily counts of animals aged 86 or under."""
+    """Stored daily counts of animals with a health index of 86 or below."""
     stmt = select(SenseHubCalfDailyCount)
     if since is not None:
         stmt = stmt.where(SenseHubCalfDailyCount.day >= since)
