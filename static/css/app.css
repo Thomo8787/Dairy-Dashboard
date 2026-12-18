@@ -545,9 +545,15 @@ html.is-pwa .pwa-refresh {
 }
 
 .home-widget .widget-kicker {
-  font-size: 0.7rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  height: calc(2 * 1.15em);
+  overflow: hidden;
+  font-size: 0.86rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   line-height: 1.15;
   margin: 0;
@@ -1123,11 +1129,10 @@ html.is-pwa .pwa-refresh {
   max-width: 10rem;
 }
 
-/* Fertility, Cow Health, and Youngstock Health share one fixed tile.
-   The width does not come from how many tiles are on the row, so a Cow
-   Health tile and a Youngstock tile stay the same size. Discharge is the
-   last tile on the Cow Health top line. The gap between the lines is the
-   same 0.65rem as the gap between tiles. */
+/* Fertility and Youngstock keep one fixed tile. Cow Health uses that
+   same tile until eight of them would be wider than the page, then those
+   tiles shrink together so Mortality through Discharge stay on one line.
+   The gap between the lines is the same 0.65rem as the gap between tiles. */
 #home-fertility,
 #home-health,
 #home-youngstock-health {
@@ -1138,8 +1143,10 @@ html.is-pwa .pwa-refresh {
 
 #home-health .home-widgets {
   display: grid;
-  grid-template-columns: repeat(8, var(--home-tile-w));
+  grid-template-columns: repeat(8, minmax(0, var(--home-tile-w)));
   gap: var(--home-tile-gap);
+  width: min(100%, calc(8 * var(--home-tile-w) + 7 * var(--home-tile-gap)));
+  min-width: 0;
   justify-content: start;
   align-items: start;
 }
@@ -1155,33 +1162,40 @@ html.is-pwa .pwa-refresh {
   padding-bottom: 0.75rem;
 }
 
-/* A tile is as tall as its content, and the tiles on one line stretch to
-   the tallest, so the label area is only as tall as that line's longest
-   label. The label sits on the figure, and the figure and the line under
-   it keep fixed heights, so every figure is the same distance from the
-   bottom however many lines the label wraps to. A rate unit under a
-   figure overflows into the space below instead of moving the figure. */
+/* The tile title is two lines tall on every Home tile. A one-line title
+   is centred in that slot, so it shares a vertical centre with a title
+   that wraps, and the figures under it stay on the same lines. */
 .home-production .home-widget .widget-kicker,
 #home-fertility .home-widget .widget-kicker,
 .home-health-screen .home-widget .widget-kicker {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: center;
+  align-items: stretch;
+  height: calc(2 * 1.15em);
 }
 
 .home-production .home-widget .widget-title,
 #home-fertility .home-widget .widget-title,
 .home-health-screen .home-widget .widget-title {
   flex: 0 0 auto;
-  height: 1em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.45rem;
+  font-size: 1.35rem;
 }
 
 .home-production .home-widget .widget-sub,
 #home-fertility .home-widget .widget-sub,
 .home-health-screen .home-widget .widget-sub {
   flex: 0 0 auto;
-  height: 0.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.05rem;
+  margin: 0;
 }
 
 .home-production .home-widget .widget-sub-pair,
@@ -1232,7 +1246,7 @@ html.is-pwa .pwa-refresh {
 }
 
 .home-health-screen .health-pair:has(.health-rate) {
-  align-items: flex-start;
+  align-items: center;
 }
 
 .home-health-screen .health-pair-pct:has(.health-rate) {
@@ -1240,27 +1254,40 @@ html.is-pwa .pwa-refresh {
 }
 
 .home-health-screen .health-rate {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.12rem;
   width: 100%;
+  line-height: 1;
 }
 
 .home-health-screen .health-rate-value {
   line-height: 1;
 }
 
+/* The unit sits under the cases-per-100 figure without adding to its
+   height, so that figure and the score under it stay on the other tiles'
+   figure lines. The middle of those two lines is the other tiles' middle. */
 .home-health-screen .health-rate-unit,
 .home-health-screen .widget-sub.is-rate-unit {
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: 0.28rem;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  line-height: 1.15;
+  letter-spacing: 0;
+  line-height: 1.05;
   text-transform: uppercase;
   white-space: normal;
-  max-width: 6.5rem;
+  text-align: center;
+  max-width: none;
+}
+
+.home-health-screen .health-rate-unit {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 0.04rem;
 }
 
 .home-farm-line {
@@ -1278,6 +1305,12 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget,
 #home-health .home-widget,
 #home-youngstock-health .home-widget {
+  display: grid;
+  grid-template-rows: 1.98rem 1.45rem 1.05rem;
+  align-content: center;
+  justify-items: stretch;
+  align-items: center;
+  row-gap: 1.05rem;
   width: var(--home-tile-w);
   height: var(--home-tile-h);
   min-width: var(--home-tile-w);
@@ -1285,34 +1318,44 @@ html.is-pwa .pwa-refresh {
   min-height: var(--home-tile-h);
   max-height: var(--home-tile-h);
   flex: 0 0 var(--home-tile-w);
-  justify-content: space-evenly;
-  align-items: center;
-  gap: 0;
-  padding: 0.5rem 0.45rem;
+  padding: 0.28rem 0.45rem;
   overflow: hidden;
   box-sizing: border-box;
+}
+
+/* Eight Cow Health tiles share the row. They stay the shared tile width
+   when the page is wide enough, and shrink together when it is not, so
+   Discharge stays on the first line instead of dropping below it. */
+#home-health .home-widget {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 auto;
 }
 
 #home-fertility .home-widget .widget-kicker,
 #home-health .home-widget .widget-kicker,
 #home-youngstock-health .home-widget .widget-kicker {
   flex: 0 0 auto;
-  height: auto;
+  height: calc(2 * 1.15em);
   max-height: none;
   justify-content: center;
   overflow: hidden;
-  font-size: 0.7rem;
+  font-size: 0.86rem;
   line-height: 1.15;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.035em;
 }
 
 #home-fertility .home-widget .widget-title,
 #home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title {
   flex: 0 0 auto;
-  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.45rem;
   max-height: none;
-  overflow: hidden;
+  overflow: visible;
   font-size: 1.35rem;
   line-height: 1;
 }
@@ -1329,23 +1372,31 @@ html.is-pwa .pwa-refresh {
 #home-health .home-widget .health-rate-unit,
 #home-youngstock-health .home-widget .health-rate-unit,
 #home-health .home-widget .widget-sub.is-rate-unit {
-  font-size: 0.8rem;
-  line-height: 1.15;
-  letter-spacing: 0.02em;
+  font-size: 0.28rem;
+  line-height: 1.05;
+  letter-spacing: 0;
   max-width: none;
 }
 
 #home-fertility .home-widget .widget-sub,
 #home-health .home-widget .widget-sub,
-#home-youngstock-health .home-widget .widget-sub,
-#home-fertility .home-widget .widget-sub-pair {
+#home-youngstock-health .home-widget .widget-sub {
   flex: 0 0 auto;
-  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.05rem;
   max-height: none;
   margin: 0;
-  overflow: hidden;
+  overflow: visible;
   font-size: 0.8rem;
   line-height: 1.15;
+}
+
+#home-fertility .home-widget .widget-sub-pair {
+  height: 1.05rem;
+  margin: 0;
+  align-items: center;
 }
 
 #home-health .home-widget.is-both,
