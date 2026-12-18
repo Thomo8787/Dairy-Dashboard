@@ -7,7 +7,6 @@
 {% endblock %}
 
 {% block content %}
-  {% from "genetics/_sire_select.html" import sire_select %}
   <div class="embryo-page">
     <section class="embryo-panel">
       <form class="embryo-form two" method="post">
@@ -22,13 +21,17 @@
           <span>Dam</span>
           <input name="dam" required value="{{ implant.dam }}" autocomplete="off">
         </label>
-        <label class="embryo-field">
+        <label class="embryo-field sire-pick">
           <span>Sire</span>
-          {{ sire_select('sire_1_hbn', implant.sire_1_hbn, implant.sire_1, true, current_bulls) }}
+          <input name="sire_1" required value="{{ implant.sire_1 }}" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
+          <input type="hidden" name="sire_1_hbn" value="{{ implant.sire_1_hbn }}">
+          <div class="sire-matches" hidden></div>
         </label>
-        <label class="embryo-field">
+        <label class="embryo-field sire-pick">
           <span>Second sire, if used</span>
-          {{ sire_select('sire_2_hbn', implant.sire_2_hbn, implant.sire_2, false, current_bulls) }}
+          <input name="sire_2" value="{{ implant.sire_2 }}" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
+          <input type="hidden" name="sire_2_hbn" value="{{ implant.sire_2_hbn }}">
+          <div class="sire-matches" hidden></div>
         </label>
         <label class="embryo-field">
           <span>Type</span>
@@ -93,4 +96,5 @@
       </form>
     </section>
   </div>
+  <script src="{{ url_for('static', filename='js/embryo_sire_picker.js') }}" data-bulls-url="{{ url_for('genetics_api_bull_search') }}"></script>
 {% endblock %}
