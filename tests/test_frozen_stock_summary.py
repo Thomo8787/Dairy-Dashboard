@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ os.environ["FLASK_USE_RELOADER"] = "true"
 os.environ.pop("WERKZEUG_RUN_MAIN", None)
 
 import app as dashboard  # noqa: E402
+from services.ahdb_bulls import update_current_bulls  # noqa: E402
 from services.auth import create_user  # noqa: E402
 from services.database import AhdbBull, EmbryoBatch, EmbryoImplant, GenomicResult, get_session, init_db  # noqa: E402
 from services.embryos import (  # noqa: E402
@@ -102,6 +104,7 @@ class FrozenStockSummaryTests(unittest.TestCase):
                 )
             )
             session.flush()
+            update_current_bulls(session, ["HB1", "HB2"], [])
             main = create_flush(
                 session,
                 {
@@ -248,14 +251,17 @@ class FrozenStockSummaryTests(unittest.TestCase):
         with get_session() as session:
             genomic = session.query(GenomicResult).filter_by(hbn="123456789012").one()
             genomic.eartag = "UK123456789012"
-            named = create_flush(
-                session,
-                {
-                    "dam": "Willow",
-                    "sire_1": "NOT ON THE LIST",
-                    "flush_date": "2026-12-20",
-                },
+            named = EmbryoBatch(
+                kind="flush",
+                dam="Willow",
+                sire_1="NOT ON THE LIST",
+                event_date=dt.date(2026, 12, 20),
+                frozen_grade_1=0,
+                frozen_grade_2=0,
+                freeze_confirmed=False,
             )
+            session.add(named)
+            session.flush()
             tagged = create_flush(
                 session,
                 {

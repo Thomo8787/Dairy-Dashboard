@@ -19,6 +19,7 @@ from services.database import (
     HerdInventory,
     _clean_bull_name,
 )
+from services.ahdb_bulls import load_current_bulls
 from services.farms import FARMS_BY_CODE
 from services.genomic_import import eartag_match_key
 
@@ -332,25 +333,65 @@ def _parse_count(value: Any, label: str) -> int:
     return number
 
 
+def current_bull_choices(session: Session) -> list[dict[str, str]]:
+    """Bulls on the Current bulls list, in the order that list was saved."""
+    hbns = load_current_bulls(session)
+    if not hbns:
+        return []
+    rows = list(session.scalars(select(AhdbBull).where(AhdbBull.hbn.in_(hbns))).all())
+    by_hbn = {str(row.hbn).strip(): row for row in rows if row.hbn}
+    choices: list[dict[str, str]] = []
+    for hbn in hbns:
+        bull = by_hbn.get(hbn)
+        if bull is None:
+            continue
+        choices.append({"hbn": hbn, "name": _bull_display(bull)})
+    return choices
+
+
+def _current_bull_rows(session: Session) -> list[AhdbBull]:
+    hbns = [item["hbn"] for item in current_bull_choices(session)]
+    if not hbns:
+        return []
+    rows = list(session.scalars(select(AhdbBull).where(AhdbBull.hbn.in_(hbns))).all())
+    by_hbn = {str(row.hbn).strip(): row for row in rows if row.hbn}
+    return [by_hbn[hbn] for hbn in hbns if hbn in by_hbn]
+
+
 def _resolve_one_sire(session: Session, name: Any, hbn: Any) -> tuple[str | None, str | None]:
-    """Keep a typed name, or the Bull Search name and herd book number when one was picked."""
+    """A flush sire must be one of the Current bulls."""
     typed = _clean(name)
     wanted = _clean(hbn)
-    if wanted:
-        bull = session.scalar(select(AhdbBull).where(AhdbBull.hbn == wanted))
-        if bull is not None:
-            display = _clean_bull_name(bull.bull_name) or typed or wanted
-            return display, bull.hbn
-    if not typed:
+    if not typed and not wanted:
         return None, None
-    return typed, None
+    bulls = _current_bull_rows(session)
+    if not bulls:
+        raise ValueError("Add bulls to Current bulls before choosing a sire.")
+    matches = _match_bulls(bulls, typed, wanted)
+    shown = typed or wanted
+    if len(matches) == 1:
+        bull = matches[0]
+        return _bull_display(bull), _clean(bull.hbn) or None
+    if len(matches) > 1:
+        raise ValueError(
+            f"{shown} matches more than one current bull. Pick the bull from the list."
+        )
+    raise ValueError(f"{shown} is not on Current bulls.")
 
 
 def _resolve_sires(session: Session, form: Any) -> tuple[str, str | None, str | None, str | None]:
-    sire_1, sire_1_hbn = _resolve_one_sire(session, form.get("sire_1"), form.get("sire_1_hbn"))
+    sire_1, sire_1_hbn = _resolve_one_sire(
+        session,
+        form.get("sire_1"),
+        form.get("sire_1_hbn") or form.get("sire_1"),
+    )
     if not sire_1:
         raise ValueError("Enter the sire.")
-    sire_2, sire_2_hbn = _resolve_one_sire(session, form.get("sire_2"), form.get("sire_2_hbn"))
+    sire_2, sire_2_hbn = _resolve_one_sire(
+        session,
+        form.get("sire_2"),
+        form.get("sire_2_hbn") or form.get("sire_2"),
+    )
     same_name = bool(sire_2) and sire_2.casefold() == sire_1.casefold()
     same_bull = bool(sire_2_hbn) and sire_2_hbn == sire_1_hbn
     if same_name or same_bull:
