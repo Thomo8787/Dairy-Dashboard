@@ -2886,7 +2886,13 @@ def genetics_recipients():
 @permission_required("perm_genetics")
 def genetics_implant_edit(implant_id: int):
     status = (request.values.get("status") or "all").strip().lower()
-    grade = (request.values.get("grade") or "all").strip()
+    # list_grade is the recipients filter. grade on this form is the embryo grade.
+    grade = (
+        request.form.get("list_grade")
+        if request.method == "POST"
+        else request.args.get("grade")
+    )
+    grade = (grade or "all").strip()
     query = (request.values.get("q") or "").strip()
     if status not in {"all", "awaiting", "in_calf", "calved", "loss"}:
         status = "all"

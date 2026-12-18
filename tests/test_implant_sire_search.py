@@ -18,6 +18,7 @@ from services.ahdb_bulls import update_current_bulls  # noqa: E402
 from services.auth import create_user  # noqa: E402
 from services.database import AhdbBull, EmbryoBatch, EmbryoImplant, get_session, init_db  # noqa: E402
 from services.embryos import update_implant  # noqa: E402
+from werkzeug.datastructures import ImmutableMultiDict  # noqa: E402
 
 
 def _form(**overrides: str) -> dict[str, str]:
@@ -147,3 +148,64 @@ class ImplantSireSearchTests(unittest.TestCase):
         )
         self.assertEqual(saved.status_code, 200)
         self.assertIn("Implanted embryo updated.", saved.get_data(as_text=True))
+
+    def test_a_blank_grade_on_an_old_flush_still_saves_the_sire(self):
+        """The recipients filter used to be posted as grade=all ahead of the blank embryo grade."""
+        with get_session() as session:
+            implant = session.get(EmbryoImplant, self.implant_id)
+            implant.implant_date = dt.date(2026, 9, 25)
+            implant.pd_result = "positive"
+            implant.outcome = "in_calf"
+            implant.grade = None
+        page = self.client.get(
+            f"/genetics/recipients/{self.implant_id}/edit?status=all&grade=all"
+        )
+        html = page.get_data(as_text=True)
+        self.assertIn('name="list_grade" value="all"', html)
+        self.assertIn('name="grade"', html)
+        self.assertNotIn('name="grade" value="all"', html)
+        fields = _form(
+            implant_date="2026-09-25",
+            pd_result="positive",
+            outcome="in_calf",
+            sire_1="33293 Lorenzo",
+            grade="",
+        )
+        posted = ImmutableMultiDict(
+            [("list_grade", "all"), ("status", "all"), ("grade", "all"), ("grade", "")]
+            + [(key, value) for key, value in fields.items() if key != "grade"]
+        )
+        saved = self.client.post(
+            f"/genetics/recipients/{self.implant_id}/edit",
+            data=posted,
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+        body = saved.get_data(as_text=True)
+        self.assertNotIn("must be a whole number", body)
+        self.assertIn("Implanted embryo updated.", body)
+        with get_session() as session:
+            implant = session.get(EmbryoImplant, self.implant_id)
+            self.assertIsNone(implant.grade)
+            self.assertEqual(implant.batch.sire_1, "33293 Lorenzo")
+            self.assertEqual(implant.pd_result, "positive")
+            self.assertEqual(implant.outcome, "in_calf")
+        with get_session() as session:
+            fields = _form(
+                implant_date="2026-09-25",
+                pd_result="positive",
+                outcome="in_calf",
+                sire_1="PEAK ALTASPRING",
+            )
+            update_implant(
+                session,
+                self.implant_id,
+                ImmutableMultiDict(
+                    [("grade", "all"), ("grade", "")]
+                    + [(key, value) for key, value in fields.items() if key != "grade"]
+                ),
+            )
+        with get_session() as session:
+            implant = session.get(EmbryoImplant, self.implant_id)
+            self.assertIsNone(implant.grade)
+            self.assertEqual(implant.batch.sire_1, "PEAK ALTASPRING")
