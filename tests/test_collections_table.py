@@ -145,6 +145,190 @@ class CollectionsTableTests(unittest.TestCase):
         delete_collection_load(row_id)
         self.assertEqual(list_nml_results(farms=["ALH"], date_from=day, date_to=day)["rows"], [])
 
+    def test_a_litres_load_can_take_a_same_day_sample_with_no_litres(self) -> None:
+        day = dt.date(2026, 12, 16)
+        with get_session() as session:
+            session.add_all(
+                [
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="90",
+                        load_number=1,
+                        litres_load=None,
+                        litres_weighbridge=27000,
+                        butterfat_pct=4.1,
+                        source="nml",
+                    ),
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="10",
+                        load_number=1,
+                        litres_load=27673,
+                        temp_c=4,
+                        source="manual",
+                    ),
+                ]
+            )
+            session.flush()
+            target_id = session.scalars(
+                select(NmlMilkResult).where(NmlMilkResult.sample_id == "10")
+            ).one().id
+
+        saved = update_collection_load(
+            target_id,
+            sample_date=day,
+            litres_load=27673,
+            temp_c=4,
+            sample_id="90",
+            load_number=1,
+        )
+
+        self.assertEqual(saved["sample_id"], "90")
+        self.assertEqual(saved["load_number"], 1)
+        self.assertEqual(saved["litres_load"], 27673)
+        with get_session() as session:
+            rows = session.scalars(select(NmlMilkResult)).all()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0].sample_id, "90")
+            self.assertEqual(rows[0].load_number, 1)
+            self.assertEqual(float(rows[0].litres_load), 27673)
+            self.assertEqual(float(rows[0].litres_weighbridge), 27000)
+            self.assertEqual(rows[0].butterfat_pct, 4.1)
+
+    def test_a_no_litre_row_does_not_block_a_load_number_edit(self) -> None:
+        day = dt.date(2026, 12, 16)
+        with get_session() as session:
+            session.add_all(
+                [
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="90",
+                        load_number=2,
+                        litres_load=None,
+                        source="nml",
+                    ),
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="10",
+                        load_number=1,
+                        litres_load=27673,
+                        temp_c=4,
+                        source="manual",
+                    ),
+                ]
+            )
+            session.flush()
+            target_id = session.scalars(
+                select(NmlMilkResult).where(NmlMilkResult.sample_id == "10")
+            ).one().id
+
+        saved = update_collection_load(
+            target_id,
+            sample_date=day,
+            litres_load=27673,
+            temp_c=4,
+            sample_id="10",
+            load_number=2,
+        )
+
+        self.assertEqual(saved["load_number"], 2)
+        self.assertEqual(saved["sample_id"], "10")
+        with get_session() as session:
+            rows = session.scalars(select(NmlMilkResult).order_by(NmlMilkResult.sample_id)).all()
+            self.assertEqual([row.sample_id for row in rows], ["10", "90"])
+            self.assertEqual(rows[0].load_number, 2)
+            self.assertEqual(float(rows[0].litres_load), 27673)
+
+    def test_a_sample_that_already_has_litres_is_still_refused(self) -> None:
+        day = dt.date(2026, 12, 16)
+        with get_session() as session:
+            session.add_all(
+                [
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="90",
+                        load_number=2,
+                        litres_load=1000,
+                        source="manual",
+                    ),
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="10",
+                        load_number=1,
+                        litres_load=27673,
+                        temp_c=4,
+                        source="manual",
+                    ),
+                ]
+            )
+            session.flush()
+            target_id = session.scalars(
+                select(NmlMilkResult).where(NmlMilkResult.sample_id == "10")
+            ).one().id
+
+        with self.assertRaisesRegex(ValueError, "Sample 90 has already been used on that day"):
+            update_collection_load(
+                target_id,
+                sample_date=day,
+                litres_load=27673,
+                temp_c=4,
+                sample_id="90",
+                load_number=1,
+            )
+
+    def test_another_litres_load_still_reserves_its_load_number(self) -> None:
+        day = dt.date(2026, 12, 16)
+        with get_session() as session:
+            session.add_all(
+                [
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="11",
+                        load_number=2,
+                        litres_load=1500,
+                        source="manual",
+                    ),
+                    NmlMilkResult(
+                        farm="ALH",
+                        producer_ref="641565",
+                        sample_date=day,
+                        sample_id="10",
+                        load_number=1,
+                        litres_load=27673,
+                        temp_c=4,
+                        source="manual",
+                    ),
+                ]
+            )
+            session.flush()
+            target_id = session.scalars(
+                select(NmlMilkResult).where(NmlMilkResult.sample_id == "10")
+            ).one().id
+
+        with self.assertRaisesRegex(ValueError, "Load 2 is already used on that date"):
+            update_collection_load(
+                target_id,
+                sample_date=day,
+                litres_load=27673,
+                temp_c=4,
+                sample_id="10",
+                load_number=2,
+            )
+
     def test_nml_import_saves_the_table_when_it_finishes(self) -> None:
         from services.nml_import import _import_sources
 
