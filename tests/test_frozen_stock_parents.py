@@ -21,6 +21,7 @@ from services.database import (  # noqa: E402
     get_session,
     init_db,
 )
+from services.ahdb_bulls import update_current_bulls  # noqa: E402
 from services.embryos import create_flush, create_stock, stock_parent_check  # noqa: E402
 
 
@@ -91,6 +92,8 @@ class FrozenStockParentTests(unittest.TestCase):
                 )
             )
             session.add(HerdInventory(cow_id="7788", etag="UK7788", farm="ALH"))
+            session.flush()
+            update_current_bulls(session, ["HB1", "HB2"], [])
 
     def _batches(self) -> list[EmbryoBatch]:
         with get_session() as session:
@@ -179,14 +182,20 @@ class FrozenStockParentTests(unittest.TestCase):
         self.assertTrue(second["sire_1"]["known"])
         self.assertFalse(second["sire_2"]["known"])
 
-    def test_flush_setup_still_accepts_a_typed_sire(self):
+    def test_flush_setup_only_accepts_a_current_bull(self):
         with get_session() as session:
+            with self.assertRaises(ValueError) as raised:
+                create_flush(
+                    session,
+                    {"dam": "4521", "sire_1": "NOT ON THE LIST", "flush_date": "2026-12-01"},
+                )
+            self.assertIn("Current bulls", str(raised.exception))
             batch = create_flush(
                 session,
-                {"dam": "4521", "sire_1": "NOT ON THE LIST", "flush_date": "2026-12-01"},
+                {"dam": "4521", "sire_1_hbn": "HB1", "flush_date": "2026-12-01"},
             )
-            self.assertEqual(batch.sire_1, "NOT ON THE LIST")
-            self.assertIsNone(batch.sire_1_hbn)
+            self.assertEqual(batch.sire_1, "PEAK ALTASPRING")
+            self.assertEqual(batch.sire_1_hbn, "HB1")
         batches = self._batches()
         self.assertEqual(len(batches), 1)
         self.assertEqual(batches[0].kind, "flush")

@@ -153,6 +153,7 @@ from services.bull_upload import import_bull_workbook
 from services.genomic_import import import_female_results_workbook
 from services.animal_proof import load_animal_proof
 from services.female_genomics import list_females
+from services.flush_heifers import create_flush_cards, update_flush_heifers
 from services.custom_indexes import reset_index_settings, save_index_settings
 from services.genetics_colours import BULL_COLOURS_KEY, FEMALE_COLOURS_KEY, save_colour_rules
 from services.genetics_columns import (
@@ -177,6 +178,7 @@ from services.embryos import (
     add_frozen_recipient,
     create_flush,
     create_stock,
+    current_bull_choices,
     delete_batch,
     delete_implant,
     donor_results,
@@ -2429,7 +2431,9 @@ def genetics_females():
             about_text=(
                 "Upload the Thomassons results file when a new one arrives. "
                 "Farm is the DairyComp herd, or LEFT when the heifer is not in the current inventory. "
-                "Use Columns to choose the other traits and their order."
+                "Use Columns to choose the other traits and their order. "
+                "Flush Heifers shows the saved heifer list. Add to Flush Heifers keeps ticked heifers on that list. "
+                "On the Flush Heifers list, Set Up Flush asks for a date and puts one card on Upcoming flushes for each ticked heifer."
             ),
             page_config={
                 "mode": "females",
@@ -2438,6 +2442,9 @@ def genetics_females():
                 "canUpload": True,
                 "columnsUrl": url_for("genetics_api_female_columns"),
                 "coloursUrl": url_for("genetics_api_female_colours"),
+                "flushHeifersUrl": url_for("genetics_api_female_flush_heifers"),
+                "setupFlushUrl": url_for("genetics_api_female_setup_flush"),
+                "flushesUrl": url_for("genetics_flushes"),
                 "proofUrl": url_for("genetics_animal_proof", kind="female", animal_id="__ID__"),
                 "noun": {"one": "female", "many": "females"},
             },
@@ -2571,6 +2578,45 @@ def genetics_api_female_columns_claim():
     return _claim_genetics_columns(FEMALE_COLUMNS_KEY)
 
 
+@app.route("/genetics/api/females/flush-heifers", methods=["PUT"])
+def genetics_api_female_flush_heifers():
+    _user, error = _genetics_json_user()
+    if error:
+        return error
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Flush heifers must be a JSON object."}), 400
+    add = body.get("add") or []
+    remove = body.get("remove") or []
+    if not isinstance(add, list) or not isinstance(remove, list):
+        return jsonify({"error": "Add and remove must be lists of herd book numbers."}), 400
+    with get_session() as session:
+        update_flush_heifers(session, add, remove)
+        return jsonify(list_females(session))
+
+
+@app.route("/genetics/api/females/setup-flush", methods=["POST"])
+def genetics_api_female_setup_flush():
+    _user, error = _genetics_json_user()
+    if error:
+        return error
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Set up flush must be a JSON object."}), 400
+    hbns = body.get("hbns") or []
+    if not isinstance(hbns, list):
+        return jsonify({"error": "Heifers must be a list of herd book numbers."}), 400
+    try:
+        with get_session() as session:
+            created = create_flush_cards(session, hbns, body.get("flush_date"))
+            payload = list_females(session)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    payload["created"] = created
+    payload["flushes_url"] = url_for("genetics_flushes")
+    return jsonify(payload)
+
+
 @app.route("/genetics/api/bull-search/index-settings/reset", methods=["POST"])
 def genetics_api_bull_index_reset():
     user, error = _genetics_json_user()
@@ -2604,11 +2650,13 @@ def genetics_flushes():
         return redirect(url_for("genetics_flushes"))
     with get_session() as session:
         planned, recorded = list_flushes(session)
+        current_bulls = current_bull_choices(session)
     return render_template(
         "genetics/flushes.html",
         **_page_context(active_nav="genetics_flushes", page_heading="Upcoming flushes"),
         planned=planned,
         recorded=recorded,
+        current_bulls=current_bulls,
         today=datetime.now().date().isoformat(),
     )
 
@@ -2667,6 +2715,7 @@ def genetics_flush_day(batch_id: int):
     try:
         with get_session() as session:
             flush = get_flush(session, batch_id, link_dam=True)
+            current_bulls = current_bull_choices(session)
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("genetics_flushes"))
@@ -2674,6 +2723,7 @@ def genetics_flush_day(batch_id: int):
         "genetics/flush_day.html",
         **_page_context(active_nav="genetics_flushes", page_heading="Flush day"),
         flush=flush,
+        current_bulls=current_bulls,
         add_recipient=request.args.get("add") == "1",
         edit_open=request.args.get("edit") == "1",
         recipient_prefill=request.args.get("recipient") or "",
@@ -2727,6 +2777,7 @@ def genetics_flush_edit(batch_id: int):
     try:
         with get_session() as session:
             flush = get_flush(session, batch_id)
+            current_bulls = current_bull_choices(session)
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("genetics_flushes"))
@@ -2734,6 +2785,7 @@ def genetics_flush_edit(batch_id: int):
         "genetics/flush_edit.html",
         **_page_context(active_nav="genetics_flushes", page_heading="Edit flush"),
         flush=flush,
+        current_bulls=current_bulls,
     )
 
 
@@ -2838,6 +2890,7 @@ def genetics_implant_edit(implant_id: int):
     try:
         with get_session() as session:
             implant = get_implant(session, implant_id)
+            current_bulls = current_bull_choices(session)
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("genetics_recipients", status=status, grade=grade, q=query))
@@ -2845,6 +2898,7 @@ def genetics_implant_edit(implant_id: int):
         "genetics/implant_edit.html",
         **_page_context(active_nav="genetics_recipients", page_heading="Edit implanted embryo"),
         implant=implant,
+        current_bulls=current_bulls,
         status=status,
         grade=grade,
         query=query,

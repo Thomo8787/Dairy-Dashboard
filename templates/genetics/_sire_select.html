@@ -1,0 +1,15 @@
+{% macro sire_select(field_name, selected_hbn, selected_name, required, bulls) -%}
+  {% set selected = selected_hbn or '' %}
+  {% set names = bulls | map(attribute='hbn') | list %}
+  <select name="{{ field_name }}" {% if required %}required{% endif %}>
+    <option value="">{% if required %}Choose a current bull{% else %}None{% endif %}</option>
+    {% if selected and selected not in names %}
+      <option value="{{ selected }}" selected>{{ selected_name or selected }} (not on current bulls)</option>
+    {% elif selected_name and not selected %}
+      <option value="" selected>{{ selected_name }} (not on current bulls)</option>
+    {% endif %}
+    {% for bull in bulls %}
+      <option value="{{ bull.hbn }}" {% if selected == bull.hbn %}selected{% endif %}>{{ bull.name }}</option>
+    {% endfor %}
+  </select>
+{%- endmacro %}

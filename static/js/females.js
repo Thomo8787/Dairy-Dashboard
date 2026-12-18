@@ -38,6 +38,14 @@ let herdFilter = "all";
 let monthList = [];
 let currentPage = 1;
 let renderTimer = 0;
+const canFlushHeifers = PAGE.mode === "females";
+let flushHeifers = new Set();
+let showFlushOnly = false;
+let pickMode = "";
+let addArmed = false;
+let setupArmed = false;
+let removeArmed = false;
+let picked = new Set();
 
 function applyColumnKeys(data) {
   if (!data || !Object.prototype.hasOwnProperty.call(data, "column_keys")) return;
@@ -302,10 +310,37 @@ function filteredRows() {
   const q = searchQuery();
   const bounds = readTraitBounds();
   return rows.filter((row) => {
+    if (showFlushOnly && !flushHeifers.has(row.hbn)) return false;
     if (!passesHerd(row) || !passesDob(row) || !passesTraitFilters(row, bounds)) return false;
     if (!q) return true;
     return SEARCH_KEYS.some((key) => String(row[key] || "").toLowerCase().includes(q));
   });
+}
+
+function showingPicks() {
+  return canFlushHeifers && Boolean(pickMode);
+}
+
+function resetPicked() {
+  picked = new Set();
+}
+
+function setPicked(hbn, on) {
+  if (!hbn) return;
+  if (on) picked.add(hbn);
+  else picked.delete(hbn);
+}
+
+function updateFlushControls() {
+  if (!canFlushHeifers) return;
+  const toggle = document.getElementById("flush-heifers-btn");
+  const count = flushHeifers.size;
+  toggle.textContent = count ? "Flush Heifers (" + count + ")" : "Flush Heifers";
+  toggle.classList.toggle("selected", showFlushOnly);
+  toggle.setAttribute("aria-pressed", showFlushOnly ? "true" : "false");
+  document.getElementById("setup-flush-btn").hidden = !showFlushOnly;
+  document.getElementById("remove-flush-heifers-btn").hidden = !showFlushOnly;
+  document.getElementById("add-flush-heifers-btn").hidden = showFlushOnly;
 }
 
 function sortValue(row, key) {
@@ -395,10 +430,23 @@ function columnClass(col, index, columns) {
 
 function renderHead() {
   const columns = activeColumns();
-  document.getElementById("females-head").innerHTML = columns.map((col, index) => {
+  const pick = showingPicks()
+    ? '<th class="pick"><input type="checkbox" id="pick-all" aria-label="Select the heifers on this page"></th>'
+    : "";
+  document.getElementById("females-head").innerHTML = pick + columns.map((col, index) => {
     const cls = columnClass(col, index, columns);
     return '<th data-sort="' + col.key + '"' + (cls ? ' class="' + cls + '"' : "") + ">" + escapeHtml(col.label) + "</th>";
   }).join("");
+}
+
+function syncPickAll() {
+  const all = document.getElementById("pick-all");
+  if (!all) return;
+  const boxes = [...document.querySelectorAll("#table-body input[data-hbn]")];
+  const checked = boxes.filter((box) => box.checked).length;
+  all.checked = boxes.length > 0 && checked === boxes.length;
+  all.indeterminate = checked > 0 && checked < boxes.length;
+  all.disabled = boxes.length === 0;
 }
 
 function renderTable() {
@@ -419,12 +467,21 @@ function renderTable() {
   document.getElementById("page-next").disabled = currentPage >= pageCount;
   const body = document.getElementById("table-body");
   if (!visible.length) {
-    body.innerHTML = '<tr><td colspan="' + columns.length + '" class="empty-state">No ' +
-      escapeHtml(noun.many) + " match the current filters.</td></tr>";
+    const empty = showFlushOnly && !flushHeifers.size
+      ? "No flush heifers yet. Tick heifers and choose Add to Flush Heifers."
+      : "No " + noun.many + " match the current filters.";
+    body.innerHTML = '<tr><td colspan="' + (columns.length + (showingPicks() ? 1 : 0)) + '" class="empty-state">' +
+      escapeHtml(empty) + "</td></tr>";
+    syncPickAll();
     return;
   }
   body.innerHTML = pageRows.map((row) => {
-    return "<tr>" + columns.map((col, index) => {
+    const selected = picked.has(row.hbn);
+    const pick = showingPicks()
+      ? '<td class="pick"><input type="checkbox" data-hbn="' + escapeHtml(row.hbn) + '"' +
+        (selected ? " checked" : "") + ' aria-label="Select ' + escapeHtml(row.visual_id || row.eartag || row.hbn) + '"></td>'
+      : "";
+    return "<tr>" + pick + columns.map((col, index) => {
       const classes = columnClass(col, index, columns).split(" ").filter((name) => name && name !== "sorted-asc" && name !== "sorted-desc");
       const tone = col.type === "num" ? colourClass(col.key, row[col.key]) : "";
       if (tone) classes.push(tone);
@@ -432,6 +489,7 @@ function renderTable() {
       return "<td" + (cls ? ' class="' + cls + '"' : "") + ">" + cellHtml(row, col) + "</td>";
     }).join("") + "</tr>";
   }).join("");
+  syncPickAll();
 }
 
 function applyPayload(data) {
@@ -444,6 +502,15 @@ function applyPayload(data) {
   }
   syncDobSliders(false);
   applyColourRules(data);
+  if (canFlushHeifers) {
+    flushHeifers = new Set(data.flush_heifers || []);
+    resetPicked();
+    addArmed = false;
+    setupArmed = false;
+    removeArmed = false;
+    pickMode = "";
+    updateFlushControls();
+  }
   renderTraitFilters();
   renderTable();
 }
@@ -773,4 +840,160 @@ if (uploadButton) {
 
 const presetSearch = new URLSearchParams(window.location.search).get("q");
 if (presetSearch) document.getElementById("search-input").value = presetSearch;
+
+if (canFlushHeifers) {
+  document.getElementById("flush-heifers-btn").addEventListener("click", () => {
+    showFlushOnly = !showFlushOnly;
+    pickMode = "";
+    addArmed = false;
+    setupArmed = false;
+    removeArmed = false;
+    resetPicked();
+    updateFlushControls();
+    scheduleRender(true);
+  });
+  document.getElementById("add-flush-heifers-btn").addEventListener("click", () => {
+    if (!addArmed) {
+      addArmed = true;
+      pickMode = "add";
+      resetPicked();
+      showMessage("Tick the heifers to add, then choose Add to Flush Heifers again.");
+      renderTable();
+      return;
+    }
+    saveFlushHeifers("add");
+  });
+  document.getElementById("remove-flush-heifers-btn").addEventListener("click", () => {
+    if (!removeArmed) {
+      removeArmed = true;
+      setupArmed = false;
+      pickMode = "remove";
+      resetPicked();
+      showMessage("Tick the heifers to remove, then choose Remove again.");
+      renderTable();
+      return;
+    }
+    saveFlushHeifers("remove");
+  });
+  document.getElementById("setup-flush-btn").addEventListener("click", () => {
+    if (!setupArmed) {
+      setupArmed = true;
+      removeArmed = false;
+      pickMode = "setup";
+      resetPicked();
+      showMessage("Tick the heifers to flush, then choose Set Up Flush again.");
+      renderTable();
+      return;
+    }
+    const hbns = [...picked];
+    if (!hbns.length) {
+      showMessage("Tick the heifers to flush.", "err");
+      return;
+    }
+    const overlay = document.getElementById("flush-date-overlay");
+    const input = document.getElementById("flush-date-input");
+    input.value = isoDate(new Date());
+    document.getElementById("flush-date-note").textContent =
+      hbns.length === 1
+        ? "One flush card is made for the ticked heifer."
+        : hbns.length + " flush cards are made, one for each ticked heifer.";
+    overlay.hidden = false;
+  });
+  document.getElementById("flush-date-cancel").addEventListener("click", () => {
+    document.getElementById("flush-date-overlay").hidden = true;
+  });
+  document.getElementById("flush-date-save").addEventListener("click", () => createFlushCards());
+  document.getElementById("females-table").addEventListener("change", (event) => {
+    const box = event.target;
+    if (!(box instanceof HTMLInputElement) || box.type !== "checkbox") return;
+    if (box.id === "pick-all") {
+      document.querySelectorAll("#table-body input[data-hbn]").forEach((item) => {
+        item.checked = box.checked;
+        setPicked(item.dataset.hbn, box.checked);
+      });
+      box.indeterminate = false;
+      return;
+    }
+    if (box.dataset.hbn) {
+      setPicked(box.dataset.hbn, box.checked);
+      syncPickAll();
+    }
+  });
+}
+
+async function saveFlushHeifers(mode) {
+  const hbns = [...picked];
+  if (!hbns.length) {
+    showMessage(mode === "add" ? "Tick the heifers to add." : "Tick the heifers to remove.", "err");
+    return;
+  }
+  const addBtn = document.getElementById("add-flush-heifers-btn");
+  const removeBtn = document.getElementById("remove-flush-heifers-btn");
+  addBtn.disabled = true;
+  removeBtn.disabled = true;
+  showMessage(mode === "add" ? "Adding to Flush Heifers…" : "Removing from Flush Heifers…");
+  try {
+    const res = await fetch(PAGE.flushHeifersUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(mode === "add" ? { add: hbns } : { remove: hbns }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not save Flush Heifers");
+    applyPayload(data);
+    if (mode === "add") {
+      showFlushOnly = true;
+      updateFlushControls();
+      renderTable();
+    }
+    const count = (data.flush_heifers || []).length;
+    showMessage(
+      mode === "add"
+        ? "Added to Flush Heifers. " + count + " saved."
+        : "Removed from Flush Heifers. " + count + " saved.",
+      "ok"
+    );
+  } catch (err) {
+    showMessage(err.message, "err");
+  } finally {
+    addBtn.disabled = false;
+    removeBtn.disabled = false;
+  }
+}
+
+async function createFlushCards() {
+  const hbns = [...picked];
+  const flushDate = document.getElementById("flush-date-input").value;
+  const saveBtn = document.getElementById("flush-date-save");
+  if (!flushDate) {
+    document.getElementById("flush-date-note").textContent = "Enter the flush date.";
+    return;
+  }
+  saveBtn.disabled = true;
+  try {
+    const res = await fetch(PAGE.setupFlushUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hbns: hbns, flush_date: flushDate }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not create flush cards");
+    document.getElementById("flush-date-overlay").hidden = true;
+    applyPayload(data);
+    showFlushOnly = true;
+    updateFlushControls();
+    renderTable();
+    const created = data.created || hbns.length;
+    const href = data.flushes_url || PAGE.flushesUrl || "/genetics/flushes";
+    const el = document.getElementById("status-message");
+    el.className = "message ok";
+    el.innerHTML = (created === 1 ? "1 flush card created. " : created + " flush cards created. ") +
+      '<a href="' + escapeHtml(href) + '">Open Upcoming flushes</a> to add sires.';
+  } catch (err) {
+    document.getElementById("flush-date-note").textContent = err.message || "Could not create flush cards";
+  } finally {
+    saveBtn.disabled = false;
+  }
+}
+
 loadRows();

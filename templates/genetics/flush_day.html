@@ -7,6 +7,7 @@
 {% endblock %}
 
 {% block content %}
+  {% from "genetics/_sire_select.html" import sire_select %}
   <div class="embryo-page">
     {% set proof_query = 'from=flush-day&batch=' ~ flush.id %}
     <section class="embryo-panel">
@@ -17,19 +18,24 @@
           {{ flush.dam }}
         {% endif %}
       </p>
-      <h2>Serve to
-        {% if flush.sire_1_hbn %}
-          <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_1_hbn) }}?{{ proof_query }}">{{ flush.sire_1 }}</a>
-        {% else %}
-          {{ flush.sire_1 }}
-        {% endif %}
-        {% if flush.sire_2 %}
-          or
-          {% if flush.sire_2_hbn %}
-            <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_2_hbn) }}?{{ proof_query }}">{{ flush.sire_2 }}</a>
+      <h2>
+        {% if flush.sire_1 %}
+          Serve to
+          {% if flush.sire_1_hbn %}
+            <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_1_hbn) }}?{{ proof_query }}">{{ flush.sire_1 }}</a>
           {% else %}
-            {{ flush.sire_2 }}
+            {{ flush.sire_1 }}
           {% endif %}
+          {% if flush.sire_2 %}
+            or
+            {% if flush.sire_2_hbn %}
+              <a href="{{ url_for('genetics_animal_proof', kind='bull', animal_id=flush.sire_2_hbn) }}?{{ proof_query }}">{{ flush.sire_2 }}</a>
+            {% else %}
+              {{ flush.sire_2 }}
+            {% endif %}
+          {% endif %}
+        {% else %}
+          No sire yet. Edit to choose a current bull.
         {% endif %}
       </h2>
       <p class="embryo-note">Fresh implants use this flush date. Due date is 269 days later.</p>
@@ -45,19 +51,15 @@
             <span>Flush date</span>
             <input name="flush_date" type="date" required value="{{ flush.event_date }}">
           </label>
-          <label class="embryo-field sire-pick">
+          <label class="embryo-field">
             <span>Sire</span>
-            <input name="sire_1" required value="{{ flush.sire_1 }}" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
-            <input type="hidden" name="sire_1_hbn" value="{{ flush.sire_1_hbn }}">
-            <div class="sire-matches" hidden></div>
+            {{ sire_select('sire_1_hbn', flush.sire_1_hbn, flush.sire_1, true, current_bulls) }}
           </label>
-          <label class="embryo-field sire-pick">
+          <label class="embryo-field">
             <span>Second sire, if used</span>
-            <input name="sire_2" value="{{ flush.sire_2 }}" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
-            <input type="hidden" name="sire_2_hbn" value="{{ flush.sire_2_hbn }}">
-            <div class="sire-matches" hidden></div>
+            {{ sire_select('sire_2_hbn', flush.sire_2_hbn, flush.sire_2, false, current_bulls) }}
           </label>
-          <p class="embryo-note wide embryo-field">Pick a bull to link his figures. If he is not on the list yet, type his name and save.</p>
+          <p class="embryo-note wide embryo-field">Only bulls on Current bulls can be used. Pick a bull to link his figures.</p>
           <div class="embryo-actions embryo-field wide">
             <button class="btn secondary" type="submit">Save flush</button>
           </div>
@@ -254,5 +256,4 @@
       }
     </script>
   {% endif %}
-  <script src="{{ url_for('static', filename='js/embryo_sire_picker.js') }}" data-bulls-url="{{ url_for('genetics_api_bull_search') }}"></script>
 {% endblock %}

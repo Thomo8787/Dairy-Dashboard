@@ -167,6 +167,35 @@
     }
     #females-table td.good { background: #bbf7d0; color: #166534; font-weight: 700; }
     #females-table td.bad { background: #fecaca; color: #991b1b; font-weight: 700; }
+    #flush-heifers-btn.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    #females-table th.pick,
+    #females-table td.pick {
+      width: 2.2rem;
+      min-width: 2.2rem;
+      text-align: center;
+      padding-left: 0.35rem;
+      padding-right: 0.35rem;
+    }
+    #females-table .pick input {
+      width: 1rem;
+      height: 1rem;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+    .flush-date-card { width: min(420px, 100%); }
+    .flush-date-card label {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      margin: 0.9rem 0;
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+    .flush-date-card input[type="date"] { width: 100%; margin: 0; }
     .empty-state { padding: 1.5rem; color: var(--muted); }
     .help-text { font-size: 0.8125rem; color: var(--muted); line-height: 1.4; margin: 0; }
     .message { margin-bottom: 0.75rem; }
@@ -292,6 +321,12 @@
       <div id="status-message" class="message"></div>
       <p class="meta-line" id="meta-line">Loading…</p>
       <div class="action-bar">
+        {% if page_config.mode == "females" %}
+          <button type="button" class="secondary small" id="flush-heifers-btn" aria-pressed="false">Flush Heifers</button>
+          <button type="button" class="secondary small" id="add-flush-heifers-btn">Add to Flush Heifers</button>
+          <button type="button" class="secondary small" id="setup-flush-btn" hidden>Set Up Flush</button>
+          <button type="button" class="secondary small" id="remove-flush-heifers-btn" hidden>Remove</button>
+        {% endif %}
         <button type="button" class="secondary small" id="columns-btn">Columns</button>
         <button type="button" class="secondary small" id="colours-btn">Colours</button>
         {% if page_config.canUpload %}
@@ -362,6 +397,23 @@
       </div>
     </div>
   </div>
+  {% if page_config.mode == "females" %}
+  <div id="flush-date-overlay" class="columns-overlay" hidden>
+    <div class="columns-card flush-date-card" role="dialog" aria-labelledby="flush-date-title">
+      <div class="columns-head">
+        <h2 id="flush-date-title">Flush date</h2>
+      </div>
+      <p class="help-text" id="flush-date-note">One flush card is made for each ticked heifer.</p>
+      <label>Flush date
+        <input type="date" id="flush-date-input">
+      </label>
+      <div class="columns-foot">
+        <button type="button" class="secondary small" id="flush-date-cancel">Cancel</button>
+        <button type="button" id="flush-date-save">Create flush cards</button>
+      </div>
+    </div>
+  </div>
+  {% endif %}
   <script id="page-config" type="application/json">{{ page_config | tojson }}</script>
   <script src="{{ url_for('static', filename='js/females.js') }}"></script>
 {% endblock %}

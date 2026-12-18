@@ -7,6 +7,7 @@
 {% endblock %}
 
 {% block content %}
+  {% from "genetics/_sire_select.html" import sire_select %}
   <div class="embryo-page">
     <section class="embryo-panel">
       <form class="embryo-form two" method="post" style="margin-top: 0.2rem;">
@@ -19,19 +20,15 @@
           <span>Flush date</span>
           <input name="flush_date" type="date" required value="{{ flush.event_date }}">
         </label>
-        <label class="embryo-field sire-pick">
+        <label class="embryo-field">
           <span>Sire</span>
-          <input name="sire_1" required value="{{ flush.sire_1 }}" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
-          <input type="hidden" name="sire_1_hbn" value="{{ flush.sire_1_hbn }}">
-          <div class="sire-matches" hidden></div>
+          {{ sire_select('sire_1_hbn', flush.sire_1_hbn, flush.sire_1, true, current_bulls) }}
         </label>
-        <label class="embryo-field sire-pick">
+        <label class="embryo-field">
           <span>Second sire, if used</span>
-          <input name="sire_2" value="{{ flush.sire_2 }}" autocomplete="off" data-sire-input placeholder="Type a name or search the bull list">
-          <input type="hidden" name="sire_2_hbn" value="{{ flush.sire_2_hbn }}">
-          <div class="sire-matches" hidden></div>
+          {{ sire_select('sire_2_hbn', flush.sire_2_hbn, flush.sire_2, false, current_bulls) }}
         </label>
-        <p class="embryo-note wide embryo-field">Pick a bull to link his figures. If he is not on the list yet, type his name and save.</p>
+        <p class="embryo-note wide embryo-field">Only bulls on Current bulls can be used. Pick a bull to link his figures.</p>
         <div class="embryo-actions wide embryo-field">
           <button class="btn" type="submit">Save</button>
           <button class="btn ghost" type="button" id="openDelete">Delete</button>
@@ -60,5 +57,4 @@
     const closer = dialog.querySelector("[data-close]");
     if (closer) closer.addEventListener("click", () => dialog.close());
   </script>
-  <script src="{{ url_for('static', filename='js/embryo_sire_picker.js') }}" data-bulls-url="{{ url_for('genetics_api_bull_search') }}"></script>
 {% endblock %}
