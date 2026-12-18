@@ -188,6 +188,7 @@
         <input class="touch-input" name="recipient_id" inputmode="numeric" autocomplete="off" required {% if implant_batch %}autofocus{% endif %}>
       </label>
       <p class="recipient-herd" id="recipientHerd" hidden></p>
+      <p class="recipient-day" id="recipientUsed" hidden></p>
       <div class="embryo-actions">
         <button class="btn" type="submit">Add</button>
         <button class="btn ghost" type="button" data-close>Close</button>
@@ -200,6 +201,9 @@
     const batchInput = document.getElementById("implantBatch");
     const recipientInput = dialog.querySelector("[name=recipient_id]");
     const recipientHerd = document.getElementById("recipientHerd");
+    const recipientUsed = document.getElementById("recipientUsed");
+    const addButton = dialog.querySelector("button[type=submit]");
+    const dateInput = dialog.querySelector("[name=implant_date]");
     const wanted = {{ implant_batch or "null" }};
     let herdCheck = 0;
     function showHerd(data) {
@@ -213,11 +217,26 @@
       recipientHerd.textContent = data.inventory;
       recipientHerd.className = data.found ? "recipient-herd is-found" : "recipient-herd is-missing";
     }
+    function clearUsed() {
+      recipientUsed.hidden = true;
+      recipientUsed.textContent = "";
+      addButton.disabled = false;
+    }
+    function showUsed(data) {
+      if (!data.blocked) {
+        clearUsed();
+        return;
+      }
+      recipientUsed.hidden = false;
+      recipientUsed.textContent = data.message;
+      addButton.disabled = true;
+    }
     function clearHerd() {
       herdCheck += 1;
       recipientHerd.hidden = true;
       recipientHerd.textContent = "";
       recipientHerd.className = "recipient-herd";
+      clearUsed();
     }
     async function checkRecipientHerd(signal) {
       const recipientId = recipientInput.value.trim();
@@ -226,14 +245,19 @@
         recipientHerd.hidden = true;
         recipientHerd.textContent = "";
         recipientHerd.className = "recipient-herd";
+        clearUsed();
         return;
       }
-      const params = new URLSearchParams({ recipient_id: recipientId });
+      const params = new URLSearchParams({
+        recipient_id: recipientId,
+        implant_date: dateInput.value,
+      });
       const response = await fetch(`{{ url_for('genetics_api_recipient_inventory') }}?${params}`, { signal });
       if (!response.ok || check !== herdCheck || (signal && signal.aborted)) return;
       const data = await response.json();
       if (check !== herdCheck) return;
       showHerd(data);
+      showUsed(data);
     }
     function openImplant(id, label, focusRecipient) {
       batchInput.value = id;
@@ -244,6 +268,12 @@
     }
     recipientInput.addEventListener("input", () => {
       FilterLoad.schedule((signal) => checkRecipientHerd(signal));
+    });
+    dateInput.addEventListener("change", () => {
+      FilterLoad.schedule((signal) => checkRecipientHerd(signal));
+    });
+    dialog.querySelector("form").addEventListener("submit", (event) => {
+      if (addButton.disabled) event.preventDefault();
     });
     document.querySelectorAll("[data-implant]").forEach((button) => {
       button.addEventListener("click", () => openImplant(button.dataset.implant, button.dataset.label));
