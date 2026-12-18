@@ -580,7 +580,7 @@ def update_collection_load(
         volume_clash = next((other for other in clashes if _has_volume(other)), None)
         if volume_clash is not None and not allow_duplicate:
             raise ValueError(f"Sample {typed_sample} has already been used on that day.")
-        orphan_clash = next((other for other in clashes if not _has_volume(other)), None)
+        orphans = [other for other in clashes if not _has_volume(other)]
 
         same_day = list(
             session.scalars(
@@ -591,8 +591,11 @@ def update_collection_load(
                 )
             ).all()
         )
+        # A row with no litres does not hold a load number.
         taken_loads = {
-            other.load_number for other in same_day if other.load_number is not None
+            other.load_number
+            for other in same_day
+            if other.load_number is not None and _has_volume(other)
         }
         if new_load is not None and new_load in taken_loads:
             raise ValueError(f"Load {new_load} is already used on that date.")
@@ -610,31 +613,39 @@ def update_collection_load(
         if volume_clash is not None:
             _keep_repeated_sample(row, typed_sample)
             _copy_quality(volume_clash, row)
-        elif orphan_clash is not None:
-            _fold_orphan_into_load(row, orphan_clash)
-            session.delete(orphan_clash)
+        elif orphans:
+            for orphan in orphans:
+                _fold_orphan_into_load(row, orphan)
+                session.delete(orphan)
         else:
             row.sample_id = stored_sample
             row.shown_sample_id = None
             row.sample_missing = sample_missing
         row.imported_at = dt.datetime.now(dt.timezone.utc)
-        session.flush()
-
-        # Re-link from NML rows already in the DB (no email reimport needed).
-        from services.nml_import import _merge_orphan_nml, _row_index
-
-        merged = _merge_orphan_nml(
-            session, _row_index(list(session.scalars(select(NmlMilkResult)).all()))
-        )
-        merged += join_lab_and_weighbridge_rows(session)
-        session.refresh(row)
-
-        if _has_volume(row) and _has_quality(row) and not sample_missing:
-            row.nml_matched = True
-        elif _has_volume(row) and not _has_quality(row):
-            row.nml_matched = False
-
         try:
+            if orphans:
+                # The unique key is producer, date, and sample id. The no-litres
+                # row has to leave before this load takes that sample id.
+                session.flush()
+                row.sample_id = stored_sample
+                row.shown_sample_id = None
+                row.sample_missing = False
+            session.flush()
+
+            # Re-link from NML rows already in the DB (no email reimport needed).
+            from services.nml_import import _merge_orphan_nml, _row_index
+
+            merged = _merge_orphan_nml(
+                session, _row_index(list(session.scalars(select(NmlMilkResult)).all()))
+            )
+            merged += join_lab_and_weighbridge_rows(session)
+            session.refresh(row)
+
+            if _has_volume(row) and _has_quality(row) and not sample_missing:
+                row.nml_matched = True
+            elif _has_volume(row) and not _has_quality(row):
+                row.nml_matched = False
+
             session.commit()
         except IntegrityError as exc:
             session.rollback()
@@ -729,14 +740,14 @@ def _keep_repeated_sample(row: NmlMilkResult, sample: str) -> None:
 
 
 def _fold_orphan_into_load(load: NmlMilkResult, orphan: NmlMilkResult) -> None:
-    """A lab or weighbridge row with no litres joins the load that uses its sample."""
+    """Copy lab and weighbridge figures from a no-litres row onto the load.
+
+    The sample id stays on the no-litres row until that row is deleted.
+    """
     _copy_quality(orphan, load)
     if load.litres_weighbridge is None and orphan.litres_weighbridge is not None:
         load.litres_weighbridge = orphan.litres_weighbridge
         load.weighbridge_confirmed = bool(orphan.weighbridge_confirmed)
-    load.sample_id = _visible_sample(orphan) or load.sample_id
-    load.shown_sample_id = None
-    load.sample_missing = False
 
 
 def _copy_shared_sample_quality(session: Any, farm: str, sample_date: dt.date) -> None:
