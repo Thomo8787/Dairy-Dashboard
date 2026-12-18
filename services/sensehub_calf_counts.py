@@ -11,9 +11,10 @@ The report snapshot keeps only the latest pull. When that pull's day has
 no sample and the rows carry a health index, that day's count is stored
 too. Earlier days are not filled in.
 
-The table keeps only the last 30 days. Reading the tile rebuilds those
-rows from the health index, so an older age-based count is replaced.
-Rows older than 30 days are deleted.
+The table keeps only the last 30 days. The Home tile save writes those
+rows from the health index, once, with the other Home tiles. An older
+age-based count is replaced then. Opening Home only reads the rows.
+Rows older than 30 days are deleted when the save runs.
 
 The main figure is the average of those stored daily counts over the last
 7 days. The line underneath is the same average over the last 30 days.
@@ -51,30 +52,6 @@ def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
         return True
     young = summary.get("youngstock")
     return not (isinstance(young, dict) and "sensehub" in young)
-
-
-def herd_summary_sensehub_windows_are_stale(summary: Any) -> bool:
-    """True when a saved Home snapshot still uses an old SenseHub figure.
-
-    The old figure was a 90-day average, or a count of calves aged 86 days
-    or under. Either one is replaced with the health-index average.
-    """
-    if not isinstance(summary, dict):
-        return False
-    calves = summary.get("calves")
-    young = summary.get("youngstock")
-    for row in (calves, young):
-        if not isinstance(row, dict) or "sensehub" not in row:
-            continue
-        if "sensehub_avg_30" not in row or "sensehub_avg_90" in row:
-            return True
-        if row.get("sensehub_basis") != _SENSEHUB_BASIS:
-            return True
-        as_of = row.get("sensehub_as_of")
-        today = dt.datetime.now(_UK).date().isoformat()
-        if as_of != today:
-            return True
-    return False
 
 
 def apply_sensehub_calf_tile(
@@ -198,9 +175,12 @@ def _snapshot_health_index_count(
 
 
 def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
-    """Average animals at a health index of 86 or below, last 7 and 30 days."""
+    """Average stored health-index counts, last 7 days over the last 30.
+
+    This only reads ``sensehub_calf_daily_counts``. It does not scan samples
+    or write that table. The Home tile save writes the rows.
+    """
     today = today or dt.datetime.now(_UK).date()
-    remember_snapshot_count(db, today=today)
     recent_start = today - dt.timedelta(days=_RECENT_DAYS - 1)
     history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
     counts = stored_young_calf_daily_counts(db, since=history_start, until=today)
@@ -302,13 +282,14 @@ def _snapshot_young_count(db: Session) -> tuple[dt.date | None, int | None]:
 def remember_snapshot_count(db: Session, *, today: dt.date | None = None) -> None:
     """Store the last 30 days of health-index counts, then drop older rows.
 
-    A day with a health sample uses the latest sample that day. A day with
-    no sample uses the report snapshot only when that pull is for the same
-    day and its rows carry a health index. A stored age-based count is
-    overwritten, and a day that no longer has a health-index count is
-    deleted, so the averages do not keep the old calf-age numbers. A day
-    that was never pulled is not created. Rows older than 30 days, and
-    rows after today, are deleted.
+    The Home tile save calls this with the other herd tiles. Opening Home
+    does not. A day with a health sample uses the latest sample that day.
+    A day with no sample uses the report snapshot only when that pull is
+    for the same day and its rows carry a health index. A stored age-based
+    count is overwritten, and a day that no longer has a health-index
+    count is deleted, so the averages do not keep the old calf-age numbers.
+    A day that was never pulled is not created. Rows older than 30 days,
+    and rows after today, are deleted.
     """
     today = today or dt.datetime.now(_UK).date()
     history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)

@@ -4685,7 +4685,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     7 days. The figure underneath is that same daily average over the
     last 30 days. A day with no sample is left out. An animal with no
     health index, or an index above 86, is not counted. Age is not used.
-    Daily counts older than 30 days are not kept.
+    The Home tile save stores those daily counts with the other herd
+    tiles. Opening Home reads the stored averages. Daily counts older
+    than 30 days are not kept.
     Discharge, gut upset, fresh rumination, and misc illness are cow
     disease episodes, counted the same way as retained placenta, over
     the last 30 days and the last 12 months. Those four tiles stay green.
