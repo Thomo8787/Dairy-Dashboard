@@ -221,6 +221,15 @@
   cursor: not-allowed;
 }
 
+.embryo-dialog button[type="submit"]:disabled,
+.embryo-dialog button[type="submit"]:disabled:hover {
+  background: #d5dbd7;
+  color: #6d7872;
+  opacity: 1;
+  filter: none;
+  cursor: not-allowed;
+}
+
 .grade-choice {
   border: 0;
   margin: 0;

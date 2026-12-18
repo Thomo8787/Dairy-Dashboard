@@ -263,6 +263,9 @@
       recipientInput.addEventListener("input", () => {
         FilterLoad.schedule((signal) => checkRecipientDay(signal));
       });
+      dialog.querySelector("form").addEventListener("submit", (event) => {
+        if (addButton.disabled) event.preventDefault();
+      });
       if (opener && !opener.disabled && dialog.showModal) {
         opener.addEventListener("click", () => dialog.showModal());
       }
