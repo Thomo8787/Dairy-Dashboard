@@ -429,8 +429,8 @@
         </a>
         <a href="{% if current_user.perm_sensehub %}{{ url_for('sensehub') }}{% else %}#home-youngstock-health{% endif %}" class="home-widget status-loading" data-scope="calves" data-metric="sensehub" aria-label="Dairy calves SenseHub" data-decimals="1">
           <p class="widget-kicker">SenseHub</p>
-          <p class="widget-title" title="Average number of calves aged 86 days or below, per day, over the last 30 days. Days with no sample are left out.">—</p>
-          <p class="widget-sub" title="That same daily average over the 90 days before the last 30. Days with no sample are left out.">—</p>
+          <p class="widget-title" title="Average number of calves aged 86 days or below, per day, over the last 7 days. Days with no sample are left out.">—</p>
+          <p class="widget-sub" title="That same daily average over the last 30 days. Days with no sample are left out.">—</p>
         </a>
       </div>
     </div>
@@ -621,7 +621,7 @@
     under_390: "under_390_avg_30d_120",
     calved_in: "calved_in_24_36",
     ave_days_on_farm: "ave_days_on_farm_prior",
-    sensehub: "sensehub_avg_90",
+    sensehub: "sensehub_avg_30",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);

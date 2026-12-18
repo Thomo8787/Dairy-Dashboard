@@ -1,21 +1,23 @@
 """SenseHub calf counts for the Dairy calves tile and today's homepage count.
 
-The count is the number of animals on the Young Stock Health by Age All
-report. That is the list this app already saves.
+The count is the number of animals aged 86 days or under on the Young
+Stock Health by Age All report. That is the list this app already saves.
 
 Each row in sensehub_youngstock_health is one animal at one sample time.
-A day with samples uses the latest sample that day. Those days are the
-history. A day with no sample is left out.
+A day with samples uses the latest sample that day. That day's count is
+stored in sensehub_calf_daily_counts. A day with no sample is left out.
 
 The report snapshot keeps only the latest pull. When that pull's day has
-no sample, the count is stored on that day in sensehub_calf_daily_counts
-and later pulls add their own day. Earlier days are not filled in.
+no sample and the rows carry an age, that day's count is stored too.
+Earlier days are not filled in.
 
-The main figure is the average number of calves aged 86 days or below,
-per stored day, over the last 30 days. The line underneath is that same
-daily average over the 90 days before that. A day with no sample is left
-out. An animal with no age, or older than 86 days, is not counted. 86 days
-is included.
+The table keeps only the last 30 days. Rows older than that are deleted
+when the count is stored or the tile is read.
+
+The main figure is the average of those stored daily counts over the last
+7 days. The line underneath is the same average over the last 30 days.
+A day with no stored count is left out. An animal with no age, or older
+than 86 days, is not counted. 86 days is included.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import datetime as dt
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from services.database import (
@@ -37,8 +39,8 @@ from services.sensehub_youngstock import DEFAULT_THRESHOLD, _to_float, normalize
 
 _UK = ZoneInfo("Europe/London")
 _MAX_CALF_AGE_DAYS = 86
-_RECENT_DAYS = 30
-_PRIOR_DAYS = 90
+_RECENT_DAYS = 7
+_HISTORY_DAYS = 30
 
 
 def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
@@ -47,6 +49,24 @@ def herd_summary_missing_sensehub_calves(summary: Any) -> bool:
         return True
     young = summary.get("youngstock")
     return not (isinstance(young, dict) and "sensehub" in young)
+
+
+def herd_summary_sensehub_windows_are_stale(summary: Any) -> bool:
+    """True when a saved Home snapshot still has the old 90-day SenseHub figure."""
+    if not isinstance(summary, dict):
+        return False
+    calves = summary.get("calves")
+    young = summary.get("youngstock")
+    for row in (calves, young):
+        if not isinstance(row, dict) or "sensehub" not in row:
+            continue
+        if "sensehub_avg_30" not in row or "sensehub_avg_90" in row:
+            return True
+        as_of = row.get("sensehub_as_of")
+        today = dt.datetime.now(_UK).date().isoformat()
+        if as_of != today:
+            return True
+    return False
 
 
 def apply_sensehub_calf_tile(
@@ -62,10 +82,19 @@ def apply_sensehub_calf_tile(
     saved Home snapshot uses to avoid rebuilding on every read.
     """
     tile = sensehub_calf_tile(db, today=today)
+    stale = (
+        "sensehub_avg_90",
+        "sensehub_avg_90_title",
+        "sensehub_days_90",
+    )
     if isinstance(calves, dict):
         calves.update(tile)
+        for key in stale:
+            calves.pop(key, None)
     if isinstance(youngstock, dict):
         youngstock.update(tile)
+        for key in stale:
+            youngstock.pop(key, None)
 
 
 def sensehub_today_count(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
@@ -77,7 +106,6 @@ def sensehub_today_count(db: Session, *, today: dt.date | None = None) -> dict[s
     today has no saved sample and that pull includes the health index.
     """
     today = today or dt.datetime.now(_UK).date()
-    remember_snapshot_count(db)
     limit = _threshold_label(DEFAULT_THRESHOLD)
     sampled_at = _latest_sample_on(db, today)
     if sampled_at is not None:
@@ -162,53 +190,45 @@ def _snapshot_health_index_count(
 
 
 def sensehub_calf_tile(db: Session, *, today: dt.date | None = None) -> dict[str, Any]:
-    """Average calves aged 86 days or below, last 30 days and the 90 before."""
+    """Average calves aged 86 days or below, last 7 days and last 30 days."""
     today = today or dt.datetime.now(_UK).date()
-    remember_snapshot_count(db)
+    remember_snapshot_count(db, today=today)
     recent_start = today - dt.timedelta(days=_RECENT_DAYS - 1)
-    prior_start = recent_start - dt.timedelta(days=_PRIOR_DAYS)
-    # Grouping the whole sample history held a sync worker on every Home load.
-    counts = young_calf_daily_counts(db, since=prior_start)
-    snapshot_day, snapshot_count = _snapshot_young_count(db)
-    if (
-        snapshot_day is not None
-        and snapshot_count is not None
-        and prior_start <= snapshot_day <= today
-        and snapshot_day not in counts
-    ):
-        counts[snapshot_day] = snapshot_count
+    history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
+    counts = stored_young_calf_daily_counts(db, since=history_start, until=today)
     recent = [counts[day] for day in sorted(counts) if recent_start <= day <= today]
-    prior = [counts[day] for day in sorted(counts) if prior_start <= day < recent_start]
+    history = [counts[day] for day in sorted(counts) if history_start <= day <= today]
     if recent:
         main: float | None = _average(recent)
         title = (
             "Average number of calves aged 86 days or below, per day, "
-            f"over the last 30 days ({main:g}). "
+            f"over the last 7 days ({main:g}). "
             f"{len(recent)} stored days. Days with no sample are left out."
         )
     else:
         main = None
         title = (
-            "No stored SenseHub sample in the last 30 days with calves "
+            "No stored SenseHub sample in the last 7 days with calves "
             "aged 86 days or below."
         )
-    if prior:
-        average_90: float | None = _average(prior)
-        title_90 = (
-            "Same daily average over the 90 days before that "
-            f"({average_90:g} across {len(prior)} stored days). "
+    if history:
+        average_30: float | None = _average(history)
+        title_30 = (
+            "Same daily average over the last 30 days "
+            f"({average_30:g} across {len(history)} stored days). "
             "Days with no sample are left out."
         )
     else:
-        average_90 = None
-        title_90 = "No stored SenseHub sample in the 90 days before the last 30."
+        average_30 = None
+        title_30 = "No stored SenseHub sample in the last 30 days."
     return {
         "sensehub": main,
         "sensehub_title": title,
-        "sensehub_avg_90": average_90,
-        "sensehub_avg_90_title": title_90,
-        "sensehub_days_30": len(recent),
-        "sensehub_days_90": len(prior),
+        "sensehub_avg_30": average_30,
+        "sensehub_avg_30_title": title_30,
+        "sensehub_days_7": len(recent),
+        "sensehub_days_30": len(history),
+        "sensehub_as_of": today.isoformat(),
     }
 
 
@@ -309,42 +329,88 @@ def _to_int(value: Any) -> int | None:
     return int(number)
 
 
-def remember_snapshot_count(db: Session) -> None:
-    """Store the latest Young Stock Health snapshot on the day it was pulled.
+def remember_snapshot_count(db: Session, *, today: dt.date | None = None) -> None:
+    """Store the last 30 days of animals aged 86 or under, then drop older rows.
 
-    A day that already has a health sample is left to that sample. A day
-    that was never pulled is not created.
+    A day with a health sample uses the latest sample that day. A day with
+    no sample uses the report snapshot only when that pull is for the same
+    day and its rows carry an age. A day that was never pulled is not
+    created. Rows older than 30 days, and rows after today, are deleted.
     """
-    snapshot = _youngstock_snapshot(db)
-    if snapshot is None:
-        return
-    count = _snapshot_count(snapshot)
-    day = _uk_day(snapshot.fetched_at)
-    if count is None or day is None:
-        return
-    if _latest_sample_on(db, day) is not None:
-        return
-    existing = db.scalar(
-        select(SenseHubCalfDailyCount).where(SenseHubCalfDailyCount.day == day)
-    )
+    today = today or dt.datetime.now(_UK).date()
+    history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
+    counts = young_calf_daily_counts(db, since=history_start)
+    snapshot_day, snapshot_count = _snapshot_young_count(db)
+    if (
+        snapshot_day is not None
+        and snapshot_count is not None
+        and history_start <= snapshot_day <= today
+        and snapshot_day not in counts
+    ):
+        counts[snapshot_day] = snapshot_count
     recorded_at = dt.datetime.now(_UK).replace(tzinfo=None)
-    if existing is None:
-        db.add(
-            SenseHubCalfDailyCount(
-                day=day,
-                calf_count=count,
-                recorded_at=recorded_at,
+    existing_rows = {
+        row.day: row
+        for row in db.scalars(select(SenseHubCalfDailyCount)).all()
+        if row.day is not None
+    }
+    for day, count in counts.items():
+        if day < history_start or day > today:
+            continue
+        existing = existing_rows.get(day)
+        if existing is None:
+            db.add(
+                SenseHubCalfDailyCount(
+                    day=day,
+                    calf_count=count,
+                    recorded_at=recorded_at,
+                )
             )
-        )
-    elif existing.calf_count != count:
-        existing.calf_count = count
-        existing.recorded_at = recorded_at
+        elif existing.calf_count != count:
+            existing.calf_count = count
+            existing.recorded_at = recorded_at
     db.flush()
+    db.execute(
+        delete(SenseHubCalfDailyCount).where(
+            (SenseHubCalfDailyCount.day < history_start)
+            | (SenseHubCalfDailyCount.day > today)
+        )
+    )
+    stale_days = [
+        day
+        for day in existing_rows
+        if history_start <= day <= today and day not in counts
+    ]
+    if stale_days:
+        db.execute(
+            delete(SenseHubCalfDailyCount).where(SenseHubCalfDailyCount.day.in_(stale_days))
+        )
+    db.flush()
+
+
+def stored_young_calf_daily_counts(
+    db: Session,
+    *,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+) -> dict[dt.date, int]:
+    """Stored daily counts of animals aged 86 or under."""
+    stmt = select(SenseHubCalfDailyCount)
+    if since is not None:
+        stmt = stmt.where(SenseHubCalfDailyCount.day >= since)
+    if until is not None:
+        stmt = stmt.where(SenseHubCalfDailyCount.day <= until)
+    counts: dict[dt.date, int] = {}
+    for row in db.scalars(stmt).all():
+        if row.day is None or row.calf_count is None:
+            continue
+        counts[row.day] = int(row.calf_count)
+    return counts
 
 
 def merged_daily_counts(db: Session, *, since: dt.date | None = None) -> dict[dt.date, int]:
     """Sample days, with a stored snapshot day only where no sample exists."""
-    counts = sample_daily_counts(db, since=since)
+    counts = young_calf_daily_counts(db, since=since)
     stored = select(SenseHubCalfDailyCount)
     if since is not None:
         stored = stored.where(SenseHubCalfDailyCount.day >= since)
@@ -360,7 +426,7 @@ def sample_daily_counts(db: Session, *, since: dt.date | None = None) -> dict[dt
     """Animals on the latest Young Stock Health sample of each stored day.
 
     ``since`` limits the scan to samples on or after that day. The calf tile
-    passes the start of its 90-day window.
+    passes the start of its 30-day window.
     """
     stmt = select(
         SenseHubYoungstockHealth.sampled_at,
@@ -412,32 +478,3 @@ def _youngstock_snapshot(db: Session) -> SenseHubReportSnapshot | None:
         if name == expected or title == expected:
             return db.get(SenseHubReportSnapshot, row.id)
     return None
-
-
-def _snapshot_count(snapshot: SenseHubReportSnapshot) -> int | None:
-    payload = snapshot.payload if isinstance(snapshot.payload, dict) else {}
-    rows = payload.get("rows")
-    if isinstance(rows, list):
-        counted = _count_animal_rows(rows)
-        if counted or not rows:
-            return counted
-        if snapshot.row_count:
-            return int(snapshot.row_count)
-        return 0
-    if snapshot.row_count is None:
-        return None
-    return int(snapshot.row_count)
-
-
-def _count_animal_rows(rows: list[Any]) -> int:
-    """Distinct calf ids, using the same id rule as a saved health sample."""
-    seen: set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        animal_id = normalize_animal_id(
-            row.get("AnimalID") or row.get("animal_id") or row.get("raw_animal_id")
-        )
-        if animal_id:
-            seen.add(animal_id)
-    return len(seen)

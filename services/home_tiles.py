@@ -50,6 +50,7 @@ from services.heifer_calving_in import herd_summary_missing_calved_in
 from services.sensehub_calf_counts import (
     apply_sensehub_calf_tile,
     herd_summary_missing_sensehub_calves,
+    herd_summary_sensehub_windows_are_stale,
 )
 from services.health_weight_tiles import herd_summary_missing_weight_tiles
 from services.production_summary import get_home_cows_in_milk, get_production_summary
@@ -317,6 +318,7 @@ def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
         or _herd_summary_needs_heat_windows(summary)
         or herd_summary_missing_tai_services(summary)
         or herd_summary_missing_beef_days_on_farm(summary)
+        or herd_summary_sensehub_windows_are_stale(summary)
         or not _derived_health_saved(summary)
     )
 
@@ -374,8 +376,10 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     discharge, gut upset, fresh rumination, and misc illness. Gut upset
     is GUTUP except on COF, where it is GUTUPS. Percentages
     and the mastitis rate are saved with the snapshot. A later
-    SenseHub import updates the calf count. Opening the page only reads
-    what was saved. Nothing saved yet is computed once and stored. Threads
+    SenseHub import updates the calf count. A saved SenseHub tile from
+    the old 90-day comparison, or from an earlier day, is refreshed
+    without rebuilding the other tiles. Opening the page otherwise
+    only reads what was saved. Nothing saved yet is computed once and stored. Threads
     that arrive together share that
     one compute: the second waits, then reads what the first saved.
     """
@@ -415,6 +419,19 @@ def _stored_herd_summary(db: Session) -> dict[str, Any]:
                 return _empty_herd_summary()
         if herd_summary_missing_beef_days_on_farm(found):
             apply_beef_days_on_farm(db, found["beef_calves"])
+            _write(db, "herd_summary", found)
+            db.commit()
+            found = _read(db, "herd_summary")
+            if found is None:
+                return _empty_herd_summary()
+        if herd_summary_sensehub_windows_are_stale(found):
+            young = found.get("youngstock")
+            calves = found.get("calves")
+            apply_sensehub_calf_tile(
+                db,
+                young if isinstance(young, dict) else None,
+                calves=calves if isinstance(calves, dict) else None,
+            )
             _write(db, "herd_summary", found)
             db.commit()
             found = _read(db, "herd_summary")

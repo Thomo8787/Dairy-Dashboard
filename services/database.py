@@ -903,11 +903,11 @@ class SenseHubCalfAssignment(Base):
 
 
 class SenseHubCalfDailyCount(Base):
-    """One day's SenseHub calf count, stored when sample history is missing.
+    """One day's count of SenseHub animals aged 86 days or under.
 
-    Young Stock Health samples already keep a calf list at each saved time.
-    This table is only the days we have seen a report snapshot and no sample
-    for that day. A day that was never pulled is not filled in.
+    The latest Young Stock Health sample that day is the list. A report
+    snapshot fills a day only when that day has no sample. Rows older than
+    30 days are deleted. A day that was never pulled is not filled in.
     """
 
     __tablename__ = "sensehub_calf_daily_counts"
