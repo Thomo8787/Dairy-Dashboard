@@ -2,9 +2,10 @@
 
 Windows end yesterday (UK), so today's incomplete tanker volumes are excluded.
 The headline figure is a plain 7-day calendar mean (yesterday and the six days
-before). Daily quality points are litre-weighted from tanker loads. Days in the
-window with no figure are skipped. COF and BNK milk per cow, for both the
-7-day and 30-day figures, uses days with two collections that have a volume.
+before). BactoScan is the exception: the headline is the last 3 days. Daily
+quality points are litre-weighted from tanker loads. Days in the window with
+no figure are skipped. COF and BNK milk per cow, for both the 7-day and
+30-day figures, uses days with two collections that have a volume.
 A single collection also counts when that day's volume is within 5% of the
 7-day milk-per-day average, so a farm that has moved to once-a-day collection
 still gets a figure, and a missed second load does not.
@@ -28,6 +29,7 @@ _UK = ZoneInfo("Europe/London")
 _LOOKBACK_PAD_DAYS = 45
 _SHORT_WINDOW_DAYS = 7
 _LONG_WINDOW_DAYS = 30
+_BACTOSCAN_HEADLINE_DAYS = 3
 _COWS_IN_MILK_DAYS = 30
 # These farms normally collect twice a day. A single load counts only when its
 # volume is close to the recent daily average (a full once-a-day collection).
@@ -117,7 +119,16 @@ def _bundle_for_days(
     per_cow = metric_fn(points, key="litres_per_cow", dp=1)
     fat = metric_fn(points, key="butterfat_pct", dp=2)
     protein = metric_fn(points, key="protein_pct", dp=2)
-    bactoscan = metric_fn(points, key="bactoscan", dp=0, as_int=True)
+    # The Home BactoScan headline is the last 3 days. The 30-day figure stays 30.
+    bactoscan_days = _BACTOSCAN_HEADLINE_DAYS if days == _SHORT_WINDOW_DAYS else days
+    bactoscan = _metric_window(
+        points,
+        key="bactoscan",
+        days=bactoscan_days,
+        dp=0,
+        window_end=window_end,
+        as_int=True,
+    )
     scc = metric_fn(points, key="scc", dp=0, as_int=True)
     temp = metric_fn(points, key="temp_c", dp=1)
     return {
@@ -403,7 +414,10 @@ def _collection_rows() -> list[dict[str, Any]]:
 
 
 def get_production_summary(*, as_of: dt.date | None = None) -> dict[str, Any]:
-    """Return per-farm 7-day / 30-day production averages ending yesterday."""
+    """Return per-farm 7-day / 30-day production averages ending yesterday.
+
+    BactoScan's headline (the 7-day bundle) is the last 3 days.
+    """
     today = as_of or _uk_today()
     completed_through = today - dt.timedelta(days=1)
     date_from = completed_through - dt.timedelta(days=_LOOKBACK_PAD_DAYS)

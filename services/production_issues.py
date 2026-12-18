@@ -836,7 +836,7 @@ def _bactoscan_comment(
             opener
             + _sample_gap_sentence(same_day, spike)
             + f" The other loads this week scored {_fmt_range(rest, 0)},"
-            " so the 7-day figure is a single high score."
+            " so the 3-day figure is a single high score."
             + _bactoscan_sample_detail(scored, skip_ids={id(spike)})
         )
 
@@ -853,7 +853,7 @@ def _bactoscan_comment(
             both = f" Both loads that day were high ({scores})."
         return (
             f"BactoScan was {_fmt_num(value, 0)} on {_fmt_date(day)}.{both}{others}"
-            " The 7-day figure is one high day rather than a high week."
+            " The 3-day figure is one high day rather than a high run."
             + detail
         )
 
@@ -874,7 +874,7 @@ def _bactoscan_comment(
 
     avg = _num(average)
     if avg is not None:
-        return f"The 7-day BactoScan average is {_fmt_num(avg, 0)}." + detail
+        return f"The 3-day BactoScan average is {_fmt_num(avg, 0)}." + detail
     return "BactoScan is on the alert line." + detail
 
 

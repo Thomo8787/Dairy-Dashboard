@@ -1173,7 +1173,10 @@
             widget,
             formatMetric(metric, d7[metric]),
             formatMetric(metric, d30[metric]),
-            MILK_PER_COW_METRICS.has(metric) ? perCowHref : farmHref
+            MILK_PER_COW_METRICS.has(metric) ? perCowHref : farmHref,
+            metric === "bactoscan"
+              ? { main: "3-day average (yesterday and the 2 days before)" }
+              : undefined
           );
           if (metric === "milk_per_cow") {
             setStatus(widget, milkPerCowStatus(d7[metric], d30[metric]));

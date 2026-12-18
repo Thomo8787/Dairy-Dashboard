@@ -146,7 +146,7 @@ class SampleProblemTests(unittest.TestCase):
         comment = _bactoscan_comment(points, loads, window_end=_WINDOW_END, average=18)
 
         self.assertIn("Wed 2 Dec load 4, sample 34, scored 200.", comment)
-        self.assertIn("so the 7-day figure is a single high score.", comment)
+        self.assertIn("so the 3-day figure is a single high score.", comment)
         self.assertNotIn("was 200", comment)
         self.assertNotIn("sample problem", comment)
 
