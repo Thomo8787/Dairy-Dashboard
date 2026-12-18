@@ -2753,6 +2753,20 @@ def genetics_api_recipient_day():
     })
 
 
+@app.route("/genetics/api/recipient-inventory")
+def genetics_api_recipient_inventory():
+    _user, error = _genetics_json_user()
+    if error:
+        return error
+    recipient_id = request.args.get("recipient_id") or ""
+    with get_session() as session:
+        inventory = recipient_inventory_status(session, recipient_id)
+    return jsonify({
+        "found": bool(inventory["found"]),
+        "inventory": inventory["message"],
+    })
+
+
 @app.route("/genetics/flushes/<int:batch_id>/edit", methods=["GET", "POST"])
 @permission_required("perm_genetics")
 def genetics_flush_edit(batch_id: int):
