@@ -1002,10 +1002,13 @@
   function sccStatus(recent, baseline, dailyValues) {
     if (sccRun(dailyValues)) return "red";
     if (recent === null || recent === undefined || recent === "") return "unknown";
-    if (baseline === null || baseline === undefined || baseline === "") return "unknown";
     const d7 = Number(recent);
+    if (!Number.isFinite(d7)) return "unknown";
+    // The big number is red when the 7-day average is strictly over 200.
+    if (d7 > 200) return "red";
+    if (baseline === null || baseline === undefined || baseline === "") return "unknown";
     const d30 = Number(baseline);
-    if (!Number.isFinite(d7) || !Number.isFinite(d30) || d30 <= 0) return "unknown";
+    if (!Number.isFinite(d30) || d30 <= 0) return "unknown";
     return d7 > 180 && (d7 - d30) / d30 > 0.30 ? "red" : "unknown";
   }
 

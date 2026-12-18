@@ -31,6 +31,9 @@ _SCC_RISE = 0.30
 # Each of the 7 days ending yesterday must be strictly over this.
 # 200 on the nose does not count, and one high day does not make a run.
 _SCC_RUN = 200
+# The 7-day average (the Home tile's big number) is red when it is strictly
+# over this. Exactly 200 stays neutral unless the run or the rise rule fires.
+_SCC_HIGH = 200
 _FAT_LOW = 3.6
 _BACTO_HIGH = 30
 _TEMP_HIGH = 4.0
@@ -213,10 +216,12 @@ def _scc_red(
     baseline: Any,
     daily_values: list[float | None] | None = None,
 ) -> bool:
-    """Red when the 7-day average is above 180 and 30% up, or seven days are each over 200."""
+    """Red when the 7-day average is over 200, above 180 and 30% up, or seven days are each over 200."""
     if _scc_run_red(daily_values):
         return True
     d7 = _num(recent)
+    if d7 is not None and d7 > _SCC_HIGH:
+        return True
     d30 = _num(baseline)
     if d7 is None or d30 is None or d30 <= 0:
         return False

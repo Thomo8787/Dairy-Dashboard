@@ -244,16 +244,28 @@ def _home_scc_status(recent, baseline, days) -> str:
 
 
 class SccRedRuleTests(unittest.TestCase):
-    """Above 180 and 30% up, or seven days each strictly over 200."""
+    """7-day average over 200, above 180 and 30% up, or seven days each strictly over 200."""
 
     def test_average_rule_still_needs_both_parts(self) -> None:
         quiet = [160, 170, 180, 190, 200, 210, 220]
-        self.assertTrue(_scc_red(250, 150, quiet))
+        self.assertTrue(_scc_red(196, 150, quiet))
         self.assertFalse(_scc_red(180, 100, [180] * 7))
-        self.assertFalse(_scc_red(260, 200, quiet))
-        self.assertTrue(_scc_red(261, 200, quiet))
-        self.assertFalse(_scc_red(250, None, quiet))
+        self.assertFalse(_scc_red(195, 150, quiet))
+        self.assertTrue(_scc_red(200, 150, quiet))
+        self.assertFalse(_scc_red(190, None, quiet))
         self.assertFalse(_scc_red(None, 150, quiet))
+
+    def test_seven_day_average_over_200_is_red(self) -> None:
+        quiet = [160, 170, 180, 190, 200, 210, 220]
+        self.assertTrue(_scc_red(201, 200, quiet))
+        self.assertTrue(_scc_red(278, 248, quiet))
+        self.assertTrue(_scc_red(201, None, quiet))
+        self.assertFalse(_scc_red(200, 200, quiet))
+        self.assertFalse(_scc_red(200, None, quiet))
+        raised = _scc_issues(quiet, 278, 248)
+        self.assertEqual(len(raised), 1)
+        self.assertNotIn("over 200 on each of the last 7 days", raised[0]["comment"])
+        self.assertEqual(_scc_issues(quiet, 200, 200), [])
 
     def test_seven_days_over_200_raises_without_the_30_day_average(self) -> None:
         days = [201, 210, 220, 230, 240, 250, 260]
@@ -266,10 +278,10 @@ class SccRedRuleTests(unittest.TestCase):
 
     def test_one_high_day_does_not_raise_the_run(self) -> None:
         days = [120, 130, 140, 150, 160, 170, 900]
-        self.assertFalse(_scc_red(253, 200, days))
-        self.assertEqual(_scc_issues(days, 253, 200), [])
-        self.assertTrue(_scc_red(253, 150, days))
-        raised = _scc_issues(days, 253, 150)
+        self.assertFalse(_scc_red(190, 180, days))
+        self.assertEqual(_scc_issues(days, 190, 180), [])
+        self.assertTrue(_scc_red(196, 150, days))
+        raised = _scc_issues(days, 196, 150)
         self.assertEqual(len(raised), 1)
         self.assertNotIn("over 200 on each of the last 7 days", raised[0]["comment"])
 
@@ -277,17 +289,17 @@ class SccRedRuleTests(unittest.TestCase):
         at_200 = [201, 210, 220, 230, 240, 250, 200]
         gap = [201, 210, 220, None, 240, 250, 260]
         short = [201, 210, 220, 230, 240, 250]
-        self.assertFalse(_scc_red(220, 210, at_200))
-        self.assertFalse(_scc_red(230, 220, gap))
-        self.assertFalse(_scc_red(230, 220, short))
-        self.assertEqual(_scc_issues(at_200, 220, 210), [])
-        self.assertEqual(_scc_issues(gap, 230, 220), [])
+        self.assertFalse(_scc_red(200, 200, at_200))
+        self.assertFalse(_scc_red(200, 200, gap))
+        self.assertFalse(_scc_red(200, 200, short))
+        self.assertEqual(_scc_issues(at_200, 200, 200), [])
+        self.assertEqual(_scc_issues(gap, 200, 200), [])
 
     def test_the_run_is_the_seven_days_ending_yesterday(self) -> None:
         older_low = [100, 210, 220, 230, 240, 250, 260, 270]
         yesterday_low = [210, 220, 230, 240, 250, 260, 270, 200]
-        self.assertTrue(_scc_red(240, 230, older_low))
-        self.assertFalse(_scc_red(240, 230, yesterday_low))
+        self.assertTrue(_scc_red(200, 200, older_low))
+        self.assertFalse(_scc_red(200, 200, yesterday_low))
 
     def test_rounded_daily_scc_uses_the_same_figure_as_the_tile(self) -> None:
         values = [200.4, 201, 202, 203, 204, 205, 206]
@@ -298,29 +310,40 @@ class SccRedRuleTests(unittest.TestCase):
         )
         self.assertEqual(chart["dates"][-1], "2026-12-09")
         self.assertEqual(chart["series"]["ALH"], [200, 201, 202, 203, 204, 205, 206])
-        self.assertEqual(_scc_issues(values, 203, 200), [])
+        self.assertEqual(_scc_issues(values, 200, 200), [])
+        raised = _scc_issues(values, 203, 200)
+        self.assertEqual(len(raised), 1)
+        self.assertNotIn("over 200 on each of the last 7 days", raised[0]["comment"])
         over = [200.6] * 7
         self.assertEqual(len(_scc_issues(over, 201, 200)), 1)
 
     def test_home_tile_matches_the_issue_rule(self) -> None:
         over = [201, 210, 220, 230, 240, 250, 260]
         spike = [120, 130, 140, 150, 160, 170, 900]
+        quiet = [160, 170, 180, 190, 200, 210, 220]
         self.assertEqual(_home_scc_status(220, 210, over), "red")
         self.assertEqual(_home_scc_status(None, None, over), "red")
-        self.assertEqual(_home_scc_status(253, 200, spike), "unknown")
-        self.assertEqual(_home_scc_status(253, 150, spike), "red")
+        self.assertEqual(_home_scc_status(190, 180, spike), "unknown")
+        self.assertEqual(_home_scc_status(196, 150, spike), "red")
         self.assertEqual(_home_scc_status(180, 100, [180] * 7), "unknown")
-        self.assertEqual(_home_scc_status(250, 150, [160, 170, 180, 190, 200, 210, 220]), "red")
-        self.assertEqual(_home_scc_status(220, 210, [201, 210, 220, None, 240, 250, 260]), "unknown")
-        self.assertEqual(_home_scc_status(220, 210, [201, 210, 220, "", 240, 250, 260]), "unknown")
-        self.assertEqual(_home_scc_status(240, 230, [100, 210, 220, 230, 240, 250, 260, 270]), "red")
-        self.assertEqual(_home_scc_status(240, 230, [210, 220, 230, 240, 250, 260, 270, 200]), "unknown")
+        self.assertEqual(_home_scc_status(200, 200, quiet), "unknown")
+        self.assertEqual(_home_scc_status(201, 200, quiet), "red")
+        self.assertEqual(_home_scc_status(278, 248, quiet), "red")
+        self.assertEqual(_home_scc_status(201, None, quiet), "red")
+        self.assertEqual(_home_scc_status(250, 150, quiet), "red")
+        self.assertEqual(_home_scc_status(200, 200, [201, 210, 220, None, 240, 250, 260]), "unknown")
+        self.assertEqual(_home_scc_status(200, 200, [201, 210, 220, "", 240, 250, 260]), "unknown")
+        self.assertEqual(_home_scc_status(200, 200, [100, 210, 220, 230, 240, 250, 260, 270]), "red")
+        self.assertEqual(_home_scc_status(200, 200, [210, 220, 230, 240, 250, 260, 270, 200]), "unknown")
 
     def test_room_board_uses_the_same_scc_rule(self) -> None:
         over = [201, 210, 220, 230, 240, 250, 260]
+        quiet = [160, 170, 180, 190, 200, 210, 220]
         self.assertEqual(_production_status("scc", 220, 210, [], [], over), "red")
-        self.assertEqual(_production_status("scc", 253, 200, [], [], [120, 900]), "unknown")
-        self.assertEqual(_production_status("scc", 250, 150, [], [], [160] * 7), "red")
+        self.assertEqual(_production_status("scc", 190, 180, [], [], [120, 900]), "unknown")
+        self.assertEqual(_production_status("scc", 196, 150, [], [], [160] * 7), "red")
+        self.assertEqual(_production_status("scc", 201, 200, [], [], quiet), "red")
+        self.assertEqual(_production_status("scc", 200, 200, [], [], quiet), "unknown")
 
     def test_milk_per_cow_red_is_still_only_the_drop(self) -> None:
         self.assertFalse(_milk_per_cow_red(200, 200))
