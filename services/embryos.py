@@ -918,6 +918,18 @@ def delete_batch(session: Session, batch_id: int) -> None:
     session.delete(batch)
 
 
+def _optional_implant_grade(form: Any) -> int | None:
+    """The embryo grade. Blank means none was stored. The recipients filter is not a grade."""
+    values = form.getlist("grade") if hasattr(form, "getlist") else [form.get("grade")]
+    text = _clean(values[-1] if values else "")
+    if text in {"", "all"}:
+        return None
+    grade = _parse_count(text, "the grade")
+    if grade not in {1, 2}:
+        raise ValueError("Grade must be 1 or 2.")
+    return grade
+
+
 def update_implant(session: Session, implant_id: int, form: Any) -> None:
     row = session.get(EmbryoImplant, implant_id)
     if row is None or row.batch is None:
@@ -940,12 +952,7 @@ def update_implant(session: Session, implant_id: int, form: Any) -> None:
     fresh = _clean(form.get("implant_type")).casefold()
     if fresh not in {"fresh", "frozen"}:
         raise ValueError("Choose fresh or frozen.")
-    grade_text = _clean(form.get("grade"))
-    grade = None
-    if grade_text:
-        grade = _parse_count(grade_text, "the grade")
-        if grade not in {1, 2}:
-            raise ValueError("Grade must be 1 or 2.")
+    grade = _optional_implant_grade(form)
     pd_result, outcome, sex = _normalise_result(form)
     sire_1, sire_1_hbn, sire_2, sire_2_hbn = _resolve_search_sires(session, form)
     batch = row.batch
