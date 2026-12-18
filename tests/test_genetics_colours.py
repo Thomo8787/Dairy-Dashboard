@@ -192,4 +192,4 @@ class ColourRuleTests(unittest.TestCase):
         self.assertNotIn("genetics-female-colours", script)
         self.assertNotIn("COLOUR_STORAGE_KEY", script)
         self.assertIn("PAGE.coloursUrl", script)
-        self.assertIn("localStorage.setItem(PAGE.storageKey", script)
+        self.assertIn("PAGE.columnsUrl", script)

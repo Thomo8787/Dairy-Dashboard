@@ -563,6 +563,7 @@
     const BULLS_INDEX_URL = {{ url_for('genetics_api_bull_index_settings') | tojson }};
     const BULLS_INDEX_RESET_URL = {{ url_for('genetics_api_bull_index_reset') | tojson }};
     const BULLS_COLOURS_URL = {{ url_for('genetics_api_bull_colours') | tojson }};
+    const BULLS_COLUMNS_URL = {{ url_for('genetics_api_bull_columns') | tojson }};
     const BULL_PROOF_URL = {{ url_for('genetics_animal_proof', kind='bull', animal_id='__ID__') | tojson }};
     const FIXED_COLUMNS = [
       { key: "proof", label: "Proof", type: "text" },
@@ -611,8 +612,8 @@
       "fertility_index", "lifespan_days", "scc", "lameness",
       "sire_name", "grandsire_name",
     ];
-    const COLUMN_STORAGE_KEY = "genetics-bull-columns";
     const COLOURS_NOTE = document.getElementById("colours-note").textContent;
+    const COLUMNS_NOTE = document.getElementById("columns-note").textContent;
     const SEARCH_KEYS = [
       "bull_name", "bull_name_full", "sire_name", "grandsire_name",
       "hbn", "supplier_gb", "proof",
@@ -640,23 +641,73 @@
     let currentBulls = new Set();
     let showCurrentOnly = false;
     let picked = new Set();
-    let displayedKeys = loadDisplayed();
+    let displayedKeys = DEFAULT_TRAIT_KEYS.slice();
+    let columnSeedStarted = false;
     let colourRules = {};
     let draftKeys = [];
     let selectedAvailable = new Set();
     let selectedDisplayed = new Set();
     let dragKey = "";
 
-    function loadDisplayed() {
+    function applyColumnKeys(data) {
+      if (!data || !Object.prototype.hasOwnProperty.call(data, "column_keys")) return;
+      const saved = data.column_keys;
+      if (!Array.isArray(saved) || !saved.length) {
+        displayedKeys = DEFAULT_TRAIT_KEYS.slice();
+        return;
+      }
+      const known = new Set(CATALOG.map((col) => col.key));
+      const kept = saved.filter((key) => typeof key === "string" && known.has(key));
+      displayedKeys = kept.length ? kept : DEFAULT_TRAIT_KEYS.slice();
+    }
+
+    function localColumnKeys() {
       try {
-        const saved = JSON.parse(localStorage.getItem(COLUMN_STORAGE_KEY) || "[]");
-        if (!Array.isArray(saved) || !saved.length) return DEFAULT_TRAIT_KEYS.slice();
+        const raw = localStorage.getItem("genetics-bull-columns");
+        if (raw == null || !raw.trim()) return null;
+        const saved = JSON.parse(raw);
+        if (!Array.isArray(saved) || !saved.length) return null;
         const known = new Set(CATALOG.map((col) => col.key));
         const kept = saved.filter((key) => typeof key === "string" && known.has(key));
-        return kept.length ? kept : DEFAULT_TRAIT_KEYS.slice();
+        return kept.length ? kept : null;
       } catch (err) {
-        return DEFAULT_TRAIT_KEYS.slice();
+        return null;
       }
+    }
+
+    function seedLocalColumns(localKeys) {
+      if (columnSeedStarted) return;
+      columnSeedStarted = true;
+      fetch(BULLS_COLUMNS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(localKeys),
+      }).then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !Object.prototype.hasOwnProperty.call(data, "column_keys")) {
+          columnSeedStarted = false;
+          return;
+        }
+        applyColumnKeys(data);
+        renderTraitFilters();
+        renderTable();
+      }).catch(() => {
+        columnSeedStarted = false;
+      });
+    }
+
+    function adoptColumns(data) {
+      if (data && Array.isArray(data.column_keys)) {
+        applyColumnKeys(data);
+        return;
+      }
+      const local = localColumnKeys();
+      if (local) {
+        applyColumnKeys({ column_keys: local });
+        seedLocalColumns(local);
+        return;
+      }
+      applyColumnKeys({ column_keys: null });
     }
 
     function applyColourRules(data) {
@@ -704,6 +755,7 @@
       currentBulls = new Set(data.current_bulls || []);
       resetPicked();
       fillIndexForm(data.index_settings);
+      adoptColumns(data);
       applyColourRules(data);
       updateCurrentControls();
       renderSupplierSlicers();
@@ -985,6 +1037,7 @@
       draftKeys = displayedKeys.slice();
       selectedAvailable = new Set();
       selectedDisplayed = new Set();
+      document.getElementById("columns-note").textContent = COLUMNS_NOTE;
       document.getElementById("columns-overlay").hidden = false;
       renderColumnLists();
     }
@@ -1279,12 +1332,31 @@
         selectedDisplayed = new Set();
         renderColumnLists();
       });
-      document.getElementById("columns-update").addEventListener("click", () => {
-        displayedKeys = draftKeys.slice();
-        localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(displayedKeys));
-        closeColumns();
-        renderTraitFilters();
-        renderTable();
+      document.getElementById("columns-update").addEventListener("click", async () => {
+        const btn = document.getElementById("columns-update");
+        const note = document.getElementById("columns-note");
+        btn.disabled = true;
+        try {
+          const res = await fetch(BULLS_COLUMNS_URL, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(draftKeys),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "Could not save columns");
+          if (!Object.prototype.hasOwnProperty.call(data, "column_keys")) {
+            throw new Error("Could not save columns");
+          }
+          applyColumnKeys(data);
+          closeColumns();
+          renderTraitFilters();
+          renderTable();
+          showMessage("Columns updated.", "ok");
+        } catch (err) {
+          note.textContent = err.message || "Could not save columns";
+        } finally {
+          btn.disabled = false;
+        }
       });
       document.getElementById("columns-add").addEventListener("click", () => {
         selectedAvailable.forEach((key) => {

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from services.database import EmbryoImplant, GenomicResult, HerdBirth, HerdInventory
 from services.embryos import format_date, sire_label
 from services.genetics_colours import FEMALE_COLOURS_KEY, load_colour_rules
+from services.genetics_columns import FEMALE_COLUMNS_KEY, load_column_keys
 from services.genomic_import import eartag_match_key, load_female_columns
 
 TRAIT_FIELDS = (
@@ -73,6 +74,7 @@ def list_females(session: Session, *, embryo_only: bool = False) -> dict[str, An
         "count": len(rows),
         "columns": load_female_columns(session),
         "colour_rules": load_colour_rules(session, FEMALE_COLOURS_KEY),
+        "column_keys": load_column_keys(session, FEMALE_COLUMNS_KEY),
         "updated_at": updated.isoformat() if updated else None,
     }
 

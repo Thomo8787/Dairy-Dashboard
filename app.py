@@ -155,6 +155,12 @@ from services.animal_proof import load_animal_proof
 from services.female_genomics import list_females
 from services.custom_indexes import reset_index_settings, save_index_settings
 from services.genetics_colours import BULL_COLOURS_KEY, FEMALE_COLOURS_KEY, save_colour_rules
+from services.genetics_columns import (
+    BULL_COLUMNS_KEY,
+    FEMALE_COLUMNS_KEY,
+    claim_column_keys,
+    save_column_keys,
+)
 from services.genomic_progress import (
     DEFAULT_X_TRAIT,
     DEFAULT_Y_TRAIT,
@@ -2210,6 +2216,36 @@ def _save_genetics_colours(key: str):
     return jsonify({"colour_rules": rules})
 
 
+def _column_body():
+    _user, error = _genetics_json_user()
+    if error:
+        return None, error
+    body = request.get_json(silent=True)
+    if not isinstance(body, list):
+        return None, (jsonify({"error": "Column settings must be a JSON list."}), 400)
+    return body, None
+
+
+def _save_genetics_columns(key: str):
+    """Store one shared column set and return the keys every browser should show."""
+    body, error = _column_body()
+    if error:
+        return error
+    with get_session() as session:
+        keys = save_column_keys(session, key, body)
+    return jsonify({"column_keys": keys})
+
+
+def _claim_genetics_columns(key: str):
+    """Save a browser's old columns only when the server has no set yet."""
+    body, error = _column_body()
+    if error:
+        return error
+    with get_session() as session:
+        keys = claim_column_keys(session, key, body)
+    return jsonify({"column_keys": keys})
+
+
 @app.route("/genetics")
 @permission_required("perm_genetics")
 def genetics():
@@ -2372,6 +2408,16 @@ def genetics_api_bull_colours():
     return _save_genetics_colours(BULL_COLOURS_KEY)
 
 
+@app.route("/genetics/api/bull-search/columns", methods=["PUT"])
+def genetics_api_bull_columns():
+    return _save_genetics_columns(BULL_COLUMNS_KEY)
+
+
+@app.route("/genetics/api/bull-search/columns", methods=["POST"])
+def genetics_api_bull_columns_claim():
+    return _claim_genetics_columns(BULL_COLUMNS_KEY)
+
+
 @app.route("/genetics/females")
 @permission_required("perm_genetics")
 def genetics_females():
@@ -2390,7 +2436,7 @@ def genetics_females():
                 "apiUrl": url_for("genetics_api_females"),
                 "uploadUrl": url_for("genetics_api_females_import"),
                 "canUpload": True,
-                "storageKey": "genetics-female-columns",
+                "columnsUrl": url_for("genetics_api_female_columns"),
                 "coloursUrl": url_for("genetics_api_female_colours"),
                 "proofUrl": url_for("genetics_animal_proof", kind="female", animal_id="__ID__"),
                 "noun": {"one": "female", "many": "females"},
@@ -2416,7 +2462,7 @@ def genetics_embryo_calves():
                 "mode": "embryo",
                 "apiUrl": url_for("genetics_api_embryo_calves"),
                 "canUpload": False,
-                "storageKey": "genetics-female-columns",
+                "columnsUrl": url_for("genetics_api_female_columns"),
                 "coloursUrl": url_for("genetics_api_female_colours"),
                 "proofUrl": url_for("genetics_animal_proof", kind="female", animal_id="__ID__"),
                 "noun": {"one": "embryo calf", "many": "embryo calves"},
@@ -2513,6 +2559,16 @@ def genetics_api_embryo_calves():
 @app.route("/genetics/api/females/colours", methods=["PUT"])
 def genetics_api_female_colours():
     return _save_genetics_colours(FEMALE_COLOURS_KEY)
+
+
+@app.route("/genetics/api/females/columns", methods=["PUT"])
+def genetics_api_female_columns():
+    return _save_genetics_columns(FEMALE_COLUMNS_KEY)
+
+
+@app.route("/genetics/api/females/columns", methods=["POST"])
+def genetics_api_female_columns_claim():
+    return _claim_genetics_columns(FEMALE_COLUMNS_KEY)
 
 
 @app.route("/genetics/api/bull-search/index-settings/reset", methods=["POST"])
