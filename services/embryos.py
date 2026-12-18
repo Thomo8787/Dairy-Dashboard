@@ -1288,15 +1288,21 @@ def get_flush(session: Session, batch_id: int, *, link_dam: bool = False) -> dic
 
 
 def list_stock(session: Session) -> list[dict[str, Any]]:
+    """Frozen stock still waiting to be implanted.
+
+    A flush, tank batch, or purchased batch stays on the Frozen Stock page
+    while any grade 1 or grade 2 embryo is left. Once every embryo from that
+    batch has been implanted, the batch comes off the page.
+    """
     rows: list[dict[str, Any]] = []
     dams = _dam_trait_index(session)
     bulls = _bull_trait_index(session)
     for batch in _load_batches(session):
         item = _batch_dict(batch, dams, bulls)
-        if item["frozen_grade_1"] + item["frozen_grade_2"] <= 0:
+        if item["frozen_left"] <= 0:
             continue
         rows.append(item)
-    rows.sort(key=lambda item: (item["frozen_left"] == 0, item["dam"].casefold()))
+    rows.sort(key=lambda item: item["dam"].casefold())
     return rows
 
 
