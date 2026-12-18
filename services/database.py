@@ -903,11 +903,13 @@ class SenseHubCalfAssignment(Base):
 
 
 class SenseHubCalfDailyCount(Base):
-    """One day's count of SenseHub animals aged 86 days or under.
+    """One day's count of animals with a SenseHub health index of 86 or below.
 
     The latest Young Stock Health sample that day is the list. A report
-    snapshot fills a day only when that day has no sample. Rows older than
-    30 days are deleted. A day that was never pulled is not filled in.
+    snapshot fills a day only when that day has no sample. Reading the tile
+    rebuilds the last 30 days from that health index, replacing any older
+    age-based counts. Rows older than 30 days are deleted. A day that was
+    never pulled is not filled in.
     """
 
     __tablename__ = "sensehub_calf_daily_counts"

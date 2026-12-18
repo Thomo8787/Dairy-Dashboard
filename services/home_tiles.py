@@ -377,9 +377,10 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     is GUTUP except on COF, where it is GUTUPS. Percentages
     and the mastitis rate are saved with the snapshot. A later
     SenseHub import updates the calf count. A saved SenseHub tile from
-    the old 90-day comparison, or from an earlier day, is refreshed
-    without rebuilding the other tiles. Opening the page otherwise
-    only reads what was saved. Nothing saved yet is computed once and stored. Threads
+    the old 90-day comparison, from the calf-age count, or from an
+    earlier day, is refreshed without rebuilding the other tiles.
+    Opening the page otherwise only reads what was saved. Nothing saved
+    yet is computed once and stored. Threads
     that arrive together share that
     one compute: the second waits, then reads what the first saved.
     """

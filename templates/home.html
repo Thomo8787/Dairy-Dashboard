@@ -429,7 +429,7 @@
         </a>
         <a href="{% if current_user.perm_sensehub %}{{ url_for('sensehub') }}{% else %}#home-youngstock-health{% endif %}" class="home-widget status-loading" data-scope="calves" data-metric="sensehub" aria-label="Dairy calves SenseHub" data-decimals="1">
           <p class="widget-kicker">SenseHub</p>
-          <p class="widget-title" title="Average number of calves aged 86 days or below, per day, over the last 7 days. Days with no sample are left out.">—</p>
+          <p class="widget-title" title="Average number of animals with a health index of 86 or below, per day, over the last 7 days. Days with no sample are left out.">—</p>
           <p class="widget-sub" title="That same daily average over the last 30 days. Days with no sample are left out.">—</p>
         </a>
       </div>
