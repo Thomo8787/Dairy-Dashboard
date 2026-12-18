@@ -2,7 +2,8 @@
 
 One set for Bull Search and one set for the female tables
 (Females and Embryo Calves). A missing row means the page keeps
-its current default columns.
+its current default columns until a browser posts the columns it
+already had stored locally.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import re
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from services.database import AppSetting
@@ -64,4 +66,26 @@ def save_column_keys(db: Session, key: str, raw: Any) -> list[str]:
     else:
         row.value = payload
     db.commit()
+    return keys
+
+
+def claim_column_keys(db: Session, key: str, raw: Any) -> list[str]:
+    """Store keys when this table has no set yet. Leave an existing set alone."""
+    existing = load_column_keys(db, key)
+    if existing is not None:
+        return existing
+    keys = normalise_column_keys(raw)
+    payload = json.dumps(keys, ensure_ascii=False, separators=(",", ":"))
+    row = db.scalar(select(AppSetting).where(AppSetting.key == key))
+    if row is not None:
+        row.value = payload
+        db.commit()
+        return keys
+    db.add(AppSetting(key=key, value=payload))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        kept = load_column_keys(db, key)
+        return kept if kept is not None else keys
     return keys

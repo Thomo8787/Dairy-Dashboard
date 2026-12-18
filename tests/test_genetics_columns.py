@@ -23,6 +23,7 @@ from services.female_genomics import list_females  # noqa: E402
 from services.genetics_columns import (  # noqa: E402
     BULL_COLUMNS_KEY,
     FEMALE_COLUMNS_KEY,
+    claim_column_keys,
     load_column_keys,
     normalise_column_keys,
     save_column_keys,
@@ -185,14 +186,76 @@ class ColumnKeyTests(unittest.TestCase):
         with get_session() as session:
             self.assertEqual(load_column_keys(session, BULL_COLUMNS_KEY), kept)
 
+    def test_post_uses_the_first_browser_as_the_shared_default(self):
+        bull = self.client.post(
+            "/genetics/api/bull-search/columns",
+            json=["scc", "milk_kg", "not a key"],
+        )
+        self.assertEqual(bull.status_code, 200)
+        self.assertEqual(bull.get_json()["column_keys"], ["scc", "milk_kg"])
+        females = self.client.post(
+            "/genetics/api/females/columns",
+            json=["fat%", "scc"],
+        )
+        self.assertEqual(females.status_code, 200)
+        self.assertEqual(females.get_json()["column_keys"], ["fat%", "scc"])
+        later_bull = self.other_client.post(
+            "/genetics/api/bull-search/columns",
+            json=["rank", "pli"],
+        )
+        later_females = self.other_client.post(
+            "/genetics/api/females/columns",
+            json=["milk_kg"],
+        )
+        self.assertEqual(later_bull.get_json()["column_keys"], ["scc", "milk_kg"])
+        self.assertEqual(later_females.get_json()["column_keys"], ["fat%", "scc"])
+        seen_bulls = self.other_client.get("/genetics/api/bull-search")
+        seen_females = self.other_client.get("/genetics/api/females")
+        seen_calves = self.other_client.get("/genetics/api/embryo-calves")
+        self.assertEqual(seen_bulls.get_json()["column_keys"], ["scc", "milk_kg"])
+        self.assertEqual(seen_females.get_json()["column_keys"], ["fat%", "scc"])
+        self.assertEqual(seen_calves.get_json()["column_keys"], ["fat%", "scc"])
+
+    def test_post_leaves_an_existing_set_in_place(self):
+        with get_session() as session:
+            save_column_keys(session, BULL_COLUMNS_KEY, ["pli", "rank"])
+        posted = self.client.post("/genetics/api/bull-search/columns", json=["scc"])
+        self.assertEqual(posted.status_code, 200)
+        self.assertEqual(posted.get_json()["column_keys"], ["pli", "rank"])
+        with get_session() as session:
+            self.assertEqual(load_column_keys(session, BULL_COLUMNS_KEY), ["pli", "rank"])
+            self.assertEqual(
+                claim_column_keys(session, FEMALE_COLUMNS_KEY, ["fat%"]),
+                ["fat%"],
+            )
+            self.assertEqual(
+                claim_column_keys(session, FEMALE_COLUMNS_KEY, ["scc"]),
+                ["fat%"],
+            )
+
+    def test_put_still_replaces_the_shared_set(self):
+        self.client.post("/genetics/api/bull-search/columns", json=["scc"])
+        replaced = self.other_client.put(
+            "/genetics/api/bull-search/columns",
+            json=["milk_kg", "pli"],
+        )
+        self.assertEqual(replaced.status_code, 200)
+        self.assertEqual(replaced.get_json()["column_keys"], ["milk_kg", "pli"])
+        with get_session() as session:
+            self.assertEqual(load_column_keys(session, BULL_COLUMNS_KEY), ["milk_kg", "pli"])
+
     def test_column_routes_require_genetics_permission(self):
         anon = dashboard.app.test_client()
         denied = anon.put("/genetics/api/females/columns", json=["scc"])
         self.assertEqual(denied.status_code, 401)
+        denied_post = anon.post("/genetics/api/bull-search/columns", json=["pli"])
+        self.assertEqual(denied_post.status_code, 401)
         forbidden = self.home_client.put("/genetics/api/bull-search/columns", json=["pli"])
         self.assertEqual(forbidden.status_code, 403)
+        forbidden_post = self.home_client.post("/genetics/api/females/columns", json=["scc"])
+        self.assertEqual(forbidden_post.status_code, 403)
 
-    def test_pages_keep_the_columns_button_and_stop_using_local_storage(self):
+    def test_pages_post_saved_browser_columns_when_the_server_has_none(self):
         bull = self.client.get("/genetics/bull-search").get_data(as_text=True)
         females = self.client.get("/genetics/females").get_data(as_text=True)
         calves = self.client.get("/genetics/embryo-calves").get_data(as_text=True)
@@ -205,11 +268,13 @@ class ColumnKeyTests(unittest.TestCase):
         self.assertIn("/genetics/api/bull-search/columns", bull)
         self.assertIn("/genetics/api/females/columns", females)
         self.assertIn("/genetics/api/females/columns", calves)
-        self.assertNotIn("genetics-bull-columns", bull)
-        self.assertNotIn("genetics-female-columns", females)
-        self.assertNotIn("genetics-female-columns", calves)
-        self.assertNotIn("COLUMN_STORAGE_KEY", bull)
-        self.assertNotIn("localStorage", script)
+        self.assertIn('localStorage.getItem("genetics-bull-columns")', bull)
+        self.assertIn('method: "POST"', bull)
+        self.assertIn('localStorage.getItem("genetics-female-columns")', script)
+        self.assertIn('method: "POST"', script)
+        self.assertIn('method: "PUT"', script)
+        self.assertNotIn("localStorage.setItem", script)
         self.assertIn("PAGE.columnsUrl", script)
         self.assertIn("column_keys", script)
-        self.assertIn("column_keys", bull)
+        self.assertIn("Array.isArray(data.column_keys)", bull)
+        self.assertIn("Array.isArray(data.column_keys)", script)

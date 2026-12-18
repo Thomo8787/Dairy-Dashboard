@@ -642,6 +642,7 @@
     let showCurrentOnly = false;
     let picked = new Set();
     let displayedKeys = DEFAULT_TRAIT_KEYS.slice();
+    let columnSeedStarted = false;
     let colourRules = {};
     let draftKeys = [];
     let selectedAvailable = new Set();
@@ -658,6 +659,55 @@
       const known = new Set(CATALOG.map((col) => col.key));
       const kept = saved.filter((key) => typeof key === "string" && known.has(key));
       displayedKeys = kept.length ? kept : DEFAULT_TRAIT_KEYS.slice();
+    }
+
+    function localColumnKeys() {
+      try {
+        const raw = localStorage.getItem("genetics-bull-columns");
+        if (raw == null || !raw.trim()) return null;
+        const saved = JSON.parse(raw);
+        if (!Array.isArray(saved) || !saved.length) return null;
+        const known = new Set(CATALOG.map((col) => col.key));
+        const kept = saved.filter((key) => typeof key === "string" && known.has(key));
+        return kept.length ? kept : null;
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function seedLocalColumns(localKeys) {
+      if (columnSeedStarted) return;
+      columnSeedStarted = true;
+      fetch(BULLS_COLUMNS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(localKeys),
+      }).then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !Object.prototype.hasOwnProperty.call(data, "column_keys")) {
+          columnSeedStarted = false;
+          return;
+        }
+        applyColumnKeys(data);
+        renderTraitFilters();
+        renderTable();
+      }).catch(() => {
+        columnSeedStarted = false;
+      });
+    }
+
+    function adoptColumns(data) {
+      if (data && Array.isArray(data.column_keys)) {
+        applyColumnKeys(data);
+        return;
+      }
+      const local = localColumnKeys();
+      if (local) {
+        applyColumnKeys({ column_keys: local });
+        seedLocalColumns(local);
+        return;
+      }
+      applyColumnKeys({ column_keys: null });
     }
 
     function applyColourRules(data) {
@@ -705,7 +755,7 @@
       currentBulls = new Set(data.current_bulls || []);
       resetPicked();
       fillIndexForm(data.index_settings);
-      applyColumnKeys(data);
+      adoptColumns(data);
       applyColourRules(data);
       updateCurrentControls();
       renderSupplierSlicers();

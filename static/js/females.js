@@ -28,6 +28,7 @@ let sortTouched = false;
 let rows = [];
 let catalog = [];
 let displayedKeys = [];
+let columnSeedStarted = false;
 let colourRules = {};
 let draftKeys = [];
 let selectedAvailable = new Set();
@@ -42,6 +43,70 @@ function applyColumnKeys(data) {
   if (!data || !Object.prototype.hasOwnProperty.call(data, "column_keys")) return;
   const saved = data.column_keys;
   displayedKeys = Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+}
+
+function localColumnKeys() {
+  try {
+    const raw = localStorage.getItem("genetics-female-columns");
+    if (raw == null || !String(raw).trim()) return null;
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) return null;
+    const known = new Set(catalog.map((col) => col.key));
+    const kept = [];
+    saved.forEach((key) => {
+      if (typeof key !== "string" || !known.has(key) || kept.includes(key)) return;
+      const col = catalogByKey(key);
+      if (!col || isDataTypeColumn(col)) return;
+      kept.push(key);
+    });
+    if (!kept.length && saved.length) return null;
+    return kept;
+  } catch (err) {
+    return null;
+  }
+}
+
+function seedLocalColumns(localKeys) {
+  if (columnSeedStarted) return;
+  columnSeedStarted = true;
+  fetch(PAGE.columnsUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(localKeys),
+  }).then(async (res) => {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !Object.prototype.hasOwnProperty.call(data, "column_keys")) {
+      columnSeedStarted = false;
+      return;
+    }
+    useColumnKeys(data);
+    renderTraitFilters();
+    renderTable();
+  }).catch(() => {
+    columnSeedStarted = false;
+  });
+}
+
+function adoptColumns(data) {
+  if (data && Array.isArray(data.column_keys)) {
+    useColumnKeys(data);
+    return;
+  }
+  const local = localColumnKeys();
+  if (local) {
+    useColumnKeys({ column_keys: local });
+    seedLocalColumns(local);
+    return;
+  }
+  useColumnKeys({ column_keys: null });
+}
+
+function useColumnKeys(data) {
+  applyColumnKeys(data);
+  displayedKeys = displayedKeys.filter((key) => {
+    const col = catalogByKey(key);
+    return col && !isDataTypeColumn(col);
+  });
 }
 
 function applyColourRules(data) {
@@ -372,11 +437,7 @@ function renderTable() {
 function applyPayload(data) {
   rows = data.rows || [];
   catalog = data.columns || [];
-  applyColumnKeys(data);
-  displayedKeys = displayedKeys.filter((key) => {
-    const col = catalogByKey(key);
-    return col && !isDataTypeColumn(col);
-  });
+  adoptColumns(data);
   if (!sortTouched) {
     sortState.key = customIndexKey();
     sortState.dir = -1;
@@ -608,11 +669,7 @@ document.getElementById("columns-update").addEventListener("click", async () => 
     if (!Object.prototype.hasOwnProperty.call(data, "column_keys")) {
       throw new Error("Could not save columns");
     }
-    applyColumnKeys(data);
-    displayedKeys = displayedKeys.filter((key) => {
-      const col = catalogByKey(key);
-      return col && !isDataTypeColumn(col);
-    });
+    useColumnKeys(data);
     closeColumns();
     renderTraitFilters();
     renderTable();
