@@ -1212,8 +1212,12 @@ html.is-pwa .pwa-refresh {
    The count is centered in the left half of the tile and the percentage
    in the right half. The comparison figure in each half sits on the
    same center as the figure above it. The label keeps the tile's side
-   padding so those halves are the tile. */
+   padding so those halves are the tile. The tile is a grid whose
+   column would otherwise shrink to a one-line heading, which pulled
+   those halves in. Both figures keep the column as wide as the tile. */
 .home-health-screen .home-widget.is-both {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
   padding-left: 0;
   padding-right: 0;
 }
@@ -1401,6 +1405,8 @@ html.is-pwa .pwa-refresh {
 
 #home-health .home-widget.is-both,
 #home-youngstock-health .home-widget.is-both {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
   padding-left: 0;
   padding-right: 0;
 }
