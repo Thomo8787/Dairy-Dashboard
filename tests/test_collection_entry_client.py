@@ -33,6 +33,16 @@ class CollectionEntryClientTests(unittest.TestCase):
         listener = page.split('document.addEventListener("milk-collection:saved"', 1)[1][:200]
         self.assertIn("loadResults({ keepMessage: true });", listener)
 
+    def test_edit_dialog_formats_temperature_in_the_page_script(self) -> None:
+        page = (TEMPLATES / "collections.html").read_text(encoding="utf-8")
+        script = page.split("{% block scripts %}", 1)[1]
+        formatter = script.index("function formatTemp(value)")
+        call = script.index("formatTemp(row.temp_c)")
+        self.assertLess(formatter, call)
+        body = script[formatter:call]
+        self.assertIn('value == null || value === ""', body)
+        self.assertIn("toFixed(2)", body)
+
 
 if __name__ == "__main__":
     unittest.main()

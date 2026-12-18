@@ -1406,6 +1406,13 @@
     showEditError("");
   }
 
+  function formatTemp(value) {
+    if (value == null || value === "") return "";
+    const n = Number(value);
+    if (Number.isNaN(n)) return "";
+    return n.toFixed(2);
+  }
+
   function openEditModal(row) {
     if (!row || row.id == null) return;
     document.getElementById("edit-row-id").value = String(row.id);
