@@ -201,7 +201,7 @@ class FrozenStockSummaryTests(unittest.TestCase):
             [trait["value"] for trait in stock["parent_averages"][0]["traits"]],
             ["£300", "150kg", "0.15%", "0.10%", "75"],
         )
-        self.assertTrue(any(item["dam"] == "USED" and item["frozen_left"] == 0 for item in rows))
+        self.assertFalse(any(item["dam"] == "USED" for item in rows))
         self.assertTrue(any(item["dam"] == "OUTSIDE" and item["kind"] == "purchased" for item in rows))
 
     def test_frozen_stock_page_hides_the_form_and_shows_the_summary(self):
@@ -234,6 +234,87 @@ class FrozenStockSummaryTests(unittest.TestCase):
         self.assertIn(">RIVER BOY</a>", willow)
         other = next(card for card in cards if ">OTHER</p>" in card)
         self.assertNotIn("Parent Average:", other)
+        self.assertNotIn(">USED</p>", html)
+        self.assertIn(">4521</p>", html)
+        self.assertIn(">OTHER</p>", html)
+        self.assertIn(">OUTSIDE</p>", html)
+
+    def test_fully_implanted_stock_leaves_the_page_and_remaining_stock_stays(self):
+        with get_session() as session:
+            create_stock(
+                session,
+                {
+                    "kind": "existing",
+                    "dam": "33390",
+                    "sire_1": "PEAK ALTASPRING",
+                    "sire_1_hbn": "HB1",
+                    "sire_2": "",
+                    "sire_2_hbn": "",
+                    "grade_1": "1",
+                    "grade_2": "1",
+                    "event_date": "2026-12-05",
+                    "note": "",
+                },
+            )
+            create_stock(
+                session,
+                {
+                    "kind": "existing",
+                    "dam": "34472",
+                    "sire_1": "RIVER BOY",
+                    "sire_1_hbn": "HB2",
+                    "sire_2": "",
+                    "sire_2_hbn": "",
+                    "grade_1": "0",
+                    "grade_2": "2",
+                    "event_date": "2026-12-06",
+                    "note": "",
+                },
+            )
+            tank_id = session.query(EmbryoBatch).filter_by(dam="33390").one().id
+            leftover_id = session.query(EmbryoBatch).filter_by(dam="34472").one().id
+        for batch_id, recipient_id, implant_date in (
+            (tank_id, "9101", "2026-12-07"),
+            (tank_id, "9102", "2026-12-08"),
+            (leftover_id, "9103", "2026-12-09"),
+        ):
+            implanted = self.client.post(
+                "/genetics/frozen-stock",
+                data={
+                    "action": "implant",
+                    "batch_id": str(batch_id),
+                    "recipient_id": recipient_id,
+                    "implant_date": implant_date,
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(implanted.status_code, 302)
+        with get_session() as session:
+            rows = list_stock(session)
+        empty = next((item for item in rows if item["dam"] == "33390"), None)
+        remaining = next(item for item in rows if item["dam"] == "34472")
+        self.assertIsNone(empty)
+        self.assertEqual(remaining["frozen_left_1"], 0)
+        self.assertEqual(remaining["frozen_left_2"], 1)
+        self.assertEqual(remaining["frozen_left"], 1)
+
+        page = self.client.get("/genetics/frozen-stock")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertNotIn(">33390</p>", html)
+        self.assertNotIn(">9101</strong>", html)
+        self.assertNotIn(">9102</strong>", html)
+        self.assertIn(">34472</p>", html)
+        leftover_card = next(
+            card for card in html.split('<article class="embryo-card">') if ">34472</p>" in card
+        )
+        self.assertIn(">Grade 1 left</span>", leftover_card)
+        self.assertIn('class="stock-count is-empty">0</span>', leftover_card)
+        self.assertIn(">Grade 2 left</span>", leftover_card)
+        self.assertRegex(leftover_card, r'class="stock-count\s*">1</span>')
+        self.assertIn(">9103</strong>", leftover_card)
+        self.assertNotIn(">USED</p>", html)
+        self.assertIn(">4521</p>", html)
 
     def test_flushes_heading_is_upcoming_flushes(self):
         page = self.client.get("/genetics/flushes")
