@@ -379,6 +379,33 @@ def _resolve_one_sire(session: Session, name: Any, hbn: Any) -> tuple[str | None
     raise ValueError(f"{shown} is not on Current bulls.")
 
 
+def _resolve_search_sire(session: Session, name: Any, hbn: Any) -> tuple[str | None, str | None]:
+    """Keep a typed name, or the Bull Search name and herd book number when one was picked."""
+    typed = _clean(name)
+    wanted = _clean(hbn)
+    if wanted:
+        bull = session.scalar(select(AhdbBull).where(AhdbBull.hbn == wanted))
+        if bull is not None:
+            display = _bull_display(bull) or typed or wanted
+            return display, bull.hbn
+    if not typed:
+        return None, None
+    return typed, None
+
+
+def _resolve_search_sires(session: Session, form: Any) -> tuple[str, str | None, str | None, str | None]:
+    """Implant editing searches the whole Bull Search table, not Current bulls."""
+    sire_1, sire_1_hbn = _resolve_search_sire(session, form.get("sire_1"), form.get("sire_1_hbn"))
+    if not sire_1:
+        raise ValueError("Enter the sire.")
+    sire_2, sire_2_hbn = _resolve_search_sire(session, form.get("sire_2"), form.get("sire_2_hbn"))
+    same_name = bool(sire_2) and sire_2.casefold() == sire_1.casefold()
+    same_bull = bool(sire_2_hbn) and sire_2_hbn == sire_1_hbn
+    if same_name or same_bull:
+        sire_2, sire_2_hbn = None, None
+    return sire_1, sire_1_hbn, sire_2, sire_2_hbn
+
+
 def _resolve_sires(session: Session, form: Any) -> tuple[str, str | None, str | None, str | None]:
     sire_1, sire_1_hbn = _resolve_one_sire(
         session,
@@ -920,7 +947,7 @@ def update_implant(session: Session, implant_id: int, form: Any) -> None:
         if grade not in {1, 2}:
             raise ValueError("Grade must be 1 or 2.")
     pd_result, outcome, sex = _normalise_result(form)
-    sire_1, sire_1_hbn, sire_2, sire_2_hbn = _resolve_sires(session, form)
+    sire_1, sire_1_hbn, sire_2, sire_2_hbn = _resolve_search_sires(session, form)
     batch = row.batch
     batch.dam = dam
     batch.sire_1 = sire_1

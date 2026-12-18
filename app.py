@@ -2890,7 +2890,6 @@ def genetics_implant_edit(implant_id: int):
     try:
         with get_session() as session:
             implant = get_implant(session, implant_id)
-            current_bulls = current_bull_choices(session)
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("genetics_recipients", status=status, grade=grade, q=query))
@@ -2898,7 +2897,6 @@ def genetics_implant_edit(implant_id: int):
         "genetics/implant_edit.html",
         **_page_context(active_nav="genetics_recipients", page_heading="Edit implanted embryo"),
         implant=implant,
-        current_bulls=current_bulls,
         status=status,
         grade=grade,
         query=query,
