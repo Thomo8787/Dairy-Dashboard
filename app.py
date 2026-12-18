@@ -2430,7 +2430,7 @@ def genetics_females():
             page_heading="Females",
             about_text=(
                 "Upload the Thomassons results file when a new one arrives. "
-                "Farm is the DairyComp herd, or LEFT when the heifer is not in the current inventory. "
+                "On Flush shows a green tick when the heifer has an upcoming flush. "
                 "Use Columns to choose the other traits and their order. "
                 "Flush Heifers shows the saved heifer list. Add to Flush Heifers keeps ticked heifers on that list. "
                 "On the Flush Heifers list, Set Up Flush asks for a date and puts one card on Upcoming flushes for each ticked heifer."

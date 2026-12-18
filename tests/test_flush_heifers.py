@@ -29,6 +29,7 @@ from services.flush_heifers import (  # noqa: E402
     FLUSH_HEIFERS_KEY,
     create_flush_cards,
     load_flush_heifers,
+    upcoming_flush_hbns,
     update_flush_heifers,
 )
 
@@ -98,9 +99,17 @@ class FlushHeiferTests(unittest.TestCase):
         self.assertIn('id="setup-flush-btn"', html)
         calves = self.client.get("/genetics/embryo-calves").get_data(as_text=True)
         self.assertNotIn('id="flush-heifers-btn"', calves)
-        script = self.client.get("/static/js/females.js").get_data(as_text=True)
+        script_response = self.client.get("/static/js/females.js")
+        script = script_response.get_data(as_text=True)
+        script_response.close()
         self.assertIn("Tick the heifers to add, then choose Add to Flush Heifers again.", script)
         self.assertIn("Tick the heifers to flush, then choose Set Up Flush again.", script)
+        self.assertIn('{ key: "on_flush", label: "On Flush", type: "tick" }', script)
+        self.assertIn('label: "Visual ID", type: "text" },\n  { key: "on_flush"', script)
+        self.assertIn('{ key: "herd_farm", label: "Farm", type: "text" }', script)
+        self.assertIn("On Flush shows a green tick when the heifer has an upcoming flush.", html)
+        self.assertNotIn("Farm is the DairyComp herd", html)
+        self.assertIn("Farm is the DairyComp herd", calves)
 
     def test_saving_flush_heifers_keeps_ticked_animals_across_pages(self):
         with get_session() as session:
@@ -141,6 +150,32 @@ class FlushHeiferTests(unittest.TestCase):
         self.assertIn("No sire yet. Edit to choose a current bull.", html)
         self.assertIn("4521", html)
         self.assertIn("4522", html)
+
+    def test_on_flush_ticks_heifers_with_an_upcoming_flush(self):
+        with get_session() as session:
+            before = {row["hbn"]: row["on_flush"] for row in list_females(session)["rows"]}
+            self.assertEqual(before["111111111111"], False)
+            self.assertEqual(before["222222222222"], False)
+            update_flush_heifers(session, ["111111111111", "222222222222"], [])
+            create_flush_cards(session, ["111111111111"], "2026-12-22")
+            after = {row["hbn"]: row["on_flush"] for row in list_females(session)["rows"]}
+            self.assertEqual(after["111111111111"], True)
+            self.assertEqual(after["222222222222"], False)
+            self.assertEqual(after["333333333333"], False)
+            self.assertEqual(upcoming_flush_hbns(session), {"111111111111"})
+        payload = self.client.get("/genetics/api/females").get_json()
+        flags = {row["hbn"]: row["on_flush"] for row in payload["rows"]}
+        self.assertTrue(flags["111111111111"])
+        self.assertFalse(flags["222222222222"])
+        created = self.client.post(
+            "/genetics/api/females/setup-flush",
+            json={"hbns": ["222222222222"], "flush_date": "2026-12-23"},
+        )
+        self.assertEqual(created.status_code, 200)
+        flags = {row["hbn"]: row["on_flush"] for row in created.get_json()["rows"]}
+        self.assertTrue(flags["111111111111"])
+        self.assertTrue(flags["222222222222"])
+        self.assertFalse(flags["333333333333"])
 
     def test_flush_sire_dropdown_lists_only_current_bulls(self):
         html = self.client.get("/genetics/flushes").get_data(as_text=True)
