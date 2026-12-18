@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from services.database import EmbryoImplant, GenomicResult, HerdBirth, HerdInventory
 from services.embryos import format_date, sire_label
-from services.flush_heifers import flush_heifers_for_list
+from services.flush_heifers import flush_heifers_for_list, upcoming_flush_hbns
 from services.genetics_colours import FEMALE_COLOURS_KEY, load_colour_rules
 from services.genetics_columns import FEMALE_COLUMNS_KEY, load_column_keys
 from services.genomic_import import eartag_match_key, load_female_columns
@@ -58,6 +58,7 @@ def list_females(session: Session, *, embryo_only: bool = False) -> dict[str, An
     identities, cow_keys = _identities(session)
     embryo_by_hbn = _embryo_matches(session, by_hbn, cow_keys, visual_to_hbn)
     farm_by_id, farm_by_tag = _inventory_farms(session)
+    on_flush = upcoming_flush_hbns(session)
 
     rows: list[dict[str, Any]] = []
     updated: dt.datetime | None = None
@@ -68,7 +69,7 @@ def list_females(session: Session, *, embryo_only: bool = False) -> dict[str, An
         embryo = embryo_by_hbn.get(genomic.hbn or "")
         if genomic.updated_at is not None and (updated is None or genomic.updated_at > updated):
             updated = genomic.updated_at
-        rows.append(_row(genomic, identity, embryo, farm_by_id, farm_by_tag))
+        rows.append(_row(genomic, identity, embryo, farm_by_id, farm_by_tag, on_flush))
 
     return {
         "rows": rows,
@@ -251,6 +252,7 @@ def _row(
     embryo: EmbryoImplant | None,
     farm_by_id: dict[str, str],
     farm_by_tag: dict[str, str],
+    on_flush: set[str],
 ) -> dict[str, Any]:
     cow_id = identity.cow_id if identity else ""
     visual_id = _norm_id(genomic.visual_id) or cow_id
@@ -271,6 +273,7 @@ def _row(
         "data_type": (genomic.data_type or "").strip(),
         "herd_status": "on_farm" if herd_farm is not None else "left",
         "herd_farm": herd_farm if herd_farm else "LEFT",
+        "on_flush": bool(genomic.hbn and genomic.hbn in on_flush),
         "recipient_id": embryo.recipient_id if embryo else "",
         "dam": batch.dam if batch is not None else "",
         "due_date": embryo.due_date.isoformat() if embryo and embryo.due_date else "",

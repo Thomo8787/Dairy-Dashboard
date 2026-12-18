@@ -13,14 +13,14 @@ const FIXED_COLUMNS = PAGE.mode === "embryo" ? [
 ] : [
   { key: "data_type", label: "", type: "mark" },
   { key: "visual_id", label: "Visual ID", type: "text" },
-  { key: "herd_farm", label: "Farm", type: "text" },
+  { key: "on_flush", label: "On Flush", type: "tick" },
   { key: "eartag", label: "Eartag", type: "text" },
   { key: "dob", label: "Date of birth", type: "date" },
   { key: "sire_name", label: "Sire", type: "text" },
 ];
 const SEARCH_KEYS = PAGE.mode === "embryo"
   ? ["visual_id", "eartag", "sire_name", "flush_sire", "recipient_id", "dam", "hbn", "herd_farm"]
-  : ["visual_id", "eartag", "sire_name", "cow_id", "hbn", "herd_farm"];
+  : ["visual_id", "eartag", "sire_name", "cow_id", "hbn"];
 const COLOURS_NOTE = document.getElementById("colours-note").textContent;
 const PAGE_SIZE = 100;
 const sortState = { key: "customindex", dir: -1 };
@@ -347,6 +347,7 @@ function sortValue(row, key) {
   const column = activeColumns().find((col) => col.key === key) || catalogByKey(key);
   const value = row[key];
   const numeric = (column && (column.type === "num" || column.numeric)) || key === customIndexKey();
+  if (column && column.type === "tick") return value ? 1 : 0;
   if (value === null || value === undefined || value === "") return numeric ? -Infinity : "";
   if (numeric) {
     const num = Number(value);
@@ -387,6 +388,11 @@ function cellHtml(row, col) {
     return '<a class="proof-link" href="' + escapeHtml(href) + '">' + escapeHtml(String(row[col.key])) + "</a>";
   }
   if (col.type === "mark") return proofMark(row.data_type);
+  if (col.type === "tick") {
+    return row[col.key]
+      ? '<span class="on-flush-tick" title="Upcoming flush" aria-label="Upcoming flush">✓</span>'
+      : "";
+  }
   if (col.type === "date") {
     if (col.key === "due_date") return escapeHtml(row.due_label || "—");
     return escapeHtml(row.dob_label || "—");
@@ -423,6 +429,7 @@ function columnClass(col, index, columns) {
   const classes = [];
   if (col.type === "num") classes.push("num");
   if (col.type === "mark") classes.push("mark");
+  if (col.type === "tick") classes.push("tick");
   if (sireAt >= 0 && index > sireAt) classes.push("trait");
   if (sortState.key === col.key) classes.push(sortState.dir > 0 ? "sorted-asc" : "sorted-desc");
   return classes.filter(Boolean).join(" ");
@@ -552,7 +559,7 @@ function openColumns() {
   selectedDisplayed = new Set();
   document.getElementById("columns-note").textContent = PAGE.mode === "embryo"
     ? "Data type, calf, farm, eartag, dates, recipient, dam, and both sires stay on the table. Drag the displayed traits to change their order."
-    : "Data type, visual ID, farm, eartag, date of birth, and sire stay on the table. Drag the displayed traits to change their order.";
+    : "Data type, visual ID, On Flush, eartag, date of birth, and sire stay on the table. Drag the displayed traits to change their order.";
   document.getElementById("columns-overlay").hidden = false;
   renderColumnLists();
 }

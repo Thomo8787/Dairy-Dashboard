@@ -6,10 +6,10 @@ import json
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from services.database import AppSetting, EmbryoBatch, GenomicResult
-from services.embryos import _parse_date
+from services.embryos import _dam_hbn, _dam_hbn_index, _grades_recorded, _parse_date
 
 FLUSH_HEIFERS_KEY = "genetics.flush_heifers"
 MAX_FLUSH_HEIFERS = 400
@@ -96,6 +96,24 @@ def _dam_label(row: GenomicResult) -> str:
     if name:
         return name
     return str(row.hbn or "").strip()
+
+
+def upcoming_flush_hbns(session: Session) -> set[str]:
+    """Herd book numbers of heifers that still have a planned flush card."""
+    dam_hbns = _dam_hbn_index(session)
+    found: set[str] = set()
+    batches = session.scalars(
+        select(EmbryoBatch)
+        .options(selectinload(EmbryoBatch.implants))
+        .where(EmbryoBatch.kind == "flush")
+    ).all()
+    for batch in batches:
+        if _grades_recorded(batch) or batch.implants:
+            continue
+        hbn = _dam_hbn(dam_hbns, batch.dam)
+        if hbn:
+            found.add(hbn)
+    return found
 
 
 def create_flush_cards(session: Session, hbns: Any, flush_date: Any) -> int:
