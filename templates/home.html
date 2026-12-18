@@ -392,7 +392,7 @@
         {% for metric, label, href in line %}
         <a href="{{ href }}" class="home-widget status-loading" data-farm="{{ farm.code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="{{ farm.code }} cow {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
-          <p class="widget-title">—</p>
+          <p class="widget-title" title="Count in the last 30 days">—</p>
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
@@ -413,7 +413,7 @@
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-scope="calves" data-metric="{{ metric }}" data-health-figures="1" aria-label="Dairy calves {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
-          <p class="widget-title">—</p>
+          <p class="widget-title" title="Count in the last 30 days">—</p>
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
@@ -446,7 +446,7 @@
         ] %}
         <a href="{{ href }}" class="home-widget status-loading" data-scope="youngstock" data-metric="{{ metric }}" data-health-figures="1" aria-label="Youngstock {{ label }}">
           <p class="widget-kicker">{{ label }}</p>
-          <p class="widget-title">—</p>
+          <p class="widget-title" title="Count in the last 30 days">—</p>
           <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </a>
         {% endfor %}
@@ -496,7 +496,7 @@
           ] %}
           <a href="{{ beef_calf_href(code, page) }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="{{ metric }}" data-health-figures="1" aria-label="Beef {{ code }} - {{ label }}">
             <p class="widget-kicker">{{ code }} - {{ label }}</p>
-            <p class="widget-title">—</p>
+            <p class="widget-title" title="Count in the last 30 days">—</p>
             <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
           </a>
           {% endfor %}
@@ -822,6 +822,13 @@
           const topTip = row && (yearly ? row.health_12_month_title : row[`${metric}_title`]);
           if (per100 && mode === "both" && rateTip) title.title = rateTip;
           else if (topTip) title.title = topTip;
+          else if (yearly && tile.closest("#home-health") !== null) {
+            title.title = "Total over the last 12 months (365 days to today)";
+          } else if (tile.closest("#home-health") !== null && tile.dataset.healthFigures === "1") {
+            title.title = "Count in the last 30 days";
+          } else if (tile.dataset.healthFigures === "1" && !title.title) {
+            title.title = "Count in the last 30 days";
+          }
         }
       }
       if (!subKey) return;

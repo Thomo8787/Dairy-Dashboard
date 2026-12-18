@@ -3748,6 +3748,7 @@ def _build_youngstock_fertility(db: Session, farms: list[str], today: dt.date) -
 
 
 # Health tiles keep this field name. The figure is no longer a 120-day average.
+_HEALTH_RECENT_TITLE = "Count in the last 30 days"
 _HEALTH_PRIOR_TITLE = "90 days before the last 30 ÷ 3 (average per 30 days)"
 
 
@@ -3779,6 +3780,7 @@ def _apply_lower_count(row: dict[str, Any], metric: str, count_30: int, count_pr
     """
     average = _prior_window_average(count_prior)
     row[metric] = count_30
+    row[f"{metric}_title"] = _HEALTH_RECENT_TITLE
     row[f"{metric}_avg_30d_120"] = round(average, 1)
     row[f"{metric}_avg_30d_120_title"] = _HEALTH_PRIOR_TITLE
     row[f"{metric}_status"] = _lower_is_better_band(float(count_30), average)
@@ -4965,7 +4967,7 @@ def _issue_from_counts(
         "baseline": round(average, 1),
         "value_text": str(count_30),
         "baseline_text": str(_shown_count(average)),
-        "value_title": "Count in the last 30 days",
+        "value_title": _HEALTH_RECENT_TITLE,
         "baseline_title": _HEALTH_PRIOR_TITLE,
         "comment": comment,
         "href": href,

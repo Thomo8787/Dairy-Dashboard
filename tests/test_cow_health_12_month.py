@@ -178,6 +178,12 @@ class TwelveMonthCountTests(unittest.TestCase):
 
         row = next(item for item in summary["farms"] if item["farm"] == "ALH")
         self.assertEqual(row["retained_placenta"], 1)
+        self.assertEqual(row["retained_placenta_title"], "Count in the last 30 days")
+        self.assertEqual(row["heifer_metritis_title"], "Count in the last 30 days")
+        self.assertEqual(row["discharge_title"], "Count in the last 30 days")
+        self.assertEqual(row["gut_upset_title"], "Count in the last 30 days")
+        self.assertEqual(row["fresh_rumination_title"], "Count in the last 30 days")
+        self.assertEqual(row["misc_illness_title"], "Count in the last 30 days")
         self.assertIn(row["retained_placenta_status"], ("green", "yellow", "red"))
         self.assertEqual(row["retained_placenta_12_month"], 2)
         self.assertEqual(row["retained_placenta_12_month_pct"], 5.0)
@@ -523,6 +529,20 @@ class TwelveMonthToggleTests(unittest.TestCase):
         self.assertNotIn(-1, positions)
         self.assertEqual(positions, sorted(positions))
         self.assertIn(">Retained placenta<", first_farm)
+        self.assertIn('data-metric="retained_placenta"', first_farm)
+        self.assertIn('data-metric="heifer_metritis"', first_farm)
+        self.assertIn('data-metric="discharge"', first_farm)
+        self.assertIn('data-metric="gut_upset"', cow)
+        self.assertIn('data-metric="fresh_rumination"', cow)
+        self.assertIn('data-metric="misc_illness"', cow)
+        # Each cow Health value uses the same native title hover as Fertility.
+        for metric in order:
+            tile = first_farm.split(f'data-metric="{metric}"', 1)[1].split("</a>", 1)[0]
+            self.assertIn(
+                '<p class="widget-title" title="Count in the last 30 days">',
+                tile,
+                metric,
+            )
         self.assertIn(">Discharge<", first_farm)
         self.assertIn(">Gut Upset<", first_farm)
         self.assertIn(">Fresh Rumination<", first_farm)

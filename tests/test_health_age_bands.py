@@ -148,11 +148,15 @@ class HealthTileCountTests(unittest.TestCase):
         self.assertEqual(calves["pneumonia"], 0)
         self.assertEqual(calves["mortality"], 2)
         self.assertEqual(calves["certs"], 1)
+        self.assertEqual(calves["mortality_title"], "Count in the last 30 days")
+        self.assertEqual(calves["scours_title"], "Count in the last 30 days")
 
         self.assertEqual(young["mortality"], 3)
         self.assertEqual(young["certs"], 3)
         self.assertEqual(young["scours"], 3)
         self.assertEqual(young["pneumonia"], 4)
+        self.assertEqual(young["mortality_title"], "Count in the last 30 days")
+        self.assertEqual(young["certs_title"], "Count in the last 30 days")
         self.assertEqual(young["mortality_status"], "red")
         for band_key in (
             "ys_3_6",
@@ -612,6 +616,7 @@ class HealthBaselineWindowTests(unittest.TestCase):
         self.assertEqual(alh["mastitis"], 3)
         self.assertEqual(alh["mastitis_avg_30d_120"], 1.0)
         self.assertEqual(alh["mastitis_status"], "red")
+        self.assertEqual(alh["mastitis_title"], "Count in the last 30 days")
         self.assertEqual(
             alh["mastitis_avg_30d_120_title"],
             "90 days before the last 30 ÷ 3 (average per 30 days)",
@@ -755,6 +760,16 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">0-3 months<", health)
         self.assertIn('aria-label="Dairy calves Scours"', health)
         self.assertIn('aria-label="Dairy calves Pneumonia"', health)
+        for label in ("Mortality", "Scours", "Pneumonia"):
+            tile = health.split(f'aria-label="Dairy calves {label}"', 1)[1].split("</a>", 1)[0]
+            self.assertIn('<p class="widget-title" title="Count in the last 30 days">', tile)
+        for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
+            tile = health.split(f'aria-label="Youngstock {label}"', 1)[1].split("</a>", 1)[0]
+            self.assertIn('<p class="widget-title" title="Count in the last 30 days">', tile)
+        self.assertIn(
+            '<p class="widget-title" title="Average daily gain (kg/day) from birth weight to the latest weight by 110 days of age, weighed in the last 30 days">',
+            health,
+        )
         self.assertIn(
             'href="/events/disease?disease=SCOURS&amp;stock=calves"',
             health,
@@ -823,6 +838,9 @@ class HealthPageTests(unittest.TestCase):
             self.assertEqual(block.count('class="home-farm-line"'), 1)
             for label in ("Mortality", "Scours", "Pneumonia", "Ave Days on Farm"):
                 self.assertEqual(block.count(f">{code} - {label}<"), 1)
+            for label in ("Mortality", "Scours", "Pneumonia"):
+                tile = block.split(f'aria-label="Beef {code} - {label}"', 1)[1].split("</a>", 1)[0]
+                self.assertIn('<p class="widget-title" title="Count in the last 30 days">', tile)
             self.assertIn(
                 f'data-scope="beef-calves" data-farm="{code}" data-metric="ave_days_on_farm" data-neutral="1"',
                 block,
