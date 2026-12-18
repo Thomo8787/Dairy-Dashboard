@@ -27,7 +27,7 @@ const sortState = { key: "customindex", dir: -1 };
 let sortTouched = false;
 let rows = [];
 let catalog = [];
-let displayedKeys = loadDisplayed();
+let displayedKeys = [];
 let colourRules = {};
 let draftKeys = [];
 let selectedAvailable = new Set();
@@ -38,13 +38,10 @@ let monthList = [];
 let currentPage = 1;
 let renderTimer = 0;
 
-function loadDisplayed() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PAGE.storageKey) || "[]");
-    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
-  } catch (err) {
-    return [];
-  }
+function applyColumnKeys(data) {
+  if (!data || !Object.prototype.hasOwnProperty.call(data, "column_keys")) return;
+  const saved = data.column_keys;
+  displayedKeys = Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
 }
 
 function applyColourRules(data) {
@@ -375,6 +372,7 @@ function renderTable() {
 function applyPayload(data) {
   rows = data.rows || [];
   catalog = data.columns || [];
+  applyColumnKeys(data);
   displayedKeys = displayedKeys.filter((key) => {
     const col = catalogByKey(key);
     return col && !isDataTypeColumn(col);
@@ -595,12 +593,35 @@ document.getElementById("columns-default").addEventListener("click", () => {
   selectedDisplayed = new Set();
   renderColumnLists();
 });
-document.getElementById("columns-update").addEventListener("click", () => {
-  displayedKeys = draftKeys.slice();
-  localStorage.setItem(PAGE.storageKey, JSON.stringify(displayedKeys));
-  closeColumns();
-  renderTraitFilters();
-  renderTable();
+document.getElementById("columns-update").addEventListener("click", async () => {
+  const btn = document.getElementById("columns-update");
+  const note = document.getElementById("columns-note");
+  btn.disabled = true;
+  try {
+    const res = await fetch(PAGE.columnsUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draftKeys),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not save columns");
+    if (!Object.prototype.hasOwnProperty.call(data, "column_keys")) {
+      throw new Error("Could not save columns");
+    }
+    applyColumnKeys(data);
+    displayedKeys = displayedKeys.filter((key) => {
+      const col = catalogByKey(key);
+      return col && !isDataTypeColumn(col);
+    });
+    closeColumns();
+    renderTraitFilters();
+    renderTable();
+    showMessage("Columns updated.", "ok");
+  } catch (err) {
+    note.textContent = err.message || "Could not save columns";
+  } finally {
+    btn.disabled = false;
+  }
 });
 document.getElementById("columns-add").addEventListener("click", () => {
   selectedAvailable.forEach((key) => {
