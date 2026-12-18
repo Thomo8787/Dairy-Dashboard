@@ -192,7 +192,7 @@ from services.embryos import (
     save_flush_counts,
     save_frozen_counts,
     recipient_inventory_status,
-    same_day_recipient_message,
+    recipient_reuse_message,
     update_flush_plan,
     update_implant,
 )
@@ -2741,7 +2741,7 @@ def genetics_api_recipient_day():
         with get_session() as session:
             flush = get_flush(session, batch_id)
             on_date = datetime.fromisoformat(flush["event_date"]).date() if flush["event_date"] else None
-            message = same_day_recipient_message(session, recipient_id, on_date) if on_date else None
+            message = recipient_reuse_message(session, recipient_id, on_date=on_date)
             inventory = recipient_inventory_status(session, recipient_id)
     except ValueError as exc:
         return jsonify({"blocked": False, "message": str(exc), "found": False, "inventory": ""})
@@ -2759,11 +2759,21 @@ def genetics_api_recipient_inventory():
     if error:
         return error
     recipient_id = request.args.get("recipient_id") or ""
+    implant_text = (request.args.get("implant_date") or "").strip()
+    on_date = None
+    if implant_text:
+        try:
+            on_date = datetime.fromisoformat(implant_text).date()
+        except ValueError:
+            on_date = None
     with get_session() as session:
         inventory = recipient_inventory_status(session, recipient_id)
+        message = recipient_reuse_message(session, recipient_id, on_date=on_date)
     return jsonify({
         "found": bool(inventory["found"]),
         "inventory": inventory["message"],
+        "blocked": bool(message),
+        "message": message or "",
     })
 
 

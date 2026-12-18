@@ -265,39 +265,88 @@ def recipient_inventory_status(session: Session, recipient_id: str) -> dict[str,
     return {"found": True, "message": message}
 
 
-def _flush_used_label(batch: EmbryoBatch) -> str:
-    when = format_date(batch.event_date) or "unknown date"
+def _reuse_label(batch: EmbryoBatch, implant_date: dt.date | None) -> str:
+    when = format_date(implant_date) or "an unknown date"
     sire = sire_label(batch.sire_1, batch.sire_2) or "unknown sire"
     if batch.kind == "flush":
-        return f"flush {batch.dam} on {when}, served to {sire}"
-    kind = _KIND_LABELS.get(batch.kind, "stock")
-    return f"{kind} {batch.dam} on {when}, served to {sire}"
+        who = f"flush {batch.dam}"
+    else:
+        kind = _KIND_LABELS.get(batch.kind, "stock")
+        who = f"{kind} {batch.dam}"
+    return f"{who}, implanted {when}, served to {sire}"
 
 
-def same_day_recipient_message(session: Session, recipient_id: str, on_date: dt.date) -> str | None:
-    """Name the flush when this animal was already a recipient on that day."""
-    keys = _recipient_animal_keys(session, recipient_id)
-    if not keys:
+def _animal_keys_for(
+    inventory_rows: list[Any], recipient_id: str, cache: dict[str, set[str]]
+) -> set[str]:
+    """Cow-id and ear-tag keys for one typed or stored recipient, matched both ways through inventory."""
+    text = _clean(recipient_id)
+    found = cache.get(text)
+    if found is not None:
+        return found
+    keys = _keys_from_pair(text, text)
+    _matched_by, hits = _match_inventory(inventory_rows, text)
+    for cow_id, etag, _farm in hits:
+        keys |= _keys_from_pair(cow_id, etag)
+    cache[text] = keys
+    return keys
+
+
+def _recipient_is_open(row: EmbryoImplant) -> bool:
+    if (row.pd_result or "") == "negative":
+        return False
+    return (row.outcome or "") not in _TERMINAL_OUTCOMES
+
+
+def recipient_reuse_message(
+    session: Session,
+    recipient_id: str,
+    *,
+    on_date: dt.date | None = None,
+    ignore_id: int | None = None,
+) -> str | None:
+    """Name the flush when this animal cannot take another embryo.
+
+    A prior implant blocks reuse when it is still open: no terminal outcome,
+    and the PD is not negative. That covers this flush and any other flush.
+    A prior implant also blocks a second implant on the same calendar day,
+    including one that is already closed. Remove deletes the implant row, so
+    that animal is free again. A finished implant on a different day does not
+    block, because a recipient can be used again after the pregnancy ends.
+    """
+    text = _clean(recipient_id)
+    if not text:
+        return None
+    inventory_rows = _inventory_rows(session)
+    cache: dict[str, set[str]] = {}
+    wanted = _animal_keys_for(inventory_rows, text, cache)
+    if not wanted:
         return None
     rows = session.scalars(
-        select(EmbryoImplant)
-        .where(EmbryoImplant.implant_date == on_date)
-        .options(selectinload(EmbryoImplant.batch))
+        select(EmbryoImplant).options(selectinload(EmbryoImplant.batch))
     ).all()
     labels: list[str] = []
-    seen: set[int] = set()
+    seen: set[tuple[int, dt.date | None]] = set()
     for row in rows:
-        if not (keys & _keys_from_pair(row.recipient_id, row.recipient_id)):
+        if ignore_id is not None and row.id == ignore_id:
+            continue
+        if not (wanted & _animal_keys_for(inventory_rows, row.recipient_id, cache)):
+            continue
+        same_day = on_date is not None and row.implant_date == on_date
+        if not same_day and not _recipient_is_open(row):
             continue
         batch = row.batch
-        if batch is None or batch.id in seen:
+        if batch is None:
             continue
-        seen.add(batch.id)
-        labels.append(_flush_used_label(batch))
+        key = (batch.id, row.implant_date)
+        if key in seen:
+            continue
+        seen.add(key)
+        labels.append(_reuse_label(batch, row.implant_date))
     if not labels:
         return None
-    where = "; ".join(labels)
-    return f"Recipient {recipient_id} was already used that day on {where}."
+    labels.sort()
+    return f"Recipient {text} was already used on {'; '.join(labels)}."
 
 
 def _parse_date(value: Any, label: str) -> dt.date:
@@ -668,21 +717,18 @@ def _next_frozen_grade(batch: EmbryoBatch) -> int:
     raise ValueError("There are no frozen embryos left from this stock.")
 
 
-def _recipient_is_open(row: EmbryoImplant) -> bool:
-    if (row.pd_result or "") == "negative":
-        return False
-    return (row.outcome or "") not in _TERMINAL_OUTCOMES
-
-
-def _assert_recipient_free(session: Session, recipient_id: str, *, ignore_id: int | None = None) -> None:
-    rows = session.scalars(
-        select(EmbryoImplant).where(func.lower(EmbryoImplant.recipient_id) == recipient_id.lower())
-    ).all()
-    for row in rows:
-        if ignore_id is not None and row.id == ignore_id:
-            continue
-        if _recipient_is_open(row):
-            raise ValueError(f"Recipient {recipient_id} already has an implant that is still open.")
+def _assert_recipient_free(
+    session: Session,
+    recipient_id: str,
+    *,
+    on_date: dt.date | None = None,
+    ignore_id: int | None = None,
+) -> None:
+    message = recipient_reuse_message(
+        session, recipient_id, on_date=on_date, ignore_id=ignore_id
+    )
+    if message:
+        raise ValueError(message)
 
 
 def _load_batch(session: Session, batch_id: int) -> EmbryoBatch:
@@ -794,12 +840,9 @@ def add_fresh_recipient(session: Session, batch_id: int, form: Any) -> str | Non
     recipient_id = _clean(form.get("recipient_id"))
     if not recipient_id:
         raise ValueError("Enter the recipient ID.")
-    used = same_day_recipient_message(session, recipient_id, batch.event_date)
-    if used:
-        raise ValueError(used)
+    _assert_recipient_free(session, recipient_id, on_date=batch.event_date)
     grade = _chosen_fresh_grade(batch, form)
     notice = _shrink_frozen_for_fresh_implant(batch, grade)
-    _assert_recipient_free(session, recipient_id)
     session.add(
         EmbryoImplant(
             batch_id=batch.id,
@@ -888,7 +931,7 @@ def add_frozen_recipient(session: Session, batch_id: int, form: Any) -> None:
         raise ValueError("Enter the recipient ID.")
     implant_date = _parse_date(form.get("implant_date"), "the implant date")
     grade = _next_frozen_grade(batch)
-    _assert_recipient_free(session, recipient_id)
+    _assert_recipient_free(session, recipient_id, on_date=implant_date)
     session.add(
         EmbryoImplant(
             batch_id=batch.id,
@@ -940,8 +983,8 @@ def update_implant(session: Session, implant_id: int, form: Any) -> None:
     dam = _clean(form.get("dam"))
     if not dam:
         raise ValueError("Enter the dam.")
-    _assert_recipient_free(session, recipient_id, ignore_id=row.id)
     implant_date = _parse_date(form.get("implant_date"), "the implant date")
+    _assert_recipient_free(session, recipient_id, on_date=implant_date, ignore_id=row.id)
     due_text = _clean(form.get("due_date"))
     if due_text:
         due_date = _parse_date(due_text, "the due date")
