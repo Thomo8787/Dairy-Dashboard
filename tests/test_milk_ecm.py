@@ -136,18 +136,37 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         self.assertEqual(html.count('data-metric="milk_per_cow"'), 5)
         self.assertEqual(html.count('class="home-widget status-loading is-milk-ecm"'), 5)
         self.assertEqual(html.count('class="milk-ecm-pair"'), 10)
+        self.assertEqual(html.count('class="milk-ecm-tag"'), 5)
         self.assertIn("d7.ecm_per_cow", html)
         self.assertIn("d30.ecm_per_cow", html)
         template = (_ROOT / "templates" / "home.html").read_text(encoding="utf-8")
         milk = template.split('data-metric="milk_per_cow"', 1)[1].split("</a>", 1)[0]
+        self.assertIn('class="widget-kicker">Milk / cow</p>', milk)
         self.assertIn('class="widget-title"', milk)
         self.assertIn('class="widget-sub"', milk)
         self.assertEqual(milk.count('class="milk-ecm-half"'), 4)
-        self.assertIn(">Milk</span>", milk)
+        self.assertNotIn('class="milk-ecm-labels"', milk)
+        self.assertNotIn(">Milk</span>", milk)
+        self.assertIn('class="milk-ecm-tag"', milk)
         self.assertIn(">ECM</span>", milk)
         self.assertNotIn('class="widget-ecm"', milk)
         title = milk.split('class="widget-title"', 1)[1].split('class="widget-sub"', 1)[0]
         self.assertEqual(title.count('class="milk-ecm-half"'), 2)
+        tag = milk.split('class="milk-ecm-tag"', 1)[1]
+        self.assertIn(">ECM</span>", tag)
+        self.assertNotIn(">Milk</span>", tag)
+        styles = (_ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertIn(
+            ".home-production .home-widget.is-milk-ecm {\n"
+            "  position: relative;\n"
+            "  padding-left: 0;\n"
+            "  padding-right: 0;\n"
+            "}",
+            styles,
+        )
+        self.assertIn("position: absolute;", styles.split(".home-production .milk-ecm-tag {", 1)[1])
+        self.assertIn(".home-production .milk-ecm-half,\n.home-production .milk-ecm-tag span {", styles)
+        self.assertNotIn(".home-production .milk-ecm-labels", styles)
 
 
 if __name__ == "__main__":
