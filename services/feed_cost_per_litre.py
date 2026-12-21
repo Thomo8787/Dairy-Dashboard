@@ -3,9 +3,10 @@
 Every tile uses yesterday. Feed cost is that day's pen cost for Milkers,
 Dry Cows, Close Up, and Far Off, using the same headings as Feed %'s and
 Dry Matter Intake. Youngstock, in-calf heifers, bulling heifers, and other
-groups are left out. Litres are that day's milk, weighbridge when present,
+groups are left out. Cows, fresh kg, and DM kg are that day's figures from
+the same pens. Litres are that day's milk, weighbridge when present,
 otherwise the tanker ticket. A farm with no figures for yesterday stays
-blank. The tile turns red when yesterday's litres, or yesterday's cost per
+blank. A missing cow, fresh, or DM figure stays blank. The tile turns red when yesterday's litres, or yesterday's cost per
 litre, is more than 10% away from the day before. No previous day leaves
 the tile as it is. The chart is the last 30 days ending yesterday, one
 line per farm.
@@ -133,6 +134,78 @@ def _feed_cost_by_scope_day(
     return herd_cost, farm_cost, farm_has_milkers, herd_has_milkers
 
 
+def _add_present(total: float | None, value: float | None) -> float | None:
+    if value is None:
+        return total
+    return float(value) if total is None else total + float(value)
+
+
+def _blank_if_missing(figures: dict[str, float | None], missing: dict[str, bool]) -> dict[str, float | None]:
+    return {
+        key: None if missing[key] else figures[key]
+        for key in ("cows", "fresh_kg", "dm_kg")
+    }
+
+
+def _pen_figures_on_day(
+    db: Session, *, day: dt.date
+) -> tuple[dict[str, float | None], dict[str, dict[str, float | None]]]:
+    """Yesterday's cows, fresh kg, and DM kg for milkers and dry cows.
+
+    A missing pen figure leaves that total blank.
+    """
+    rations_by_pen = _dmi_rations_by_pen(db)
+    records = list(
+        db.scalars(
+            select(FeedDmiRecord)
+            .where(FeedDmiRecord.intake_date == day)
+            .order_by(FeedDmiRecord.id)
+        ).all()
+    )
+    empty = {"cows": None, "fresh_kg": None, "dm_kg": None}
+    herd = dict(empty)
+    farms = {code: dict(empty) for code in HERD_FARM_OPTIONS}
+    herd_missing = {"cows": False, "fresh_kg": False, "dm_kg": False}
+    farm_missing = {
+        code: {"cows": False, "fresh_kg": False, "dm_kg": False}
+        for code in HERD_FARM_OPTIONS
+    }
+    seen: set[tuple[str, str]] = set()
+    for record in records:
+        pen_name = (record.pen_name or "").strip()
+        if not pen_name:
+            continue
+        group_id = _dmi_group_for_pen(pen_name, rations_by_pen)
+        if group_id not in COST_GROUPS:
+            continue
+        farm_code = farm_code_from_pen(pen_name) or ""
+        pen_key = ((record.pen_id or "").strip() or pen_name, farm_code)
+        if pen_key in seen:
+            continue
+        seen.add(pen_key)
+        values = {
+            "cows": record.cow_count,
+            "fresh_kg": record.total_fresh,
+            "dm_kg": record.total_dm,
+        }
+        for key, value in values.items():
+            if value is None:
+                herd_missing[key] = True
+            else:
+                herd[key] = _add_present(herd[key], value)
+            if farm_code in farms:
+                if value is None:
+                    farm_missing[farm_code][key] = True
+                else:
+                    farms[farm_code][key] = _add_present(farms[farm_code][key], value)
+    herd = _blank_if_missing(herd, herd_missing)
+    farms = {
+        code: _blank_if_missing(figures, farm_missing[code])
+        for code, figures in farms.items()
+    }
+    return herd, farms
+
+
 def _figures_on_day(
     day: dt.date,
     costs: dict[dt.date, float],
@@ -153,6 +226,7 @@ def _tile(
     litres: dict[dt.date, float],
     yesterday: dt.date,
     day_before: dt.date,
+    pen_figures: dict[str, float | None] | None = None,
 ) -> dict[str, Any]:
     feed_cost = milk_litres = value = None
     previous_value = None
@@ -169,12 +243,19 @@ def _tile(
     litres_out = day_change_is_out(milk_litres, previous_litres)
     cost_out = day_change_is_out(value, previous_value)
     tone = "red" if value is not None and (litres_out or cost_out) else "unknown"
+    figures = pen_figures or {}
+    cows = figures.get("cows") if has_milkers else None
+    fresh_kg = figures.get("fresh_kg") if has_milkers else None
+    dm_kg = figures.get("dm_kg") if has_milkers else None
     return {
         "id": tile_id,
         "label": label,
         "value": None if value is None else round(value, 3),
         "previous_value": None if previous_value is None else round(previous_value, 3),
         "previous_litres": None if previous_litres is None else round(float(previous_litres), 0),
+        "cows": None if cows is None else round(float(cows), 0),
+        "fresh_kg": None if fresh_kg is None else round(float(fresh_kg), 0),
+        "dm_kg": None if dm_kg is None else round(float(dm_kg), 0),
         "feed_cost": None if feed_cost is None else round(float(feed_cost), 2),
         "litres": None if milk_litres is None else round(float(milk_litres), 0),
         "latest_date": day,
@@ -200,6 +281,7 @@ def feed_cost_per_litre_report(
     for farm_days in milk.values():
         for day, litres in farm_days.items():
             herd_litres[day] = herd_litres.get(day, 0.0) + float(litres)
+    herd_pens, farm_pens = _pen_figures_on_day(db, day=yesterday)
 
     herd = _tile(
         tile_id="total",
@@ -209,6 +291,7 @@ def feed_cost_per_litre_report(
         litres=herd_litres,
         yesterday=yesterday,
         day_before=day_before,
+        pen_figures=herd_pens,
     )
     farms = [
         _tile(
@@ -219,6 +302,7 @@ def feed_cost_per_litre_report(
             litres=milk.get(code, {}),
             yesterday=yesterday,
             day_before=day_before,
+            pen_figures=farm_pens.get(code),
         )
         for code in HERD_FARM_OPTIONS
     ]

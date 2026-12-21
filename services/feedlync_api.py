@@ -684,6 +684,42 @@ def pen_name_map(payload: Any) -> dict[str, str]:
     return names
 
 
+def _first_optional_float(item: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    for key in keys:
+        if key in item and item.get(key) is not None:
+            value = _optional_float(item.get(key))
+            if value is not None:
+                return value
+    return None
+
+
+def _summary_cows(item: dict[str, Any]) -> float | None:
+    return _first_optional_float(
+        item, ("maxNumberOfAnimals", "numberOfAnimals", "animalCount", "animals")
+    )
+
+
+def _summary_fresh_kg(item: dict[str, Any]) -> float | None:
+    """Fed kg from Summary By Pen. That page labels the figure Fed (Kg)."""
+    return _first_optional_float(
+        item,
+        (
+            "quantity",
+            "asFedQuantity",
+            "fedQuantity",
+            "unloadedQuantity",
+            "freshQuantity",
+            "loadedQuantity",
+        ),
+    )
+
+
+def _summary_dm_kg(item: dict[str, Any]) -> float | None:
+    return _first_optional_float(
+        item, ("drymatterQuantity", "dryMatterQuantity", "dmQuantity")
+    )
+
+
 def summary_to_dmi_rows(
     payload: Any,
     *,
@@ -723,6 +759,9 @@ def summary_to_dmi_rows(
             "intake_date": on_date,
             "dmi_kg_per_cow": dmi,
             "cost": _optional_float(item.get("cost")),
+            "cow_count": _summary_cows(item),
+            "total_fresh": _summary_fresh_kg(item),
+            "total_dm": _summary_dm_kg(item),
         }
     if saw_row and not saw_field:
         raise ValueError("Feedlync pen summary did not include dry matter intake.")

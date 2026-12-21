@@ -1364,6 +1364,10 @@ class FeedDmiRecord(Base):
     # Pen feed cost for that day, from the same SummaryLoadsByPen row.
     # Empty until the next dry matter intake import fills it.
     cost = Column(Float, nullable=True)
+    # Cows, fresh kg, and dry matter kg for that pen and day, from the same row.
+    cow_count = Column(Float, nullable=True)
+    total_fresh = Column(Float, nullable=True)
+    total_dm = Column(Float, nullable=True)
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
@@ -1922,15 +1926,23 @@ def _ensure_feed_operator_columns(engine) -> None:
 
 
 def _ensure_feed_dmi_columns(engine) -> None:
-    """create_all will not add pen cost to an existing dry matter intake table."""
+    """create_all will not add new columns to an existing dry matter intake table."""
     inspector = inspect(engine)
     if "feed_dmi_records" not in inspector.get_table_names():
         return
     existing = {col["name"] for col in inspector.get_columns("feed_dmi_records")}
-    if "cost" in existing:
+    needed = {
+        "cost": "ALTER TABLE feed_dmi_records ADD COLUMN cost FLOAT",
+        "cow_count": "ALTER TABLE feed_dmi_records ADD COLUMN cow_count FLOAT",
+        "total_fresh": "ALTER TABLE feed_dmi_records ADD COLUMN total_fresh FLOAT",
+        "total_dm": "ALTER TABLE feed_dmi_records ADD COLUMN total_dm FLOAT",
+    }
+    missing = [sql for name, sql in needed.items() if name not in existing]
+    if not missing:
         return
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE feed_dmi_records ADD COLUMN cost FLOAT"))
+        for sql in missing:
+            conn.execute(text(sql))
 
 
 def init_db():

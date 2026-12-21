@@ -2647,6 +2647,9 @@ class DryMatterIntakeTests(unittest.TestCase):
         by_pen = {row["pen_name"]: row for row in rows}
         self.assertEqual(set(by_pen), {"High group", "Low group"})
         self.assertEqual(by_pen["High group"]["dmi_kg_per_cow"], 18.5)
+        self.assertEqual(by_pen["High group"]["cow_count"], 10)
+        self.assertEqual(by_pen["High group"]["total_dm"], 999)
+        self.assertIsNone(by_pen["High group"]["total_fresh"])
         self.assertEqual(by_pen["Low group"]["dmi_kg_per_cow"], 12.25)
         self.assertEqual(by_pen["Low group"]["intake_date"], dt.date(2026, 11, 2))
 
