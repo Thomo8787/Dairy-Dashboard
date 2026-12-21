@@ -1,4 +1,4 @@
-"""Feed Rate, Feed Rations, Feed Usage, Operators, and Dry Matter Intake pages."""
+"""Feed Rate, Feed %'s, Feed Usage, Operators, and Dry Matter Intake pages."""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def register_feed_routes(app, page_context_fn):
             **_page(
                 page_context_fn,
                 active_nav="feed-rations",
-                page_heading="Feed Rations",
+                page_heading="Feed %'s",
             ),
         )
 

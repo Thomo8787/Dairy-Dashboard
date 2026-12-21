@@ -95,6 +95,13 @@
     }
     .ration-pens-head h2 { margin: 0; font-size: 1.05rem; letter-spacing: 0.03em; }
     .ration-pens-head a.btn { color: white; }
+    .ration-line { margin: 0 0 1rem; }
+    .ration-line:last-child { margin-bottom: 0; }
+    .ration-line-name {
+      margin: 0 0 0.55rem;
+      font-size: 0.92rem;
+      letter-spacing: 0.03em;
+    }
     .ration-pens {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
@@ -190,38 +197,45 @@
           <h2>{{ farm.name }} · {{ group.label }} pens</h2>
           <a class="btn" href="{{ url_for('feed_rations') }}">Hide pens</a>
         </div>
-        <div class="ration-pens">
-          {% for pen in group.pens %}
-            <article class="ration-pen" data-pen="{{ pen.name }}" data-farm="{{ farm.id }}" data-tone="{{ pen.tone }}">
-              <div class="ration-gauge tone-{{ pen.tone }}" style="--fill: {{ '%.1f'|format(pen.fill) }};">
-                <div class="ration-gauge-ring">
-                  <div class="ration-gauge-hole">
-                    <span class="ration-gauge-value">{{ "{:,.1f}".format(pen.feed_percent) if pen.feed_percent is not none else "—" }}</span>
-                    <span class="ration-gauge-target">Target 100</span>
+        {% for line in group.ration_lines %}
+          <div class="ration-line" data-ration="{{ line.ration_name }}">
+            {% if line.ration_name %}
+              <h3 class="ration-line-name">{{ line.ration_name }}</h3>
+            {% endif %}
+            <div class="ration-pens">
+              {% for pen in line.pens %}
+                <article class="ration-pen" data-pen="{{ pen.name }}" data-farm="{{ farm.id }}" data-tone="{{ pen.tone }}" data-ration="{{ pen.ration_name }}">
+                  <div class="ration-gauge tone-{{ pen.tone }}" style="--fill: {{ '%.1f'|format(pen.fill) }};">
+                    <div class="ration-gauge-ring">
+                      <div class="ration-gauge-hole">
+                        <span class="ration-gauge-value">{{ "{:,.1f}".format(pen.feed_percent) if pen.feed_percent is not none else "—" }}</span>
+                        <span class="ration-gauge-target">Target 100</span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <div>
-                <h3>{{ pen.name or "Pen" }}</h3>
-                {% if pen.ration_name and pen.ration_name != pen.name %}
-                  <p class="ration-pen-recipe">{{ pen.ration_name }}</p>
-                {% endif %}
-                <dl>
-                  <dt>Cows</dt>
-                  <dd>{{ "{:,.0f}".format(pen.cow_count) if pen.cow_count is not none else "" }}</dd>
-                  <dt>Fresh kg</dt>
-                  <dd>{{ "{:,.0f}".format(pen.total_fresh) if pen.total_fresh is not none else "" }}</dd>
-                  <dt>DM kg</dt>
-                  <dd>{{ "{:,.0f}".format(pen.total_dm) if pen.total_dm is not none else "" }}</dd>
-                  <dt>DM kg/cow</dt>
-                  <dd>{{ "{:,.2f}".format(pen.dm_kg_per_cow) if pen.dm_kg_per_cow is not none else "" }}</dd>
-                  <dt>Cost</dt>
-                  <dd>{{ "£{:,.2f}".format(pen.cost) if pen.cost is not none else "" }}</dd>
-                </dl>
-              </div>
-            </article>
-          {% endfor %}
-        </div>
+                  <div>
+                    <h3>{{ pen.name or "Pen" }}</h3>
+                    {% if pen.ration_name and pen.ration_name != pen.name %}
+                      <p class="ration-pen-recipe">{{ pen.ration_name }}</p>
+                    {% endif %}
+                    <dl>
+                      <dt>Cows</dt>
+                      <dd>{{ "{:,.0f}".format(pen.cow_count) if pen.cow_count is not none else "" }}</dd>
+                      <dt>Fresh kg</dt>
+                      <dd>{{ "{:,.0f}".format(pen.total_fresh) if pen.total_fresh is not none else "" }}</dd>
+                      <dt>DM kg</dt>
+                      <dd>{{ "{:,.0f}".format(pen.total_dm) if pen.total_dm is not none else "" }}</dd>
+                      <dt>DM kg/cow</dt>
+                      <dd>{{ "{:,.2f}".format(pen.dm_kg_per_cow) if pen.dm_kg_per_cow is not none else "" }}</dd>
+                      <dt>Cost</dt>
+                      <dd>{{ "£{:,.2f}".format(pen.cost) if pen.cost is not none else "" }}</dd>
+                    </dl>
+                  </div>
+                </article>
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
       </section>
     {% endmacro %}
     <div class="ration-groups ration-herd">

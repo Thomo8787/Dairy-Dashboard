@@ -1,13 +1,16 @@
-"""Feed Rations gauges from the imported Feedlync feed rate.
+"""Feed %'s gauges from the imported Feedlync feed rate.
 
 Headings come from the ration name or the pen name already stored on each
-imported row. Premix beats Fresh. The ALH Fresh ration and an ALH pen that
-is only FRESH are Milkers. A Close Drys ration is Dry Cows. Caustic Wheat
-is Pre-Mixes. The pen is that row's group name. A pen fed twice in a day
-is two rows; the gauge keeps one output, the two feed shares added
-together, and counts that pen's cows once. Feedlync files every pen under
-one farm header, so a farm gauge reads the farm from the pen name: Bank is
-BNK, CO is COF, Parkes is PRK, SFR is SFR, and ALH is ALH.
+imported row. Premix beats Fresh and beats a heifer name, so SFR Premix
+Heifer and ALH Premix Close Dry Heifers are Pre-Mixes. The ALH Fresh
+ration and an ALH pen that is only FRESH are Milkers. A Close Dry Heifers
+ration is In Calf Heifers, not Youngstock and not Dry Cows. A Close Drys
+ration is Dry Cows. Caustic Wheat is Pre-Mixes. The pen is that row's
+group name. A pen fed twice in a day is two rows; the gauge keeps one
+output, the two feed shares added together, and counts that pen's cows
+once. Feedlync files every pen under one farm header, so a farm gauge
+reads the farm from the pen name: Bank is BNK, CO is COF, Parkes is PRK,
+SFR is SFR, and ALH is ALH.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ RATION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 _GROUP_ORDER = {group_id: index for index, (group_id, _label, _tokens) in enumerate(RATION_GROUPS)}
 _GROUP_LABELS = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
 _GROUP_LABELS["other"] = "OTHER"
+_GROUP_LABELS["in-calf-heifers"] = "IN CALF HEIFERS"
 # Pens that would otherwise be Other. Read from the pen name only, so a
 # Milkers ration is not pulled apart. ALH FRESH is Milkers. A straw yard
 # stays Other unless the ration is ALH Fresh.
@@ -63,10 +67,13 @@ DISPLAY_ORDER = (
     "bulling-heifer",
     "pregnant-heifer",
     "youngstock",
+    "in-calf-heifers",
     "dry-cows",
     "pre-mixes",
     "other",
 )
+# Green, then amber, then red. Unknown sits after those three.
+_TONE_ORDER = {"green": 0, "orange": 1, "red": 2, "unknown": 3}
 
 
 def _normalise(value: str | None) -> str:
@@ -123,9 +130,14 @@ def _name_has(name: str | None, token: str) -> bool:
     return bool(text) and _contains(text, token)
 
 
+def _name_is_premix(name: str | None) -> bool:
+    """Premix in a ration or pen name, including a premix that also says Fresh."""
+    return _name_has(name, "premix") or _name_has(name, "pre mix")
+
+
 def _pen_is_premix(pen_name: str | None) -> bool:
     """Premix in the pen name, including a premix that also says Fresh."""
-    return _name_has(pen_name, "premix") or _name_has(pen_name, "pre mix")
+    return _name_is_premix(pen_name)
 
 
 def _is_caustic_wheat(name: str | None) -> bool:
@@ -135,6 +147,11 @@ def _is_caustic_wheat(name: str | None) -> bool:
 def _ration_is_close_drys(ration_name: str | None) -> bool:
     """The Close Drys ration, even when the pen name does not say dry."""
     return _name_has(ration_name, "close dry")
+
+
+def _is_close_dry_heifers(name: str | None) -> bool:
+    """Close Dry Heifers, including Close-Dry Heifer. Close Drys is not this."""
+    return _name_has(name, "close dry") and _name_has(name, "heifer")
 
 
 def _ration_is_alh_fresh(ration_name: str | None) -> bool:
@@ -161,19 +178,27 @@ def _alh_fresh_pen(pen_name: str | None) -> bool:
 def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
     """Pick the most specific heading named by the ration or the pen.
 
-    A pen named Premix is Pre-Mixes even when it also says Fresh. Caustic
-    Wheat is Pre-Mixes. A Close Drys ration is Dry Cows even when the pen
+    A premix is Pre-Mixes even when the name also says Fresh, Heifer, or
+    Close Dry Heifers. Caustic Wheat is Pre-Mixes. Close Dry Heifers is
+    In Calf Heifers. A Close Drys ration is Dry Cows even when the pen
     name does not say dry. The ALH Fresh ration, and an ALH pen that is
     only FRESH, are Milkers. There is no FRESH group.
     """
+    if (
+        _name_is_premix(ration_name)
+        or _name_is_premix(pen_name)
+        or _is_caustic_wheat(ration_name)
+        or _is_caustic_wheat(pen_name)
+    ):
+        return "pre-mixes"
+    if _is_close_dry_heifers(ration_name) or _is_close_dry_heifers(pen_name):
+        return "in-calf-heifers"
     found = [
         group_id
         for group_id in (classify_name(ration_name), classify_name(pen_name))
         if group_id
     ]
     if not found:
-        if _pen_is_premix(pen_name) or _is_caustic_wheat(pen_name) or _is_caustic_wheat(ration_name):
-            return "pre-mixes"
         if _ration_is_close_drys(ration_name):
             return "dry-cows"
         if _ration_is_alh_fresh(ration_name) or _alh_fresh_pen(pen_name):
@@ -333,8 +358,30 @@ def _pens_from_rows(rows: list[FeedRateRecord]) -> list[dict[str, Any]]:
         _pen_view(batch[0]) if len(batch) == 1 else _merged_pen_view(batch)
         for batch in (buckets[key] for key in order)
     ]
-    pens.sort(key=lambda pen: ((pen["name"] or "").casefold(), (pen["ration_name"] or "").casefold()))
+    pens.sort(key=_pen_display_key)
     return pens
+
+
+def _pen_display_key(pen: dict[str, Any]) -> tuple:
+    """Ration first, then green, amber, red, then the pen name."""
+    return (
+        (pen.get("ration_name") or "").casefold(),
+        _TONE_ORDER.get(pen.get("tone") or "unknown", 9),
+        (pen.get("name") or "").casefold(),
+    )
+
+
+def ration_lines(pens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One line per ration. Pens on that line stay in display order."""
+    lines: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for pen in pens:
+        ration = pen.get("ration_name") or ""
+        if current is None or current["ration_name"] != ration:
+            current = {"ration_name": ration, "pens": []}
+            lines.append(current)
+        current["pens"].append(pen)
+    return lines
 
 
 def farm_code_from_pen(pen_name: str | None) -> str | None:
@@ -374,6 +421,7 @@ def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
         "pen_count": len(pens),
         "cow_count": cows,
         "pens": pens,
+        "ration_lines": ration_lines(pens),
     }
 
 

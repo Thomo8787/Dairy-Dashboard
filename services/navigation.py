@@ -98,7 +98,7 @@ NAV_ITEMS = [
         "children": [
             {
                 "id": "feed-rations",
-                "label": "Feed Rations",
+                "label": "Feed %'s",
                 "endpoint": "feed_rations",
                 "permission": "perm_feed",
             },
