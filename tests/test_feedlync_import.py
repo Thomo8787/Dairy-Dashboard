@@ -2984,6 +2984,8 @@ class DryMatterIntakeTests(unittest.TestCase):
         )
         self.assertEqual([pen["name"] for pen in groups["dry-cows"]["pens"]], ["ALH Far Yokes"])
         self.assertEqual([pen["name"] for pen in groups["milkers"]["pens"]], ["ALH High milkers"])
+        self.assertEqual(groups["milkers"]["pens"][0]["cow_count"], 10)
+        self.assertEqual(groups["youngstock"]["pens"][1]["cow_count"], 10)
 
         try:
             create_user(
@@ -3011,6 +3013,111 @@ class DryMatterIntakeTests(unittest.TestCase):
         youngstock = client.get("/feed/dmi?farm=SFR&group=youngstock").get_data(as_text=True)
         self.assertIn("SFR Premix Heifer", youngstock)
         self.assertNotIn("PRE-MIXES", youngstock)
+        self.assertIn("Cows", youngstock)
+        self.assertIn("Fresh kg", youngstock)
+        self.assertIn("DM kg", youngstock)
+        self.assertIn("DM kg/cow", youngstock)
+        self.assertIn("Cost", youngstock)
+        self.assertIn(">10</dd>", youngstock)
+        self.assertNotIn("Target 100", youngstock)
+        self.assertNotIn("Target", youngstock)
+
+    def test_page_shows_the_feed_percent_cow_count_on_each_pen(self):
+        db = SessionLocal()
+        try:
+            imported = dt.datetime(2026, 12, 21, 8, 0, tzinfo=dt.timezone.utc)
+
+            def add_dmi(pen_id, pen_name, value):
+                db.add(
+                    FeedDmiRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        pen_id=pen_id,
+                        pen_name=pen_name,
+                        intake_date=dt.date(2026, 12, 21),
+                        dmi_kg_per_cow=value,
+                        import_timestamp=imported,
+                    )
+                )
+
+            def add_rate(pen_name, ration_name, cows, fresh=None, dm=None, dm_cow=None, cost=None):
+                db.add(
+                    FeedRateRecord(
+                        farm_id="alh-header",
+                        farm_name="ALH Farm",
+                        ration_name=ration_name,
+                        group_name=pen_name,
+                        cow_count=cows,
+                        feed_percent=100.0,
+                        total_fresh=fresh,
+                        total_dm=dm,
+                        dm_kg_per_cow=dm_cow,
+                        cost=cost,
+                        scraped_date=dt.date(2026, 12, 21),
+                        import_timestamp=imported,
+                    )
+                )
+
+            add_dmi("east", "ALH EAST 1", 25.67)
+            add_dmi("fresh", "ALH FRESH", 20.54)
+            add_dmi("low", "ALH Low milkers", 18.0)
+            add_rate("ALH EAST 1", "ALH Fresh", 172, 9619, 4391, 25.53, 1100.04)
+            add_rate("ALH FRESH", "ALH Fresh", 54, 2405, 1098, 20.33, 275.05)
+            db.commit()
+            report = feed_dmi_report(db, today=dt.date(2026, 12, 21), selected_farm="ALH", selected_group="milkers")
+        finally:
+            db.close()
+
+        alh = next(farm for farm in report["farms"] if farm["id"] == "ALH")
+        milkers = next(group for group in alh["groups"] if group["id"] == "milkers")
+        by_name = {pen["name"]: pen for pen in milkers["pens"]}
+        self.assertEqual(by_name["ALH EAST 1"]["cow_count"], 172)
+        self.assertEqual(by_name["ALH EAST 1"]["ration_name"], "ALH Fresh")
+        self.assertEqual(by_name["ALH EAST 1"]["total_fresh"], 9619)
+        self.assertEqual(by_name["ALH EAST 1"]["total_dm"], 4391)
+        self.assertEqual(by_name["ALH EAST 1"]["dm_kg_per_cow"], 25.53)
+        self.assertEqual(by_name["ALH EAST 1"]["cost"], 1100.04)
+        self.assertEqual(by_name["ALH EAST 1"]["latest"], 25.67)
+        self.assertEqual(by_name["ALH FRESH"]["cow_count"], 54)
+        self.assertIsNone(by_name["ALH Low milkers"]["cow_count"])
+        self.assertIsNone(by_name["ALH Low milkers"]["total_fresh"])
+        self.assertIsNone(by_name["ALH Low milkers"]["cost"])
+        self.assertEqual(by_name["ALH Low milkers"]["ration_name"], "")
+
+        try:
+            create_user(
+                email="dmi-keeper@example.com",
+                password="test-pass-123",
+                permissions={"perm_home": True, "perm_feed": True},
+            )
+        except ValueError as exc:
+            if "already exists" not in str(exc):
+                raise
+        client = dashboard.app.test_client()
+        client.post(
+            "/login",
+            data={"email": "dmi-keeper@example.com", "password": "test-pass-123"},
+        )
+        opened = client.get("/feed/dmi?farm=ALH&group=milkers").get_data(as_text=True)
+        self.assertIn("ALH EAST 1", opened)
+        self.assertIn("ALH FRESH", opened)
+        self.assertIn("Cows", opened)
+        self.assertIn("Fresh kg", opened)
+        self.assertIn("DM kg/cow", opened)
+        self.assertIn(">172</dd>", opened)
+        self.assertIn(">54</dd>", opened)
+        self.assertIn(">9,619</dd>", opened)
+        self.assertIn(">4,391</dd>", opened)
+        self.assertIn(">25.53</dd>", opened)
+        self.assertIn("£1,100.04", opened)
+        self.assertIn("ALH Fresh", opened)
+        self.assertIn("25.67", opened)
+        self.assertIn("ALH Low milkers", opened)
+        self.assertNotIn("Target 100", opened)
+        self.assertNotIn("Target", opened)
+        herd = opened.split('class="ration-groups ration-herd"', 1)[1].split('class="ration-farm"', 1)[0]
+        self.assertNotIn("Cows", herd)
+        self.assertNotIn("PRE-MIXES", opened)
 
     def test_page_keeps_the_last_30_figures_and_leaves_older_days_in_the_database(self):
         db = SessionLocal()
