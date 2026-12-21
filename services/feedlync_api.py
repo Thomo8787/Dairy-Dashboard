@@ -6,8 +6,10 @@ from Loads/FeedPlanLoadIngredientSpendsByDate. Dry matter intake is the Intake
 DMI figure, drymatterQuantityPerAnimal, from Loads/SummaryLoadsByPen. Operator
 load accuracy comes from Loads/OperatorAccuracy, with names filled from
 Operators. The number of loads is Loads/LoadsWithPagination totalCount for
-that operator. The farm is whichever farm the login can see whose name contains
-Thomasson. Ration lists from other farms are not used.
+that operator. Individual loads, dates, planned and loaded weights, and
+ingredients come from Loads/LoadsWithPagination, with Loads/{id} filling
+ingredients when the list omits them. The farm is whichever farm the login
+can see whose name contains Thomasson. Ration lists from other farms are not used.
 """
 from __future__ import annotations
 
@@ -52,6 +54,8 @@ _LONDON = ZoneInfo("Europe/London")
 _OPERATOR_PATHS = ("Operators", "operators")
 _OPERATOR_ACCURACY_PATHS = ("Loads/OperatorAccuracy", "loads/operatoraccuracy")
 _OPERATOR_LOAD_PATHS = ("Loads/LoadsWithPagination", "loads/LoadsWithPagination")
+_LOAD_DETAIL_PATHS = ("Loads/{load_id}", "loads/{load_id}")
+_LOAD_PAGE_SIZE = 100
 
 
 def month_bounds(year: int, month: int) -> tuple[dt.date, dt.date]:
@@ -825,6 +829,30 @@ def _operator_id(item: dict[str, Any]) -> str:
     return ""
 
 
+def _load_operator_id(item: dict[str, Any]) -> str:
+    for key in ("operatorId", "loadOperatorId"):
+        value = item.get(key)
+        if value:
+            return str(value).strip()
+    nested = item.get("operator") or item.get("loadOperator")
+    if isinstance(nested, dict) and nested.get("id"):
+        return str(nested["id"]).strip()
+    return ""
+
+
+def _load_operator_name(item: dict[str, Any]) -> str:
+    for key in ("operatorName", "loadOperatorName"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    nested = item.get("operator") or item.get("loadOperator")
+    if isinstance(nested, dict):
+        name = nested.get("name") or nested.get("operatorName")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return ""
+
+
 def _operator_name(item: dict[str, Any]) -> str:
     for key in ("name", "operatorName"):
         value = item.get(key)
@@ -1128,4 +1156,298 @@ def fetch_operator_accuracy_rows(
     finally:
         if owns:
             http.close()
+    return rows
+
+
+def load_accuracy_from_weights(
+    planned_kg: float | None, loaded_kg: float | None
+) -> tuple[float | None, float | None]:
+    """Accuracy is how closely the loaded mix matched the planned weight."""
+    if planned_kg is None or loaded_kg is None or planned_kg <= 0:
+        return None, None
+    error = (float(loaded_kg) - float(planned_kg)) / float(planned_kg) * 100.0
+    return accuracy_from_error(error), error
+
+
+def _load_stamp(value: Any) -> dt.datetime | None:
+    if isinstance(value, dt.datetime):
+        stamp = value
+    else:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            stamp = dt.datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=dt.timezone.utc)
+    return stamp
+
+
+def _london_date(stamp: dt.datetime | None, fallback: Any = None) -> dt.date | None:
+    if stamp is not None:
+        return stamp.astimezone(_LONDON).date()
+    return _day_date(fallback)
+
+
+def _load_items(payload: Any) -> tuple[list[dict[str, Any]], int | None]:
+    if isinstance(payload, list):
+        items = [item for item in payload if isinstance(item, dict)]
+        return items, len(items)
+    if not isinstance(payload, dict):
+        return [], None
+    items: list[dict[str, Any]] = []
+    for key in ("items", "data", "results", "rows", "loads"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            items = [item for item in value if isinstance(item, dict)]
+            break
+    total = payload.get("totalCount")
+    try:
+        count = int(total) if total is not None else None
+    except (TypeError, ValueError):
+        count = None
+    return items, count
+
+
+def _ingredient_rows(load: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = load.get("loadIngredients")
+    if not isinstance(raw, list):
+        raw = load.get("ingredients")
+    if not isinstance(raw, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        name = ingredient_name(item)
+        if not name:
+            continue
+        planned = _optional_float(item.get("plannedQuantity"))
+        loaded = _optional_float(
+            item.get("quantity") if item.get("quantity") is not None else item.get("loadedQuantity")
+        )
+        accuracy, _error = load_accuracy_from_weights(planned, loaded)
+        if accuracy is None:
+            accuracy = _optional_float(item.get("accuracy"))
+        rows.append(
+            {
+                "ingredient_name": name,
+                "planned_kg": planned,
+                "loaded_kg": loaded,
+                "accuracy_percent": accuracy,
+                "sort_order": index,
+            }
+        )
+    return rows
+
+
+def operator_load_row(
+    item: dict[str, Any],
+    *,
+    farm_id: str,
+    farm_name: str,
+    period_start: dt.date,
+    period_end: dt.date,
+    hidden_ids: set[str] | None = None,
+    hidden_names: set[str] | None = None,
+) -> dict[str, Any] | None:
+    """One mixer load, dated in farm time, with accuracy from planned vs loaded."""
+    load_id = str(item.get("id") or item.get("loadId") or "").strip()
+    if not load_id:
+        return None
+    operator_id = _load_operator_id(item)
+    operator_name = _load_operator_name(item)
+    if hidden_ids and operator_id and operator_id in hidden_ids:
+        return None
+    if hidden_names and operator_name and operator_name.casefold() in hidden_names:
+        return None
+    started = _load_stamp(item.get("utcDate") or item.get("date") or item.get("startDate"))
+    load_date = _london_date(started, item.get("date") or item.get("utcDate"))
+    if load_date is None or load_date < period_start or load_date > period_end:
+        return None
+    planned = _optional_float(item.get("plannedQuantity"))
+    loaded = _optional_float(
+        item.get("quantity") if item.get("quantity") is not None else item.get("loadedQuantity")
+    )
+    accuracy, error = load_accuracy_from_weights(planned, loaded)
+    if accuracy is None:
+        absolute = _optional_float(item.get("absoluteError"))
+        if absolute is None:
+            absolute = _day_error(item)
+        if absolute is None:
+            return None
+        error = absolute
+        accuracy = accuracy_from_error(absolute)
+    return {
+        "farm_id": farm_id,
+        "farm_name": farm_name,
+        "operator_id": operator_id,
+        "operator_name": operator_name or "Unnamed operator",
+        "load_id": load_id,
+        "load_date": load_date,
+        "load_started_at": started,
+        "feed_plan_name": str(item.get("feedPlanName") or item.get("name") or "").strip(),
+        "planned_kg": planned,
+        "loaded_kg": loaded,
+        "error_percent": error,
+        "accuracy_percent": accuracy,
+        "ingredients": _ingredient_rows(item),
+    }
+
+
+def _hidden_operators(payload: Any) -> tuple[set[str], set[str]]:
+    hidden_ids: set[str] = set()
+    hidden_names: set[str] = set()
+    for item in _list_items(payload):
+        if not _is_hidden(item):
+            continue
+        operator_id = _operator_id(item)
+        name = _operator_name(item)
+        if operator_id:
+            hidden_ids.add(operator_id)
+        if name:
+            hidden_names.add(name.casefold())
+    return hidden_ids, hidden_names
+
+
+def _fetch_load_detail(
+    client: httpx.Client, *, headers: dict[str, str], load_id: str
+) -> dict[str, Any] | None:
+    last_status = None
+    for path in _LOAD_DETAIL_PATHS:
+        response = client.get(
+            f"{FEEDLYNC_API_BASE}/{path.format(load_id=load_id)}",
+            headers=headers,
+        )
+        if response.status_code in (401, 403):
+            raise FeedlyncAuthError("Feedlync session expired.")
+        if response.status_code == 200:
+            payload = response.json()
+            return payload if isinstance(payload, dict) else None
+        last_status = response.status_code
+    if last_status:
+        return None
+    return None
+
+
+def _fetch_operator_load_pages(
+    client: httpx.Client,
+    *,
+    headers: dict[str, str],
+    period_start: dt.date,
+    period_end: dt.date,
+    operator_id: str | None = None,
+) -> list[dict[str, Any]]:
+    start, end = inclusive_london_range(period_start, period_end)
+    collected: list[dict[str, Any]] = []
+    page = 0
+    while page < 500:
+        params: dict[str, Any] = {
+            "from": start,
+            "to": end,
+            "pageNumber": str(page),
+            "pageSize": str(_LOAD_PAGE_SIZE),
+            "loadStatus": ["1", "2", "3"],
+            "removeDuplicates": "true",
+        }
+        if operator_id:
+            params["operators"] = operator_id
+        payload = _get_first_ok(
+            client,
+            _OPERATOR_LOAD_PATHS,
+            headers=headers,
+            param_sets=(
+                params,
+                {
+                    "from": start,
+                    "to": end,
+                    "pageNumber": str(page),
+                    "pageSize": str(_LOAD_PAGE_SIZE),
+                    **({"operators": operator_id} if operator_id else {}),
+                },
+            ),
+            label="operator loads",
+        )
+        items, total = _load_items(payload)
+        collected.extend(items)
+        if not items:
+            break
+        if total is not None and len(collected) >= total:
+            break
+        if len(items) < _LOAD_PAGE_SIZE:
+            break
+        page += 1
+    return collected
+
+
+def fetch_operator_load_rows(
+    db: Session,
+    *,
+    period_start: dt.date,
+    period_end: dt.date,
+    client: httpx.Client | None = None,
+) -> list[dict[str, Any]]:
+    """Mixer loads for the month, with ingredients, for each visible operator."""
+    http, owns = _open_client(client, 120.0)
+    rows: list[dict[str, Any]] = []
+    try:
+        access_token, farms = _farms_for_login(db, http)
+        for farm in farms:
+            headers = _api_headers(access_token, farm["id"])
+            try:
+                operators_payload = _get_first_ok(
+                    http,
+                    _OPERATOR_PATHS,
+                    headers=headers,
+                    param_sets=({},),
+                    label="operators",
+                )
+            except ValueError:
+                operators_payload = []
+            hidden_ids, hidden_names = _hidden_operators(operators_payload)
+            items = _fetch_operator_load_pages(
+                http,
+                headers=headers,
+                period_start=period_start,
+                period_end=period_end,
+            )
+            seen: set[str] = set()
+            for item in items:
+                load_id = str(item.get("id") or item.get("loadId") or "").strip()
+                if load_id and load_id in seen:
+                    continue
+                detail = item
+                if not _ingredient_rows(item) and load_id:
+                    fetched = _fetch_load_detail(http, headers=headers, load_id=load_id)
+                    if fetched:
+                        detail = {**item, **fetched}
+                row = operator_load_row(
+                    detail,
+                    farm_id=farm["id"],
+                    farm_name=farm["name"],
+                    period_start=period_start,
+                    period_end=period_end,
+                    hidden_ids=hidden_ids,
+                    hidden_names=hidden_names,
+                )
+                if row is None:
+                    continue
+                if load_id:
+                    seen.add(load_id)
+                rows.append(row)
+    finally:
+        if owns:
+            http.close()
+    rows.sort(
+        key=lambda row: (
+            str(row["farm_name"]).casefold(),
+            str(row["operator_name"]).casefold(),
+            row["load_started_at"] or dt.datetime.min.replace(tzinfo=dt.timezone.utc),
+            str(row["load_id"]),
+        )
+    )
     return rows

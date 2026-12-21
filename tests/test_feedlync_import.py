@@ -22,6 +22,8 @@ from services.auth import create_user  # noqa: E402
 from services.database import (  # noqa: E402
     FeedDmiRecord,
     FeedImportStatus,
+    FeedOperatorLoadIngredientRecord,
+    FeedOperatorLoadRecord,
     FeedOperatorRecord,
     FeedRateRecord,
     FeedUsageRecord,
@@ -69,11 +71,14 @@ from services.feedlync_api import (  # noqa: E402
     fetch_dmi_rows,
     fetch_feed_rate_rows,
     fetch_operator_accuracy_rows,
+    fetch_operator_load_rows,
     fetch_usage_rows,
     inclusive_london_range,
     merge_usage_ingredients,
     month_bounds,
+    load_accuracy_from_weights,
     operator_accuracy_rows,
+    operator_load_row,
     previous_calendar_month,
     ration_to_rows,
     select_thomasson_farms,
@@ -329,6 +334,60 @@ class SelectionAndParsingTests(unittest.TestCase):
         self.assertIsNone(relief["error_percent"])
         self.assertNotIn("Hidden Hand", by_name)
 
+    def test_load_accuracy_is_loaded_weight_against_planned(self):
+        accuracy, error = load_accuracy_from_weights(1000, 940)
+        self.assertEqual(accuracy, 94)
+        self.assertEqual(error, -6)
+        row = operator_load_row(
+            {
+                "id": "load-1",
+                "operatorId": "chris",
+                "operatorName": "Chris W",
+                "utcDate": "2026-12-12T08:15:00Z",
+                "feedPlanName": "ALH High milkers",
+                "plannedQuantity": 1000,
+                "quantity": 940,
+                "loadIngredients": [
+                    {
+                        "ingredientName": "Grass Silage",
+                        "plannedQuantity": 600,
+                        "quantity": 540,
+                    },
+                    {
+                        "ingredientName": "Blend",
+                        "plannedQuantity": 400,
+                        "quantity": 400,
+                    },
+                ],
+            },
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 12, 1),
+            period_end=dt.date(2026, 12, 31),
+        )
+        self.assertIsNotNone(row)
+        self.assertEqual(row["load_date"], dt.date(2026, 12, 12))
+        self.assertEqual(row["accuracy_percent"], 94)
+        self.assertEqual(row["ingredients"][0]["ingredient_name"], "Grass Silage")
+        self.assertEqual(row["ingredients"][0]["accuracy_percent"], 90)
+        hidden = operator_load_row(
+            {
+                "id": "load-2",
+                "operatorId": "hidden",
+                "operatorName": "Hidden Hand",
+                "utcDate": "2026-12-12T08:15:00Z",
+                "plannedQuantity": 1000,
+                "quantity": 900,
+            },
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 12, 1),
+            period_end=dt.date(2026, 12, 31),
+            hidden_ids={"hidden"},
+            hidden_names={"hidden hand"},
+        )
+        self.assertIsNone(hidden)
+
     def test_public_errors_do_not_repeat_the_login(self):
         text = public_error(
             f"Login failed for sentinel-user@example.com / {_SENTINEL_PASSWORD}"
@@ -364,6 +423,8 @@ class ImportStorageTests(unittest.TestCase):
             db.query(FeedRateRecord).delete()
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
+            db.query(FeedOperatorLoadIngredientRecord).delete()
+            db.query(FeedOperatorLoadRecord).delete()
             db.query(FeedOperatorRecord).delete()
             db.query(FeedImportStatus).delete()
             db.commit()
@@ -601,9 +662,15 @@ class ImportStorageTests(unittest.TestCase):
             self.assertEqual(fetched[0]["accuracy_percent"], 97.5)
             self.assertEqual(fetched[0]["load_count"], 6)
             self.assertNotIn("Hidden Hand", {row["operator_name"] for row in fetched})
-            with patch(
-                "services.feed_import.fetch_operator_accuracy_rows",
-                return_value=fetched,
+            with (
+                patch(
+                    "services.feed_import.fetch_operator_accuracy_rows",
+                    return_value=fetched,
+                ),
+                patch(
+                    "services.feed_import.fetch_operator_load_rows",
+                    return_value=[],
+                ),
             ):
                 imported = import_operator_accuracy(db, month=dt.date(2026, 12, 1))
             self.assertEqual(imported["operators"], 1)
@@ -617,6 +684,136 @@ class ImportStorageTests(unittest.TestCase):
             kept = db.query(FeedOperatorRecord).filter_by(operator_name="Keep Me").one()
             self.assertEqual(kept.period_start, dt.date(2026, 11, 1))
             self.assertNotIn(_SENTINEL_PASSWORD, report["source"])
+        finally:
+            db.close()
+
+    def test_operator_load_import_stores_dates_and_ingredients(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"access_token": "access-token"})
+            if request.url.path.endswith("/farms/summary"):
+                return httpx.Response(
+                    200, json=[{"id": "thom-id", "name": "Thomasson Farms"}]
+                )
+            if request.url.path.endswith("/Operators"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {"id": "chris", "name": "Chris W"},
+                        {"id": "hidden", "name": "Hidden Hand", "isHidden": True},
+                    ],
+                )
+            if request.url.path.endswith("/OperatorAccuracy"):
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": "chris",
+                            "name": "Chris W",
+                            "dateAccuarcies": [
+                                {"date": "2026-12-12T00:00:00", "error": 10.1}
+                            ],
+                        }
+                    ],
+                )
+            if request.url.path.endswith("/LoadsWithPagination"):
+                if request.url.params.get("pageSize") == "1":
+                    return httpx.Response(
+                        200, json={"items": [], "totalCount": 2, "pageIndex": 0}
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [
+                            {
+                                "id": "low-1",
+                                "operatorId": "chris",
+                                "operatorName": "Chris W",
+                                "utcDate": "2026-12-12T08:15:00Z",
+                                "feedPlanName": "ALH High milkers",
+                                "plannedQuantity": 1000,
+                                "quantity": 940,
+                            },
+                            {
+                                "id": "hidden-1",
+                                "operatorId": "hidden",
+                                "operatorName": "Hidden Hand",
+                                "utcDate": "2026-12-12T09:00:00Z",
+                                "plannedQuantity": 1000,
+                                "quantity": 800,
+                                "loadIngredients": [
+                                    {
+                                        "ingredientName": "Straw",
+                                        "plannedQuantity": 100,
+                                        "quantity": 80,
+                                    }
+                                ],
+                            },
+                        ],
+                        "totalCount": 2,
+                    },
+                )
+            if request.url.path.endswith("/Loads/low-1"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "low-1",
+                        "operatorId": "chris",
+                        "operatorName": "Chris W",
+                        "utcDate": "2026-12-12T08:15:00Z",
+                        "feedPlanName": "ALH High milkers",
+                        "plannedQuantity": 1000,
+                        "quantity": 940,
+                        "loadIngredients": [
+                            {
+                                "ingredientName": "Grass Silage",
+                                "plannedQuantity": 600,
+                                "quantity": 540,
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(404)
+
+        db = SessionLocal()
+        try:
+            save_refresh_token(db, "stored-token")
+            with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+                fetched = fetch_operator_accuracy_rows(
+                    db,
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    client=client,
+                )
+                loads = fetch_operator_load_rows(
+                    db,
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    client=client,
+                )
+            self.assertEqual(fetched[0]["load_count"], 2)
+            self.assertEqual(len(loads), 1)
+            self.assertEqual(loads[0]["load_id"], "low-1")
+            self.assertEqual(loads[0]["load_date"], dt.date(2026, 12, 12))
+            self.assertEqual(loads[0]["accuracy_percent"], 94)
+            self.assertEqual(loads[0]["ingredients"][0]["ingredient_name"], "Grass Silage")
+            with (
+                patch(
+                    "services.feed_import.fetch_operator_accuracy_rows",
+                    return_value=fetched,
+                ),
+                patch(
+                    "services.feed_import.fetch_operator_load_rows",
+                    return_value=loads,
+                ),
+            ):
+                import_operator_accuracy(db, month=dt.date(2026, 12, 1))
+            stored = db.query(FeedOperatorLoadRecord).filter_by(load_id="low-1").one()
+            self.assertEqual(stored.accuracy_percent, 94)
+            ingredient = (
+                db.query(FeedOperatorLoadIngredientRecord).filter_by(load_id="low-1").one()
+            )
+            self.assertEqual(ingredient.ingredient_name, "Grass Silage")
         finally:
             db.close()
 
@@ -782,6 +979,8 @@ class FeedPageTests(unittest.TestCase):
             db.query(FeedRateRecord).delete()
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
+            db.query(FeedOperatorLoadIngredientRecord).delete()
+            db.query(FeedOperatorLoadRecord).delete()
             db.query(FeedOperatorRecord).delete()
             db.query(FeedImportStatus).delete()
             imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
@@ -1195,6 +1394,119 @@ class FeedPageTests(unittest.TestCase):
         self.assertEqual(accuracy_tone(95.0), "amber")
         self.assertEqual(accuracy_tone(94.9), "red")
         self.assertEqual(accuracy_tone(None), "unknown")
+
+    def test_clicking_an_operator_shows_dated_loads_below_95_and_ingredients(self):
+        imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+        db = SessionLocal()
+        try:
+            db.add(
+                FeedOperatorRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    operator_id="chris",
+                    operator_name="Chris W",
+                    accuracy_date=dt.date(2026, 12, 12),
+                    error_percent=10.1,
+                    accuracy_percent=89.9,
+                    load_count=3,
+                    import_timestamp=imported,
+                )
+            )
+            db.add_all(
+                [
+                    FeedOperatorLoadRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="chris",
+                        operator_name="Chris W",
+                        load_id="low-1",
+                        load_date=dt.date(2026, 12, 12),
+                        load_started_at=dt.datetime(2026, 12, 12, 8, 15, tzinfo=dt.timezone.utc),
+                        feed_plan_name="ALH High milkers",
+                        planned_kg=1000,
+                        loaded_kg=940,
+                        error_percent=-6,
+                        accuracy_percent=94,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorLoadRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
+                        operator_id="chris",
+                        operator_name="Chris W",
+                        load_id="ok-1",
+                        load_date=dt.date(2026, 12, 13),
+                        load_started_at=dt.datetime(2026, 12, 13, 9, 0, tzinfo=dt.timezone.utc),
+                        feed_plan_name="ALH High milkers",
+                        planned_kg=1000,
+                        loaded_kg=980,
+                        error_percent=-2,
+                        accuracy_percent=98,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorLoadIngredientRecord(
+                        farm_id="thom-id",
+                        period_start=dt.date(2026, 12, 1),
+                        load_id="low-1",
+                        ingredient_name="Grass Silage",
+                        planned_kg=600,
+                        loaded_kg=540,
+                        accuracy_percent=90,
+                        sort_order=0,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorLoadIngredientRecord(
+                        farm_id="thom-id",
+                        period_start=dt.date(2026, 12, 1),
+                        load_id="low-1",
+                        ingredient_name="Blend",
+                        planned_kg=400,
+                        loaded_kg=400,
+                        accuracy_percent=100,
+                        sort_order=1,
+                        import_timestamp=imported,
+                    ),
+                ]
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        overview = client.get("/feed/operators?month=2026-12").get_data(as_text=True)
+        self.assertIn('data-section="red"', overview)
+        self.assertIn("Chris W", overview)
+        self.assertIn("Import from Feedlync", overview)
+        self.assertIn('id="month-slider"', overview)
+        self.assertIn("operator=chris", overview)
+        self.assertNotIn("loads below 95%", overview)
+
+        loads_page = client.get(
+            "/feed/operators?month=2026-12&operator=chris"
+        ).get_data(as_text=True)
+        self.assertIn("Chris W · loads below 95%", loads_page)
+        self.assertIn("12 Dec 2026", loads_page)
+        self.assertIn("94.0%", loads_page)
+        self.assertIn("load=low-1", loads_page)
+        self.assertNotIn("13 Dec 2026", loads_page)
+        self.assertNotIn("load=ok-1", loads_page)
+        self.assertIn('data-section="red"', loads_page)
+
+        detail = client.get(
+            "/feed/operators?month=2026-12&operator=chris&load=low-1"
+        ).get_data(as_text=True)
+        self.assertIn("12 Dec 2026 · ingredients", detail)
+        self.assertIn("Grass Silage", detail)
+        self.assertIn("Blend", detail)
+        self.assertIn("540.0", detail)
+        self.assertIn("90.0%", detail)
 
     def test_refresh_from_feedlync_reuses_the_feed_rate_import(self):
         client = dashboard.app.test_client()

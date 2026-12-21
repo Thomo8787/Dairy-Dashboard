@@ -1400,6 +1400,52 @@ class FeedOperatorRecord(Base):
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class FeedOperatorLoadRecord(Base):
+    """One Feedlync mixer load, with accuracy from planned and loaded weight.
+
+    create_all adds this table on existing databases.
+    """
+
+    __tablename__ = "feed_operator_load_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    farm_name = Column(String(255), nullable=False, default="")
+    period_start = Column(Date, nullable=False, index=True)
+    period_end = Column(Date, nullable=False)
+    operator_id = Column(String(64), nullable=False, default="", index=True)
+    operator_name = Column(String(255), nullable=False, default="")
+    load_id = Column(String(64), nullable=False, index=True)
+    load_date = Column(Date, index=True)
+    load_started_at = Column(DateTime(timezone=True))
+    feed_plan_name = Column(String(255), nullable=False, default="")
+    planned_kg = Column(Float)
+    loaded_kg = Column(Float)
+    error_percent = Column(Float)
+    accuracy_percent = Column(Float)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class FeedOperatorLoadIngredientRecord(Base):
+    """One ingredient on a stored Feedlync mixer load.
+
+    create_all adds this table on existing databases.
+    """
+
+    __tablename__ = "feed_operator_load_ingredient_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    period_start = Column(Date, nullable=False, index=True)
+    load_id = Column(String(64), nullable=False, index=True)
+    ingredient_name = Column(String(255), nullable=False, default="")
+    planned_kg = Column(Float)
+    loaded_kg = Column(Float)
+    accuracy_percent = Column(Float)
+    sort_order = Column(Integer, nullable=False, default=0)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class FeedImportStatus(Base):
     """One row per Feedlync button import, shared with the separate import process."""
 

@@ -10,6 +10,8 @@ from services.auth import current_user, permission_required, user_has_permission
 from services.database import get_session
 from services.feed_import import (
     feed_dmi_report,
+    feed_operator_load_detail,
+    feed_operator_low_loads,
     feed_operator_report,
     feed_rate_report,
     feed_usage_report,
@@ -188,9 +190,23 @@ def register_feed_routes(app, page_context_fn):
             month = resolve_operator_month(request.args.get("month"), today=uk_today())
         except ValueError:
             month = resolve_operator_month(None, today=uk_today())
+        operator_key = (request.args.get("operator") or "").strip()
+        load_id = (request.args.get("load") or "").strip()
         with get_session() as db:
             report = feed_operator_report(db, month=month)
             months = operator_month_choices(db, today=uk_today())
+            selected_operator = (
+                feed_operator_low_loads(db, month=month, operator_key=operator_key)
+                if operator_key
+                else None
+            )
+            selected_load = (
+                feed_operator_load_detail(
+                    db, month=month, operator_key=operator_key, load_id=load_id
+                )
+                if operator_key and load_id
+                else None
+            )
         if not any(choice["value"] == report["month"] for choice in months):
             year, mon = report["month"].split("-")
             months.append(
@@ -213,6 +229,8 @@ def register_feed_routes(app, page_context_fn):
             report=report,
             months=months,
             month_index=month_index,
+            selected_operator=selected_operator,
+            selected_load=selected_load,
             importing=request.args.get("importing") == "1",
             **_page(page_context_fn, active_nav="feed-operators", page_heading="Operators"),
         )
