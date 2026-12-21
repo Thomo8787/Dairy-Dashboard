@@ -2045,6 +2045,7 @@ class DryMatterIntakeTests(unittest.TestCase):
         db = SessionLocal()
         try:
             db.query(FeedDmiRecord).delete()
+            db.query(FeedRateRecord).delete()
             db.query(FeedImportStatus).delete()
             db.commit()
         finally:
@@ -2384,6 +2385,105 @@ class DryMatterIntakeTests(unittest.TestCase):
         empty = client.get("/feed/dmi").get_data(as_text=True)
         self.assertIn("No dry matter intake imported yet.", empty)
 
+    def test_page_groups_pens_like_feed_percent_without_premixes(self):
+        from services.feed_rations import classify_dmi_ration, classify_ration
+
+        self.assertEqual(classify_ration("SFR Premix Heifer", "SFR Premix Heifer"), "pre-mixes")
+        self.assertEqual(classify_dmi_ration("SFR Premix Heifer", "SFR Premix Heifer"), "youngstock")
+        self.assertEqual(
+            classify_dmi_ration("ALH Premix Close Dry Heifers", "ALH Premix Close Dry Heifers"),
+            "in-calf-heifers",
+        )
+        self.assertEqual(
+            classify_dmi_ration("ALH Close Dry Heifers", "ALH Near Yokee"),
+            "in-calf-heifers",
+        )
+        self.assertEqual(classify_dmi_ration("WW1 Young calf 1mr", "ALH Calf shed"), "youngstock")
+        self.assertEqual(classify_dmi_ration("ALH Close Drys", "ALH Far Yokes"), "dry-cows")
+        self.assertEqual(classify_dmi_ration("Caustic wheat SFR", "Caustic Wheat SFR"), "other")
+
+        db = SessionLocal()
+        try:
+            imported = dt.datetime(2026, 12, 21, 8, 0, tzinfo=dt.timezone.utc)
+            pens = (
+                ("sfr-premix", "SFR Premix Heifer", "SFR Premix Heifer", 8.0),
+                ("alh-premix", "ALH Premix Close Dry Heifers", "ALH Premix Close Dry Heifers", 9.0),
+                ("alh-yokee", "ALH Near Yokee", "ALH Close Dry Heifers", 10.0),
+                ("alh-pen15", "ALH Pen 15", "ALH Close Dry Heifers", 11.0),
+                ("alh-calf", "ALH Calf shed", "WW1 Young calf 1mr", 6.0),
+                ("alh-yokes", "ALH Far Yokes", "ALH Close Drys", 12.0),
+                ("alh-milker", "ALH High milkers", "ALH High milkers", 20.0),
+            )
+            for pen_id, pen_name, ration_name, value in pens:
+                db.add(
+                    FeedDmiRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        pen_id=pen_id,
+                        pen_name=pen_name,
+                        intake_date=dt.date(2026, 12, 21),
+                        dmi_kg_per_cow=value,
+                        import_timestamp=imported,
+                    )
+                )
+                db.add(
+                    FeedRateRecord(
+                        farm_id="alh-header",
+                        farm_name="ALH Farm",
+                        ration_name=ration_name,
+                        group_name=pen_name,
+                        cow_count=10,
+                        feed_percent=100.0,
+                        scraped_date=dt.date(2026, 12, 21),
+                        import_timestamp=imported,
+                    )
+                )
+            db.commit()
+            report = feed_dmi_report(db, today=dt.date(2026, 12, 21))
+        finally:
+            db.close()
+
+        groups = {group["id"]: group for group in report["groups"]}
+        self.assertNotIn("pre-mixes", groups)
+        self.assertEqual(
+            [pen["name"] for pen in groups["in-calf-heifers"]["pens"]],
+            ["ALH Near Yokee", "ALH Pen 15", "ALH Premix Close Dry Heifers"],
+        )
+        self.assertEqual(groups["in-calf-heifers"]["label"], "IN CALF HEIFERS")
+        self.assertEqual(
+            [pen["name"] for pen in groups["youngstock"]["pens"]],
+            ["ALH Calf shed", "SFR Premix Heifer"],
+        )
+        self.assertEqual([pen["name"] for pen in groups["dry-cows"]["pens"]], ["ALH Far Yokes"])
+        self.assertEqual([pen["name"] for pen in groups["milkers"]["pens"]], ["ALH High milkers"])
+
+        try:
+            create_user(
+                email="dmi-keeper@example.com",
+                password="test-pass-123",
+                permissions={"perm_home": True, "perm_feed": True},
+            )
+        except ValueError as exc:
+            if "already exists" not in str(exc):
+                raise
+        client = dashboard.app.test_client()
+        client.post(
+            "/login",
+            data={"email": "dmi-keeper@example.com", "password": "test-pass-123"},
+        )
+        page = client.get("/feed/dmi").get_data(as_text=True)
+        self.assertIn("IN CALF HEIFERS", page)
+        self.assertIn("YOUNGSTOCK", page)
+        self.assertNotIn("PRE-MIXES", page)
+        self.assertNotIn("Pre-Mixes", page)
+        opened = client.get("/feed/dmi?farm=ALH&group=in-calf-heifers").get_data(as_text=True)
+        self.assertIn("ALH Near Yokee", opened)
+        self.assertIn("ALH Premix Close Dry Heifers", opened)
+        self.assertNotIn("ALH Calf shed", opened)
+        youngstock = client.get("/feed/dmi?farm=SFR&group=youngstock").get_data(as_text=True)
+        self.assertIn("SFR Premix Heifer", youngstock)
+        self.assertNotIn("PRE-MIXES", youngstock)
+
     def test_page_keeps_the_last_30_figures_and_leaves_older_days_in_the_database(self):
         db = SessionLocal()
         try:
@@ -2437,7 +2537,7 @@ class DryMatterIntakeTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_dry_cows_and_premixes_load_on_the_page(self):
+    def test_dry_cows_load_and_premix_pens_stay_without_a_premix_group(self):
         db = SessionLocal()
         try:
             imported = dt.datetime(2026, 12, 14, 8, tzinfo=dt.timezone.utc)
@@ -2467,7 +2567,8 @@ class DryMatterIntakeTests(unittest.TestCase):
             report = feed_dmi_report(db, today=dt.date(2026, 12, 14))
             groups = {group["id"]: group for group in report["groups"]}
             self.assertEqual(groups["dry-cows"]["label"], "DRY COWS")
-            self.assertEqual(groups["pre-mixes"]["label"], "PRE-MIXES")
+            self.assertNotIn("pre-mixes", groups)
+            self.assertEqual([pen["name"] for pen in groups["other"]["pens"]], ["BNK Premix"])
         finally:
             db.close()
 
@@ -2489,8 +2590,11 @@ class DryMatterIntakeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         page = response.get_data(as_text=True)
         self.assertIn("DRY COWS", page)
-        self.assertIn("PRE-MIXES", page)
+        self.assertIn("OTHER", page)
+        self.assertNotIn("PRE-MIXES", page)
         self.assertNotIn("Internal Server Error", page)
+        opened = client.get("/feed/dmi?farm=BNK&group=other").get_data(as_text=True)
+        self.assertIn("BNK Premix", opened)
 
 
 if __name__ == "__main__":
