@@ -1163,6 +1163,12 @@ html.is-pwa .pwa-refresh {
   padding-bottom: 0.75rem;
 }
 
+/* Milk / cow is taller because ECM sits under the ECM figures. Keep
+   every Production tile's logo, title, and values on the same lines. */
+.home-production .home-widget {
+  justify-content: flex-start;
+}
+
 /* The tile title is two lines tall on every Home tile. A one-line title
    is centred in that slot, so it shares a vertical centre with a title
    that wraps, and the figures under it stay on the same lines. */
@@ -1200,10 +1206,9 @@ html.is-pwa .pwa-refresh {
 }
 
 /* Milk and ECM split the tile in half. Each score is centred in its
-   own half, on the same lines as the other Production tiles. ECM sits
-   under the ECM figures only. */
+   own half. ECM sits under the ECM figures, in the centre of the
+   right half, with the same gap as between the two milk figures. */
 .home-production .home-widget.is-milk-ecm {
-  position: relative;
   padding-left: 0;
   padding-right: 0;
 }
@@ -1236,13 +1241,13 @@ html.is-pwa .pwa-refresh {
 }
 
 .home-production .milk-ecm-tag {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0.1rem;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 1.05rem;
   margin: 0;
   color: var(--muted);
-  font-size: 0.62rem;
+  font-family: inherit;
+  font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;

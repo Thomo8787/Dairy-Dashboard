@@ -158,15 +158,25 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         styles = (_ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
         self.assertIn(
             ".home-production .home-widget.is-milk-ecm {\n"
-            "  position: relative;\n"
             "  padding-left: 0;\n"
             "  padding-right: 0;\n"
             "}",
             styles,
         )
-        self.assertIn("position: absolute;", styles.split(".home-production .milk-ecm-tag {", 1)[1])
+        tag_css = styles.split(".home-production .milk-ecm-tag {\n  flex: 0 0 auto;", 1)[1].split("}", 1)[0]
+        self.assertNotIn("position: absolute;", tag_css)
+        self.assertIn("font-size: 0.72rem;", tag_css)
+        self.assertNotIn("font-size: 0.8rem;", tag_css)
+        self.assertIn("letter-spacing: 0.04em;", tag_css)
+        self.assertIn("height: 1.05rem;", tag_css)
+        self.assertIn(".home-production .home-widget {\n  justify-content: flex-start;\n}", styles)
         self.assertIn(".home-production .milk-ecm-half,\n.home-production .milk-ecm-tag span {", styles)
         self.assertNotIn(".home-production .milk-ecm-labels", styles)
+        sub_css = styles.split(".home-production .home-widget .widget-sub,", 1)[1].split("}", 1)[0]
+        self.assertIn("height: 1.05rem;", sub_css)
+        kicker_css = styles.split(".home-widget .widget-kicker {", 1)[1].split("}", 1)[0]
+        self.assertIn("letter-spacing: 0.04em;", kicker_css)
+        self.assertIn("font-weight: 700;", kicker_css)
 
 
 if __name__ == "__main__":
