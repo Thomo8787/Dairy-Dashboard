@@ -73,7 +73,8 @@ _HERD = {
     ],
     "calving_yard": {
         "dairy": {
-            "days_in_close_up": None,
+            "days_in_close_up_heifers": None,
+            "days_in_close_up_cows": None,
             "colostrum_yield": None,
             "colostrum_score": None,
             "birth_weight": None,
@@ -81,11 +82,10 @@ _HERD = {
             "technicians": [],
         },
         "beef": [
-            {"farm": "ALH", "calving_ease": None, "days_in_close_up": None, "technicians": []},
-            {"farm": "BNK", "calving_ease": None, "days_in_close_up": None, "technicians": []},
-            {"farm": "COF", "calving_ease": None, "days_in_close_up": None, "technicians": []},
-            {"farm": "SFR", "calving_ease": None, "days_in_close_up": None, "technicians": []},
-            {"farm": "PRK", "calving_ease": None, "days_in_close_up": None, "technicians": []},
+            {"farm": "ALH", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "technicians": []},
+            {"farm": "COF", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "technicians": []},
+            {"farm": "SFR", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "technicians": []},
+            {"farm": "PRK", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "technicians": []},
         ],
     },
     "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],

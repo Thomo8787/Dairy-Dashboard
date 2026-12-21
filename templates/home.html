@@ -534,9 +534,14 @@
   <section class="home-section home-health-screen" id="home-calving-yard" aria-label="Calving Yard" hidden>
     {% macro calving_yard_tiles(section, farm, prefix) %}
     <div class="home-widgets calving-yard-technicians" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %}>
-      <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="days_in_close_up" data-neutral="1" data-decimals="1" aria-label="{{ prefix }}Days in close up">
-        <p class="widget-kicker">Days in close up</p>
-        <p class="widget-title" title="Average days in the pen at freshening for cows who calved in the last 7 days">—</p>
+      <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="days_in_close_up_heifers" data-neutral="1" data-decimals="1" aria-label="{{ prefix }}Heifers days in close up">
+        <p class="widget-kicker">Heifers days in close up</p>
+        <p class="widget-title" title="Average days in the pen at freshening for heifers (LACT 0) who calved in the last 7 days">—</p>
+        <p class="widget-sub" title="Same average for heifers who calved in the last 30 days">—</p>
+      </a>
+      <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="days_in_close_up_cows" data-neutral="1" data-decimals="1" aria-label="{{ prefix }}Cows days in close up">
+        <p class="widget-kicker">Cows days in close up</p>
+        <p class="widget-title" title="Average days in the pen at freshening for cows (LACT above 0) who calved in the last 7 days">—</p>
         <p class="widget-sub" title="Same average for cows who calved in the last 30 days">—</p>
       </a>
       <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="colostrum_yield" data-neutral="1" data-decimals="1" aria-label="{{ prefix }}Colostrum Yield">
@@ -703,7 +708,8 @@
     ave_days_on_farm: "ave_days_on_farm_prior",
     sensehub: "sensehub_avg_30",
     colostrum_quality: "colostrum_quality_avg_30",
-    days_in_close_up: "days_in_close_up_avg_30",
+    days_in_close_up_heifers: "days_in_close_up_heifers_avg_30",
+    days_in_close_up_cows: "days_in_close_up_cows_avg_30",
     colostrum_yield: "colostrum_yield_avg_30",
     colostrum_score: "colostrum_score_avg_30",
     birth_weight: "birth_weight_avg_30",

@@ -1,19 +1,24 @@
 """Calving Yard tiles on Home.
 
 The tab is split like Youngstock Health: Dairy calves, then beef for
-ALH, BNK, COF, SFR, and PRK. Each section gets the same tiles.
+ALH, COF, SFR, and PRK. Each section gets the same tiles. Calves are
+all born at ALH. A beef calf recorded as BNK is counted with ALH,
+because those cows go back to BNK after calving. There is no BNK
+section on this tab.
 
 Most tiles are the last 7 days over the last 30 days, the same windows
 as the Youngstock SenseHub and Colostrum Quality tiles. Today and the
 days before it are included. A blank value is left out. A window with
 no stored value stays empty.
 
-Days in close up is the days in the pen the cow was in when she
+Days in close up is the days in the pen the animal was in when she
 freshened. That pen is the from-pen of the first MOVE after the FRESH,
 or the to-pen of the last MOVE before it, or the PEN stored on the
 events. Days run from the MOVE or TOCLOSE that put her in that pen.
 The fresh is counted in a section when a calf in that section was born
-to that dam.
+to that dam. Heifers are LACT 0. Cows are LACT above 0. Each group has
+its own tile, still the last 7 days over the last 30 days. A FRESH with
+no LACT is left out of both tiles.
 
 Colostrum Yield is COLYD on the FRESH event. Colostrum Score is DCOL on
 that same event. Average Birth Weight is BRTHW from the BORN file.
@@ -42,6 +47,7 @@ from sqlalchemy.orm import Session
 from services.conception_matches import load_matches, match_map
 from services.database import CowEvent, HerdBirth
 from services.duplicate_animals import ear_tag_key
+from services.events_common import calf_tile_farm
 from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY, category_from_birth
 
@@ -51,14 +57,15 @@ _HISTORY_DAYS = 30
 _EASE_RECENT_DAYS = 30
 _EASE_PRIOR_DAYS = 90
 _PEN_EVENTS = ("FRESH", "MOVE", "TOCLOSE", "DRY")
-_CLOSE_UP = "days_in_close_up"
+_CLOSE_UP_HEIFERS = "days_in_close_up_heifers"
+_CLOSE_UP_COWS = "days_in_close_up_cows"
 _YIELD = "colostrum_yield"
 _SCORE = "colostrum_score"
 _WEIGHT = "birth_weight"
 _EASE = "calving_ease"
 _EASE_PRIOR = "calving_ease_prior"
 _TECH_WEIGHT = "tech_birth_weight"
-BEEF_SECTIONS: tuple[str, ...] = ("ALH", "BNK", "COF", "SFR", "PRK")
+BEEF_SECTIONS: tuple[str, ...] = ("ALH", "COF", "SFR", "PRK")
 
 
 def herd_summary_missing_calving_yard(summary: Any) -> bool:
@@ -69,12 +76,19 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
     if not isinstance(yard, dict):
         return True
     dairy = yard.get("dairy")
-    if not isinstance(dairy, dict) or _EASE not in dairy or _CLOSE_UP not in dairy:
+    if (
+        not isinstance(dairy, dict)
+        or _EASE not in dairy
+        or _CLOSE_UP_HEIFERS not in dairy
+        or _CLOSE_UP_COWS not in dairy
+    ):
         return True
     rows = yard.get("beef")
     if not isinstance(rows, list):
         return True
     farms = {row.get("farm") for row in rows if isinstance(row, dict)}
+    if "BNK" in farms:
+        return True
     return any(farm not in farms for farm in BEEF_SECTIONS)
 
 
@@ -296,14 +310,30 @@ def _entered_pen(fresh: CowEvent, history: list[CowEvent], pen: int) -> dt.date 
     return entered
 
 
+def _lact_number(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or not number.is_integer():
+        return None
+    return int(number)
+
+
 def _days_in_close_up(
     freshes: list[CowEvent],
     grouped: dict[tuple[str, str], list[CowEvent]],
-) -> list[tuple[dt.date, float]]:
-    values: list[tuple[dt.date, float]] = []
+) -> tuple[list[tuple[dt.date, float]], list[tuple[dt.date, float]]]:
+    heifers: list[tuple[dt.date, float]] = []
+    cows: list[tuple[dt.date, float]] = []
     for fresh in freshes:
         day = fresh.event_date
         if day is None:
+            continue
+        lact = _lact_number(fresh.lact)
+        if lact is None:
             continue
         history = _cow_history(grouped, str(fresh.farm or ""), fresh.cow_id, fresh.etag)
         pen = _pen_at_fresh(fresh, history)
@@ -315,8 +345,12 @@ def _days_in_close_up(
         days = (day - entered).days
         if days < 0:
             continue
-        values.append((day, float(days)))
-    return values
+        row = (day, float(days))
+        if lact == 0:
+            heifers.append(row)
+        elif lact > 0:
+            cows.append(row)
+    return heifers, cows
 
 
 def _fresh_lookup(freshes: list[CowEvent]) -> dict[tuple[str, str, dt.date], CowEvent]:
@@ -364,7 +398,7 @@ def _birth_kind(birth: HerdBirth) -> str:
 
 def _in_section(birth: HerdBirth, section: str) -> bool:
     kind = _birth_kind(birth)
-    farm = str(birth.farm or "")
+    farm = calf_tile_farm(str(birth.farm or ""))
     if section == "dairy":
         return kind == CATEGORY_DAIRY
     return kind == CATEGORY_BEEF and farm == section
@@ -450,7 +484,7 @@ def _section_tiles(
             by_tech[name].append((born, weight))
 
     matched = list(freshes.values())
-    close_up = _days_in_close_up(matched, grouped)
+    close_up_heifers, close_up_cows = _days_in_close_up(matched, grouped)
     yields: list[tuple[dt.date, float]] = []
     scores: list[tuple[dt.date, float]] = []
     for fresh in matched:
@@ -464,12 +498,15 @@ def _section_tiles(
         if dcol is not None:
             scores.append((day, dcol))
 
-    def close_title(days: int, average: float, count: int) -> str:
-        noun = "cow" if count == 1 else "cows"
-        return (
-            f"Average days in the pen at freshening for the {count} {noun} "
-            f"who calved in the last {days} days ({average:g})."
-        )
+    def close_title(singular: str, plural: str):
+        def filled(days: int, average: float, count: int) -> str:
+            noun = singular if count == 1 else plural
+            return (
+                f"Average days in the pen at freshening for the {count} {noun} "
+                f"who calved in the last {days} days ({average:g})."
+            )
+
+        return filled
 
     def yield_title(days: int, average: float, count: int) -> str:
         noun = "fresh" if count == 1 else "freshes"
@@ -495,13 +532,24 @@ def _section_tiles(
     tiles: dict[str, Any] = {}
     tiles.update(
         _tile(
-            close_up,
-            metric=_CLOSE_UP,
+            close_up_heifers,
+            metric=_CLOSE_UP_HEIFERS,
+            today=today,
+            decimals=1,
+            empty_7="No days in close up stored for heifers who calved in the last 7 days.",
+            empty_30="No days in close up stored for heifers who calved in the last 30 days.",
+            filled=close_title("heifer", "heifers"),
+        )
+    )
+    tiles.update(
+        _tile(
+            close_up_cows,
+            metric=_CLOSE_UP_COWS,
             today=today,
             decimals=1,
             empty_7="No days in close up stored for cows who calved in the last 7 days.",
             empty_30="No days in close up stored for cows who calved in the last 30 days.",
-            filled=close_title,
+            filled=close_title("cow", "cows"),
         )
     )
     tiles.update(
