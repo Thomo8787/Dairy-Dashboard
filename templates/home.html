@@ -267,6 +267,24 @@
         <canvas id="home-bactoscan-chart" aria-label="Daily BactoScan by farm for the last seven days"></canvas>
       </div>
     </div>
+    <div class="home-bactoscan-chart-card home-ecm-chart-card">
+      <div class="home-bactoscan-chart-head">
+        <h3>ECM by day</h3>
+        <a class="home-bactoscan-chart-link" href="{{ url_for('milk_quality_milk_per_cow') }}">Open Milk per Cow</a>
+      </div>
+      <div class="home-ecm-chart-toolbar">
+        <label class="home-ecm-date">From
+          <input type="date" id="home-ecm-from" aria-label="ECM from date">
+        </label>
+        <label class="home-ecm-date">To
+          <input type="date" id="home-ecm-to" aria-label="ECM to date">
+        </label>
+      </div>
+      <div class="home-bactoscan-chart-wrap">
+        <canvas id="home-ecm-chart" aria-label="Daily energy-corrected milk by farm"></canvas>
+      </div>
+      <div class="home-ecm-chart-key" id="home-ecm-chart-key" role="group" aria-label="Farms to show"></div>
+    </div>
   </section>
   {% endif %}
 
@@ -1047,6 +1065,10 @@
   const farmBlocks = Array.from(root.querySelectorAll("[data-production-farm]"));
   const FARM_COLORS = {{ farm_chart_colors | tojson }};
   let bactoscanChart = null;
+  let ecmChart = null;
+  let ecmChartPayload = null;
+  const ecmSelectedFarms = new Set();
+  let ecmFarmsReady = false;
 
   function fmtInt(value) {
     const n = Number(value);
@@ -1270,6 +1292,183 @@
     });
   }
 
+  function isoDate(value) {
+    return String(value || "").slice(0, 10);
+  }
+
+  function addDaysIso(iso, days) {
+    const d = new Date(iso + "T00:00:00");
+    if (Number.isNaN(d.getTime())) return iso;
+    d.setDate(d.getDate() + days);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
+  function ecmRangeBounds(chartPayload) {
+    const dates = (chartPayload && chartPayload.dates) || [];
+    if (!dates.length) return { min: "", max: "", from: "", to: "" };
+    const min = dates[0];
+    const max = dates[dates.length - 1];
+    const defaultDays = Number(chartPayload.default_days) || 30;
+    let from = addDaysIso(max, -(defaultDays - 1));
+    if (from < min) from = min;
+    return { min, max, from, to: max };
+  }
+
+  function selectedEcmRange(chartPayload) {
+    const bounds = ecmRangeBounds(chartPayload);
+    const fromInput = document.getElementById("home-ecm-from");
+    const toInput = document.getElementById("home-ecm-to");
+    let from = isoDate(fromInput && fromInput.value) || bounds.from;
+    let to = isoDate(toInput && toInput.value) || bounds.to;
+    if (bounds.min && from < bounds.min) from = bounds.min;
+    if (bounds.max && to > bounds.max) to = bounds.max;
+    if (from && to && from > to) {
+      const swap = from;
+      from = to;
+      to = swap;
+    }
+    if (fromInput && from) fromInput.value = from;
+    if (toInput && to) toInput.value = to;
+    return { from, to };
+  }
+
+  function renderEcmKey(farms) {
+    const key = document.getElementById("home-ecm-chart-key");
+    if (!key) return;
+    key.replaceChildren();
+    farms.forEach((farm) => {
+      const label = document.createElement("label");
+      label.className = "home-ecm-chart-key-item";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = farm;
+      box.checked = ecmSelectedFarms.has(farm);
+      box.addEventListener("change", () => {
+        if (box.checked) ecmSelectedFarms.add(farm);
+        else ecmSelectedFarms.delete(farm);
+        renderEcmChart(ecmChartPayload || {});
+      });
+      const swatch = document.createElement("span");
+      swatch.className = "home-ecm-chart-swatch";
+      swatch.style.background = FARM_COLORS[farm] || "#555";
+      const text = document.createElement("span");
+      text.textContent = farm;
+      label.append(box, swatch, text);
+      key.append(label);
+    });
+  }
+
+  function renderEcmChart(chartPayload) {
+    const canvas = document.getElementById("home-ecm-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    ecmChartPayload = chartPayload || {};
+    if (ecmChart) {
+      ecmChart.destroy();
+      ecmChart = null;
+    }
+    const dates = (chartPayload && chartPayload.dates) || [];
+    const series = (chartPayload && chartPayload.series) || {};
+    const farms = Object.keys(series);
+    if (!dates.length || !farms.length) {
+      renderEcmKey([]);
+      return;
+    }
+    if (!ecmFarmsReady) {
+      farms.forEach((farm) => ecmSelectedFarms.add(farm));
+      ecmFarmsReady = true;
+    }
+    const bounds = ecmRangeBounds(chartPayload);
+    const fromInput = document.getElementById("home-ecm-from");
+    const toInput = document.getElementById("home-ecm-to");
+    if (fromInput) {
+      fromInput.min = bounds.min;
+      fromInput.max = bounds.max;
+      if (!fromInput.value) fromInput.value = bounds.from;
+    }
+    if (toInput) {
+      toInput.min = bounds.min;
+      toInput.max = bounds.max;
+      if (!toInput.value) toInput.value = bounds.to;
+    }
+    const range = selectedEcmRange(chartPayload);
+    const indexes = [];
+    dates.forEach((day, index) => {
+      if (day >= range.from && day <= range.to) indexes.push(index);
+    });
+    const visibleDates = indexes.map((index) => dates[index]);
+    const datasets = farms
+      .filter((farm) => ecmSelectedFarms.has(farm))
+      .map((farm) => {
+        const color = FARM_COLORS[farm] || "#555";
+        const values = series[farm] || [];
+        return {
+          label: farm,
+          data: indexes.map((index) => values[index]),
+          borderColor: color,
+          backgroundColor: color,
+          tension: 0.35,
+          spanGaps: true,
+          pointRadius: 3,
+          borderWidth: 2,
+        };
+      });
+    renderEcmKey(farms);
+    ecmChart = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels: visibleDates.map(formatDateLabel),
+        datasets,
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title(items) {
+                const idx = items[0] && items[0].dataIndex;
+                return visibleDates[idx] || "";
+              },
+              label(item) {
+                const value = item.parsed && item.parsed.y;
+                if (value === null || value === undefined || Number.isNaN(value)) {
+                  return `${item.dataset.label}: —`;
+                }
+                return `${item.dataset.label}: ${Number(value).toLocaleString("en-GB", {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                })}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 },
+          },
+          y: {
+            title: { display: true, text: "ECM (kg/cow)" },
+          },
+        },
+      },
+    });
+  }
+
+  function bindEcmDateRange() {
+    ["home-ecm-from", "home-ecm-to"].forEach((id) => {
+      const input = document.getElementById(id);
+      if (!input || input.dataset.bound === "1") return;
+      input.dataset.bound = "1";
+      input.addEventListener("change", () => renderEcmChart(ecmChartPayload || {}));
+    });
+  }
+
   const MILK_PER_COW_HREF = {{ url_for('milk_quality_milk_per_cow') | tojson }};
   const MILK_PER_COW_METRICS = new Set([
     "milk_per_cow", "cows_in_milk", "butterfat_pct", "protein_pct", "bactoscan", "scc",
@@ -1337,6 +1536,8 @@
         });
       });
       renderBactoscanChart(data.bactoscan_chart || {});
+      bindEcmDateRange();
+      renderEcmChart(data.ecm_chart || {});
       if (window.setHomeIssues) window.setHomeIssues("milk", data.issues || []);
     } catch (_err) {
       markError();

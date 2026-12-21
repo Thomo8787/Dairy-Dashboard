@@ -32,6 +32,8 @@ _SHORT_WINDOW_DAYS = 7
 _LONG_WINDOW_DAYS = 30
 _BACTOSCAN_HEADLINE_DAYS = 3
 _COWS_IN_MILK_DAYS = 30
+_ECM_CHART_DAYS = 366
+_ECM_DEFAULT_DAYS = 30
 # These farms normally collect twice a day. A single load counts only when its
 # volume is close to the recent daily average (a full once-a-day collection).
 _TWO_COLLECTION_FARMS = frozenset({"COF", "BNK"})
@@ -354,6 +356,74 @@ def _build_quality_chart(
     }
 
 
+def _daily_milk_for_ecm(
+    farm: str,
+    point: dict[str, Any] | None,
+    points: list[dict[str, Any]],
+    day: dt.date,
+) -> float | None:
+    """That day's milk per cow, using the same two-collection rule as the tile."""
+    if point is None or point.get("litres_per_cow") is None:
+        return None
+    if farm in _TWO_COLLECTION_FARMS:
+        daily_average = _metric_window(
+            points,
+            key="volume_litres",
+            days=_SHORT_WINDOW_DAYS,
+            dp=0,
+            window_end=day,
+            as_int=True,
+        )["value"]
+        if not _counts_for_milk_per_cow(point, daily_average):
+            return None
+    try:
+        return float(point["litres_per_cow"])
+    except (TypeError, ValueError):
+        return None
+
+
+def _build_ecm_chart(
+    trend: dict[str, list[dict[str, Any]]],
+    *,
+    window_end: dt.date,
+    days: int = _ECM_CHART_DAYS,
+) -> dict[str, Any]:
+    """Daily energy-corrected milk per cow for each farm.
+
+    ECM uses that day's milk per cow, fat %, and protein %:
+    ECM = milk × (0.383 × fat % + 0.242 × protein % + 0.7832) / 3.1138.
+    """
+    start = window_end - dt.timedelta(days=days - 1)
+    dates = [start + dt.timedelta(days=offset) for offset in range(days)]
+
+    series: dict[str, list[float | None]] = {}
+    for farm in HERD_FARM_OPTIONS:
+        points = list(trend.get(farm) or [])
+        points_by_date: dict[dt.date, dict[str, Any]] = {}
+        for point in points:
+            day = _parse_day(point.get("date"))
+            if day is None or day < start or day > window_end:
+                continue
+            points_by_date[day] = point
+        values: list[float | None] = []
+        for day in dates:
+            point = points_by_date.get(day)
+            milk = _daily_milk_for_ecm(farm, point, points, day)
+            fat = None if point is None else point.get("butterfat_pct")
+            protein = None if point is None else point.get("protein_pct")
+            values.append(energy_corrected_milk(milk, fat, protein))
+        series[farm] = values
+
+    return {
+        "dates": [d.isoformat() for d in dates],
+        "series": series,
+        "metric": "ecm_per_cow",
+        "window_days": days,
+        "default_days": _ECM_DEFAULT_DAYS,
+        "completed_through": window_end.isoformat(),
+    }
+
+
 def _mean_calendar_days(
     daily: dict[dt.date, int | None],
     *,
@@ -468,7 +538,8 @@ def get_production_summary(*, as_of: dt.date | None = None) -> dict[str, Any]:
     """
     today = as_of or _uk_today()
     completed_through = today - dt.timedelta(days=1)
-    date_from = completed_through - dt.timedelta(days=_LOOKBACK_PAD_DAYS)
+    lookback_days = max(_LOOKBACK_PAD_DAYS, _ECM_CHART_DAYS - 1)
+    date_from = completed_through - dt.timedelta(days=lookback_days)
     payload = list_nml_results(
         farms=list(HERD_FARM_OPTIONS),
         date_from=date_from,
@@ -539,4 +610,5 @@ def get_production_summary(*, as_of: dt.date | None = None) -> dict[str, Any]:
         "milk_temp_days": _build_quality_chart(
             trend, window_end=completed_through, key="temp_c", days=4, dp=1
         ),
+        "ecm_chart": _build_ecm_chart(trend, window_end=completed_through),
     }

@@ -102,7 +102,12 @@ _ISSUES = [
     }
 ]
 _SEMEN = {"count": 12, "status": "unknown"}
-_MILK = {"farms": [], "issues": [], "collection_issues": "missing-weighbridge"}
+_MILK = {
+    "farms": [],
+    "issues": [],
+    "collection_issues": "missing-weighbridge",
+    "ecm_chart": {"dates": [], "series": {}},
+}
 
 
 class StoredHerdTilesTests(unittest.TestCase):
@@ -232,6 +237,7 @@ class StoredHerdTilesTests(unittest.TestCase):
             ],
             "issues": [],
             "collection_issues": "missing-weighbridge",
+            "ecm_chart": {"dates": [], "series": {}},
         }
         with get_session() as db:
             db.add(

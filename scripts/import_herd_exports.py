@@ -43,10 +43,9 @@ def main(argv: list[str] | None = None) -> int:
     print(format_herd_import_summary(result))
     failures = herd_import_failures(result)
     try:
-        from services.home_tiles import refresh_home_tiles
+        from services.home_tiles import save_home_after_herd_import
 
-        with get_session() as session:
-            refresh_home_tiles(session, parts="herd")
+        save_home_after_herd_import()
     except Exception:
         logging.exception("Could not save Home herd tiles after the herd import")
     if failures:

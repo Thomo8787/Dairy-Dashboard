@@ -39,6 +39,7 @@ def _production_snapshot() -> dict:
         ],
         "issues": [],
         "collection_issues": "missing-weighbridge",
+        "ecm_chart": {"dates": [], "series": {}},
     }
 
 
