@@ -95,6 +95,9 @@
     {% endfor %}
   </div>
   {% endfor %}
+  <div class="health-display" data-health-screen="calving-yard" hidden>
+    <a class="home-screen-btn" href="{{ url_for('calving_yard_technicians') }}">Technicians</a>
+  </div>
   {% endif %}
   </div>
   {% endif %}
@@ -546,9 +549,6 @@
     </div>
   </section>
   <section class="home-section home-health-screen" id="home-calving-yard" aria-label="Calving Yard" hidden>
-    <div class="calving-yard-toolbar">
-      <a class="btn" href="{{ url_for('calving_yard_technicians') }}">Technicians</a>
-    </div>
     {% macro calving_yard_tiles(section, farm, prefix) %}
     <div class="home-widgets" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %}>
       <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="days_in_close_up_heifers" data-neutral="1" data-decimals="1" aria-label="{{ prefix }}Heifers days in close up">

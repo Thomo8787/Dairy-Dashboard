@@ -762,6 +762,8 @@ html.is-pwa .pwa-refresh {
 
 .home-screen-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
   border: 1px solid var(--line);
   background: #fff;
   color: #1e3a5f;
@@ -773,6 +775,7 @@ html.is-pwa .pwa-refresh {
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .home-screen-btn.is-selected {
@@ -794,6 +797,7 @@ html.is-pwa .pwa-refresh {
    tabs and Count / % / Both. Those three stay on the right, in the same
    place as Youngstock Health. With the period pair hidden, the figure
    buttons keep margin-left: auto and sit on the right by themselves.
+   Calving Yard puts Technicians in that same right-hand place.
    Production and Fertility have no period pair, so the row stays the tabs. */
 .home-screen-row:has(> .health-period:not([hidden])) > .health-period {
   flex: 1 0 auto;
@@ -1353,10 +1357,6 @@ html.is-pwa .pwa-refresh {
 
 .home-farm-line {
   margin-top: 0.85rem;
-}
-
-.calving-yard-toolbar {
-  margin: 0 0 0.85rem;
 }
 
 .calving-yard-technicians-back {
