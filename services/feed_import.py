@@ -1364,13 +1364,35 @@ def _dmi_group_view(group_id: str, label: str, pens: list[dict[str, Any]]) -> di
 def _dmi_groups(buckets: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     from services.feed_rations import DISPLAY_ORDER, _GROUP_LABELS
 
-    # _GROUP_LABELS includes Dry Cows and Pre-Mixes. Those headings are not
-    # in RATION_GROUPS, and a pen in either group used to raise KeyError.
+    # Same headings as Feed %'s, except Pre-Mixes. Those pens are filed in
+    # the group they would have without that rule, so they still appear.
     return [
         _dmi_group_view(group_id, _GROUP_LABELS[group_id], buckets[group_id])
         for group_id in DISPLAY_ORDER
-        if buckets.get(group_id)
+        if group_id != "pre-mixes" and buckets.get(group_id)
     ]
+
+
+def _dmi_rations_by_pen(db: Session) -> dict[str, list[str]]:
+    """Current Feed % ration names for each pen, keyed by pen name."""
+    rations: dict[str, list[str]] = {}
+    for record in db.scalars(select(FeedRateRecord)).all():
+        key = (record.group_name or "").strip().casefold()
+        ration = (record.ration_name or "").strip()
+        if not key or not ration:
+            continue
+        names = rations.setdefault(key, [])
+        if ration not in names:
+            names.append(ration)
+    return rations
+
+
+def _dmi_group_for_pen(pen_name: str | None, rations_by_pen: dict[str, list[str]]) -> str:
+    from services.feed_rations import classify_dmi_ration, dmi_group_rank
+
+    rations = rations_by_pen.get((pen_name or "").strip().casefold()) or [None]
+    groups = [classify_dmi_ration(ration, pen_name) for ration in rations]
+    return min(groups, key=dmi_group_rank)
 
 
 def _dmi_records_for_gauges(db: Session, *, today: dt.date) -> list[FeedDmiRecord]:
@@ -1411,19 +1433,21 @@ def feed_dmi_report(
     selected_group: str | None = None,
     selected_farm: str | None = None,
 ) -> dict[str, Any]:
-    """Gauge cards for dry matter intake, grouped like Feed Rations.
+    """Gauge cards for dry matter intake, grouped like Feed %'s.
 
     The centre number is kg per cow on the last day that has a figure. The
     number under it is the average of the last 30 days that have a figure.
     December is included when those days are in December. There is no target.
-    Farm sections use the farm named in the pen (Bank is BNK, CO is COF,
-    Parkes is PRK, SFR is SFR, ALH is ALH).
+    Headings match Feed %'s, including In Calf Heifers, except there is no
+    Pre-Mixes group. Farm sections use the farm named in the pen (Bank is
+    BNK, CO is COF, Parkes is PRK, SFR is SFR, ALH is ALH).
     """
     from services.farms import HERD_FARM_OPTIONS
-    from services.feed_rations import classify_ration, farm_code_from_pen
+    from services.feed_rations import farm_code_from_pen
 
     on_date = today or uk_today()
     records = _dmi_records_for_gauges(db, today=on_date)
+    rations_by_pen = _dmi_rations_by_pen(db)
     pens: dict[str, dict[str, Any]] = {}
     for record in records:
         if record.dmi_kg_per_cow is None or record.intake_date is None:
@@ -1442,7 +1466,7 @@ def feed_dmi_report(
     herd_buckets: dict[str, list[dict[str, Any]]] = {}
     farm_buckets: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for pen in pens.values():
-        group_id = classify_ration(None, pen["name"])
+        group_id = _dmi_group_for_pen(pen["name"], rations_by_pen)
         herd_buckets.setdefault(group_id, []).append(pen)
         farm_code = farm_code_from_pen(pen["name"])
         if farm_code:

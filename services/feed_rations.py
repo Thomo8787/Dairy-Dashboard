@@ -162,12 +162,12 @@ def _ration_is_alh_fresh(ration_name: str | None) -> bool:
     return _contains(text, "alh") and _contains(text, "fresh")
 
 
-def _alh_fresh_pen(pen_name: str | None) -> bool:
+def _alh_fresh_pen(pen_name: str | None, *, allow_premix: bool = False) -> bool:
     """An ALH pen named FRESH is a milker, not its own group.
 
-    A premix that also says Fresh is not this pen.
+    A premix that also says Fresh is not this pen, unless Pre-Mixes is off.
     """
-    if _pen_is_premix(pen_name):
+    if _pen_is_premix(pen_name) and not allow_premix:
         return False
     text = _normalise(pen_name)
     if not text or not _contains(text, "fresh"):
@@ -175,7 +175,12 @@ def _alh_fresh_pen(pen_name: str | None) -> bool:
     return farm_code_from_pen(pen_name) == "ALH"
 
 
-def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
+def classify_ration(
+    ration_name: str | None,
+    pen_name: str | None,
+    *,
+    premix_group: bool = True,
+) -> str:
     """Pick the most specific heading named by the ration or the pen.
 
     A premix is Pre-Mixes even when the name also says Fresh, Heifer, or
@@ -183,8 +188,11 @@ def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
     In Calf Heifers. A Close Drys ration is Dry Cows even when the pen
     name does not say dry. The ALH Fresh ration, and an ALH pen that is
     only FRESH, are Milkers. There is no FRESH group.
+
+    Dry Matter Intake passes premix_group=False so those pens stay in the
+    heading they would have without the Pre-Mixes rule.
     """
-    if (
+    if premix_group and (
         _name_is_premix(ration_name)
         or _name_is_premix(pen_name)
         or _is_caustic_wheat(ration_name)
@@ -201,10 +209,31 @@ def classify_ration(ration_name: str | None, pen_name: str | None) -> str:
     if not found:
         if _ration_is_close_drys(ration_name):
             return "dry-cows"
-        if _ration_is_alh_fresh(ration_name) or _alh_fresh_pen(pen_name):
+        if _ration_is_alh_fresh(ration_name) or _alh_fresh_pen(
+            pen_name, allow_premix=not premix_group
+        ):
             return "milkers"
-        return _other_group_from_pen(pen_name) or "other"
+        other = _other_group_from_pen(pen_name)
+        if other == "pre-mixes" and not premix_group:
+            other = None
+        return other or "other"
     return min(found, key=lambda group_id: _GROUP_ORDER[group_id])
+
+
+def classify_dmi_ration(ration_name: str | None, pen_name: str | None) -> str:
+    """Feed %'s heading for one Dry Matter Intake pen, without Pre-Mixes."""
+    return classify_ration(ration_name, pen_name, premix_group=False)
+
+
+def dmi_group_rank(group_id: str) -> int:
+    """Most specific Feed % heading first, so a pen on two rations keeps one tile."""
+    if group_id == "in-calf-heifers":
+        return -1
+    if group_id in _GROUP_ORDER:
+        return _GROUP_ORDER[group_id]
+    if group_id == "dry-cows":
+        return len(_GROUP_ORDER)
+    return len(_GROUP_ORDER) + 1
 
 
 def gauge_tone(percent: float | None) -> str:
