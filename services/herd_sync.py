@@ -101,10 +101,9 @@ def start_herd_import_job(*, force: bool = False) -> tuple[bool, str]:
                 result = import_herd_exports(session, force=force)
             summary = format_herd_import_summary(result)
             try:
-                from services.home_tiles import refresh_home_tiles
+                from services.home_tiles import save_home_after_herd_import
 
-                with get_session() as session:
-                    refresh_home_tiles(session, parts="herd")
+                save_home_after_herd_import()
             except Exception:
                 logger.exception("Could not save Home herd tiles after the herd import")
             with _job_lock:

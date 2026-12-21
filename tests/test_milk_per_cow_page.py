@@ -230,7 +230,15 @@ class MilkPerCowPageTests(unittest.TestCase):
         html = self._page("/")
         for farm in FARMS:
             self.assertIn(
-                f'<a href="/milk-quality/milk-per-cow?farm={farm}" class="home-widget status-loading is-milk-ecm" data-metric="milk_per_cow"',
+                f'<div class="home-widget status-loading is-milk-ecm" data-metric="milk_per_cow"',
+                html,
+            )
+            self.assertIn(
+                f'class="milk-ecm-hit milk-ecm-hit-milk" href="/milk-quality/milk-per-cow?farm={farm}"',
+                html,
+            )
+            self.assertIn(
+                'class="milk-ecm-hit milk-ecm-hit-ecm" href="#home-ecm-chart-card"',
                 html,
             )
             for metric in ("cows_in_milk", "butterfat_pct", "protein_pct", "bactoscan", "scc"):

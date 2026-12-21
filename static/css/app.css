@@ -1099,6 +1099,113 @@ html.is-pwa .pwa-refresh {
   height: 480px;
 }
 
+.home-ecm-chart-card {
+  margin: 1.1rem 0 0;
+  padding: 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.home-ecm-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.home-ecm-chart-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.home-ecm-chart-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.home-ecm-chart-btn {
+  border: 1px solid var(--line);
+  background: #f3f4f6;
+  color: var(--muted);
+  border-radius: 6px;
+  width: 1.9rem;
+  height: 1.9rem;
+  line-height: 1;
+  font-size: 1rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.home-ecm-chart-btn:hover {
+  background: #e5e7eb;
+  color: var(--text);
+}
+
+.home-ecm-chart-wrap {
+  position: relative;
+  height: 240px;
+}
+
+.home-ecm-chart-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.65rem 1rem;
+  margin: 0 0 0.65rem;
+}
+
+.home-ecm-date {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.home-ecm-date-label {
+  font-weight: 600;
+  min-width: 4.2rem;
+  color: #1e3a5f;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-ecm-date input[type="range"] {
+  width: 100%;
+}
+
+@media (max-width: 560px) {
+  .home-ecm-chart-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.home-ecm-chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem 0.9rem;
+  margin-top: 0.55rem;
+}
+
+.home-ecm-chart-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 11px;
+  color: #1e3a5f;
+  cursor: pointer;
+}
+
+.home-ecm-chart-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
 .home-farm-block + .home-farm-block {
   margin-top: 0.85rem;
 }
@@ -1210,8 +1317,25 @@ html.is-pwa .pwa-refresh {
    own half. ECM sits under the ECM figures, in the centre of the
    right half, with the same gap as between the two milk figures. */
 .home-production .home-widget.is-milk-ecm {
+  position: relative;
   padding-left: 0;
   padding-right: 0;
+}
+
+.home-production .milk-ecm-hit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  z-index: 1;
+}
+
+.home-production .milk-ecm-hit-milk {
+  left: 0;
+}
+
+.home-production .milk-ecm-hit-ecm {
+  right: 0;
 }
 
 .home-production .home-widget.is-milk-ecm .widget-title,

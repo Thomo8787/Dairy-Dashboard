@@ -145,6 +145,7 @@ class RoomDisplayTests(unittest.TestCase):
                     _milk_row("BNK", 12.3, 12.4, 8000, 8100),
                     _milk_row("COF", 95.5, 100.0, 1000, 1000),
                 ],
+                "ecm_chart": {"dates": [], "series": {}},
             },
         )
         _save(

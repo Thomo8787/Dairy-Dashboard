@@ -19,6 +19,7 @@ import app as dashboard  # noqa: E402
 from services.auth import create_user  # noqa: E402
 from services.database import init_db  # noqa: E402
 from services.production_summary import (  # noqa: E402
+    _build_ecm_chart,
     _bundle_for_days,
     energy_corrected_milk,
     get_production_summary,
@@ -114,6 +115,38 @@ class EnergyCorrectedMilkTests(unittest.TestCase):
             _ecm(bnk["d30"]["milk_per_cow"], bnk["d30"]["butterfat_pct"], bnk["d30"]["protein_pct"]),
         )
 
+    def test_daily_chart_uses_that_day_milk_fat_and_protein(self):
+        points = [
+            _point(_WINDOW_END - dt.timedelta(days=offset), milk=30.0 + offset * 0.1)
+            for offset in range(3)
+        ]
+        chart = _build_ecm_chart({"ALH": points}, window_end=_WINDOW_END, days=3)
+        self.assertEqual(chart["dates"][-1], _WINDOW_END.isoformat())
+        self.assertEqual(chart["default_days"], 30)
+        self.assertEqual(
+            chart["series"]["ALH"],
+            [
+                _ecm(30.2, 4.10, 3.30),
+                _ecm(30.1, 4.10, 3.30),
+                _ecm(30.0, 4.10, 3.30),
+            ],
+        )
+
+    def test_daily_chart_leaves_ecm_empty_when_fat_is_missing(self):
+        points = [_point(_WINDOW_END, fat=None)]
+        chart = _build_ecm_chart({"ALH": points}, window_end=_WINDOW_END, days=1)
+        self.assertEqual(chart["series"]["ALH"], [None])
+
+    def test_bnk_daily_ecm_skips_a_short_single_collection(self):
+        points = [
+            _point(_WINDOW_END - dt.timedelta(days=offset), milk=32.0, collections=2)
+            for offset in range(7)
+        ]
+        points[0] = _point(_WINDOW_END, milk=20.0, collections=1, cows=400)
+        chart = _build_ecm_chart({"BNK": points}, window_end=_WINDOW_END, days=7)
+        self.assertIsNone(chart["series"]["BNK"][-1])
+        self.assertEqual(chart["series"]["BNK"][-2], _ecm(32.0, 4.10, 3.30))
+
 
 class MilkEcmHomeTileTests(unittest.TestCase):
     @classmethod
@@ -140,7 +173,7 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         self.assertIn("d7.ecm_per_cow", html)
         self.assertIn("d30.ecm_per_cow", html)
         template = (_ROOT / "templates" / "home.html").read_text(encoding="utf-8")
-        milk = template.split('data-metric="milk_per_cow"', 1)[1].split("</a>", 1)[0]
+        milk = template.split('data-metric="milk_per_cow"', 1)[1].split('data-metric="cows_in_milk"', 1)[0]
         self.assertIn('class="widget-kicker">Milk / cow</p>', milk)
         self.assertIn('class="widget-title"', milk)
         self.assertIn('class="widget-sub"', milk)
@@ -155,14 +188,21 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         tag = milk.split('class="milk-ecm-tag"', 1)[1]
         self.assertIn(">ECM</span>", tag)
         self.assertNotIn(">Milk</span>", tag)
+        self.assertIn('class="milk-ecm-hit milk-ecm-hit-milk"', milk)
+        self.assertIn('class="milk-ecm-hit milk-ecm-hit-ecm"', milk)
+        self.assertIn('href="#home-ecm-chart-card"', milk)
+        self.assertIn('href="/milk-quality/milk-per-cow?farm=', html)
         styles = (_ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
         self.assertIn(
             ".home-production .home-widget.is-milk-ecm {\n"
+            "  position: relative;\n"
             "  padding-left: 0;\n"
             "  padding-right: 0;\n"
             "}",
             styles,
         )
+        self.assertIn(".home-production .milk-ecm-hit-milk", styles)
+        self.assertIn(".home-production .milk-ecm-hit-ecm", styles)
         tag_css = styles.split(".home-production .milk-ecm-tag {\n  flex: 0 0 auto;", 1)[1].split("}", 1)[0]
         self.assertNotIn("position: absolute;", tag_css)
         self.assertIn("font-size: 0.72rem;", tag_css)
@@ -177,6 +217,51 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         kicker_css = styles.split(".home-widget .widget-kicker {", 1)[1].split("}", 1)[0]
         self.assertIn("letter-spacing: 0.04em;", kicker_css)
         self.assertIn("font-weight: 700;", kicker_css)
+
+    def test_production_page_has_ecm_by_day_under_bactoscan(self):
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("BactoScan last 7 days", html)
+        self.assertIn(">ECM by day</h3>", html)
+        self.assertLess(html.index('id="home-bactoscan-chart"'), html.index('id="home-ecm-chart"'))
+        self.assertIn('id="home-ecm-from"', html)
+        self.assertIn('id="home-ecm-to"', html)
+        self.assertIn('type="range" id="home-ecm-from"', html)
+        self.assertIn('type="range" id="home-ecm-to"', html)
+        self.assertIn('id="home-ecm-chart-key"', html)
+        self.assertIn("data.ecm_chart", html)
+        self.assertNotIn('type="date" id="home-ecm-from"', html)
+        self.assertIn("chartjs-plugin-zoom@2.2.0", html)
+        template = (_ROOT / "templates" / "home.html").read_text(encoding="utf-8")
+        self.assertIn('box.type = "checkbox"', template)
+        self.assertIn("default_days", template)
+        self.assertIn("pointRadius: 0", template)
+        self.assertIn("formatEcmDateLabel", template)
+        styles = (_ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".home-ecm-chart-key-item", styles)
+        self.assertIn(".home-ecm-date input[type=\"range\"]", styles)
+        self.assertIn(".home-ecm-chart-wrap {\n  position: relative;\n  height: 240px;\n}", styles)
+
+    def test_collections_page_puts_ecm_after_protein_and_urea_last(self):
+        html = self.client.get("/milk-quality/collections").get_data(as_text=True)
+        self.assertEqual(html.count('class="chart-card"'), 8)
+        titles = [
+            "Milk / cow (L)",
+            "Butterfat (%)",
+            "Protein (%)",
+            "ECM / cow",
+            "SCC (x1000/ml)",
+            "BactoScan (x1000/ml)",
+            "Milk temp (°C)",
+            "Urea",
+        ]
+        positions = [html.index(f"<h3>{title}</h3>") for title in titles]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(html.index('id="chart-protein"'), html.index('id="chart-ecm"'))
+        self.assertLess(html.index('id="chart-temp"'), html.index('id="chart-urea"'))
+        self.assertIn('["chart-ecm", "ecm_per_cow", "ECM / cow", "ECM / cow"]', html)
+        self.assertIn("function energyCorrectedMilk", html)
+        self.assertIn("0.383 * fatN + 0.242 * proteinN + 0.7832", html)
+        self.assertIn('metric === "ecm_per_cow" ? ecmPoints(farm)', html)
 
 
 if __name__ == "__main__":

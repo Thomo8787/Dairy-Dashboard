@@ -4,9 +4,10 @@ The page reads these snapshots instead of rebuilding them on every visit.
 The 08:00 UTC job saves every tile after the herd file, Müller, and the
 morning NML mail. A herd import saves cows in milk, the Fertility and
 Health tiles, and the Issues list again. That same save writes the
-Youngstock SenseHub daily counts. Opening Home reads those snapshots.
-It computes a missing herd snapshot once, then reads it. An NML import
-saves the milk tiles again, including the 19:00 UTC run.
+Youngstock SenseHub daily counts, rebuilds Collections cow counts, and
+saves the milk tiles, including ECM by day. Opening Home reads those
+snapshots. It computes a missing herd snapshot once, then reads it. An
+NML import saves the milk tiles again, including the 19:00 UTC run.
 
 Each group is its own setting, so a milk save cannot wipe a herd save.
 """
@@ -124,6 +125,20 @@ def refresh_home_tiles(db: Session, *, parts: str = "all") -> None:
     logger.info("Saved Home tiles (%s)", parts)
 
 
+def save_home_after_herd_import() -> None:
+    """Save Home figures after a herd file upload.
+
+    Cow counts on Collections come from the herd file, so the table is
+    rebuilt before the milk tiles, including ECM by day.
+    """
+    from services.database import get_session
+    from services.nml_results import save_collections_table
+
+    save_collections_table()
+    with get_session() as session:
+        refresh_home_tiles(session, parts="all")
+
+
 def _compute(db: Session, name: str) -> dict[str, Any]:
     # Only the dairy-semen widget still fills itself in when no snapshot exists.
     # Cows in milk, Fertility, Health, and Issues wait for the herd import.
@@ -179,6 +194,12 @@ def _production_missing_ecm(payload: dict[str, Any]) -> bool:
     return False
 
 
+def _production_missing_ecm_chart(payload: dict[str, Any]) -> bool:
+    """True when a saved milk snapshot has no daily ECM series."""
+    chart = payload.get("ecm_chart")
+    return not isinstance(chart, dict) or "series" not in chart
+
+
 def stored_production_summary(db: Session) -> dict[str, Any]:
     found = _read(db, "production")
     # Snapshots saved before the Issues tab have no comment list. A snapshot
@@ -190,6 +211,7 @@ def stored_production_summary(db: Session) -> dict[str, Any]:
         or found.get("collection_issues") != "missing-weighbridge"
         or _production_missing_ave_days(found)
         or _production_missing_ecm(found)
+        or _production_missing_ecm_chart(found)
     ):
         _write(db, "production", get_production_summary())
         found = _read(db, "production")
