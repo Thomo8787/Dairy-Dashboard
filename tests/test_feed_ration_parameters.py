@@ -20,6 +20,7 @@ from services.database import (  # noqa: E402
     SessionLocal,
     init_db,
 )
+from services.feed_pages import clear_saved_feed_pages  # noqa: E402
 from services.feed_parameters import load_pen_bands  # noqa: E402
 from services.navigation import NAV_ITEMS  # noqa: E402
 
@@ -53,6 +54,7 @@ class FeedRationParameterTests(unittest.TestCase):
         try:
             db.query(FeedRateRecord).delete()
             db.query(FeedRationParameter).delete()
+            clear_saved_feed_pages(db)
             db.commit()
         finally:
             db.close()
