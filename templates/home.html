@@ -900,10 +900,10 @@
         tile.dataset.neutral = "1";
         tile.dataset.decimals = "1";
         tile.dataset.technician = row.name;
-        tile.setAttribute("aria-label", farm ? `Beef ${farm} birth weight ${row.name}` : `Dairy calves birth weight ${row.name}`);
+        tile.setAttribute("aria-label", farm ? `Beef ${farm} ${row.name} birth weight` : `Dairy calves ${row.name} birth weight`);
         const kicker = document.createElement("p");
         kicker.className = "widget-kicker";
-        kicker.textContent = row.name;
+        kicker.textContent = `${row.name} birth weight`;
         const title = document.createElement("p");
         title.className = "widget-title";
         title.title = "Average birth weight of calves matched to this technician in the last 7 days";

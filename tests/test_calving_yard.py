@@ -361,6 +361,61 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(beef["BNK"]["birth_weight"], 52.0)
         self.assertIsNone(beef["COF"]["birth_weight"])
 
+    def test_beef_close_up_and_technician_use_the_matched_fresh(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    farm="ALH",
+                    cow_id="401",
+                    etag="UK401",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=16),
+                    remark="F010T030",
+                )
+            )
+            db.add(
+                _event(
+                    farm="ALH",
+                    cow_id="401",
+                    etag="UK401",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    technician="Ann",
+                    pen="30",
+                )
+            )
+            db.add(
+                _event(
+                    farm="ALH",
+                    cow_id="401",
+                    etag="UK401",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="F030T001",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="b1",
+                    farm="ALH",
+                    category="Beef",
+                    cbrd=110,
+                    gndr="F",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=48,
+                    dam_id="401",
+                    dam_etag="UK401",
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        self.assertEqual(beef["ALH"]["days_in_close_up"], 14.0)
+        self.assertEqual(beef["ALH"]["days_in_close_up_avg_30"], 14.0)
+        self.assertEqual(beef["ALH"]["technicians"][0]["name"], "Ann")
+        self.assertEqual(beef["ALH"]["technicians"][0]["tech_birth_weight"], 48.0)
+        self.assertIsNone(tiles["dairy"]["days_in_close_up"])
+        self.assertEqual(tiles["dairy"]["technicians"], [])
+
     def test_a_saved_snapshot_without_calving_yard_is_filled_once(self):
         saved = {
             "gut_upset_codes": "cof-gutups",
@@ -519,6 +574,7 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn("Average Birth Weight", yard)
         self.assertIn("Calving Ease", yard)
         self.assertIn("Birth weight by Technician", yard)
+        self.assertIn("${row.name} birth weight", html)
         self.assertIn("last 7 days", yard)
         self.assertIn("last 30 days", yard)
         self.assertIn("90 days before the last 30 days", yard)
