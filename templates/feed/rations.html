@@ -171,6 +171,7 @@
       <input type="hidden" name="farm" value="{{ report.selected_farm }}">
     {% endif %}
     <button class="btn" type="submit">Refresh from Feedlync</button>
+    <a class="btn" href="{{ url_for('feed_rate') }}">Table by Ration</a>
   </form>
   <p class="feed-status" id="import-status" role="status"></p>
   {% if report.row_count %}
