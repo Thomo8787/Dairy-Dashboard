@@ -592,16 +592,18 @@ html.is-pwa .pwa-refresh {
 .home-widget .widget-sub.tone-green { color: #15803d; }
 .home-widget .widget-sub.tone-purple { color: #6d28d9; }
 
+/* Green and amber keep the Production pale fill and quiet border.
+   The title, kicker, and comparison line keep the state colour. */
 .home-widget.status-green {
-  background: #ecfdf5;
-  border-color: #6ee7b7;
+  background: #f8fafc;
+  border-color: var(--line);
 }
 .home-widget.status-green .widget-title { color: #166534; }
 .home-widget.status-green .widget-kicker { color: #15803d; }
 
 .home-widget.status-yellow {
-  background: #fffbeb;
-  border-color: #fcd34d;
+  background: #f8fafc;
+  border-color: var(--line);
 }
 .home-widget.status-yellow .widget-title { color: #92400e; }
 .home-widget.status-yellow .widget-kicker { color: #a16207; }
@@ -833,8 +835,8 @@ html.is-pwa .pwa-refresh {
   max-width: calc(13rem + 46rem + 8rem + 1.15rem + 1.15rem + 0.85rem + 0.85rem);
   margin: 0 0 0.75rem;
   padding: 0.65rem 0.85rem;
-  background: #fee2e2;
-  border: 1px solid #f87171;
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
   border-radius: 12px;
 }
 
@@ -898,26 +900,16 @@ html.is-pwa .pwa-refresh {
 }
 
 .home-issue.is-clear {
-  background: #ecfdf5;
-  border-color: #6ee7b7;
+  background: #f8fafc;
+  border-color: var(--line);
 }
 
 .home-issue.is-clear .home-issue-comment {
   color: #166534;
 }
 
-#home-issues .home-widget.status-green {
-  background: #d1fae5;
-  border-color: #34d399;
-}
-
 #home-issues .home-widget.status-green .widget-sub {
   color: #166534;
-}
-
-#home-issues .home-widget.status-red {
-  background: #fecaca;
-  border-color: #ef4444;
 }
 
 #home-issues .home-widget.status-red .widget-sub {
@@ -1369,6 +1361,15 @@ html.is-pwa .pwa-refresh {
 
 #home-calving-yard .home-widget[hidden] {
   display: none;
+}
+
+/* Neutral tiles on these tabs use the Production pale fill and border. */
+#home-fertility .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
+#home-health .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
+#home-youngstock-health .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
+#home-calving-yard .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple) {
+  background: #f8fafc;
+  border-color: var(--line);
 }
 
 #home-fertility .home-widget,
