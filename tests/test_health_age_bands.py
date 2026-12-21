@@ -28,6 +28,7 @@ from services.events_common import (  # noqa: E402
     filter_disease_episode_records,
     health_issues,
     youngstock_health_issues,
+    youngstock_health_by_farm,
 )
 from services.farms import HERD_FARM_OPTIONS  # noqa: E402
 
@@ -1637,6 +1638,13 @@ class BeefCalfSplitTests(unittest.TestCase):
             "/events/disease?farm=ALH&farm=BNK&disease=PNEU&stock=beef",
         )
         self.assertFalse(any(issue["farm"] == "BNK beef calves" for issue in issues))
+
+        with get_session() as db:
+            pages = youngstock_health_by_farm(db)
+        self.assertEqual(pages["ALH"]["calves"]["pneumonia"], 2)
+        self.assertEqual(pages["BNK"]["calves"]["pneumonia"], 0)
+        self.assertEqual(pages["COF"]["calves"]["pneumonia"], 2)
+        self.assertEqual(pages["ALH"]["beef"]["pneumonia"], 4)
 
     def test_calf_mortality_counts_from_day_1(self):
         def died(

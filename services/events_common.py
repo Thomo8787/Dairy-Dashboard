@@ -3884,13 +3884,13 @@ def _place_calf_count(
 ) -> str | None:
     """Count one calf episode on the dairy total or a beef farm set.
 
-    Returns ``dairy`` or the beef farm code. Dairy stays on the farm where
-    the event was recorded and is added up later. Beef recorded as BNK is
+    Returns ``dairy`` or the beef farm code. Dairy recorded as BNK is
+    stored on ALH and is added up later. Beef recorded as BNK is
     stored on ALH. An unclassified calf is not counted. The episode goes in
     the last 30 days, or in the 90 days before that.
     """
     if kind == "dairy":
-        bucket, key, placed = farm, metric, "dairy"
+        bucket, key, placed = calf_tile_farm(farm), metric, "dairy"
     elif kind == "beef":
         bucket = calf_tile_farm(farm)
         key = _BEEF_CALF_COUNT_KEY.get(metric)
@@ -4920,7 +4920,8 @@ def youngstock_health_by_farm(db: Session) -> dict[str, dict[str, Any]]:
 
     These are the same counts as the Home youngstock tiles. The Home tiles
     add dairy calves and youngstock across the herd. Here each farm keeps
-    its own. Beef recorded as BNK is on ALH, matching the beef tiles.
+    its own. A dairy calf or a beef animal recorded as BNK is on ALH.
+    Youngstock recorded as BNK stay on BNK.
     """
     today = dt.date.today()
     farms = list(HERD_FARM_OPTIONS)
@@ -5933,7 +5934,8 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
     or less, how many were repeats, and a pen that holds more than a quarter
     of the cases. Dairy calf scours and pneumonia follow the dairy calf tiles.
     Beef calf scours and pneumonia follow each beef farm set, with animals
-    recorded as BNK counted with ALH. A calf pneumonia note names a pen only
+    recorded as BNK counted with ALH. Unweighed calf pens recorded as BNK
+    are counted with ALH. A calf pneumonia note names a pen only
     when its incidence is about twice the average, and a dairy bull when his
     heifers are about twice the other bulls. A cow or youngstock pneumonia
     note still names a shared pen. Pneumonia notes keep repeat cases and

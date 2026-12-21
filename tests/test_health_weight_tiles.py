@@ -539,6 +539,31 @@ class UnweighedPenIssueTests(unittest.TestCase):
         )
         self.assertFalse(any(row["metric"] == "unweighed_pen" for row in self._issues()))
 
+    def test_bnk_unweighed_pens_are_counted_as_alh(self):
+        for index in range(6):
+            self._calf(f"bnk-101-{index}", "101", 90, farm="BNK")
+        for index in range(8):
+            self._calf(f"bnk-102-{index}", "102", 100, farm="BNK")
+        for index in range(5):
+            self._calf(f"bnk-103-{index}", "103", 110, farm="BNK")
+        self._calf("alh-101", "101", 95, farm="ALH")
+
+        issues = [issue for issue in self._issues() if issue["metric"] == "unweighed_pen"]
+        self.assertEqual(
+            [(issue["farm"], issue["label"], issue["value"]) for issue in issues],
+            [("ALH", "Pen 101", 7), ("ALH", "Pen 102", 8), ("ALH", "Pen 103", 5)],
+        )
+        self.assertFalse(any(issue["farm"] == "BNK" for issue in issues))
+
+    def test_bnk_pen_57_calves_are_counted_as_alh(self):
+        for index in range(6):
+            self._calf(f"bnk-57-{index}", "57", 40, farm="BNK")
+
+        issues = [issue for issue in self._issues() if issue["metric"] == "pen_57_unweighed"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["farm"], "ALH")
+        self.assertEqual(issues[0]["value"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

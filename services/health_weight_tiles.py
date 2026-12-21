@@ -26,6 +26,7 @@ in it is over 84 days and has no MEASURE after the birth date. A bull, a
 beef calf, and a cow are not in that group. Another issue is raised when
 more than 5 calves currently in pen 57 have no MEASURE in the 30 days up to
 and including today. Birth weight is not a weighing for either issue.
+Calves recorded as BNK are counted with ALH. There is no BNK calf issue.
 
 Youngstock are lactation 0 and over 3 months. The 5-8 month gain uses the
 latest MEASURE between 150 and 250 days of age, including both of those
@@ -61,6 +62,7 @@ from services.events_common import (
     _lact_number,
     _recorded_calf_kind,
     _rearing_age_band,
+    calf_tile_farm,
 )
 from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY
 
@@ -857,7 +859,7 @@ def unweighed_pen_issues(db: Session, today: dt.date | None = None) -> list[dict
     One issue per pen from 100 to 137 when every dairy female calf in it is
     over 84 days and has no MEASURE after the birth date. A separate issue
     when more than 5 calves in pen 57 have no MEASURE in the 30 days up to
-    and including today.
+    and including today. A calf recorded as BNK is counted with ALH.
     """
     today = today or dt.date.today()
     calves = _pen_calves(db)
@@ -964,7 +966,7 @@ def _pens_all_unweighed(
             continue
         if calf.pen < _DAIRY_HEIFER_PEN_MIN or calf.pen > _DAIRY_HEIFER_PEN_MAX:
             continue
-        grouped.setdefault((calf.farm, calf.pen), []).append(calf)
+        grouped.setdefault((calf_tile_farm(calf.farm), calf.pen), []).append(calf)
     issues: list[dict[str, Any]] = []
     for farm, pen in sorted(grouped):
         group = grouped[(farm, pen)]
@@ -1014,7 +1016,7 @@ def _pen_57_issue(
     if len(stale) <= _PEN_57_LIMIT:
         return None
     count = len(stale)
-    farms = sorted({calf.farm for calf in stale})
+    farms = sorted({calf_tile_farm(calf.farm) for calf in stale})
     farm = farms[0] if len(farms) == 1 else "Pen 57"
     return {
         "farm": farm,

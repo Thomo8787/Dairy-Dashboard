@@ -4,7 +4,8 @@ A farm display cycles that farm only: the production tiles, the fertility
 tiles, the cow health tiles, a 3-month milk graph, a 12-month fertility
 graph, youngstock, then a 6-month cow health graph. ALH skips youngstock.
 The other farms keep it, using the same counts as the Home tiles, kept on
-the farm. Beef recorded as BNK stays on ALH. Cow health shows the count and
+the farm. A dairy calf or a beef animal recorded as BNK stays on ALH.
+Youngstock recorded as BNK stay on BNK. Cow health shows the count and
 the percentage, with the usual average underneath. Mastitis replaces that
 percentage with cases per 100 cows: clinical cases over 12 months divided
 by the average number of milking cows, times 100. The 6-month health page
