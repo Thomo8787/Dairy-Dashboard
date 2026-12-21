@@ -1406,6 +1406,11 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn('data-farm="BNK"', opened)
         self.assertNotIn('data-pen="ALH High group"', opened)
         self.assertIn("Hide pens", opened.split('data-farm="BNK"', 1)[1])
+        self.assertIn('id="farm-BNK"', opened)
+        self.assertIn("/feed/rations?farm=ALH&amp;group=milkers#farm-ALH", page)
+        self.assertNotIn("#pens", page)
+        self.assertIn("/feed/rations#farm-BNK", opened)
+        self.assertNotIn("#pens", opened)
 
 
 class FeedRationGroupingTests(unittest.TestCase):
