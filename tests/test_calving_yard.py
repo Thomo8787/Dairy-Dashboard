@@ -680,6 +680,72 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(tiles["days_in_close_up_heifers_avg_30"], 14.0)
         self.assertIsNone(tiles["days_in_close_up_cows"])
 
+    def test_sfr_heifer_without_a_close_up_move_counts_from_edat(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    farm="SFR",
+                    cow_id="810",
+                    etag="UK810",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    lact=1,
+                    edat=_TODAY - dt.timedelta(days=16),
+                    pen="300",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="sfr-h-edat",
+                    farm="SFR",
+                    category="Beef",
+                    cbrd=110,
+                    gndr="F",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=36,
+                    dam_id="810",
+                    dam_etag="UK810",
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        self.assertEqual(beef["SFR"]["days_in_close_up_heifers"], 14.0)
+        self.assertEqual(beef["SFR"]["days_in_close_up_heifers_avg_30"], 14.0)
+        self.assertIsNone(beef["SFR"]["days_in_close_up_cows"])
+
+    def test_prk_heifer_without_a_close_up_move_counts_from_edat(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    farm="PRK",
+                    cow_id="811",
+                    etag="UK811",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    lact=1,
+                    edat=_TODAY - dt.timedelta(days=16),
+                    pen="200",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="prk-h-edat",
+                    farm="PRK",
+                    category="Beef",
+                    cbrd=110,
+                    gndr="F",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=36,
+                    dam_id="811",
+                    dam_etag="UK811",
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        self.assertEqual(beef["PRK"]["days_in_close_up_heifers"], 14.0)
+        self.assertEqual(beef["PRK"]["days_in_close_up_heifers_avg_30"], 14.0)
+        self.assertIsNone(beef["PRK"]["days_in_close_up_cows"])
+
     def test_cof_counts_days_in_pen_86(self):
         with get_session() as db:
             db.add(
@@ -1409,7 +1475,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                 }
             )
         )
-        self.assertFalse(
+        self.assertTrue(
             herd_summary_missing_calving_yard(
                 {
                     "calving_yard": {
@@ -1426,6 +1492,27 @@ class CalvingYardAverageTests(unittest.TestCase):
                         ],
                         "close_up_split": "lact-1",
                         "close_up_rule": "cof-heifer-edat",
+                    }
+                }
+            )
+        )
+        self.assertFalse(
+            herd_summary_missing_calving_yard(
+                {
+                    "calving_yard": {
+                        "dairy": {
+                            "days_in_close_up_heifers": None,
+                            "days_in_close_up_cows": None,
+                            "calving_ease": None,
+                        },
+                        "beef": [
+                            {"farm": "ALH"},
+                            {"farm": "COF"},
+                            {"farm": "SFR"},
+                            {"farm": "PRK"},
+                        ],
+                        "close_up_split": "lact-1",
+                        "close_up_rule": "heifer-edat",
                     }
                 }
             )
@@ -1465,7 +1552,7 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn("Heifers days in close up", yard)
         self.assertIn("Cows days in close up", yard)
         self.assertIn(
-            "COF heifers count a MOVE into pen 86 when they have one, otherwise EDAT until calving",
+            "SFR, PRK, and COF heifers count a MOVE into that farm's close-up pen when they have one, otherwise EDAT until calving",
             yard,
         )
         self.assertIn("COF counts pen 86", yard)
@@ -1534,7 +1621,7 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertIn("dairy", summary["calving_yard"])
         self.assertIn("technicians", summary["calving_yard"]["dairy"])
         self.assertEqual(summary["calving_yard"]["close_up_split"], "lact-1")
-        self.assertEqual(summary["calving_yard"]["close_up_rule"], "cof-heifer-edat")
+        self.assertEqual(summary["calving_yard"]["close_up_rule"], "heifer-edat")
         self.assertEqual(
             [row["farm"] for row in summary["calving_yard"]["beef"]],
             ["ALH", "COF", "SFR", "PRK"],

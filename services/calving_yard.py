@@ -12,17 +12,18 @@ days before it are included. A blank value is left out. A window with
 no stored value stays empty.
 
 Days in close up is the close-up stay. On SFR that stay is pens 309
-and 311. On PRK it is pen 207. On COF, Cherry Orchard, cows count
-pen 86. COF heifers who have a MOVE into pen 86 count that stay and
-ignore EDAT. COF heifers with no MOVE into pen 86 count from EDAT
-(entry date) until they freshen. A COF heifer stay over 40 days is
-left out. Days run from when she entered the first of those pens
-until she freshened. A move between those pens does not restart the
-clock. ALH and BNK keep the last-pen rule: the days in the pen she
-was in when she freshened. That pen is the from-pen of the first MOVE
-after the FRESH, or the to-pen of the last MOVE before it, or the PEN
-stored on the events. Days then run from the MOVE or TOCLOSE that put
-her in that pen.
+and 311. On PRK it is pen 207. On COF, Cherry Orchard, it is pen 86.
+Cows on those farms count that listed-pen stay. Heifers who have a
+MOVE into that farm's close-up pen count that stay and ignore EDAT.
+Heifers with no MOVE into the close-up pen count from EDAT (entry
+date) until they freshen. A heifer stay over 40 days is left out.
+Days run from when she entered the first of those pens until she
+freshened. A move between those pens does not restart the clock.
+ALH and BNK keep the last-pen rule: the days in the pen she was in
+when she freshened. That pen is the from-pen of the first MOVE after
+the FRESH, or the to-pen of the last MOVE before it, or the PEN stored
+on the events. Days then run from the MOVE or TOCLOSE that put her in
+that pen.
 The fresh is counted in a section when a calf in that section was born
 to that dam. Heifers are LACT 1. Cows are LACT above 1. Each group has
 its own tile, still the last 7 days over the last 30 days. A FRESH with
@@ -73,10 +74,9 @@ _CLOSE_UP_HEIFERS = "days_in_close_up_heifers"
 _CLOSE_UP_COWS = "days_in_close_up_cows"
 # Saved snapshots from the LACT 0 / LACT above 0 split are filled once.
 _CLOSE_UP_SPLIT = "lact-1"
-# Saved snapshots from the listed-pen close-up count are filled once.
-_CLOSE_UP_RULE = "cof-heifer-edat"
-_COF_HEIFER_MAX_DAYS = 40
-_COF_CLOSE_UP_PEN = 86
+# Saved snapshots from the COF-only heifer EDAT count are filled once.
+_CLOSE_UP_RULE = "heifer-edat"
+_HEIFER_MAX_DAYS = 40
 # Close-up pens whose stay is counted as one spell. ALH and BNK keep
 # the last-pen rule.
 _CLOSE_UP_PENS: dict[str, frozenset[int]] = {
@@ -414,8 +414,12 @@ def _event_edat(fresh: CowEvent, history: list[CowEvent]) -> dt.date | None:
     return None
 
 
-def _moved_to_pen(fresh: CowEvent, history: list[CowEvent], pen: int) -> bool:
-    """True when a MOVE remark puts her in this pen on or before the FRESH."""
+def _moved_to_close_up(
+    fresh: CowEvent,
+    history: list[CowEvent],
+    pens: frozenset[int],
+) -> bool:
+    """True when a MOVE remark puts her in one of these pens on or before the FRESH."""
     fresh_day = fresh.event_date
     if fresh_day is None:
         return False
@@ -428,7 +432,7 @@ def _moved_to_pen(fresh: CowEvent, history: list[CowEvent], pen: int) -> bool:
         if _event_name(row.event) != "MOVE":
             continue
         moved = _move_pens(row.remark)
-        if moved is not None and moved[1] == pen:
+        if moved is not None and moved[1] in pens:
             return True
     return False
 
@@ -459,12 +463,11 @@ def _days_in_close_up(
         if lact is None:
             continue
         history = _cow_history(grouped, str(fresh.farm or ""), fresh.cow_id, fresh.etag)
-        farm = _farm_code(fresh.farm)
         close_up = _close_up_pens(fresh.farm)
-        if farm == "COF" and lact == 1:
-            if _moved_to_pen(fresh, history, _COF_CLOSE_UP_PEN):
-                pens = close_up or frozenset({_COF_CLOSE_UP_PEN})
-                entered = _entered_close_up(fresh, history, pens)
+        heifer_edat = lact == 1 and close_up is not None
+        if close_up is not None and heifer_edat:
+            if _moved_to_close_up(fresh, history, close_up):
+                entered = _entered_close_up(fresh, history, close_up)
             else:
                 entered = _event_edat(fresh, history)
         elif close_up is not None:
@@ -479,7 +482,7 @@ def _days_in_close_up(
         days = (day - entered).days
         if days < 0:
             continue
-        if farm == "COF" and lact == 1 and days > _COF_HEIFER_MAX_DAYS:
+        if heifer_edat and days > _HEIFER_MAX_DAYS:
             continue
         row = (day, float(days))
         if lact == 1:
@@ -660,17 +663,20 @@ def _section_tiles(
     def close_title(singular: str, plural: str, *, heifers: bool):
         def filled(days: int, average: float, count: int) -> str:
             noun = singular if count == 1 else plural
-            cof = (
-                "COF heifers count a MOVE into pen 86 when they have one, "
-                "otherwise EDAT until calving, and a stay over 40 days is left out. "
+            listed = (
+                "SFR, PRK, and COF heifers count a MOVE into that farm's "
+                "close-up pen when they have one, otherwise EDAT until calving, "
+                "and a stay over 40 days is left out. "
                 if heifers
-                else "COF counts pen 86. "
+                else (
+                    "SFR counts pens 309 and 311 from the first of those pens. "
+                    "PRK counts pen 207. COF counts pen 86. "
+                )
             )
             return (
                 f"Average days in close up for the {count} {noun} "
                 f"who calved in the last {days} days ({average:g}). "
-                f"SFR counts pens 309 and 311 from the first of those pens. "
-                f"PRK counts pen 207. {cof}"
+                f"{listed}"
                 f"ALH and BNK count days in the pen at freshening."
             )
 
