@@ -69,6 +69,116 @@ def _dairy(tiles: dict) -> dict:
     return tiles["dairy"]
 
 
+def _saved_trait(metric: str, label: str, name: str, value: float, avg_30: float) -> dict:
+    return {
+        "metric": metric,
+        "label": label,
+        "rows": [
+            {
+                "name": name,
+                "value": value,
+                "avg_30": avg_30,
+                "title": f"{name} {label}",
+                "avg_title": f"{name} {label} 30 days",
+            }
+        ],
+    }
+
+
+def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> dict:
+    traits = technician_traits if technician_traits is not None else []
+    beef = [
+        {
+            "farm": farm,
+            "days_in_close_up_heifers": None,
+            "days_in_close_up_cows": None,
+            "calving_ease": None,
+            "technicians": [],
+            "technician_traits": [],
+        }
+        for farm in ("ALH", "COF", "SFR", "PRK")
+    ]
+    return {
+        "gut_upset_codes": "cof-gutups",
+        "farms": [
+            {
+                "farm": "ALH",
+                "retained_placenta_12_month": 0,
+                "discharge_12_month": 0,
+                "heifer_metritis_12_month": 0,
+                "pregnancy_rate": 32,
+                "pregnancy_rate_12_month": 31,
+                "pregnancy_rate_12_month_title": "12-month pregnancy rate",
+                "heat_detection": 69.33,
+                "heat_detection_title": (
+                    "Average of the last 3 complete 21-day heat detection rates"
+                ),
+                "conception_rate": 41,
+                "services": 80,
+                "days_to_first_service": 72,
+                "days_open": 110,
+                "in_calf_100": 48,
+                "not_in_calf_200": 12,
+                "mortality": 2,
+                "mastitis": 3,
+                "tai_services": 0,
+                "cows": 400,
+                "mastitis_per_100": 18.2,
+                "mortality_pct": 0.5,
+            }
+        ],
+        "youngstock": {
+            "conception_rate": 55,
+            "embryo_conception_rate": 48,
+            "mortality": 1,
+            "certs": 1,
+            "scours": 1,
+            "pneumonia": 1,
+            "da": 0,
+            "dlwg_6": 0.8,
+            "dlwg_11": 0.7,
+            "under_390": 1,
+            "calved_in": 80,
+            "calved_in_24_36": 75,
+            "sensehub": 11,
+            "animals": 30,
+            "dnb_pct": 1.0,
+        },
+        "calves": {
+            "scours": 4,
+            "pneumonia": 2,
+            "growth": 0.9,
+            "unweighed": 0,
+            "animals": 12,
+            "sensehub": 11,
+            "colostrum_quality": None,
+        },
+        "beef_calves": [
+            {
+                "farm": "ALH",
+                "scours": 1,
+                "pneumonia": 0,
+                "ave_days_on_farm": 60,
+                "ave_days_on_farm_prior": 70,
+                "colostrum_quality": None,
+            }
+        ],
+        "calving_yard": {
+            "close_up_split": "lact-1",
+            "close_up_rule": "heifer-edat",
+            "dairy": {
+                "days_in_close_up_heifers": None,
+                "days_in_close_up_cows": None,
+                "calving_ease": None,
+                "technicians": [],
+                "technician_traits": traits,
+            },
+            "beef": beef,
+        },
+        "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],
+    }
+
+
 class CalvingImportTests(unittest.TestCase):
     def test_events_keep_colyd_dcol_and_pen(self):
         raw = (
@@ -365,8 +475,9 @@ class CalvingYardAverageTests(unittest.TestCase):
                 )
             )
         with get_session() as db:
-            tiles = _dairy(calving_yard_tiles(db, today=_TODAY))
-            sections = calving_yard_technician_sections(db, today=_TODAY)
+            tiles = calving_yard_tiles(db, today=_TODAY)
+            sections = calving_yard_technician_sections({"calving_yard": tiles})
+        tiles = _dairy(tiles)
         by_name = {row["name"]: row for row in tiles["technicians"]}
         self.assertEqual(sorted(by_name), ["Ann", "Bea"])
         self.assertEqual(by_name["Ann"]["tech_birth_weight"], 41.0)
@@ -1496,7 +1607,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                 }
             )
         )
-        self.assertFalse(
+        self.assertTrue(
             herd_summary_missing_calving_yard(
                 {
                     "calving_yard": {
@@ -1517,6 +1628,28 @@ class CalvingYardAverageTests(unittest.TestCase):
                 }
             )
         )
+        self.assertFalse(
+            herd_summary_missing_calving_yard(
+                {
+                    "calving_yard": {
+                        "dairy": {
+                            "days_in_close_up_heifers": None,
+                            "days_in_close_up_cows": None,
+                            "calving_ease": None,
+                            "technician_traits": [],
+                        },
+                        "beef": [
+                            {"farm": "ALH", "technician_traits": []},
+                            {"farm": "COF", "technician_traits": []},
+                            {"farm": "SFR", "technician_traits": []},
+                            {"farm": "PRK", "technician_traits": []},
+                        ],
+                        "close_up_split": "lact-1",
+                        "close_up_rule": "heifer-edat",
+                    }
+                }
+            )
+        )
 
 
 class CalvingYardPageTests(unittest.TestCase):
@@ -1528,6 +1661,25 @@ class CalvingYardPageTests(unittest.TestCase):
             password="test-pass-123",
             permissions={"perm_home": True, "perm_events": True},
         )
+
+    def setUp(self):
+        init_db()
+        with get_session() as db:
+            db.query(CowEvent).delete()
+            db.query(HerdBirth).delete()
+            db.query(AppSetting).filter(AppSetting.key.like("home.tiles.%")).delete(
+                synchronize_session=False
+            )
+
+    def _login(self):
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": "calving-yard@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        return client
 
     def test_home_places_calving_yard_between_youngstock_and_issues(self):
         client = dashboard.app.test_client()
@@ -1584,13 +1736,7 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn('"calving-yard": document.getElementById("home-calving-yard")', html)
 
     def test_technicians_page_groups_traits_in_calving_yard_sections(self):
-        client = dashboard.app.test_client()
-        login = client.post(
-            "/login",
-            data={"email": "calving-yard@example.com", "password": "test-pass-123"},
-            follow_redirects=False,
-        )
-        self.assertEqual(login.status_code, 302)
+        client = self._login()
         page = client.get("/calving-yard/technicians")
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
@@ -1610,6 +1756,101 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn('href="/?screen=calving-yard"', html)
         self.assertIn("calving-yard-technicians-page", html)
 
+    def test_technicians_page_reads_the_saved_home_snapshot(self):
+        saved = _complete_saved_summary(
+            technician_traits=[
+                _saved_trait("tech_birth_weight", "Birth weight", "Ann", 99.1, 88.2),
+                _saved_trait("tech_colostrum_yield", "Colostrum yield", "Ann", 7.7, 6.6),
+                _saved_trait("tech_colostrum_score", "Colostrum score", "Ann", 33.0, 22.0),
+                _saved_trait("tech_calving_ease", "Calving ease", "Ann", 4.4, 3.3),
+            ]
+        )
+        with get_session() as db:
+            db.add(
+                _event(
+                    event_date=dt.date.today() - dt.timedelta(days=1),
+                    technician="Bea",
+                    colyd=4.0,
+                    dcol=20.0,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="c1",
+                    bdat=dt.date.today() - dt.timedelta(days=1),
+                    birth_weight_kg=40,
+                    ease=1,
+                    dam_id="101",
+                    dam_etag="UK101",
+                )
+            )
+            db.add(
+                AppSetting(
+                    key="home.tiles.herd_summary",
+                    value=json.dumps(saved),
+                    updated_at=dt.datetime.now(dt.timezone.utc),
+                )
+            )
+        client = self._login()
+        with patch(
+            "services.calving_yard.calving_yard_tiles",
+            wraps=calving_yard_tiles,
+        ) as compute:
+            page = client.get("/calving-yard/technicians")
+            again = client.get("/calving-yard/technicians")
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(again.status_code, 200)
+        compute.assert_not_called()
+        html = page.get_data(as_text=True)
+        self.assertIn(">Ann<", html)
+        self.assertIn(">99.1<", html)
+        self.assertIn(">88.2<", html)
+        self.assertIn(">7.7<", html)
+        self.assertIn(">6.6<", html)
+        self.assertIn(">33.0<", html)
+        self.assertIn(">22.0<", html)
+        self.assertIn(">4.4<", html)
+        self.assertIn(">3.3<", html)
+        self.assertNotIn(">Bea<", html)
+        self.assertNotIn(">40.0<", html)
+
+    def test_technicians_page_fills_a_missing_snapshot_once(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    event_date=dt.date.today() - dt.timedelta(days=1),
+                    technician="Ann",
+                    colyd=4.0,
+                    dcol=20.0,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="c1",
+                    bdat=dt.date.today() - dt.timedelta(days=1),
+                    birth_weight_kg=40,
+                    ease=1,
+                    dam_id="101",
+                    dam_etag="UK101",
+                )
+            )
+        client = self._login()
+        with patch(
+            "services.calving_yard.calving_yard_tiles",
+            wraps=calving_yard_tiles,
+        ) as compute:
+            first = client.get("/calving-yard/technicians")
+            second = client.get("/calving-yard/technicians")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(compute.call_count, 1)
+        html = first.get_data(as_text=True)
+        again = second.get_data(as_text=True)
+        self.assertIn(">Ann<", html)
+        self.assertIn(">40.0<", html)
+        self.assertIn(">Ann<", again)
+        self.assertIn(">40.0<", again)
+
 
 class ApplyCalvingYardTests(unittest.TestCase):
     def test_apply_writes_the_saved_shape(self):
@@ -1620,6 +1861,7 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertIn("calving_yard", summary)
         self.assertIn("dairy", summary["calving_yard"])
         self.assertIn("technicians", summary["calving_yard"]["dairy"])
+        self.assertIn("technician_traits", summary["calving_yard"]["dairy"])
         self.assertEqual(summary["calving_yard"]["close_up_split"], "lact-1")
         self.assertEqual(summary["calving_yard"]["close_up_rule"], "heifer-edat")
         self.assertEqual(

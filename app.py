@@ -594,7 +594,7 @@ def calving_yard_technicians():
         flash("You do not have permission to view that page.", "error")
         return redirect(url_for(first_allowed_endpoint(user) if user else "login"))
     with get_session() as session:
-        sections = calving_yard_technician_sections(session)
+        sections = calving_yard_technician_sections(stored_herd_summary(session))
         herd_file_status = herd_file_status_by_farm(session)
     return render_template(
         "calving_yard_technicians.html",

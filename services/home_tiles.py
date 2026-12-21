@@ -412,8 +412,9 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     SenseHub daily counts. A snapshot from before Colostrum Quality gets
     those ALH averages added and saved once. Opening the page after that
     only reads them. A snapshot from before Calving Yard gets those
-    figures added and saved once. Opening the page after that only
-    reads them. Nothing saved
+    figures added and saved once, including the technician figures.
+    Opening the page after that only reads them. The technicians page
+    reads those same saved figures. Nothing saved
     yet is computed once and stored. Threads
     that arrive together share that
     one compute: the second waits, then reads what the first saved.
