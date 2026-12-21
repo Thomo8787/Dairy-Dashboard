@@ -1361,6 +1361,9 @@ class FeedDmiRecord(Base):
     pen_name = Column(String(255), nullable=False, default="")
     intake_date = Column(Date, nullable=False, index=True)
     dmi_kg_per_cow = Column(Float, nullable=False)
+    # Pen feed cost for that day, from the same SummaryLoadsByPen row.
+    # Empty until the next dry matter intake import fills it.
+    cost = Column(Float, nullable=True)
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
@@ -1918,10 +1921,23 @@ def _ensure_feed_operator_columns(engine) -> None:
         conn.execute(text("ALTER TABLE feed_operator_records ADD COLUMN load_count INTEGER"))
 
 
+def _ensure_feed_dmi_columns(engine) -> None:
+    """create_all will not add pen cost to an existing dry matter intake table."""
+    inspector = inspect(engine)
+    if "feed_dmi_records" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("feed_dmi_records")}
+    if "cost" in existing:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE feed_dmi_records ADD COLUMN cost FLOAT"))
+
+
 def init_db():
     engine = get_engine()
     Base.metadata.create_all(engine)
     _ensure_feed_operator_columns(engine)
+    _ensure_feed_dmi_columns(engine)
     _ensure_stock_accrual_columns(engine)
     _ensure_stock_purchase_columns(engine)
     _ensure_user_permission_columns(engine)

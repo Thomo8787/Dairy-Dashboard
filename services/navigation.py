@@ -132,6 +132,12 @@ NAV_ITEMS = [
                 "endpoint": "feed_dmi",
                 "permission": "perm_feed",
             },
+            {
+                "id": "feed-cost-per-l",
+                "label": "Cost per L",
+                "endpoint": "feed_cost_per_l",
+                "permission": "perm_feed",
+            },
         ],
     },
     {

@@ -722,6 +722,7 @@ def summary_to_dmi_rows(
             "pen_name": label,
             "intake_date": on_date,
             "dmi_kg_per_cow": dmi,
+            "cost": _optional_float(item.get("cost")),
         }
     if saw_row and not saw_field:
         raise ValueError("Feedlync pen summary did not include dry matter intake.")
