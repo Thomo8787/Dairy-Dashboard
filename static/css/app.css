@@ -557,7 +557,7 @@ html.is-pwa .pwa-refresh {
   text-transform: uppercase;
   line-height: 1.15;
   margin: 0;
-  color: var(--muted);
+  color: #15803d;
   text-align: center;
 }
 
@@ -568,6 +568,7 @@ html.is-pwa .pwa-refresh {
   line-height: 1;
   margin: 0;
   text-align: center;
+  color: #166534;
 }
 
 .home-widget .widget-sub {
@@ -577,7 +578,7 @@ html.is-pwa .pwa-refresh {
   line-height: 1;
   margin: 0.15rem 0 0;
   text-align: center;
-  color: var(--muted);
+  color: #15803d;
 }
 
 .home-widget .widget-sub-pair {
@@ -593,13 +594,14 @@ html.is-pwa .pwa-refresh {
 .home-widget .widget-sub.tone-purple { color: #6d28d9; }
 
 /* Green and amber keep the Production pale fill and quiet border.
-   The title, kicker, and comparison line keep the state colour. */
+   Tiles that are not red or yellow use the Mortality text colours. */
 .home-widget.status-green {
   background: #f8fafc;
   border-color: var(--line);
 }
 .home-widget.status-green .widget-title { color: #166534; }
 .home-widget.status-green .widget-kicker { color: #15803d; }
+.home-widget.status-green .widget-sub { color: #15803d; }
 
 .home-widget.status-yellow {
   background: #f8fafc;
@@ -607,6 +609,8 @@ html.is-pwa .pwa-refresh {
 }
 .home-widget.status-yellow .widget-title { color: #92400e; }
 .home-widget.status-yellow .widget-kicker { color: #a16207; }
+.home-widget.status-yellow .widget-sub { color: var(--muted); }
+.home-widget.status-yellow .widget-sub.tone-yellow { color: #a16207; }
 
 .home-widget.status-red {
   background: #fef2f2;
@@ -614,13 +618,13 @@ html.is-pwa .pwa-refresh {
 }
 .home-widget.status-red .widget-title { color: #991b1b; }
 .home-widget.status-red .widget-kicker { color: #b91c1c; }
+.home-widget.status-red .widget-sub { color: var(--muted); }
+.home-widget.status-red .widget-sub.tone-red { color: #b91c1c; }
 
 .home-widget.status-purple {
   background: #f5f3ff;
   border-color: #c4b5fd;
 }
-.home-widget.status-purple .widget-title { color: #5b21b6; }
-.home-widget.status-purple .widget-kicker { color: #6d28d9; }
 
 .home-widget.status-unknown,
 .home-widget.status-loading,
@@ -631,7 +635,7 @@ html.is-pwa .pwa-refresh {
 
 .home-widget.status-unknown .widget-title,
 .home-widget.status-error .widget-title {
-  color: var(--muted);
+  color: #166534;
 }
 
 .home-widget.status-loading .widget-title {
@@ -909,7 +913,7 @@ html.is-pwa .pwa-refresh {
 }
 
 #home-issues .home-widget.status-green .widget-sub {
-  color: #166534;
+  color: #15803d;
 }
 
 #home-issues .home-widget.status-red .widget-sub {
@@ -1536,7 +1540,7 @@ html.is-pwa .pwa-refresh {
 }
 
 #home-youngstock-health .home-widget[data-metric="sensehub"].status-unknown .widget-title {
-  color: inherit;
+  color: #166534;
 }
 
 #dairy-semen-widget .widget-icon {
@@ -1577,7 +1581,7 @@ html.is-pwa .pwa-refresh {
 }
 
 #sensehub-today-widget.status-unknown .widget-title {
-  color: inherit;
+  color: #166534;
 }
 
 .home-widget .widget-icon {

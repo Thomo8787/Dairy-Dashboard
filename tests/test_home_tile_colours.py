@@ -45,13 +45,34 @@ class HomeTileColourTests(unittest.TestCase):
         self.assertNotIn("#home-issues .home-widget.status-red {\n  background: #fecaca;", self.css)
         self.assertNotIn("#d1fae5", self.css)
         self.assertNotIn("#34d399", self.css)
-        self.assertIn("#home-issues .home-widget.status-green .widget-sub {\n  color: #166534;\n}", self.css)
+        self.assertIn("#home-issues .home-widget.status-green .widget-sub {\n  color: #15803d;\n}", self.css)
         self.assertIn("#home-issues .home-widget.status-red .widget-sub {\n  color: #991b1b;\n}", self.css)
         card = self.css.split(".home-issue {", 1)[1].split("}", 1)[0]
         self.assertIn("background: #fef2f2;", card)
         self.assertIn("border: 1px solid #fca5a5;", card)
         self.assertNotIn("#fee2e2", card)
         self.assertNotIn("#f87171", card)
+
+    def test_tiles_that_are_not_red_or_yellow_use_mortality_text_colours(self):
+        kicker = self.css.split(".home-widget .widget-kicker {", 1)[1].split("}", 1)[0]
+        title = self.css.split(".home-widget .widget-title {", 1)[1].split("}", 1)[0]
+        sub = self.css.split(".home-widget .widget-sub {", 1)[1].split("}", 1)[0]
+        self.assertIn("color: #15803d;", kicker)
+        self.assertIn("color: #166534;", title)
+        self.assertIn("color: #15803d;", sub)
+        self.assertIn(".home-widget.status-unknown .widget-title,\n.home-widget.status-error .widget-title {\n  color: #166534;\n}", self.css)
+        self.assertIn(".home-widget.status-green .widget-sub { color: #15803d; }", self.css)
+        self.assertNotIn(".home-widget.status-unknown .widget-title,\n.home-widget.status-error .widget-title {\n  color: var(--muted);\n}", self.css)
+
+    def test_red_and_yellow_tiles_keep_their_text_colours(self):
+        self.assertIn(".home-widget.status-yellow .widget-title { color: #92400e; }", self.css)
+        self.assertIn(".home-widget.status-yellow .widget-kicker { color: #a16207; }", self.css)
+        self.assertIn(".home-widget.status-yellow .widget-sub { color: var(--muted); }", self.css)
+        self.assertIn(".home-widget.status-yellow .widget-sub.tone-yellow { color: #a16207; }", self.css)
+        self.assertIn(".home-widget.status-red .widget-title { color: #991b1b; }", self.css)
+        self.assertIn(".home-widget.status-red .widget-kicker { color: #b91c1c; }", self.css)
+        self.assertIn(".home-widget.status-red .widget-sub { color: var(--muted); }", self.css)
+        self.assertIn(".home-widget.status-red .widget-sub.tone-red { color: #b91c1c; }", self.css)
 
     def test_neutral_tab_tiles_use_the_production_pale_fill_and_border(self):
         block = self.css.split(
