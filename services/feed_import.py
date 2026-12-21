@@ -1366,6 +1366,12 @@ def _dmi_pen_views(pens: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "latest_label": _dmi_day_label(figures["latest_date"]),
                 "fill": 100.0 if figures["latest"] is not None else 0.0,
                 "tone": "unknown",
+                "ration_name": pen.get("ration_name") or "",
+                "cow_count": pen.get("cow_count"),
+                "total_fresh": pen.get("total_fresh"),
+                "total_dm": pen.get("total_dm"),
+                "dm_kg_per_cow": pen.get("dm_kg_per_cow"),
+                "cost": pen.get("cost"),
             }
         )
     views.sort(key=lambda pen: (pen["name"] or "").casefold())
@@ -1412,6 +1418,36 @@ def _dmi_rations_by_pen(db: Session) -> dict[str, list[str]]:
         if ration not in names:
             names.append(ration)
     return rations
+
+
+def _dmi_feed_figures_by_pen(db: Session) -> dict[str, dict[str, Any]]:
+    """Feed % figures for each pen, keyed by pen name.
+
+    Uses the same pen view Feed %'s uses. A pen fed more than once is one
+    set of figures: cows counted once, and fresh weight, dry matter, and
+    cost added together. A missing figure stays missing.
+    """
+    from services.feed_rations import _merged_pen_view, _pen_view
+
+    rows_by_pen: dict[str, list[FeedRateRecord]] = {}
+    for record in db.scalars(select(FeedRateRecord)).all():
+        key = (record.group_name or "").strip().casefold()
+        if not key:
+            continue
+        rows_by_pen.setdefault(key, []).append(record)
+
+    figures: dict[str, dict[str, Any]] = {}
+    for key, rows in rows_by_pen.items():
+        view = _pen_view(rows[0]) if len(rows) == 1 else _merged_pen_view(rows)
+        figures[key] = {
+            "ration_name": view["ration_name"],
+            "cow_count": view["cow_count"],
+            "total_fresh": view["total_fresh"],
+            "total_dm": view["total_dm"],
+            "dm_kg_per_cow": view["dm_kg_per_cow"],
+            "cost": view["cost"],
+        }
+    return figures
 
 
 def _dmi_group_for_pen(pen_name: str | None, rations_by_pen: dict[str, list[str]]) -> str:
@@ -1475,6 +1511,7 @@ def feed_dmi_report(
     on_date = today or uk_today()
     records = _dmi_records_for_gauges(db, today=on_date)
     rations_by_pen = _dmi_rations_by_pen(db)
+    feed_figures_by_pen = _dmi_feed_figures_by_pen(db)
     pens: dict[str, dict[str, Any]] = {}
     for record in records:
         if record.dmi_kg_per_cow is None or record.intake_date is None:
@@ -1493,6 +1530,13 @@ def feed_dmi_report(
     herd_buckets: dict[str, list[dict[str, Any]]] = {}
     farm_buckets: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for pen in pens.values():
+        figures = feed_figures_by_pen.get((pen["name"] or "").strip().casefold()) or {}
+        pen["ration_name"] = figures.get("ration_name") or ""
+        pen["cow_count"] = figures.get("cow_count")
+        pen["total_fresh"] = figures.get("total_fresh")
+        pen["total_dm"] = figures.get("total_dm")
+        pen["dm_kg_per_cow"] = figures.get("dm_kg_per_cow")
+        pen["cost"] = figures.get("cost")
         group_id = _dmi_group_for_pen(pen["name"], rations_by_pen)
         herd_buckets.setdefault(group_id, []).append(pen)
         farm_code = farm_code_from_pen(pen["name"])

@@ -140,8 +140,14 @@
       gap: 0.85rem;
       align-items: center;
     }
+    .ration-pen .ration-gauge-ring { width: 7.4rem; height: 7.4rem; }
+    .ration-pen .ration-gauge-hole { width: 5.35rem; height: 5.35rem; }
+    .ration-pen .ration-gauge-value { font-size: 1.35rem; }
     .ration-pen h3 { margin: 0 0 0.15rem; font-size: 1rem; }
-    .ration-pen-recipe { margin: 0; color: var(--muted); font-size: 0.82rem; }
+    .ration-pen-recipe { margin: 0 0 0.45rem; color: var(--muted); font-size: 0.82rem; }
+    .ration-pen dl { display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.75rem; margin: 0; }
+    .ration-pen dt { color: var(--muted); font-size: 0.75rem; }
+    .ration-pen dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 0.85rem; text-align: right; }
     @media (max-width: 700px) {
       .ration-pen { flex-direction: column; align-items: stretch; }
       .ration-gauge { align-self: center; }
@@ -201,9 +207,21 @@
               </div>
               <div>
                 <h3>{{ pen.name or "Pen" }}</h3>
-                {% if pen.latest_label %}
-                  <p class="ration-pen-recipe">{{ pen.latest_label }}</p>
+                {% if pen.ration_name and pen.ration_name != pen.name %}
+                  <p class="ration-pen-recipe">{{ pen.ration_name }}</p>
                 {% endif %}
+                <dl>
+                  <dt>Cows</dt>
+                  <dd>{{ "{:,.0f}".format(pen.cow_count) if pen.cow_count is not none else "" }}</dd>
+                  <dt>Fresh kg</dt>
+                  <dd>{{ "{:,.0f}".format(pen.total_fresh) if pen.total_fresh is not none else "" }}</dd>
+                  <dt>DM kg</dt>
+                  <dd>{{ "{:,.0f}".format(pen.total_dm) if pen.total_dm is not none else "" }}</dd>
+                  <dt>DM kg/cow</dt>
+                  <dd>{{ "{:,.2f}".format(pen.dm_kg_per_cow) if pen.dm_kg_per_cow is not none else "" }}</dd>
+                  <dt>Cost</dt>
+                  <dd>{{ "£{:,.2f}".format(pen.cost) if pen.cost is not none else "" }}</dd>
+                </dl>
               </div>
             </article>
           {% endfor %}
