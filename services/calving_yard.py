@@ -1,0 +1,624 @@
+"""Calving Yard tiles on Home.
+
+The tab is split like Youngstock Health: Dairy calves, then beef for
+ALH, BNK, COF, SFR, and PRK. Each section gets the same tiles.
+
+Most tiles are the last 7 days over the last 30 days, the same windows
+as the Youngstock SenseHub and Colostrum Quality tiles. Today and the
+days before it are included. A blank value is left out. A window with
+no stored value stays empty.
+
+Days in close up is the days in the pen the cow was in when she
+freshened. That pen is the from-pen of the first MOVE after the FRESH,
+or the to-pen of the last MOVE before it, or the PEN stored on the
+events. Days run from the MOVE or TOCLOSE that put her in that pen.
+The fresh is counted in a section when a calf in that section was born
+to that dam.
+
+Colostrum Yield is COLYD on the FRESH event. Colostrum Score is DCOL on
+that same event. Average Birth Weight is BRTHW from the BORN file.
+
+Calving Ease is EASE on the BORN file. The main figure is the average
+ease of calves born in the last 30 days. The figure underneath is the
+average over the 90 days before that. A blank EASE is left out.
+
+Birth weight by Technician matches the dam on the birth to the FRESH
+event for that dam, and uses the technician on the fresh event.
+
+The Home tile save stores these figures with the other herd tiles.
+Opening Home reads the saved figures.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from collections import defaultdict
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from services.conception_matches import load_matches, match_map
+from services.database import CowEvent, HerdBirth
+from services.duplicate_animals import ear_tag_key
+from services.farms import HERD_FARM_OPTIONS
+from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY, category_from_birth
+
+MOVE_REMARK = re.compile(r"^F(\d{3})T(\d{3})$")
+_RECENT_DAYS = 7
+_HISTORY_DAYS = 30
+_EASE_RECENT_DAYS = 30
+_EASE_PRIOR_DAYS = 90
+_PEN_EVENTS = ("FRESH", "MOVE", "TOCLOSE", "DRY")
+_CLOSE_UP = "days_in_close_up"
+_YIELD = "colostrum_yield"
+_SCORE = "colostrum_score"
+_WEIGHT = "birth_weight"
+_EASE = "calving_ease"
+_EASE_PRIOR = "calving_ease_prior"
+_TECH_WEIGHT = "tech_birth_weight"
+BEEF_SECTIONS: tuple[str, ...] = ("ALH", "BNK", "COF", "SFR", "PRK")
+
+
+def herd_summary_missing_calving_yard(summary: Any) -> bool:
+    """True when a saved Home snapshot has no Calving Yard figures."""
+    if not isinstance(summary, dict):
+        return False
+    yard = summary.get("calving_yard")
+    if not isinstance(yard, dict):
+        return True
+    dairy = yard.get("dairy")
+    if not isinstance(dairy, dict) or _EASE not in dairy or _CLOSE_UP not in dairy:
+        return True
+    rows = yard.get("beef")
+    if not isinstance(rows, list):
+        return True
+    farms = {row.get("farm") for row in rows if isinstance(row, dict)}
+    return any(farm not in farms for farm in BEEF_SECTIONS)
+
+
+def _average(values: list[float], decimals: int) -> float:
+    return round(sum(values) / len(values), decimals)
+
+
+def _window_average(
+    values: list[tuple[dt.date, float]],
+    start: dt.date,
+    today: dt.date,
+    decimals: int,
+) -> tuple[float | None, int]:
+    chosen = [value for day, value in values if start <= day <= today]
+    if not chosen:
+        return None, 0
+    return _average(chosen, decimals), len(chosen)
+
+
+def _finite(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return number
+
+
+def _pen_number(value: object) -> int | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return None
+    if not number.is_integer():
+        return None
+    return int(number)
+
+
+def _animal_keys(cow_id: Any, etag: Any) -> list[str]:
+    keys: list[str] = []
+    cow = str(cow_id or "").strip()
+    if cow:
+        keys.append(f"id:{cow}")
+    tag = ear_tag_key(str(etag) if etag is not None else None)
+    if tag:
+        keys.append(f"tag:{tag}")
+    return keys
+
+
+def _event_name(value: Any) -> str:
+    return str(value or "").strip().upper()
+
+
+def _move_pens(remark: Any) -> tuple[int, int] | None:
+    match = MOVE_REMARK.match(str(remark or "").strip().upper())
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _tile(
+    values: list[tuple[dt.date, float]],
+    *,
+    metric: str,
+    today: dt.date,
+    decimals: int,
+    empty_7: str,
+    empty_30: str,
+    filled,
+) -> dict[str, Any]:
+    recent_start = today - dt.timedelta(days=_RECENT_DAYS - 1)
+    history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
+    recent, recent_n = _window_average(values, recent_start, today, decimals)
+    history, history_n = _window_average(values, history_start, today, decimals)
+    avg_key = f"{metric}_avg_30"
+    return {
+        metric: recent,
+        f"{metric}_title": empty_7 if recent is None else filled(_RECENT_DAYS, recent, recent_n),
+        avg_key: history,
+        f"{avg_key}_title": empty_30 if history is None else filled(_HISTORY_DAYS, history, history_n),
+        f"{metric}_count_7": recent_n,
+        f"{metric}_count_30": history_n,
+    }
+
+
+def _fresh_events(db: Session, start: dt.date, today: dt.date) -> list[CowEvent]:
+    return list(
+        db.scalars(
+            select(CowEvent)
+            .where(CowEvent.event == "FRESH")
+            .where(CowEvent.event_date.isnot(None))
+            .where(CowEvent.event_date >= start)
+            .where(CowEvent.event_date <= today)
+            .where(CowEvent.farm.in_(HERD_FARM_OPTIONS))
+            .order_by(CowEvent.event_date, CowEvent.id)
+        ).all()
+    )
+
+
+def _history_for_cows(
+    db: Session,
+    cows: set[tuple[str, str]],
+    today: dt.date,
+) -> dict[tuple[str, str], list[CowEvent]]:
+    if not cows:
+        return {}
+    farms = {farm for farm, _key in cows}
+    rows = db.scalars(
+        select(CowEvent)
+        .where(CowEvent.farm.in_(tuple(farms)))
+        .where(CowEvent.event.in_(_PEN_EVENTS))
+        .where(CowEvent.event_date.isnot(None))
+        .where(CowEvent.event_date <= today)
+        .order_by(CowEvent.event_date, CowEvent.id)
+    ).all()
+    grouped: dict[tuple[str, str], list[CowEvent]] = defaultdict(list)
+    for row in rows:
+        farm = str(row.farm or "")
+        for key in _animal_keys(row.cow_id, row.etag):
+            ident = (farm, key)
+            if ident in cows:
+                grouped[ident].append(row)
+    return grouped
+
+
+def _cow_history(
+    grouped: dict[tuple[str, str], list[CowEvent]],
+    farm: str,
+    cow_id: Any,
+    etag: Any,
+) -> list[CowEvent]:
+    seen: set[int] = set()
+    rows: list[CowEvent] = []
+    for key in _animal_keys(cow_id, etag):
+        for row in grouped.get((farm, key), []):
+            if row.id in seen:
+                continue
+            seen.add(row.id)
+            rows.append(row)
+    rows.sort(key=lambda row: (row.event_date or dt.date.min, row.id or 0))
+    return rows
+
+
+def _pen_at_fresh(fresh: CowEvent, history: list[CowEvent]) -> int | None:
+    fresh_day = fresh.event_date
+    if fresh_day is None:
+        return None
+    later_move = None
+    earlier_move = None
+    earlier_pen = None
+    for row in history:
+        day = row.event_date
+        if day is None:
+            continue
+        name = _event_name(row.event)
+        if name == "MOVE":
+            pens = _move_pens(row.remark)
+            if pens is None:
+                continue
+            if day > fresh_day or (day == fresh_day and (row.id or 0) >= (fresh.id or 0)):
+                if later_move is None:
+                    later_move = pens[0]
+            elif day < fresh_day or (day == fresh_day and (row.id or 0) < (fresh.id or 0)):
+                earlier_move = pens[1]
+        stored = _pen_number(row.pen)
+        if stored is not None and (
+            day < fresh_day or (day == fresh_day and name != "FRESH" and (row.id or 0) < (fresh.id or 0))
+        ):
+            earlier_pen = stored
+    if later_move is not None:
+        return later_move
+    if earlier_move is not None:
+        return earlier_move
+    stored_fresh = _pen_number(fresh.pen)
+    if stored_fresh is not None:
+        return stored_fresh
+    return earlier_pen
+
+
+def _entered_pen(fresh: CowEvent, history: list[CowEvent], pen: int) -> dt.date | None:
+    fresh_day = fresh.event_date
+    if fresh_day is None:
+        return None
+    entered: dt.date | None = None
+    for row in history:
+        day = row.event_date
+        if day is None or day > fresh_day:
+            continue
+        if day == fresh_day and (row.id or 0) > (fresh.id or 0):
+            continue
+        name = _event_name(row.event)
+        if name == "MOVE":
+            pens = _move_pens(row.remark)
+            if pens is None:
+                continue
+            if pens[1] == pen:
+                entered = day
+            elif pens[0] == pen:
+                entered = None
+        elif name == "TOCLOSE":
+            entered = day
+        elif name == "DRY" and entered is None:
+            stored = _pen_number(row.pen)
+            if stored == pen:
+                entered = day
+        stored = _pen_number(row.pen)
+        if stored is not None and stored != pen and name != "FRESH":
+            entered = None
+        elif stored == pen and entered is None:
+            entered = day
+    return entered
+
+
+def _days_in_close_up(
+    freshes: list[CowEvent],
+    grouped: dict[tuple[str, str], list[CowEvent]],
+) -> list[tuple[dt.date, float]]:
+    values: list[tuple[dt.date, float]] = []
+    for fresh in freshes:
+        day = fresh.event_date
+        if day is None:
+            continue
+        history = _cow_history(grouped, str(fresh.farm or ""), fresh.cow_id, fresh.etag)
+        pen = _pen_at_fresh(fresh, history)
+        if pen is None:
+            continue
+        entered = _entered_pen(fresh, history, pen)
+        if entered is None:
+            continue
+        days = (day - entered).days
+        if days < 0:
+            continue
+        values.append((day, float(days)))
+    return values
+
+
+def _fresh_lookup(freshes: list[CowEvent]) -> dict[tuple[str, str, dt.date], CowEvent]:
+    found: dict[tuple[str, str, dt.date], CowEvent] = {}
+    for fresh in freshes:
+        day = fresh.event_date
+        if day is None:
+            continue
+        farm = str(fresh.farm or "")
+        for key in _animal_keys(fresh.cow_id, fresh.etag):
+            found[(farm, key, day)] = fresh
+    return found
+
+
+def _match_fresh(
+    lookup: dict[tuple[str, str, dt.date], CowEvent],
+    farm: str,
+    dam_id: Any,
+    dam_etag: Any,
+    born: dt.date,
+) -> CowEvent | None:
+    keys = _animal_keys(dam_id, dam_etag)
+    for offset in (0, -1, 1):
+        day = born + dt.timedelta(days=offset)
+        for key in keys:
+            fresh = lookup.get((farm, key, day))
+            if fresh is not None:
+                return fresh
+    return None
+
+
+def _technician_name(value: Any, aliases: dict[str, str]) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return aliases.get(text, text)
+
+
+def _birth_kind(birth: HerdBirth) -> str:
+    text = str(birth.category or "").strip()
+    if text in {CATEGORY_DAIRY, CATEGORY_BEEF}:
+        return text
+    return category_from_birth(birth.cbrd, birth.gndr)
+
+
+def _in_section(birth: HerdBirth, section: str) -> bool:
+    kind = _birth_kind(birth)
+    farm = str(birth.farm or "")
+    if section == "dairy":
+        return kind == CATEGORY_DAIRY
+    return kind == CATEGORY_BEEF and farm == section
+
+
+def _ease_tile(
+    values: list[tuple[dt.date, float]],
+    today: dt.date,
+) -> dict[str, Any]:
+    recent_start = today - dt.timedelta(days=_EASE_RECENT_DAYS - 1)
+    prior_end = recent_start - dt.timedelta(days=1)
+    prior_start = prior_end - dt.timedelta(days=_EASE_PRIOR_DAYS - 1)
+    recent, recent_n = _window_average(values, recent_start, today, 1)
+    prior, prior_n = _window_average(values, prior_start, prior_end, 1)
+    return {
+        _EASE: recent,
+        f"{_EASE}_title": (
+            "No EASE stored for calves born in the last 30 days."
+            if recent is None
+            else (
+                f"Average EASE of the {recent_n} "
+                f"{'calf' if recent_n == 1 else 'calves'} born in the last 30 days "
+                f"({recent:g}). A blank EASE is left out."
+            )
+        ),
+        _EASE_PRIOR: prior,
+        f"{_EASE_PRIOR}_title": (
+            "No EASE stored for calves born in the 90 days before the last 30 days."
+            if prior is None
+            else (
+                f"Average EASE of the {prior_n} "
+                f"{'calf' if prior_n == 1 else 'calves'} born in the 90 days before "
+                f"the last 30 days ({prior:g}). A blank EASE is left out."
+            )
+        ),
+        f"{_EASE}_count_30": recent_n,
+        f"{_EASE}_count_prior": prior_n,
+    }
+
+
+def _section_tiles(
+    *,
+    births_30: list[HerdBirth],
+    births_ease: list[HerdBirth],
+    lookup: dict[tuple[str, str, dt.date], CowEvent],
+    grouped: dict[tuple[str, str], list[CowEvent]],
+    aliases: dict[str, str],
+    today: dt.date,
+    history_start: dt.date,
+) -> dict[str, Any]:
+    weights: list[tuple[dt.date, float]] = []
+    ease_values: list[tuple[dt.date, float]] = []
+    by_tech: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
+    freshes: dict[int, CowEvent] = {}
+    for birth in births_ease:
+        born = birth.bdat
+        ease = _finite(birth.ease)
+        if born is not None and ease is not None:
+            ease_values.append((born, ease))
+    for birth in births_30:
+        born = birth.bdat
+        if born is None:
+            continue
+        weight = _finite(birth.birth_weight_kg)
+        if weight is not None:
+            weights.append((born, weight))
+        fresh = _match_fresh(
+            lookup,
+            str(birth.farm or ""),
+            birth.dam_id,
+            birth.dam_etag,
+            born,
+        )
+        if fresh is None or fresh.id is None:
+            continue
+        if fresh.event_date is None or not (history_start <= fresh.event_date <= today):
+            continue
+        freshes[fresh.id] = fresh
+        if weight is None:
+            continue
+        name = _technician_name(fresh.technician, aliases)
+        if name:
+            by_tech[name].append((born, weight))
+
+    matched = list(freshes.values())
+    close_up = _days_in_close_up(matched, grouped)
+    yields: list[tuple[dt.date, float]] = []
+    scores: list[tuple[dt.date, float]] = []
+    for fresh in matched:
+        day = fresh.event_date
+        if day is None:
+            continue
+        colyd = _finite(fresh.colyd)
+        if colyd is not None:
+            yields.append((day, colyd))
+        dcol = _finite(fresh.dcol)
+        if dcol is not None:
+            scores.append((day, dcol))
+
+    def close_title(days: int, average: float, count: int) -> str:
+        noun = "cow" if count == 1 else "cows"
+        return (
+            f"Average days in the pen at freshening for the {count} {noun} "
+            f"who calved in the last {days} days ({average:g})."
+        )
+
+    def yield_title(days: int, average: float, count: int) -> str:
+        noun = "fresh" if count == 1 else "freshes"
+        return (
+            f"Average COLYD on the {count} {noun} in the last {days} days "
+            f"({average:g}). A blank COLYD is left out."
+        )
+
+    def score_title(days: int, average: float, count: int) -> str:
+        noun = "fresh" if count == 1 else "freshes"
+        return (
+            f"Average DCOL on the {count} {noun} in the last {days} days "
+            f"({average:g}). A blank DCOL is left out."
+        )
+
+    def weight_title(days: int, average: float, count: int) -> str:
+        noun = "calf" if count == 1 else "calves"
+        return (
+            f"Average birth weight of the {count} {noun} born in the last "
+            f"{days} days ({average:g} kg). A blank birth weight is left out."
+        )
+
+    tiles: dict[str, Any] = {}
+    tiles.update(
+        _tile(
+            close_up,
+            metric=_CLOSE_UP,
+            today=today,
+            decimals=1,
+            empty_7="No days in close up stored for cows who calved in the last 7 days.",
+            empty_30="No days in close up stored for cows who calved in the last 30 days.",
+            filled=close_title,
+        )
+    )
+    tiles.update(
+        _tile(
+            yields,
+            metric=_YIELD,
+            today=today,
+            decimals=1,
+            empty_7="No COLYD stored on fresh events in the last 7 days.",
+            empty_30="No COLYD stored on fresh events in the last 30 days.",
+            filled=yield_title,
+        )
+    )
+    tiles.update(
+        _tile(
+            scores,
+            metric=_SCORE,
+            today=today,
+            decimals=1,
+            empty_7="No DCOL stored on fresh events in the last 7 days.",
+            empty_30="No DCOL stored on fresh events in the last 30 days.",
+            filled=score_title,
+        )
+    )
+    tiles.update(
+        _tile(
+            weights,
+            metric=_WEIGHT,
+            today=today,
+            decimals=1,
+            empty_7="No birth weight stored for calves born in the last 7 days.",
+            empty_30="No birth weight stored for calves born in the last 30 days.",
+            filled=weight_title,
+        )
+    )
+    tiles.update(_ease_tile(ease_values, today))
+
+    technicians: list[dict[str, Any]] = []
+    for name in sorted(by_tech, key=str.lower):
+        row = {"name": name}
+        row.update(
+            _tile(
+                by_tech[name],
+                metric=_TECH_WEIGHT,
+                today=today,
+                decimals=1,
+                empty_7=f"No birth weight stored for {name} in the last 7 days.",
+                empty_30=f"No birth weight stored for {name} in the last 30 days.",
+                filled=lambda days, average, count, tech=name: (
+                    f"Average birth weight of the {count} "
+                    f"{'calf' if count == 1 else 'calves'} matched to {tech} "
+                    f"in the last {days} days ({average:g} kg)."
+                ),
+            )
+        )
+        technicians.append(row)
+    tiles["technicians"] = technicians
+    return tiles
+
+
+def calving_yard_tiles(
+    db: Session,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """Calving Yard figures for Dairy calves and each beef farm."""
+    today = today or dt.date.today()
+    history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
+    ease_start = today - dt.timedelta(days=_EASE_RECENT_DAYS + _EASE_PRIOR_DAYS - 1)
+    # A birth can match a fresh one day either side, so load that extra day.
+    freshes = _fresh_events(db, history_start - dt.timedelta(days=1), today + dt.timedelta(days=1))
+    cows: set[tuple[str, str]] = set()
+    for fresh in freshes:
+        farm = str(fresh.farm or "")
+        for key in _animal_keys(fresh.cow_id, fresh.etag):
+            cows.add((farm, key))
+    grouped = _history_for_cows(db, cows, today)
+    lookup = _fresh_lookup(freshes)
+    aliases = match_map(load_matches(db, "technician"))
+    births = list(
+        db.scalars(
+            select(HerdBirth)
+            .where(HerdBirth.bdat.isnot(None))
+            .where(HerdBirth.bdat >= ease_start)
+            .where(HerdBirth.bdat <= today)
+            .where(HerdBirth.farm.in_(HERD_FARM_OPTIONS))
+        ).all()
+    )
+
+    def section(name: str) -> dict[str, Any]:
+        chosen = [birth for birth in births if _in_section(birth, name)]
+        recent = [
+            birth
+            for birth in chosen
+            if birth.bdat is not None and history_start <= birth.bdat <= today
+        ]
+        return _section_tiles(
+            births_30=recent,
+            births_ease=chosen,
+            lookup=lookup,
+            grouped=grouped,
+            aliases=aliases,
+            today=today,
+            history_start=history_start,
+        )
+
+    beef = []
+    for farm in BEEF_SECTIONS:
+        row = {"farm": farm}
+        row.update(section(farm))
+        beef.append(row)
+    return {"dairy": section("dairy"), "beef": beef}
+
+
+def apply_calving_yard(
+    db: Session,
+    summary: dict[str, Any],
+    today: dt.date | None = None,
+) -> None:
+    """Put the Calving Yard figures on the Home herd snapshot."""
+    summary["calving_yard"] = calving_yard_tiles(db, today=today)

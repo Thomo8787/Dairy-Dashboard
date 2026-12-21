@@ -725,7 +725,8 @@ class HealthPageTests(unittest.TestCase):
         html = page.get_data(as_text=True)
         nav = html.split('class="home-screen-switch"', 1)[1].split("</div>", 1)[0]
         self.assertLess(nav.find(">Cow Health<"), nav.find(">Youngstock Health<"))
-        self.assertLess(nav.find(">Youngstock Health<"), nav.find(">Issues"))
+        self.assertLess(nav.find(">Youngstock Health<"), nav.find(">Calving Yard<"))
+        self.assertLess(nav.find(">Calving Yard<"), nav.find(">Issues"))
         self.assertNotIn(">Health<", nav)
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
         self.assertIn(">Count<", row)
