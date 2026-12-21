@@ -52,7 +52,14 @@ _HERD = {
         "calved_in_24_36": 75,
         "sensehub": None,
     },
-    "calves": {"scours": 4, "pneumonia": 2, "growth": 0.9, "unweighed": 0},
+    "calves": {
+        "scours": 4,
+        "pneumonia": 2,
+        "growth": 0.9,
+        "unweighed": 0,
+        "colostrum_quality": None,
+        "colostrum_quality_avg_30": None,
+    },
     "beef_calves": [
         {
             "farm": "ALH",
@@ -60,6 +67,8 @@ _HERD = {
             "pneumonia": 0,
             "ave_days_on_farm": 60,
             "ave_days_on_farm_prior": 70,
+            "colostrum_quality": None,
+            "colostrum_quality_avg_30": None,
         }
     ],
     "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],

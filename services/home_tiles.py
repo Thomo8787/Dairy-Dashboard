@@ -27,6 +27,10 @@ from services.beef_days_on_farm import (
     apply_beef_days_on_farm,
     herd_summary_missing_beef_days_on_farm,
 )
+from services.colostrum_quality import (
+    apply_colostrum_quality,
+    herd_summary_missing_colostrum_quality,
+)
 from services.conception_report import conception_issues
 from services.database import AppSetting
 from services.issue_archive import present_sire_issues
@@ -323,6 +327,7 @@ def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
         or _herd_summary_needs_heat_windows(summary)
         or herd_summary_missing_tai_services(summary)
         or herd_summary_missing_beef_days_on_farm(summary)
+        or herd_summary_missing_colostrum_quality(summary)
         or not _derived_health_saved(summary)
     )
 
@@ -382,7 +387,9 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     and the mastitis rate are saved with the snapshot. The Youngstock
     SenseHub averages are whatever the Home tile save last stored.
     Opening the page only reads what was saved. It does not rebuild the
-    SenseHub daily counts. Nothing saved
+    SenseHub daily counts. A snapshot from before Colostrum Quality gets
+    those ALH averages added and saved once. Opening the page after that
+    only reads them. Nothing saved
     yet is computed once and stored. Threads
     that arrive together share that
     one compute: the second waits, then reads what the first saved.
@@ -423,6 +430,13 @@ def _stored_herd_summary(db: Session) -> dict[str, Any]:
                 return _empty_herd_summary()
         if herd_summary_missing_beef_days_on_farm(found):
             apply_beef_days_on_farm(db, found["beef_calves"])
+            _write(db, "herd_summary", found)
+            db.commit()
+            found = _read(db, "herd_summary")
+            if found is None:
+                return _empty_herd_summary()
+        if herd_summary_missing_colostrum_quality(found):
+            apply_colostrum_quality(db, found)
             _write(db, "herd_summary", found)
             db.commit()
             found = _read(db, "herd_summary")

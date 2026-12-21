@@ -86,12 +86,16 @@ def _saved_home_summary(*, sensehub, sensehub_avg_30):
             "animals": 12,
             "sensehub": sensehub,
             "sensehub_avg_30": sensehub_avg_30,
+            "colostrum_quality": None,
+            "colostrum_quality_avg_30": None,
         },
         "beef_calves": [
             {
                 "farm": "ALH",
                 "ave_days_on_farm": 60,
                 "ave_days_on_farm_prior": 70,
+                "colostrum_quality": None,
+                "colostrum_quality_avg_30": None,
             }
         ],
         "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],

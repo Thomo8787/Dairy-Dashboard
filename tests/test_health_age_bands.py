@@ -781,8 +781,16 @@ class HealthPageTests(unittest.TestCase):
         self.assertIn(">3 months and over<", health)
         for label in ("Mortality", "Certs", "Scours", "Pneumonia"):
             self.assertEqual(health.count(f'aria-label="Youngstock {label}"'), 1)
-        for label in ("Mortality", "Scours", "Pneumonia"):
+        for label in ("Mortality", "Colostrum Quality", "Scours", "Pneumonia"):
             self.assertEqual(health.count(f'aria-label="Dairy calves {label}"'), 1)
+        self.assertLess(
+            health.find('aria-label="Dairy calves Mortality"'),
+            health.find('aria-label="Dairy calves Colostrum Quality"'),
+        )
+        self.assertLess(
+            health.find('aria-label="Dairy calves Colostrum Quality"'),
+            health.find('aria-label="Dairy calves Scours"'),
+        )
         self.assertNotIn('aria-label="Dairy calves Certs"', health)
         self.assertNotIn('data-scope="calves" data-metric="certs"', health)
         self.assertNotIn('data-scope="beef-calves" data-metric="certs"', health)
@@ -792,10 +800,15 @@ class HealthPageTests(unittest.TestCase):
         beef_labels = []
         for code in ("ALH", "COF", "SFR", "PRK"):
             self.assertNotIn(f">{code} beef calves<", health)
-            for label in ("Mortality", "Scours", "Pneumonia", "Ave Days on Farm"):
+            labels = ["Mortality", "Scours", "Pneumonia", "Ave Days on Farm"]
+            if code == "ALH":
+                labels = ["Mortality", "Colostrum Quality", "Scours", "Pneumonia", "Ave Days on Farm"]
+            for label in labels:
                 beef_labels.append(f"{code} - {label}")
                 self.assertEqual(health.count(f'aria-label="Beef {code} - {label}"'), 1)
                 self.assertEqual(health.count(f">{code} - {label}<"), 1)
+            if code != "ALH":
+                self.assertNotIn(f'aria-label="Beef {code} - Colostrum Quality"', health)
             self.assertNotIn(f'aria-label="Beef {code} - Certs"', health)
             self.assertNotIn(f">{code} - Certs<", health)
         self.assertNotIn(">BNK beef calves<", health)
@@ -836,7 +849,20 @@ class HealthPageTests(unittest.TestCase):
             next_line = beef.find('class="home-farm-line"', title)
             block = beef[line: next_line if next_line != -1 else len(beef)]
             self.assertEqual(block.count('class="home-farm-line"'), 1)
-            for label in ("Mortality", "Scours", "Pneumonia", "Ave Days on Farm"):
+            labels = ["Mortality", "Scours", "Pneumonia", "Ave Days on Farm"]
+            if code == "ALH":
+                labels = ["Mortality", "Colostrum Quality", "Scours", "Pneumonia", "Ave Days on Farm"]
+                self.assertLess(
+                    block.find(f">{code} - Mortality<"),
+                    block.find(">ALH - Colostrum Quality<"),
+                )
+                self.assertLess(
+                    block.find(">ALH - Colostrum Quality<"),
+                    block.find(f">{code} - Scours<"),
+                )
+            else:
+                self.assertNotIn("Colostrum Quality", block)
+            for label in labels:
                 self.assertEqual(block.count(f">{code} - {label}<"), 1)
             for label in ("Mortality", "Scours", "Pneumonia"):
                 tile = block.split(f'aria-label="Beef {code} - {label}"', 1)[1].split("</a>", 1)[0]

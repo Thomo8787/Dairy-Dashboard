@@ -406,8 +406,17 @@
       <h3 class="home-farm-label">Dairy calves</h3>
       <p class="home-row-label">0-3 months</p>
       <div class="home-widgets">
+        <a href="{{ url_for('events_deaths') }}?stock=calves" class="home-widget status-loading" data-scope="calves" data-metric="mortality" data-health-figures="1" aria-label="Dairy calves Mortality">
+          <p class="widget-kicker">Mortality</p>
+          <p class="widget-title" title="Count in the last 30 days">—</p>
+          <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
+        </a>
+        <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="calves" data-metric="colostrum_quality" data-neutral="1" data-decimals="1" aria-label="Dairy calves Colostrum Quality">
+          <p class="widget-kicker">Colostrum Quality</p>
+          <p class="widget-title" title="Average COLBX of ALH dairy calves born in the last 7 days. A blank COLBX is left out.">—</p>
+          <p class="widget-sub" title="Average COLBX of ALH dairy calves born in the last 30 days. A blank COLBX is left out.">—</p>
+        </a>
         {% for metric, label, href in [
-          ('mortality', 'Mortality', url_for('events_deaths') ~ '?stock=calves'),
           ('scours', 'Scours', health_disease_href('SCOURS', stock='calves')),
           ('pneumonia', 'Pneumonia', health_disease_href('PNEU', stock='calves')),
         ] %}
@@ -489,8 +498,19 @@
           <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
         </div>
         <div class="home-widgets">
+          <a href="{{ beef_calf_href(code, 'deaths') }}" class="home-widget status-loading" data-scope="beef-calves" data-farm="{{ code }}" data-metric="mortality" data-health-figures="1" aria-label="Beef {{ code }} - Mortality">
+            <p class="widget-kicker">{{ code }} - Mortality</p>
+            <p class="widget-title" title="Count in the last 30 days">—</p>
+            <p class="widget-sub" title="90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
+          </a>
+          {% if code == 'ALH' %}
+          <a href="#home-youngstock-health" class="home-widget status-loading" data-scope="beef-calves" data-farm="ALH" data-metric="colostrum_quality" data-neutral="1" data-decimals="1" aria-label="Beef ALH - Colostrum Quality">
+            <p class="widget-kicker">ALH - Colostrum Quality</p>
+            <p class="widget-title" title="Average COLBX of ALH beef calves born in the last 7 days. A blank COLBX is left out.">—</p>
+            <p class="widget-sub" title="Average COLBX of ALH beef calves born in the last 30 days. A blank COLBX is left out.">—</p>
+          </a>
+          {% endif %}
           {% for metric, label, page in [
-            ('mortality', 'Mortality', 'deaths'),
             ('scours', 'Scours', 'scours'),
             ('pneumonia', 'Pneumonia', 'pneumonia'),
           ] %}
@@ -622,6 +642,7 @@
     calved_in: "calved_in_24_36",
     ave_days_on_farm: "ave_days_on_farm_prior",
     sensehub: "sensehub_avg_30",
+    colostrum_quality: "colostrum_quality_avg_30",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);

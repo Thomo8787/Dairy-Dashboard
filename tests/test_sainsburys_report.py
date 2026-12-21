@@ -407,6 +407,7 @@ class SainsburysPageTests(unittest.TestCase):
         self.assertIsNone(old_rows[0]["dam_etag"])
         self.assertIsNone(old_rows[0]["sire_id"])
         self.assertIsNone(old_rows[0]["birth_weight_kg"])
+        self.assertIsNone(old_rows[0]["colbx"])
 
     def test_birth_import_keeps_birth_weight_between_gender_and_dam(self):
         import io

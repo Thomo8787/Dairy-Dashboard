@@ -42,6 +42,8 @@ _BIRTH_ENCODING = "windows-1252"
 _BIRTH_REQUIRED_COLUMNS = ("ID", "ETAG", "BDAT", "CBRD", "GNDR")
 # BRTHW is birth weight in kilograms. It sits between GNDR and DREG. Older files omit it.
 _BIRTH_WEIGHT_COLUMN = "BRTHW"
+# COLBX is colostrum quality on ALHBORN. Other birth files omit it.
+_BIRTH_COLBX_COLUMN = "COLBX"
 # DID is the dam id, DREG the dam eartag, SID the sire id. Older files omit them.
 _BIRTH_PARENT_COLUMNS = ("DREG", "DID", "SID")
 _BIRTH_HEADER_NAMES = {
@@ -51,6 +53,7 @@ _BIRTH_HEADER_NAMES = {
     "CBRD": "CBRD",
     "GNDR": "GNDR",
     "BRTHW": "BRTHW",
+    "COLBX": "COLBX",
     "DREG": "DREG",
     "DID": "DID",
     "SID": "SID",
@@ -62,8 +65,8 @@ _BIRTH_HEADER_NAMES = {
 # DairyComp leaves a blank id as empty or 0. "nan" is what pandas writes for a blank cell.
 _BLANK_PARENT = {"", "NAN", "NONE", "<NA>", "NAT", "NULL", "0"}
 # Bump when birth parsing changes so Update herd files re-reads a file it already stored.
-# brthw-v1 keeps BRTHW as well as DREG, DID, and SID.
-_BIRTHS_SPLITTER = "bname-dam-brthw-v1"
+# colbx-v1 keeps COLBX from ALHBORN as well as BRTHW, DREG, DID, and SID.
+_BIRTHS_SPLITTER = "bname-dam-brthw-colbx-v1"
 
 
 def _normalize_birth_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -124,6 +127,7 @@ _BIRTH_VALUE_FIELDS = (
     "cbrd",
     "gndr",
     "birth_weight_kg",
+    "colbx",
     "dam_etag",
     "dam_id",
     "sire_id",
@@ -170,10 +174,14 @@ def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         df[col] = _clean_parent_series(df[col])
     if _BIRTH_WEIGHT_COLUMN in df.columns:
         df[_BIRTH_WEIGHT_COLUMN] = pd.to_numeric(df[_BIRTH_WEIGHT_COLUMN], errors="coerce")
+    if _BIRTH_COLBX_COLUMN in df.columns:
+        df[_BIRTH_COLBX_COLUMN] = pd.to_numeric(df[_BIRTH_COLBX_COLUMN], errors="coerce")
     weight = [_BIRTH_WEIGHT_COLUMN] if _BIRTH_WEIGHT_COLUMN in df.columns else []
+    colbx = [_BIRTH_COLBX_COLUMN] if _BIRTH_COLBX_COLUMN in df.columns else []
     keep = (
         list(_BIRTH_REQUIRED_COLUMNS)
         + weight
+        + colbx
         + [col for col in _BIRTH_PARENT_COLUMNS if col in df.columns]
         + ["Farm"]
     )
@@ -231,6 +239,7 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             "gndr": series_str("GNDR"),
             "category": series_str("Category"),
             "birth_weight_kg": series_float("BRTHW"),
+            "colbx": series_float("COLBX"),
             "dam_etag": series_str("DREG"),
             "dam_id": series_str("DID"),
             "sire_id": series_str("SID"),
@@ -244,6 +253,8 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
         # A float column turns a blank into NaN. The birth row stores that as empty.
         if _value_missing(row["birth_weight_kg"]):
             row["birth_weight_kg"] = None
+        if _value_missing(row["colbx"]):
+            row["colbx"] = None
         if _record_is_blank(row):
             continue
         records.append(row)

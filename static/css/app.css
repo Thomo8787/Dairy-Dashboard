@@ -1422,6 +1422,10 @@ html.is-pwa .pwa-refresh {
   white-space: nowrap;
 }
 
+#home-youngstock-health .home-widget[data-metric="colostrum_quality"] .widget-kicker {
+  letter-spacing: 0.02em;
+}
+
 #home-youngstock-health .home-widget[data-metric="sensehub"].status-unknown .widget-title {
   color: inherit;
 }
