@@ -34,6 +34,7 @@ from services.feed_import import (  # noqa: E402
     _operator_status,
     _rate_status,
     _usage_status,
+    accuracy_tone,
     dmi_gauge_figures,
     feed_dmi_report,
     feed_operator_report,
@@ -1083,6 +1084,19 @@ class FeedPageTests(unittest.TestCase):
                         farm_name="Thomasson Farms",
                         period_start=dt.date(2026, 12, 1),
                         period_end=dt.date(2026, 12, 31),
+                        operator_id="pat",
+                        operator_name="Pat Green",
+                        accuracy_date=dt.date(2026, 12, 3),
+                        error_percent=1.5,
+                        accuracy_percent=98.5,
+                        load_count=8,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        period_start=dt.date(2026, 12, 1),
+                        period_end=dt.date(2026, 12, 31),
                         operator_id="sam",
                         operator_name="Sam Jones",
                         accuracy_date=dt.date(2026, 12, 1),
@@ -1121,22 +1135,33 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn('type="range"', page)
         self.assertIn('id="month-slider"', page)
         self.assertNotIn("<select", page)
-        for name in ("Alex Stone", "Relief Cover", "Sam Jones"):
+        self.assertIn("Accuracy greater than 97.4 is green, greater than 94.9 is amber, and 94.9 or below is red.", page)
+        self.assertNotIn("Under 10% error is green", page)
+        for name in ("Alex Stone", "Relief Cover", "Sam Jones", "Pat Green"):
             self.assertIn(name, page)
         self.assertNotIn("Quiet Lane", page)
         self.assertNotIn("Zero Loads", page)
-        self.assertLess(page.index("Alex Stone"), page.index("Relief Cover"))
-        self.assertLess(page.index("Relief Cover"), page.index("Sam Jones"))
+        self.assertIn('data-section="green"', page)
+        self.assertIn('data-section="amber"', page)
+        self.assertIn('data-section="red"', page)
+        self.assertLess(page.index('data-section="green"'), page.index('data-section="amber"'))
+        self.assertLess(page.index('data-section="amber"'), page.index('data-section="red"'))
+        self.assertLess(page.index("Pat Green"), page.index("Sam Jones"))
+        self.assertLess(page.index("Sam Jones"), page.index("Relief Cover"))
+        self.assertLess(page.index("Relief Cover"), page.index("Alex Stone"))
         self.assertIn('data-tone="red"', page)
         self.assertNotIn('data-tone="unknown"', page)
-        self.assertIn('data-tone="orange"', page)
+        self.assertIn('data-tone="amber"', page)
         self.assertIn('data-tone="green"', page)
+        self.assertNotIn('data-tone="orange"', page)
         self.assertIn("80.0%", page)
         self.assertIn("88.0%", page)
         self.assertIn("97.0%", page)
+        self.assertIn("98.5%", page)
         self.assertIn("4 loads", page)
         self.assertIn("1 load", page)
         self.assertIn("6 loads", page)
+        self.assertIn("8 loads", page)
         self.assertNotIn("3.0%", page)
         self.assertNotIn("12.0%", page)
         self.assertNotIn("20.0%", page)
@@ -1163,6 +1188,13 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("No operator load accuracy imported for October 2026.", empty)
         self.assertIn('type="range"', empty)
         self.assertNotIn("Alex Stone", empty)
+
+    def test_operator_accuracy_tone_uses_the_new_thresholds(self):
+        self.assertEqual(accuracy_tone(97.5), "green")
+        self.assertEqual(accuracy_tone(97.4), "amber")
+        self.assertEqual(accuracy_tone(95.0), "amber")
+        self.assertEqual(accuracy_tone(94.9), "red")
+        self.assertEqual(accuracy_tone(None), "unknown")
 
     def test_refresh_from_feedlync_reuses_the_feed_rate_import(self):
         client = dashboard.app.test_client()

@@ -40,11 +40,13 @@
       padding: 0.9rem 0.6rem 0.85rem;
     }
     .ration-farm { margin: 0 0 1.35rem; }
-    .ration-farm-name {
+    .ration-farm-name,
+    .operator-section-name {
       margin: 0 0 0.65rem;
       font-size: 1.05rem;
       letter-spacing: 0.04em;
     }
+    .operator-section { margin: 0 0 1.35rem; }
     .ration-group-name {
       font-size: 0.82rem;
       font-weight: 700;
@@ -78,7 +80,8 @@
     }
     .tone-red { --gauge: #b42318; }
     .tone-green { --gauge: #1f7a4c; }
-    .tone-orange { --gauge: #d97706; }
+    .tone-orange,
+    .tone-amber { --gauge: #d97706; }
     .tone-unknown { --gauge: #5d6f63; }
     @media (max-width: 700px) {
       .month-slider label { grid-template-columns: 1fr auto; }
@@ -116,16 +119,14 @@
       {{ report.month_label }}{% if report.farm_label %} · {{ report.farm_label }}{% endif %}.
       Load accuracy from {{ report.source }}.
       100% means the loaded mix matched the planned weight.
-      Under 10% error is green, under 15% is orange, and 15% or more is red.
+      Accuracy greater than 97.4 is green, greater than 94.9 is amber, and 94.9 or below is red.
       {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     </p>
-    {% for farm in report.farms %}
-      <section class="ration-farm" {% if farm.name %}data-farm="{{ farm.name }}"{% endif %}>
-        {% if report.show_farm %}
-          <h2 class="ration-farm-name">{{ farm.name }}</h2>
-        {% endif %}
+    {% for section in report.sections %}
+      <section class="operator-section" data-section="{{ section.tone }}">
+        <h2 class="operator-section-name">{{ section.label }}</h2>
         <div class="ration-groups">
-          {% for row in farm.operators %}
+          {% for row in section.operators %}
             <article class="ration-group" data-operator="{{ row.operator_name }}" data-tone="{{ row.tone }}">
               <div class="ration-gauge tone-{{ row.tone }}" style="--fill: {{ '%.1f'|format(row.fill) }};">
                 <div class="ration-gauge-ring">
@@ -135,6 +136,9 @@
                 </div>
               </div>
               <span class="ration-group-name">{{ row.operator_name }}</span>
+              {% if report.show_farm and row.farm_name %}
+                <span class="ration-group-meta">{{ row.farm_name }}</span>
+              {% endif %}
               {% if row.load_count is not none %}
                 <span class="ration-group-meta" data-loads="{{ row.load_count }}">{{ row.load_count }} load{{ 's' if row.load_count != 1 else '' }}</span>
               {% endif %}
