@@ -1199,23 +1199,25 @@ html.is-pwa .pwa-refresh {
   margin: 0;
 }
 
-/* Milk and ECM sit side by side, the same way Health Both puts count
-   and percent. Each half keeps its own 30-day figure underneath. */
+/* Milk and ECM split the tile in half. Each score is centred in its
+   own half, on the same lines as the other Production tiles. ECM sits
+   under the ECM figures only. */
 .home-production .home-widget.is-milk-ecm {
-  max-width: 12rem;
-  padding-left: 0.35rem;
-  padding-right: 0.35rem;
+  position: relative;
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .home-production .home-widget.is-milk-ecm .widget-title,
 .home-production .home-widget.is-milk-ecm .widget-sub,
-.home-production .home-widget.is-milk-ecm .milk-ecm-labels {
+.home-production .home-widget.is-milk-ecm .milk-ecm-tag {
   align-self: stretch;
   width: 100%;
+  max-width: 100%;
 }
 
-.home-production .milk-ecm-labels,
-.home-production .milk-ecm-pair {
+.home-production .milk-ecm-pair,
+.home-production .milk-ecm-tag {
   display: flex;
   width: 100%;
   line-height: 1;
@@ -1225,24 +1227,29 @@ html.is-pwa .pwa-refresh {
   align-items: baseline;
 }
 
-.home-production .milk-ecm-labels {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.home-production .milk-ecm-labels span,
-.home-production .milk-ecm-half {
+.home-production .milk-ecm-half,
+.home-production .milk-ecm-tag span {
   flex: 1 1 0;
   min-width: 0;
   text-align: center;
   white-space: nowrap;
 }
 
-.home-production .home-widget.status-loading .milk-ecm-labels {
+.home-production .milk-ecm-tag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.1rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.home-production .home-widget.status-loading .milk-ecm-tag {
   visibility: hidden;
 }
 

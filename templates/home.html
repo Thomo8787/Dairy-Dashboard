@@ -118,10 +118,6 @@
             </svg>
           </span>
           <p class="widget-kicker">Milk / cow</p>
-          <p class="milk-ecm-labels" aria-hidden="true">
-            <span>Milk</span>
-            <span>ECM</span>
-          </p>
           <p class="widget-title">
             <span class="milk-ecm-pair">
               <span class="milk-ecm-half" title="7-day average (yesterday and the 6 days before)">—</span>
@@ -133,6 +129,10 @@
               <span class="milk-ecm-half" title="30-day average (ending yesterday)">—</span>
               <span class="milk-ecm-half" title="30-day energy-corrected milk (ending yesterday)">—</span>
             </span>
+          </p>
+          <p class="milk-ecm-tag" aria-hidden="true">
+            <span></span>
+            <span>ECM</span>
           </p>
         </a>
         <a href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="cows_in_milk" aria-label="{{ farm.code }} cows in milk">
