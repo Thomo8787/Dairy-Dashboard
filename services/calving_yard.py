@@ -32,11 +32,15 @@ Calving Ease is EASE on the BORN file. The main figure is the average
 ease of calves born in the last 30 days. The figure underneath is the
 average over the 90 days before that. A blank EASE is left out.
 
-Birth weight by Technician matches the dam on the birth to the FRESH
-event for that dam, and uses the technician on the fresh event.
+Technician figures match the dam on the birth to the FRESH event for
+that dam, and use the technician on the fresh event. Birth weight,
+colostrum yield, colostrum score, and calving ease by technician all
+use that match. Each of those figures is the last 7 days over the last
+30 days, the same windows as Birth weight by Technician.
 
 The Home tile save stores these figures with the other herd tiles.
-Opening Home reads the saved figures.
+Opening Home reads the saved figures. The technician page reads the
+same figures.
 """
 
 from __future__ import annotations
@@ -81,6 +85,15 @@ _WEIGHT = "birth_weight"
 _EASE = "calving_ease"
 _EASE_PRIOR = "calving_ease_prior"
 _TECH_WEIGHT = "tech_birth_weight"
+_TECH_YIELD = "tech_colostrum_yield"
+_TECH_SCORE = "tech_colostrum_score"
+_TECH_EASE = "tech_calving_ease"
+TECHNICIAN_TRAITS: tuple[tuple[str, str], ...] = (
+    (_TECH_WEIGHT, "Birth weight"),
+    (_TECH_YIELD, "Colostrum yield"),
+    (_TECH_SCORE, "Colostrum score"),
+    (_TECH_EASE, "Calving ease"),
+)
 BEEF_SECTIONS: tuple[str, ...] = ("ALH", "COF", "SFR", "PRK")
 
 
@@ -527,7 +540,11 @@ def _section_tiles(
 ) -> dict[str, Any]:
     weights: list[tuple[dt.date, float]] = []
     ease_values: list[tuple[dt.date, float]] = []
-    by_tech: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
+    by_tech_weight: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
+    by_tech_yield: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
+    by_tech_score: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
+    by_tech_ease: dict[str, list[tuple[dt.date, float]]] = defaultdict(list)
+    tech_freshes: dict[str, set[int]] = defaultdict(set)
     freshes: dict[int, CowEvent] = {}
     for birth in births_ease:
         born = birth.bdat
@@ -553,11 +570,24 @@ def _section_tiles(
         if fresh.event_date is None or not (history_start <= fresh.event_date <= today):
             continue
         freshes[fresh.id] = fresh
-        if weight is None:
-            continue
         name = _technician_name(fresh.technician, aliases)
-        if name:
-            by_tech[name].append((born, weight))
+        if not name:
+            continue
+        if weight is not None:
+            by_tech_weight[name].append((born, weight))
+        ease = _finite(birth.ease)
+        if ease is not None:
+            by_tech_ease[name].append((born, ease))
+        if fresh.id in tech_freshes[name]:
+            continue
+        tech_freshes[name].add(fresh.id)
+        day = fresh.event_date
+        colyd = _finite(fresh.colyd)
+        if colyd is not None:
+            by_tech_yield[name].append((day, colyd))
+        dcol = _finite(fresh.dcol)
+        if dcol is not None:
+            by_tech_score[name].append((day, dcol))
 
     matched = list(freshes.values())
     close_up_heifers, close_up_cows = _days_in_close_up(matched, grouped)
@@ -666,12 +696,16 @@ def _section_tiles(
     )
     tiles.update(_ease_tile(ease_values, today))
 
+    names = sorted(
+        set(by_tech_weight) | set(by_tech_yield) | set(by_tech_score) | set(by_tech_ease),
+        key=str.lower,
+    )
     technicians: list[dict[str, Any]] = []
-    for name in sorted(by_tech, key=str.lower):
+    for name in names:
         row = {"name": name}
         row.update(
             _tile(
-                by_tech[name],
+                by_tech_weight[name],
                 metric=_TECH_WEIGHT,
                 today=today,
                 decimals=1,
@@ -684,9 +718,100 @@ def _section_tiles(
                 ),
             )
         )
+        row.update(
+            _tile(
+                by_tech_yield[name],
+                metric=_TECH_YIELD,
+                today=today,
+                decimals=1,
+                empty_7=f"No COLYD stored for {name} in the last 7 days.",
+                empty_30=f"No COLYD stored for {name} in the last 30 days.",
+                filled=lambda days, average, count, tech=name: (
+                    f"Average COLYD on the {count} "
+                    f"{'fresh' if count == 1 else 'freshes'} matched to {tech} "
+                    f"in the last {days} days ({average:g}). A blank COLYD is left out."
+                ),
+            )
+        )
+        row.update(
+            _tile(
+                by_tech_score[name],
+                metric=_TECH_SCORE,
+                today=today,
+                decimals=1,
+                empty_7=f"No DCOL stored for {name} in the last 7 days.",
+                empty_30=f"No DCOL stored for {name} in the last 30 days.",
+                filled=lambda days, average, count, tech=name: (
+                    f"Average DCOL on the {count} "
+                    f"{'fresh' if count == 1 else 'freshes'} matched to {tech} "
+                    f"in the last {days} days ({average:g}). A blank DCOL is left out."
+                ),
+            )
+        )
+        row.update(
+            _tile(
+                by_tech_ease[name],
+                metric=_TECH_EASE,
+                today=today,
+                decimals=1,
+                empty_7=f"No EASE stored for {name} in the last 7 days.",
+                empty_30=f"No EASE stored for {name} in the last 30 days.",
+                filled=lambda days, average, count, tech=name: (
+                    f"Average EASE of the {count} "
+                    f"{'calf' if count == 1 else 'calves'} matched to {tech} "
+                    f"in the last {days} days ({average:g}). A blank EASE is left out."
+                ),
+            )
+        )
         technicians.append(row)
     tiles["technicians"] = technicians
+    tiles["technician_traits"] = _technician_traits(technicians)
     return tiles
+
+
+def _has_tech_value(row: dict[str, Any], metric: str) -> bool:
+    return row.get(metric) is not None or row.get(f"{metric}_avg_30") is not None
+
+
+def _technician_traits(technicians: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    traits: list[dict[str, Any]] = []
+    for metric, label in TECHNICIAN_TRAITS:
+        rows = []
+        for tech in technicians:
+            if not _has_tech_value(tech, metric):
+                continue
+            rows.append(
+                {
+                    "name": tech["name"],
+                    "value": tech.get(metric),
+                    "avg_30": tech.get(f"{metric}_avg_30"),
+                    "title": tech.get(f"{metric}_title") or "",
+                    "avg_title": tech.get(f"{metric}_avg_30_title") or "",
+                }
+            )
+        traits.append({"metric": metric, "label": label, "rows": rows})
+    return traits
+
+
+def calving_yard_technician_sections(
+    db: Session,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """Technician tiles grouped by trait, in the Calving Yard herd sections."""
+    tiles = calving_yard_tiles(db, today=today)
+    dairy = tiles.get("dairy") or {}
+    beef = []
+    for row in tiles.get("beef") or []:
+        beef.append(
+            {
+                "farm": row.get("farm"),
+                "traits": row.get("technician_traits") or [],
+            }
+        )
+    return {
+        "dairy": {"traits": dairy.get("technician_traits") or []},
+        "beef": beef,
+    }
 
 
 def calving_yard_tiles(

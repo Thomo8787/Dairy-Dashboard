@@ -19,6 +19,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 from services.auth import create_user  # noqa: E402
 from services.calving_yard import (  # noqa: E402
     apply_calving_yard,
+    calving_yard_technician_sections,
     calving_yard_tiles,
     herd_summary_missing_calving_yard,
 )
@@ -268,6 +269,124 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(tiles["technicians"][0]["name"], "Ann")
         self.assertEqual(tiles["technicians"][0]["tech_birth_weight"], 40.0)
         self.assertEqual(tiles["technicians"][0]["tech_birth_weight_avg_30"], 42.0)
+        self.assertEqual(tiles["technicians"][0]["tech_colostrum_yield"], 4.0)
+        self.assertEqual(tiles["technicians"][0]["tech_colostrum_yield_avg_30"], 5.0)
+        self.assertEqual(tiles["technicians"][0]["tech_colostrum_score"], 20.0)
+        self.assertEqual(tiles["technicians"][0]["tech_colostrum_score_avg_30"], 22.0)
+        traits = {row["metric"]: row for row in tiles["technician_traits"]}
+        self.assertEqual(
+            [row["name"] for row in traits["tech_birth_weight"]["rows"]],
+            ["Ann"],
+        )
+        self.assertEqual(traits["tech_colostrum_yield"]["rows"][0]["value"], 4.0)
+        self.assertEqual(traits["tech_colostrum_score"]["rows"][0]["avg_30"], 22.0)
+
+    def test_technician_traits_use_the_matched_fresh_and_seven_over_thirty(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    cow_id="801",
+                    etag="UK801",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    technician="Ann",
+                    colyd=4.0,
+                    dcol=20.0,
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="802",
+                    etag="UK802",
+                    event_date=_TODAY - dt.timedelta(days=3),
+                    technician="Bea",
+                    colyd=6.0,
+                    dcol=24.0,
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="803",
+                    etag="UK803",
+                    event_date=_TODAY - dt.timedelta(days=20),
+                    technician="Ann",
+                    colyd=8.0,
+                    dcol=28.0,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="t1",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=40,
+                    ease=1,
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="t1b",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=42,
+                    ease=1,
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="t2",
+                    bdat=_TODAY - dt.timedelta(days=3),
+                    birth_weight_kg=44,
+                    ease=3,
+                    dam_id="802",
+                    dam_etag="UK802",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="t3",
+                    bdat=_TODAY - dt.timedelta(days=20),
+                    birth_weight_kg=46,
+                    ease=2,
+                    dam_id="803",
+                    dam_etag="UK803",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="t4",
+                    bdat=_TODAY - dt.timedelta(days=1),
+                    birth_weight_kg=50,
+                    ease=4,
+                    dam_id="999",
+                    dam_etag="UK999",
+                )
+            )
+        with get_session() as db:
+            tiles = _dairy(calving_yard_tiles(db, today=_TODAY))
+            sections = calving_yard_technician_sections(db, today=_TODAY)
+        by_name = {row["name"]: row for row in tiles["technicians"]}
+        self.assertEqual(sorted(by_name), ["Ann", "Bea"])
+        self.assertEqual(by_name["Ann"]["tech_birth_weight"], 41.0)
+        self.assertEqual(by_name["Ann"]["tech_birth_weight_avg_30"], 42.7)
+        self.assertEqual(by_name["Ann"]["tech_colostrum_yield"], 4.0)
+        self.assertEqual(by_name["Ann"]["tech_colostrum_yield_avg_30"], 6.0)
+        self.assertEqual(by_name["Ann"]["tech_colostrum_score"], 20.0)
+        self.assertEqual(by_name["Ann"]["tech_colostrum_score_avg_30"], 24.0)
+        self.assertEqual(by_name["Ann"]["tech_calving_ease"], 1.0)
+        self.assertEqual(by_name["Ann"]["tech_calving_ease_avg_30"], 1.3)
+        self.assertEqual(by_name["Bea"]["tech_birth_weight"], 44.0)
+        self.assertEqual(by_name["Bea"]["tech_calving_ease"], 3.0)
+        dairy_traits = {row["metric"]: row for row in sections["dairy"]["traits"]}
+        self.assertEqual(
+            [row["name"] for row in dairy_traits["tech_birth_weight"]["rows"]],
+            ["Ann", "Bea"],
+        )
+        self.assertEqual(
+            [row["farm"] for row in sections["beef"]],
+            ["ALH", "COF", "SFR", "PRK"],
+        )
 
     def test_missing_colyd_and_dcol_leave_those_tiles_empty(self):
         with get_session() as db:
@@ -1147,8 +1266,11 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn("Colostrum Score", yard)
         self.assertIn("Average Birth Weight", yard)
         self.assertIn("Calving Ease", yard)
-        self.assertIn("Birth weight by Technician", yard)
-        self.assertIn("${row.name} birth weight", html)
+        self.assertIn(">Technicians</a>", yard)
+        self.assertIn('href="/calving-yard/technicians"', yard)
+        self.assertNotIn("Birth weight by Technician", yard)
+        self.assertNotIn("Birth weight by Technician", html)
+        self.assertNotIn("${row.name} birth weight", html)
         self.assertIn("last 7 days", yard)
         self.assertIn("last 30 days", yard)
         self.assertIn("90 days before the last 30 days", yard)
@@ -1161,6 +1283,33 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn('days_in_close_up_cows: "days_in_close_up_cows_avg_30"', html)
         self.assertIn('calving_ease: "calving_ease_prior"', html)
         self.assertIn('"calving-yard": document.getElementById("home-calving-yard")', html)
+
+    def test_technicians_page_groups_traits_in_calving_yard_sections(self):
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": "calving-yard@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        page = client.get("/calving-yard/technicians")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn(">Dairy calves<", html)
+        self.assertIn(">Beef<", html)
+        self.assertIn(">ALH<", html)
+        self.assertNotIn(">BNK<", html)
+        self.assertIn(">COF<", html)
+        self.assertIn(">SFR<", html)
+        self.assertIn(">PRK<", html)
+        self.assertIn(">Birth weight<", html)
+        self.assertIn(">Colostrum yield<", html)
+        self.assertIn(">Colostrum score<", html)
+        self.assertIn(">Calving ease<", html)
+        self.assertIn("last 7 days", html)
+        self.assertIn("last 30 days", html)
+        self.assertIn('href="/?screen=calving-yard"', html)
+        self.assertIn("calving-yard-technicians-page", html)
 
 
 class ApplyCalvingYardTests(unittest.TestCase):

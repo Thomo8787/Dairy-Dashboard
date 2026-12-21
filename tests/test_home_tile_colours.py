@@ -61,6 +61,7 @@ class HomeTileColourTests(unittest.TestCase):
         self.assertIn("#home-health .home-widget:not(.status-green)", block)
         self.assertIn("#home-youngstock-health .home-widget:not(.status-green)", block)
         self.assertIn("#home-calving-yard .home-widget:not(.status-green)", block)
+        self.assertIn(".calving-yard-technicians-page .home-widget:not(.status-green)", block)
         self.assertIn("background: #f8fafc;", block)
         self.assertIn("border-color: var(--line);", block)
 

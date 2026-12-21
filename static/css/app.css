@@ -1128,7 +1128,8 @@ html.is-pwa .pwa-refresh {
 #home-fertility,
 #home-health,
 #home-youngstock-health,
-#home-calving-yard {
+#home-calving-yard,
+.calving-yard-technicians-page {
   --home-tile-w: 9.5rem;
   --home-tile-h: 7.55rem;
   --home-tile-gap: 0.65rem;
@@ -1350,12 +1351,43 @@ html.is-pwa .pwa-refresh {
   margin-top: 0.85rem;
 }
 
+.calving-yard-toolbar {
+  margin: 0 0 0.85rem;
+}
+
+.calving-yard-technicians-back {
+  margin: 0 0 0.55rem;
+}
+
+.calving-yard-technicians-back a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.calving-yard-technicians-back a:hover {
+  text-decoration: underline;
+}
+
+.calving-yard-technicians-note,
+.calving-yard-technicians-empty {
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.calving-yard-trait + .calving-yard-trait {
+  margin-top: 0.75rem;
+}
+
 /* One fixed box. The heading, the figure, and the line under it share the
    height, so spare space is not left above the figure. A wrapping heading,
    the mastitis unit, and a rate such as DLWG stay inside the box. */
 #home-fertility .home-widgets,
 #home-youngstock-health .home-widgets,
-#home-calving-yard .home-widgets {
+#home-calving-yard .home-widgets,
+.calving-yard-technicians-page .home-widgets {
   align-items: flex-start;
 }
 
@@ -1367,7 +1399,8 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
 #home-health .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
 #home-youngstock-health .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
-#home-calving-yard .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple) {
+#home-calving-yard .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),
+.calving-yard-technicians-page .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple) {
   background: #f8fafc;
   border-color: var(--line);
 }
@@ -1375,7 +1408,8 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget,
 #home-health .home-widget,
 #home-youngstock-health .home-widget,
-#home-calving-yard .home-widget {
+#home-calving-yard .home-widget,
+.calving-yard-technicians-page .home-widget {
   display: grid;
   grid-template-rows: 1.98rem 1.45rem 1.05rem;
   align-content: center;
@@ -1407,7 +1441,8 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget .widget-kicker,
 #home-health .home-widget .widget-kicker,
 #home-youngstock-health .home-widget .widget-kicker,
-#home-calving-yard .home-widget .widget-kicker {
+#home-calving-yard .home-widget .widget-kicker,
+.calving-yard-technicians-page .home-widget .widget-kicker {
   flex: 0 0 auto;
   height: calc(2 * 1.15em);
   max-height: none;
@@ -1421,7 +1456,8 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget .widget-title,
 #home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title,
-#home-calving-yard .home-widget .widget-title {
+#home-calving-yard .home-widget .widget-title,
+.calving-yard-technicians-page .home-widget .widget-title {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1438,7 +1474,8 @@ html.is-pwa .pwa-refresh {
 #home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title,
 #home-calving-yard .home-widget .widget-title,
-#home-fertility .home-widget .widget-title {
+#home-fertility .home-widget .widget-title,
+.calving-yard-technicians-page .home-widget .widget-title {
   font-size: 1.35rem;
   line-height: 1;
 }
@@ -1455,7 +1492,8 @@ html.is-pwa .pwa-refresh {
 #home-fertility .home-widget .widget-sub,
 #home-health .home-widget .widget-sub,
 #home-youngstock-health .home-widget .widget-sub,
-#home-calving-yard .home-widget .widget-sub {
+#home-calving-yard .home-widget .widget-sub,
+.calving-yard-technicians-page .home-widget .widget-sub {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1575,7 +1613,8 @@ html.is-pwa .pwa-refresh {
   #home-fertility .home-widget,
   #home-health .home-widget,
   #home-youngstock-health .home-widget,
-  #home-calving-yard .home-widget {
+  #home-calving-yard .home-widget,
+  .calving-yard-technicians-page .home-widget {
     width: auto;
     min-width: 6.75rem;
     max-width: none;
