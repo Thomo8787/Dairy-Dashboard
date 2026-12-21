@@ -223,8 +223,8 @@ class StoredHerdTilesTests(unittest.TestCase):
             "farms": [
                 {
                     "farm": "ALH",
-                    "d7": {"milk_per_day": 1000, "ave_days_in_milk": 180},
-                    "d30": {"milk_per_day": 900, "ave_days_in_milk": 175},
+                    "d7": {"milk_per_day": 1000, "ave_days_in_milk": 180, "ecm_per_cow": 32.1},
+                    "d30": {"milk_per_day": 900, "ave_days_in_milk": 175, "ecm_per_cow": 31.4},
                 }
             ],
             "issues": [],

@@ -33,8 +33,8 @@ def _production_snapshot() -> dict:
         "farms": [
             {
                 "farm": "ALH",
-                "d7": {"milk_per_cow": 32.5, "bactoscan": 18, "ave_days_in_milk": 160},
-                "d30": {"milk_per_cow": 31.0, "bactoscan": 20, "ave_days_in_milk": 155},
+                "d7": {"milk_per_cow": 32.5, "bactoscan": 18, "ave_days_in_milk": 160, "ecm_per_cow": 33.0},
+                "d30": {"milk_per_cow": 31.0, "bactoscan": 20, "ave_days_in_milk": 155, "ecm_per_cow": 31.5},
             }
         ],
         "issues": [],

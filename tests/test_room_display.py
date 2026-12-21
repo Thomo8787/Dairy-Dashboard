@@ -69,8 +69,8 @@ _YOUNG = {
 def _milk_row(farm, cow7, cow30, day7, day30):
     return {
         "farm": farm,
-        "d7": {"milk_per_cow": cow7, "milk_per_day": day7, "ave_days_in_milk": 160},
-        "d30": {"milk_per_cow": cow30, "milk_per_day": day30, "ave_days_in_milk": 158},
+        "d7": {"milk_per_cow": cow7, "milk_per_day": day7, "ave_days_in_milk": 160, "ecm_per_cow": cow7},
+        "d30": {"milk_per_cow": cow30, "milk_per_day": day30, "ave_days_in_milk": 158, "ecm_per_cow": cow30},
     }
 
 
