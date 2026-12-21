@@ -165,7 +165,8 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         )
         tag_css = styles.split(".home-production .milk-ecm-tag {\n  flex: 0 0 auto;", 1)[1].split("}", 1)[0]
         self.assertNotIn("position: absolute;", tag_css)
-        self.assertIn("font-size: 0.8rem;", tag_css)
+        self.assertIn("font-size: 0.72rem;", tag_css)
+        self.assertNotIn("font-size: 0.8rem;", tag_css)
         self.assertIn("letter-spacing: 0.04em;", tag_css)
         self.assertIn("height: 1.05rem;", tag_css)
         self.assertIn(".home-production .home-widget {\n  justify-content: flex-start;\n}", styles)
