@@ -1199,23 +1199,51 @@ html.is-pwa .pwa-refresh {
   margin: 0;
 }
 
-.home-production .home-widget .widget-ecm {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 0.95rem;
-  margin: 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  text-align: center;
-  color: var(--muted);
+/* Milk and ECM sit side by side, the same way Health Both puts count
+   and percent. Each half keeps its own 30-day figure underneath. */
+.home-production .home-widget.is-milk-ecm {
+  max-width: 12rem;
+  padding-left: 0.35rem;
+  padding-right: 0.35rem;
 }
 
-.home-production .home-widget.status-loading .widget-ecm {
-  color: transparent;
+.home-production .home-widget.is-milk-ecm .widget-title,
+.home-production .home-widget.is-milk-ecm .widget-sub,
+.home-production .home-widget.is-milk-ecm .milk-ecm-labels {
+  align-self: stretch;
+  width: 100%;
+}
+
+.home-production .milk-ecm-labels,
+.home-production .milk-ecm-pair {
+  display: flex;
+  width: 100%;
+  line-height: 1;
+}
+
+.home-production .milk-ecm-pair {
+  align-items: baseline;
+}
+
+.home-production .milk-ecm-labels {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.home-production .milk-ecm-labels span,
+.home-production .milk-ecm-half {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.home-production .home-widget.status-loading .milk-ecm-labels {
+  visibility: hidden;
 }
 
 .home-production .home-widget .widget-sub-pair,

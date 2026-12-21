@@ -131,17 +131,23 @@ class MilkEcmHomeTileTests(unittest.TestCase):
         )
         assert login.status_code == 302
 
-    def test_milk_tiles_keep_milk_and_add_ecm_lines(self):
+    def test_milk_tiles_put_milk_and_ecm_side_by_side(self):
         html = self.client.get("/").get_data(as_text=True)
         self.assertEqual(html.count('data-metric="milk_per_cow"'), 5)
-        self.assertEqual(html.count('class="widget-ecm"'), 5)
-        self.assertEqual(html.count('class="widget-ecm widget-ecm-sub"'), 5)
-        self.assertIn("setMilkEcm(widget, d7.ecm_per_cow, d30.ecm_per_cow)", html)
+        self.assertEqual(html.count('class="home-widget status-loading is-milk-ecm"'), 5)
+        self.assertEqual(html.count('class="milk-ecm-pair"'), 10)
+        self.assertIn("d7.ecm_per_cow", html)
+        self.assertIn("d30.ecm_per_cow", html)
         template = (_ROOT / "templates" / "home.html").read_text(encoding="utf-8")
         milk = template.split('data-metric="milk_per_cow"', 1)[1].split("</a>", 1)[0]
         self.assertIn('class="widget-title"', milk)
         self.assertIn('class="widget-sub"', milk)
-        self.assertIn("ECM —", milk)
+        self.assertEqual(milk.count('class="milk-ecm-half"'), 4)
+        self.assertIn(">Milk</span>", milk)
+        self.assertIn(">ECM</span>", milk)
+        self.assertNotIn('class="widget-ecm"', milk)
+        title = milk.split('class="widget-title"', 1)[1].split('class="widget-sub"', 1)[0]
+        self.assertEqual(title.count('class="milk-ecm-half"'), 2)
 
 
 if __name__ == "__main__":

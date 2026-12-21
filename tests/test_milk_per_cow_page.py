@@ -229,7 +229,11 @@ class MilkPerCowPageTests(unittest.TestCase):
     def test_home_quality_tiles_open_milk_per_cow_for_that_farm(self):
         html = self._page("/")
         for farm in FARMS:
-            for metric in ("milk_per_cow", "cows_in_milk", "butterfat_pct", "protein_pct", "bactoscan", "scc"):
+            self.assertIn(
+                f'<a href="/milk-quality/milk-per-cow?farm={farm}" class="home-widget status-loading is-milk-ecm" data-metric="milk_per_cow"',
+                html,
+            )
+            for metric in ("cows_in_milk", "butterfat_pct", "protein_pct", "bactoscan", "scc"):
                 self.assertIn(
                     f'<a href="/milk-quality/milk-per-cow?farm={farm}" class="home-widget status-loading" data-metric="{metric}"',
                     html,
