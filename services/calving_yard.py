@@ -16,9 +16,9 @@ freshened. That pen is the from-pen of the first MOVE after the FRESH,
 or the to-pen of the last MOVE before it, or the PEN stored on the
 events. Days run from the MOVE or TOCLOSE that put her in that pen.
 The fresh is counted in a section when a calf in that section was born
-to that dam. Heifers are LACT 0. Cows are LACT above 0. Each group has
+to that dam. Heifers are LACT 1. Cows are LACT above 1. Each group has
 its own tile, still the last 7 days over the last 30 days. A FRESH with
-no LACT is left out of both tiles.
+no LACT, or with LACT 0, is left out of both tiles.
 
 Colostrum Yield is COLYD on the FRESH event. Colostrum Score is DCOL on
 that same event. Average Birth Weight is BRTHW from the BORN file.
@@ -59,6 +59,8 @@ _EASE_PRIOR_DAYS = 90
 _PEN_EVENTS = ("FRESH", "MOVE", "TOCLOSE", "DRY")
 _CLOSE_UP_HEIFERS = "days_in_close_up_heifers"
 _CLOSE_UP_COWS = "days_in_close_up_cows"
+# Saved snapshots from the LACT 0 / LACT above 0 split are filled once.
+_CLOSE_UP_SPLIT = "lact-1"
 _YIELD = "colostrum_yield"
 _SCORE = "colostrum_score"
 _WEIGHT = "birth_weight"
@@ -81,6 +83,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
         or _EASE not in dairy
         or _CLOSE_UP_HEIFERS not in dairy
         or _CLOSE_UP_COWS not in dairy
+        or yard.get("close_up_split") != _CLOSE_UP_SPLIT
     ):
         return True
     rows = yard.get("beef")
@@ -346,9 +349,9 @@ def _days_in_close_up(
         if days < 0:
             continue
         row = (day, float(days))
-        if lact == 0:
+        if lact == 1:
             heifers.append(row)
-        elif lact > 0:
+        elif lact > 1:
             cows.append(row)
     return heifers, cows
 
@@ -373,12 +376,18 @@ def _match_fresh(
     born: dt.date,
 ) -> CowEvent | None:
     keys = _animal_keys(dam_id, dam_etag)
+    farms = [farm]
+    # ALH and BNK share one DairyComp. A birth and its FRESH can land on
+    # either stored farm after the BNAME split.
+    if farm in {"ALH", "BNK"}:
+        farms.extend(code for code in ("ALH", "BNK") if code != farm)
     for offset in (0, -1, 1):
         day = born + dt.timedelta(days=offset)
-        for key in keys:
-            fresh = lookup.get((farm, key, day))
-            if fresh is not None:
-                return fresh
+        for match_farm in farms:
+            for key in keys:
+                fresh = lookup.get((match_farm, key, day))
+                if fresh is not None:
+                    return fresh
     return None
 
 
@@ -660,7 +669,11 @@ def calving_yard_tiles(
         row = {"farm": farm}
         row.update(section(farm))
         beef.append(row)
-    return {"dairy": section("dairy"), "beef": beef}
+    return {
+        "dairy": section("dairy"),
+        "beef": beef,
+        "close_up_split": _CLOSE_UP_SPLIT,
+    }
 
 
 def apply_calving_yard(
