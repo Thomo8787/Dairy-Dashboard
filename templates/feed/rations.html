@@ -3,7 +3,7 @@
 {% block page_heading %}{{ page_heading }}{% endblock %}
 
 {% block extra_styles %}
-    main { max-width: none; }
+    main.content { max-width: none; padding-bottom: 75vh; }
     .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
     .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
     .feed-status { margin: 0 0 1rem; }
@@ -30,7 +30,7 @@
     a.ration-group:hover { border-color: #9eb5a6; }
     a.ration-group:focus-visible { outline: 3px solid #f6e27a; outline-offset: 2px; }
     .ration-group.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47, 107, 69, 0.25); }
-    .ration-farm { margin: 0 0 1.35rem; }
+    .ration-farm { margin: 0 0 1.35rem; scroll-margin-top: 0.75rem; }
     .ration-farm-name {
       margin: 0 0 0.65rem;
       font-size: 1.05rem;
@@ -195,7 +195,7 @@
       <section class="ration-pens-panel" id="pens" aria-label="{{ farm.name }} {{ group.label }} pens">
         <div class="ration-pens-head">
           <h2>{{ farm.name }} · {{ group.label }} pens</h2>
-          <a class="btn" href="{{ url_for('feed_rations') }}">Hide pens</a>
+          <a class="btn" href="{{ url_for('feed_rations') }}#farm-{{ farm.id }}">Hide pens</a>
         </div>
         {% for line in group.ration_lines %}
           <div class="ration-line" data-ration="{{ line.ration_name }}">
@@ -246,7 +246,7 @@
       {% endfor %}
     </div>
     {% for farm in report.farms %}
-      <section class="ration-farm" data-farm="{{ farm.id }}">
+      <section class="ration-farm" id="farm-{{ farm.id }}" data-farm="{{ farm.id }}">
         <h2 class="ration-farm-name">{{ farm.name }}</h2>
         <div class="ration-groups">
           {% for group in farm.groups %}
@@ -257,7 +257,7 @@
               data-farm="{{ farm.id }}"
               data-scope="farm"
               data-tone="{{ group.tone }}"
-              href="{% if is_open %}{{ url_for('feed_rations') }}{% else %}{{ url_for('feed_rations', farm=farm.id, group=group.id) }}#pens{% endif %}"
+              href="{% if is_open %}{{ url_for('feed_rations') }}#farm-{{ farm.id }}{% else %}{{ url_for('feed_rations', farm=farm.id, group=group.id) }}#farm-{{ farm.id }}{% endif %}"
               aria-expanded="{{ 'true' if is_open else 'false' }}"
             >
               {{ ration_gauge(group) }}
