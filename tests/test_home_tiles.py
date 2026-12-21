@@ -72,6 +72,7 @@ _HERD = {
         }
     ],
     "calving_yard": {
+        "close_up_split": "lact-1",
         "dairy": {
             "days_in_close_up_heifers": None,
             "days_in_close_up_cows": None,
