@@ -4688,6 +4688,12 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     The Home tile save stores those daily counts with the other herd
     tiles. Opening Home reads the stored averages. Daily counts older
     than 30 days are not kept.
+    Colostrum Quality is on Dairy calves and on ALH beef only. The main
+    figure is the average COLBX of those calves born in the last 7 days.
+    The figure underneath is the same average over the last 30 days.
+    COLBX is stored from ALHBORN. A blank COLBX is left out. Other farms
+    do not get this tile. The Home tile save stores those averages.
+    Opening Home reads them.
     Discharge, gut upset, fresh rumination, and misc illness are cow
     disease episodes, counted the same way as retained placenta, over
     the last 30 days and the last 12 months. Those four tiles stay green.
@@ -4869,6 +4875,14 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     from services.sensehub_calf_counts import apply_sensehub_calf_tile
 
     apply_sensehub_calf_tile(db, youngstock, today=today, calves=calves)
+
+    from services.colostrum_quality import apply_colostrum_quality
+
+    apply_colostrum_quality(
+        db,
+        {"calves": calves, "beef_calves": beef_calves},
+        today=today,
+    )
 
     from services.heifer_calving_in import calved_in_tile
 

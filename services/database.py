@@ -484,6 +484,8 @@ class HerdBirth(Base):
     sire_id = Column(String(64))
     # BRTHW from the birth file, kilograms. Older files leave this empty.
     birth_weight_kg = Column(Float)
+    # COLBX from ALHBORN. Other birth files omit it. A blank cell stays empty.
+    colbx = Column(Float)
     farm = Column(String(8), nullable=False, index=True)
     fiscal_year = Column(Integer, index=True)
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
@@ -1801,6 +1803,7 @@ def _ensure_herd_birth_columns(engine) -> None:
         "dam_etag": "ALTER TABLE herd_births ADD COLUMN dam_etag VARCHAR(64)",
         "sire_id": "ALTER TABLE herd_births ADD COLUMN sire_id VARCHAR(64)",
         "birth_weight_kg": "ALTER TABLE herd_births ADD COLUMN birth_weight_kg FLOAT",
+        "colbx": "ALTER TABLE herd_births ADD COLUMN colbx FLOAT",
     }
     statements = [ddl for column, ddl in needed.items() if column not in existing]
     if not statements:
