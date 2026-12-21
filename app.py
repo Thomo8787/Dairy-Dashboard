@@ -48,7 +48,10 @@ from services.auth import (
     visible_farms_from_form,
     PermissionContext,
 )
-from services.calving_yard import BEEF_SECTIONS as CALVING_YARD_BEEF_FARMS
+from services.calving_yard import (
+    BEEF_SECTIONS as CALVING_YARD_BEEF_FARMS,
+    calving_yard_technician_sections,
+)
 from services.events_common import (
     BEEF_CALF_FARMS,
     HEALTH_DISEASE_QUERY,
@@ -579,6 +582,24 @@ def home():
         issue_farms=""
         if issue_farms is None
         else ",".join(code for code in HERD_FARM_OPTIONS if code in issue_farms),
+        **_page_context(active_nav="home"),
+    )
+
+
+@app.route("/calving-yard/technicians")
+@permission_required("perm_events")
+def calving_yard_technicians():
+    user = current_user()
+    if user is None or not user_has_permission(user, "perm_home"):
+        flash("You do not have permission to view that page.", "error")
+        return redirect(url_for(first_allowed_endpoint(user) if user else "login"))
+    with get_session() as session:
+        sections = calving_yard_technician_sections(session)
+        herd_file_status = herd_file_status_by_farm(session)
+    return render_template(
+        "calving_yard_technicians.html",
+        technician_sections=sections,
+        herd_file_status=herd_file_status,
         **_page_context(active_nav="home"),
     )
 

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block title %}Technicians · {{ app_name }}{% endblock %}
+{% block page_title %}Technicians{% endblock %}
+
+{% block content %}
+  <section class="home-section calving-yard-technicians-page" aria-label="Calving Yard technicians">
+    <p class="calving-yard-technicians-back">
+      <a href="{{ url_for('home', screen='calving-yard') }}">Calving Yard</a>
+    </p>
+    <p class="calving-yard-technicians-note">Each tile is the last 7 days, with the last 30 days underneath. The dam on the birth is matched to the fresh event, and the technician is the one on that fresh.</p>
+
+    {% macro figure(value) -%}
+      {%- if value is none -%}—{%- else -%}{{ "%.1f"|format(value) }}{%- endif -%}
+    {% endmacro %}
+
+    {% macro trait_groups(traits, prefix) %}
+      {% for trait in traits %}
+      <div class="calving-yard-trait">
+        <h4 class="home-row-label">{{ trait.label }}</h4>
+        {% if trait.rows %}
+        <div class="home-widgets">
+          {% for row in trait.rows %}
+          <div class="home-widget" aria-label="{{ prefix }}{{ row.name }} {{ trait.label }}">
+            <p class="widget-kicker">{{ row.name }}</p>
+            <p class="widget-title" title="{{ row.title }}">{{ figure(row.value) }}</p>
+            <p class="widget-sub" title="{{ row.avg_title }}">{{ figure(row.avg_30) }}</p>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="calving-yard-technicians-empty">No technicians matched for {{ trait.label|lower }} in the last 30 days.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    {% endmacro %}
+
+    <div class="home-farm-block">
+      <h3 class="home-farm-label">Dairy calves</h3>
+      {{ trait_groups(technician_sections.dairy.traits, "Dairy calves ") }}
+    </div>
+    <div class="home-farm-block">
+      <h3 class="home-farm-label">Beef</h3>
+      {% for row in technician_sections.beef %}
+      <div class="home-farm-line">
+        {% set file_status = herd_file_status.get(row.farm) if herd_file_status else none %}
+        {% set file_ok = file_status.ok if file_status else false %}
+        <div class="home-farm-head">
+          <h3 class="home-farm-label">{{ row.farm }}</h3>
+          <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else row.farm ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
+        </div>
+        {{ trait_groups(row.traits, "Beef " ~ row.farm ~ " - ") }}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}

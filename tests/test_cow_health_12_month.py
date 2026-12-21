@@ -527,7 +527,7 @@ class TwelveMonthToggleTests(unittest.TestCase):
         self.assertIn("#home-health .home-widgets + .home-widgets {\n  margin-top: var(--home-tile-gap);", styles)
         phone = styles.split("@media (max-width: 560px) {\n  .home-production .home-widget {", 1)[1]
         self.assertIn("#home-health .home-widgets {\n    display: flex;\n    flex-wrap: wrap;", phone)
-        self.assertIn("#home-fertility .home-widget,\n  #home-health .home-widget,\n  #home-youngstock-health .home-widget,\n  #home-calving-yard .home-widget {", phone)
+        self.assertIn("#home-fertility .home-widget,\n  #home-health .home-widget,\n  #home-youngstock-health .home-widget,\n  #home-calving-yard .home-widget,\n  .calving-yard-technicians-page .home-widget {", phone)
         self.assertIn("flex: 1 1 6.75rem;", phone)
         positions = [first_farm.find(f'data-metric="{metric}"') for metric in order]
         self.assertNotIn(-1, positions)

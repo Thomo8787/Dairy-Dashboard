@@ -546,8 +546,11 @@
     </div>
   </section>
   <section class="home-section home-health-screen" id="home-calving-yard" aria-label="Calving Yard" hidden>
+    <div class="calving-yard-toolbar">
+      <a class="btn" href="{{ url_for('calving_yard_technicians') }}">Technicians</a>
+    </div>
     {% macro calving_yard_tiles(section, farm, prefix) %}
-    <div class="home-widgets calving-yard-technicians" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %}>
+    <div class="home-widgets" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %}>
       <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="days_in_close_up_heifers" data-neutral="1" data-decimals="1" aria-label="{{ prefix }}Heifers days in close up">
         <p class="widget-kicker">Heifers days in close up</p>
         <p class="widget-title" title="Average days in close up for heifers (LACT 1) who calved in the last 7 days. SFR counts pens 309 and 311 from the first of those pens. PRK counts pen 207. COF counts pen 86. ALH and BNK count days in the pen at freshening.">—</p>
@@ -577,11 +580,6 @@
         <p class="widget-kicker">Calving Ease</p>
         <p class="widget-title" title="Average EASE of calves born in the last 30 days. A blank EASE is left out.">—</p>
         <p class="widget-sub" title="Average EASE of calves born in the 90 days before the last 30 days. A blank EASE is left out.">—</p>
-      </a>
-      <a href="#home-calving-yard" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="tech_birth_weight" data-neutral="1" data-decimals="1" data-tech-placeholder="1" aria-label="{{ prefix }}Birth weight by Technician">
-        <p class="widget-kicker">Birth weight by Technician</p>
-        <p class="widget-title" title="Average birth weight of calves matched to a technician in the last 7 days">—</p>
-        <p class="widget-sub" title="Same average over the last 30 days">—</p>
       </a>
     </div>
     {% endmacro %}
@@ -728,7 +726,6 @@
     colostrum_score: "colostrum_score_avg_30",
     birth_weight: "birth_weight_avg_30",
     calving_ease: "calving_ease_prior",
-    tech_birth_weight: "tech_birth_weight_avg_30",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
@@ -853,33 +850,8 @@
     return ((yard.beef || []).find((row) => row && row.farm === tile.dataset.farm) || null);
   }
 
-  function resetTechnicianRoot(techRoot) {
-    techRoot.querySelectorAll("[data-technician]").forEach((tile) => tile.remove());
-    let placeholder = techRoot.querySelector("[data-tech-placeholder]");
-    const farm = techRoot.dataset.farm || "";
-    const section = techRoot.dataset.section || "dairy";
-    const prefix = farm ? `Beef ${farm} - ` : "Dairy calves ";
-    if (!placeholder) {
-      placeholder = document.createElement("a");
-      placeholder.href = "#home-calving-yard";
-      placeholder.className = "home-widget";
-      placeholder.dataset.scope = "calving-yard";
-      placeholder.dataset.section = section;
-      if (farm) placeholder.dataset.farm = farm;
-      placeholder.dataset.metric = "tech_birth_weight";
-      placeholder.dataset.neutral = "1";
-      placeholder.dataset.decimals = "1";
-      placeholder.dataset.techPlaceholder = "1";
-      placeholder.setAttribute("aria-label", `${prefix}Birth weight by Technician`);
-      placeholder.innerHTML = '<p class="widget-kicker">Birth weight by Technician</p><p class="widget-title">—</p><p class="widget-sub">—</p>';
-      techRoot.append(placeholder);
-    }
-    placeholder.hidden = false;
-  }
-
   function leaveDash() {
     herdData = null;
-    document.querySelectorAll(".calving-yard-technicians").forEach(resetTechnicianRoot);
     collectTiles();
     tiles.forEach((tile) => {
       tile.className = "home-widget";
@@ -896,52 +868,8 @@
     });
   }
 
-  function renderTechnicianTiles(data) {
-    document.querySelectorAll(".calving-yard-technicians").forEach((techRoot) => {
-      techRoot.querySelectorAll("[data-technician]").forEach((tile) => tile.remove());
-      const placeholder = techRoot.querySelector("[data-tech-placeholder]");
-      const section = calvingYardSection(data, techRoot);
-      const rows = (section && section.technicians) || [];
-      const farm = techRoot.dataset.farm || "";
-      if (!rows.length) {
-        if (placeholder) placeholder.hidden = false;
-        return;
-      }
-      if (placeholder) placeholder.remove();
-      rows.forEach((row) => {
-        if (!row || !row.name) return;
-        const tile = document.createElement("a");
-        tile.href = "#home-calving-yard";
-        tile.className = "home-widget";
-        tile.dataset.scope = "calving-yard";
-        tile.dataset.section = techRoot.dataset.section || "dairy";
-        if (farm) tile.dataset.farm = farm;
-        tile.dataset.metric = "tech_birth_weight";
-        tile.dataset.neutral = "1";
-        tile.dataset.decimals = "1";
-        tile.dataset.technician = row.name;
-        tile.setAttribute("aria-label", farm ? `Beef ${farm} ${row.name} birth weight` : `Dairy calves ${row.name} birth weight`);
-        const kicker = document.createElement("p");
-        kicker.className = "widget-kicker";
-        kicker.textContent = `${row.name} birth weight`;
-        const title = document.createElement("p");
-        title.className = "widget-title";
-        title.title = "Average birth weight of calves matched to this technician in the last 7 days";
-        title.textContent = "—";
-        const sub = document.createElement("p");
-        sub.className = "widget-sub";
-        sub.title = "Same average over the last 30 days";
-        sub.textContent = "—";
-        tile.append(kicker, title, sub);
-        techRoot.append(tile);
-      });
-    });
-    collectTiles();
-  }
-
   function renderHerd(data) {
     if (!data) return;
-    renderTechnicianTiles(data);
     const byFarm = {};
     for (const row of data.farms || []) {
       if (row && row.farm) byFarm[row.farm] = row;
@@ -958,12 +886,7 @@
           : tile.dataset.scope === "beef-calves"
             ? (beefByFarm[tile.dataset.farm] || null)
             : tile.dataset.scope === "calving-yard"
-              ? (() => {
-                const section = calvingYardSection(data, tile);
-                if (!section) return null;
-                if (!tile.dataset.technician) return section;
-                return (section.technicians || []).find((row) => row && row.name === tile.dataset.technician) || null;
-              })()
+              ? calvingYardSection(data, tile)
             : byFarm[tile.dataset.farm];
       const metric = tile.dataset.metric;
       // Cow Health 12-month totals have no comparison, so no colour, except
