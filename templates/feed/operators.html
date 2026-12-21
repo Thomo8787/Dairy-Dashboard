@@ -38,7 +38,67 @@
       border-radius: 16px;
       box-shadow: var(--shadow);
       padding: 0.9rem 0.6rem 0.85rem;
+      color: inherit;
+      text-decoration: none;
     }
+    a.ration-group:hover,
+    a.ration-group:focus-visible {
+      border-color: var(--accent);
+    }
+    a.ration-group.is-selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent);
+    }
+    .operator-detail { margin: 0 0 1.5rem; }
+    .operator-detail h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+    .operator-load-list {
+      display: grid;
+      gap: 0.55rem;
+      margin: 0.75rem 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .operator-load {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 1rem;
+      align-items: baseline;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0.75rem 0.9rem;
+      color: inherit;
+      text-decoration: none;
+    }
+    a.operator-load:hover,
+    a.operator-load:focus-visible,
+    a.operator-load.is-selected {
+      border-color: var(--accent);
+    }
+    .operator-load-date { font-weight: 700; }
+    .operator-load-meta { color: var(--muted); font-size: 0.9rem; }
+    .operator-back { margin: 0 0 0.75rem; }
+    .operator-back a {
+      color: var(--accent);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .operator-ingredients {
+      width: 100%;
+      border-collapse: collapse;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .operator-ingredients th,
+    .operator-ingredients td {
+      padding: 0.5rem 0.7rem;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+    .operator-ingredients td.num,
+    .operator-ingredients th.num { text-align: right; font-variant-numeric: tabular-nums; }
     .ration-farm { margin: 0 0 1.35rem; }
     .ration-farm-name,
     .operator-section-name {
@@ -107,6 +167,9 @@
         <span class="month-label" id="month-label">{{ report.month_label }}</span>
       </label>
       <input type="hidden" name="month" id="month-value" value="{{ report.month }}">
+      {% if selected_operator %}
+        <input type="hidden" name="operator" value="{{ selected_operator.operator_key }}">
+      {% endif %}
     </form>
     <form method="post" action="{{ url_for('feed_operators_import') }}" id="import-form">
       <input type="hidden" name="month" id="import-month" value="{{ report.month }}">
@@ -127,7 +190,12 @@
         <h2 class="operator-section-name">{{ section.label }}</h2>
         <div class="ration-groups">
           {% for row in section.operators %}
-            <article class="ration-group" data-operator="{{ row.operator_name }}" data-tone="{{ row.tone }}">
+            <a
+              class="ration-group{% if selected_operator and selected_operator.operator_key == row.operator_key %} is-selected{% endif %}"
+              href="{{ url_for('feed_operators', month=report.month, operator=row.operator_key) }}"
+              data-operator="{{ row.operator_name }}"
+              data-tone="{{ row.tone }}"
+            >
               <div class="ration-gauge tone-{{ row.tone }}" style="--fill: {{ '%.1f'|format(row.fill) }};">
                 <div class="ration-gauge-ring">
                   <div class="ration-gauge-hole">
@@ -142,11 +210,78 @@
               {% if row.load_count is not none %}
                 <span class="ration-group-meta" data-loads="{{ row.load_count }}">{{ row.load_count }} load{{ 's' if row.load_count != 1 else '' }}</span>
               {% endif %}
-            </article>
+            </a>
           {% endfor %}
         </div>
       </section>
     {% endfor %}
+    {% if selected_operator %}
+      <section class="operator-detail" data-operator-loads="{{ selected_operator.operator_name }}">
+        <p class="operator-back">
+          <a href="{{ url_for('feed_operators', month=report.month) }}">All operators</a>
+        </p>
+        <h2>{{ selected_operator.operator_name }} · loads below 95%</h2>
+        {% if selected_operator.loads %}
+          <p class="feed-meta">Each load shows the date it was mixed. Accuracy is the loaded mix matched to the planned weight.</p>
+          <ul class="operator-load-list">
+            {% for load in selected_operator.loads %}
+              <li>
+                <a
+                  class="operator-load{% if selected_load and selected_load.load_id == load.load_id %} is-selected{% endif %}"
+                  href="{{ url_for('feed_operators', month=report.month, operator=selected_operator.operator_key, load=load.load_id) }}"
+                  data-load="{{ load.load_id }}"
+                  data-load-date="{{ load.date_label }}"
+                >
+                  <span class="operator-load-date">{{ load.date_label }}</span>
+                  <span>{{ "%.1f"|format(load.accuracy_percent) }}%</span>
+                  {% if load.feed_plan_name %}
+                    <span class="operator-load-meta">{{ load.feed_plan_name }}</span>
+                  {% endif %}
+                </a>
+              </li>
+            {% endfor %}
+          </ul>
+        {% elif selected_operator.has_load_rows %}
+          <p class="feed-meta">No loads below 95% accuracy for {{ selected_operator.operator_name }} in {{ report.month_label }}.</p>
+        {% else %}
+          <p class="feed-meta">Import from Feedlync to see this operator's loads.</p>
+        {% endif %}
+        {% if selected_load %}
+          <section class="operator-detail" data-load-ingredients="{{ selected_load.load_id }}" style="margin-top: 1.1rem;">
+            <h2>{{ selected_load.date_label }} · ingredients</h2>
+            <p class="feed-meta">
+              {{ selected_load.operator_name }}
+              {% if selected_load.feed_plan_name %} · {{ selected_load.feed_plan_name }}{% endif %}
+              {% if selected_load.accuracy_percent is not none %} · {{ "%.1f"|format(selected_load.accuracy_percent) }}%{% endif %}
+            </p>
+            {% if selected_load.ingredients %}
+              <table class="operator-ingredients">
+                <thead>
+                  <tr>
+                    <th>Ingredient</th>
+                    <th class="num">Planned (kg)</th>
+                    <th class="num">Loaded (kg)</th>
+                    <th class="num">Accuracy</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for ingredient in selected_load.ingredients %}
+                    <tr data-ingredient="{{ ingredient.ingredient_name }}">
+                      <td>{{ ingredient.ingredient_name }}</td>
+                      <td class="num">{% if ingredient.planned_kg is not none %}{{ "%.1f"|format(ingredient.planned_kg) }}{% else %}—{% endif %}</td>
+                      <td class="num">{% if ingredient.loaded_kg is not none %}{{ "%.1f"|format(ingredient.loaded_kg) }}{% else %}—{% endif %}</td>
+                      <td class="num">{% if ingredient.accuracy_percent is not none %}{{ "%.1f"|format(ingredient.accuracy_percent) }}%{% else %}—{% endif %}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            {% else %}
+              <p class="feed-meta">No ingredients stored for this load.</p>
+            {% endif %}
+          </section>
+        {% endif %}
+      </section>
+    {% endif %}
   {% else %}
     <p class="feed-meta">No operator load accuracy imported for {{ report.month_label }}.</p>
   {% endif %}

@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 from services.database import (
     FeedDmiRecord,
     FeedImportStatus,
+    FeedOperatorLoadIngredientRecord,
+    FeedOperatorLoadRecord,
     FeedOperatorRecord,
     FeedRateRecord,
     FeedUsageRecord,
@@ -26,6 +28,7 @@ from services.feedlync_api import (
     fetch_feed_rate_rows,
     fetch_dmi_rows,
     fetch_operator_accuracy_rows,
+    fetch_operator_load_rows,
     fetch_usage_rows,
     month_bounds,
     previous_calendar_month,
@@ -363,7 +366,20 @@ def import_operator_accuracy(db: Session, *, month: dt.date) -> dict[str, Any]:
         )
         if not rows:
             raise ValueError(f"Feedlync returned no operators for {month_key}.")
+        load_rows = fetch_operator_load_rows(
+            db, period_start=period_start, period_end=period_end
+        )
         imported_at = dt.datetime.now(dt.timezone.utc)
+        db.execute(
+            delete(FeedOperatorLoadIngredientRecord).where(
+                FeedOperatorLoadIngredientRecord.period_start == period_start
+            )
+        )
+        db.execute(
+            delete(FeedOperatorLoadRecord).where(
+                FeedOperatorLoadRecord.period_start == period_start
+            )
+        )
         db.execute(
             delete(FeedOperatorRecord).where(FeedOperatorRecord.period_start == period_start)
         )
@@ -386,6 +402,40 @@ def import_operator_accuracy(db: Session, *, month: dt.date) -> dict[str, Any]:
                     import_timestamp=imported_at,
                 )
             )
+        for row in load_rows:
+            db.add(
+                FeedOperatorLoadRecord(
+                    farm_id=row["farm_id"],
+                    farm_name=row["farm_name"],
+                    period_start=period_start,
+                    period_end=period_end,
+                    operator_id=row.get("operator_id") or "",
+                    operator_name=row.get("operator_name") or "",
+                    load_id=row["load_id"],
+                    load_date=row.get("load_date"),
+                    load_started_at=row.get("load_started_at"),
+                    feed_plan_name=row.get("feed_plan_name") or "",
+                    planned_kg=row.get("planned_kg"),
+                    loaded_kg=row.get("loaded_kg"),
+                    error_percent=row.get("error_percent"),
+                    accuracy_percent=row.get("accuracy_percent"),
+                    import_timestamp=imported_at,
+                )
+            )
+            for ingredient in row.get("ingredients") or []:
+                db.add(
+                    FeedOperatorLoadIngredientRecord(
+                        farm_id=row["farm_id"],
+                        period_start=period_start,
+                        load_id=row["load_id"],
+                        ingredient_name=ingredient.get("ingredient_name") or "",
+                        planned_kg=ingredient.get("planned_kg"),
+                        loaded_kg=ingredient.get("loaded_kg"),
+                        accuracy_percent=ingredient.get("accuracy_percent"),
+                        sort_order=int(ingredient.get("sort_order") or 0),
+                        import_timestamp=imported_at,
+                    )
+                )
         db.commit()
         result = {
             "rows_imported": len(operator_keys),
@@ -1044,7 +1094,10 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         shown_accuracy = _shown_percent(load_accuracy)
         operators.append(
             {
+                "farm_id": rows[0].farm_id,
                 "farm_name": rows[0].farm_name,
+                "operator_id": rows[0].operator_id,
+                "operator_key": rows[0].operator_id or (rows[0].operator_name or ""),
                 "operator_name": rows[0].operator_name,
                 "load_accuracy": shown_accuracy,
                 "load_error": _shown_percent(load_error),
@@ -1101,6 +1154,137 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "row_count": len(operators),
         "latest_import": _fmt_when(latest_import),
         "source": "Feedlync mixes",
+    }
+
+
+LOW_LOAD_ACCURACY = 95.0
+
+
+def _fmt_load_date(load_date: dt.date | None, started: dt.datetime | None) -> str:
+    if started is not None:
+        stamp = started
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=dt.timezone.utc)
+        local = stamp.astimezone(_UK)
+        return f"{local.day} {local.strftime('%b %Y')}"
+    if load_date is None:
+        return ""
+    return f"{load_date.day} {load_date.strftime('%b %Y')}"
+
+
+def _operator_matches_load(record: FeedOperatorLoadRecord, operator_key: str) -> bool:
+    key = (operator_key or "").strip()
+    if not key:
+        return False
+    if record.operator_id and record.operator_id == key:
+        return True
+    return (record.operator_name or "").casefold() == key.casefold()
+
+
+def feed_operator_low_loads(
+    db: Session, *, month: dt.date, operator_key: str
+) -> dict[str, Any]:
+    """Loads for one operator whose accuracy is under 95%."""
+    period_start, _period_end = month_bounds(month.year, month.month)
+    records = list(
+        db.scalars(
+            select(FeedOperatorLoadRecord)
+            .where(FeedOperatorLoadRecord.period_start == period_start)
+            .order_by(
+                FeedOperatorLoadRecord.load_started_at,
+                FeedOperatorLoadRecord.load_date,
+                FeedOperatorLoadRecord.load_id,
+            )
+        ).all()
+    )
+    stored = [row for row in records if _operator_matches_load(row, operator_key)]
+    loads = []
+    for row in stored:
+        accuracy = None if row.accuracy_percent is None else float(row.accuracy_percent)
+        if accuracy is None or accuracy >= LOW_LOAD_ACCURACY:
+            continue
+        loads.append(
+            {
+                "load_id": row.load_id,
+                "operator_id": row.operator_id,
+                "operator_name": row.operator_name,
+                "load_date": row.load_date.isoformat() if row.load_date else "",
+                "date_label": _fmt_load_date(row.load_date, row.load_started_at),
+                "feed_plan_name": row.feed_plan_name,
+                "planned_kg": row.planned_kg,
+                "loaded_kg": row.loaded_kg,
+                "accuracy_percent": _shown_percent(accuracy),
+            }
+        )
+    operator_name = stored[0].operator_name if stored else ""
+    if not operator_name:
+        named = list(
+            db.scalars(
+                select(FeedOperatorRecord).where(
+                    FeedOperatorRecord.period_start == period_start
+                )
+            ).all()
+        )
+        for row in named:
+            if (row.operator_id and row.operator_id == operator_key) or (
+                (row.operator_name or "").casefold() == operator_key.casefold()
+            ):
+                operator_name = row.operator_name
+                break
+    return {
+        "operator_key": operator_key,
+        "operator_name": operator_name or operator_key,
+        "loads": loads,
+        "stored_count": len(stored),
+        "has_load_rows": bool(records),
+    }
+
+
+def feed_operator_load_detail(
+    db: Session, *, month: dt.date, operator_key: str, load_id: str
+) -> dict[str, Any] | None:
+    period_start, _period_end = month_bounds(month.year, month.month)
+    record = db.scalars(
+        select(FeedOperatorLoadRecord).where(
+            FeedOperatorLoadRecord.period_start == period_start,
+            FeedOperatorLoadRecord.load_id == load_id,
+        )
+    ).first()
+    if record is None or not _operator_matches_load(record, operator_key):
+        return None
+    ingredients = list(
+        db.scalars(
+            select(FeedOperatorLoadIngredientRecord)
+            .where(
+                FeedOperatorLoadIngredientRecord.period_start == period_start,
+                FeedOperatorLoadIngredientRecord.load_id == load_id,
+            )
+            .order_by(
+                FeedOperatorLoadIngredientRecord.sort_order,
+                FeedOperatorLoadIngredientRecord.ingredient_name,
+            )
+        ).all()
+    )
+    accuracy = None if record.accuracy_percent is None else float(record.accuracy_percent)
+    return {
+        "load_id": record.load_id,
+        "operator_name": record.operator_name,
+        "date_label": _fmt_load_date(record.load_date, record.load_started_at),
+        "feed_plan_name": record.feed_plan_name,
+        "planned_kg": record.planned_kg,
+        "loaded_kg": record.loaded_kg,
+        "accuracy_percent": _shown_percent(accuracy),
+        "ingredients": [
+            {
+                "ingredient_name": row.ingredient_name,
+                "planned_kg": row.planned_kg,
+                "loaded_kg": row.loaded_kg,
+                "accuracy_percent": _shown_percent(
+                    None if row.accuracy_percent is None else float(row.accuracy_percent)
+                ),
+            }
+            for row in ingredients
+        ],
     }
 
 
