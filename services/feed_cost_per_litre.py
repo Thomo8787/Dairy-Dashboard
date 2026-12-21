@@ -1,0 +1,203 @@
+"""Cost per litre of milk from milkers and dry cow feed.
+
+The circle is feed cost divided by milk litres on the latest day that has
+both figures. Feed cost is the day's pen cost for Milkers, Dry Cows, Close
+Up, and Far Off, using the same headings as Feed %'s and Dry Matter Intake.
+Youngstock, in-calf heifers, bulling heifers, and other groups are left out.
+Litres are that day's milk, weighbridge when present, otherwise the tanker
+ticket. A farm with no milkers, or a zero litre figure, stays blank.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from services.database import FeedDmiRecord, NmlMilkResult
+from services.farms import HERD_FARM_OPTIONS
+from services.feed_import import _dmi_group_for_pen, _dmi_rations_by_pen, _fmt_when, uk_today
+from services.feed_rations import farm_code_from_pen
+from services.nml_results import _load_weight
+
+# Dry cow feed includes Close Up and Far Off. Those cows are dry.
+COST_GROUPS = frozenset({"milkers", "dry-cows", "close-up", "far-off"})
+MILKER_GROUP = "milkers"
+
+
+def cost_per_litre(feed_cost: float | None, litres: float | None) -> float | None:
+    """Feed cost divided by milk litres. A missing or zero litre figure is blank."""
+    if feed_cost is None or litres is None:
+        return None
+    if float(litres) <= 0:
+        return None
+    return float(feed_cost) / float(litres)
+
+
+def _day_label(day: dt.date | None) -> str | None:
+    if day is None:
+        return None
+    return f"{day.day} {day.strftime('%b')}"
+
+
+def _through_label(day: dt.date | None) -> str | None:
+    if day is None:
+        return None
+    return f"{day.day} {day.strftime('%B %Y')}"
+
+
+def _milk_litres_by_farm_day(
+    db: Session, *, today: dt.date
+) -> dict[str, dict[dt.date, float]]:
+    """Daily milk litres by farm, from the load day."""
+    rows = db.scalars(
+        select(NmlMilkResult).where(NmlMilkResult.sample_date <= today)
+    ).all()
+    litres: dict[str, dict[dt.date, float]] = {}
+    for row in rows:
+        farm = (row.farm or "").strip().upper()
+        day = row.sample_date
+        weight = _load_weight(row)
+        if not farm or day is None or weight is None:
+            continue
+        farm_days = litres.setdefault(farm, {})
+        farm_days[day] = farm_days.get(day, 0.0) + float(weight)
+    return litres
+
+
+def _feed_cost_by_scope_day(
+    db: Session, *, today: dt.date
+) -> tuple[dict[dt.date, float], dict[str, dict[dt.date, float]], dict[str, bool], bool]:
+    """Daily milkers-and-dry-cow feed cost for the herd and each farm.
+
+    Also records whether the herd, and each farm, has any milkers pen.
+    """
+    rations_by_pen = _dmi_rations_by_pen(db)
+    records = list(
+        db.scalars(
+            select(FeedDmiRecord)
+            .where(FeedDmiRecord.intake_date <= today)
+            .order_by(FeedDmiRecord.intake_date, FeedDmiRecord.id)
+        ).all()
+    )
+    herd_cost: dict[dt.date, float] = {}
+    farm_cost: dict[str, dict[dt.date, float]] = {}
+    farm_has_milkers = {code: False for code in HERD_FARM_OPTIONS}
+    herd_has_milkers = False
+    seen_pens: set[tuple[str, str]] = set()
+    for record in records:
+        pen_name = (record.pen_name or "").strip()
+        if not pen_name or record.intake_date is None:
+            continue
+        group_id = _dmi_group_for_pen(pen_name, rations_by_pen)
+        farm_code = farm_code_from_pen(pen_name)
+        pen_key = ((record.pen_id or "").strip() or pen_name, farm_code or "")
+        if pen_key not in seen_pens:
+            seen_pens.add(pen_key)
+            if group_id == MILKER_GROUP:
+                herd_has_milkers = True
+                if farm_code in farm_has_milkers:
+                    farm_has_milkers[farm_code] = True
+        if record.cost is None or group_id not in COST_GROUPS:
+            continue
+        day = record.intake_date
+        cost = float(record.cost)
+        herd_cost[day] = herd_cost.get(day, 0.0) + cost
+        if farm_code:
+            days = farm_cost.setdefault(farm_code, {})
+            days[day] = days.get(day, 0.0) + cost
+    return herd_cost, farm_cost, farm_has_milkers, herd_has_milkers
+
+
+def _latest_shared_day(
+    costs: dict[dt.date, float], litres: dict[dt.date, float]
+) -> dt.date | None:
+    shared = [
+        day
+        for day, cost in costs.items()
+        if cost is not None and litres.get(day) is not None and float(litres[day]) > 0
+    ]
+    if not shared:
+        return None
+    return max(shared)
+
+
+def _tile(
+    *,
+    tile_id: str,
+    label: str,
+    has_milkers: bool,
+    costs: dict[dt.date, float],
+    litres: dict[dt.date, float],
+) -> dict[str, Any]:
+    day = _latest_shared_day(costs, litres) if has_milkers else None
+    feed_cost = None if day is None else costs.get(day)
+    milk_litres = None if day is None else litres.get(day)
+    value = cost_per_litre(feed_cost, milk_litres) if has_milkers else None
+    return {
+        "id": tile_id,
+        "label": label,
+        "value": None if value is None else round(value, 3),
+        "feed_cost": None if feed_cost is None else round(float(feed_cost), 2),
+        "litres": None if milk_litres is None else round(float(milk_litres), 0),
+        "latest_date": day,
+        "latest_label": _day_label(day),
+        "fill": 100.0 if value is not None else 0.0,
+        "tone": "unknown",
+        "has_milkers": has_milkers,
+    }
+
+
+def feed_cost_per_litre_report(
+    db: Session, *, today: dt.date | None = None
+) -> dict[str, Any]:
+    """One herd tile, then one tile per farm, for cost per litre."""
+    on_date = today or uk_today()
+    milk = _milk_litres_by_farm_day(db, today=on_date)
+    herd_cost, farm_cost, farm_has_milkers, herd_has_milkers = _feed_cost_by_scope_day(
+        db, today=on_date
+    )
+    herd_litres: dict[dt.date, float] = {}
+    for farm_days in milk.values():
+        for day, litres in farm_days.items():
+            herd_litres[day] = herd_litres.get(day, 0.0) + float(litres)
+
+    herd = _tile(
+        tile_id="total",
+        label="TOTAL MILKERS",
+        has_milkers=herd_has_milkers,
+        costs=herd_cost,
+        litres=herd_litres,
+    )
+    farms = [
+        _tile(
+            tile_id=code,
+            label=code,
+            has_milkers=farm_has_milkers.get(code, False),
+            costs=farm_cost.get(code, {}),
+            litres=milk.get(code, {}),
+        )
+        for code in HERD_FARM_OPTIONS
+    ]
+    latest_import = db.scalar(select(FeedDmiRecord.import_timestamp).order_by(
+        FeedDmiRecord.import_timestamp.desc()
+    ).limit(1))
+    cost_rows = db.scalar(
+        select(FeedDmiRecord.id).where(FeedDmiRecord.cost.is_not(None)).limit(1)
+    )
+    through = herd["latest_date"]
+    for farm in farms:
+        farm_day = farm["latest_date"]
+        if farm_day is not None and (through is None or farm_day > through):
+            through = farm_day
+    return {
+        "herd": herd,
+        "farms": farms,
+        "tiles": [herd, *farms],
+        "through_label": _through_label(through),
+        "latest_import": _fmt_when(latest_import),
+        "has_cost": cost_rows is not None,
+        "row_count": 1 if cost_rows is not None else 0,
+    }

@@ -514,6 +514,7 @@ def _import_dmi_range(
                     pen_name=row["pen_name"],
                     intake_date=row["intake_date"],
                     dmi_kg_per_cow=float(row["dmi_kg_per_cow"]),
+                    cost=row.get("cost"),
                     import_timestamp=imported_at,
                 )
             )

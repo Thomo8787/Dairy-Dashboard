@@ -103,6 +103,7 @@ class FeedRationParameterTests(unittest.TestCase):
                 ("Feed Usage", "feed_usage"),
                 ("Operators", "feed_operators"),
                 ("Dry Matter Intake", "feed_dmi"),
+                ("Cost per L", "feed_cost_per_l"),
             ],
         )
 

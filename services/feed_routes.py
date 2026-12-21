@@ -1,4 +1,4 @@
-"""Feed Rate, Feed %'s, Feed Usage, Operators, and Dry Matter Intake pages."""
+"""Feed Rate, Feed %'s, Feed Usage, Operators, Dry Matter Intake, and Cost per L pages."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from services.feed_import import (
     uk_today,
     usage_month_choices,
 )
+from services.feed_cost_per_litre import feed_cost_per_litre_report
 from services.feed_parameters import BANDS, FeedParameterError, editor_sections, save_ration_parameters
 from services.feed_rations import feed_rations_report
 
@@ -283,3 +284,25 @@ def register_feed_routes(app, page_context_fn):
         if denied:
             return denied
         return jsonify(get_dmi_import_status())
+
+    @app.route("/feed/cost-per-l")
+    @permission_required("perm_feed")
+    def feed_cost_per_l():
+        with get_session() as db:
+            report = feed_cost_per_litre_report(db)
+        return render_template(
+            "feed/cost_per_l.html",
+            report=report,
+            importing=request.args.get("importing") == "1",
+            **_page(
+                page_context_fn,
+                active_nav="feed-cost-per-l",
+                page_heading="Cost per L",
+            ),
+        )
+
+    @app.route("/feed/cost-per-l/import", methods=["POST"])
+    @permission_required("perm_feed")
+    def feed_cost_per_l_import():
+        start_feed_dmi_import()
+        return redirect(url_for("feed_cost_per_l", importing=1))
