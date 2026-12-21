@@ -4695,7 +4695,9 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     do not get this tile. The Home tile save stores those averages.
     Opening Home reads them.
     Calving Yard tiles are herd totals. Days in close up is the average
-    days in the pen at freshening. Colostrum Yield and Colostrum Score
+    close-up stay. SFR counts pens 309 and 311 from the first of those
+    pens. PRK counts pen 207. COF counts pen 86. ALH and BNK count days
+    in the pen at freshening. Colostrum Yield and Colostrum Score
     are COLYD and DCOL on the fresh event. Average Birth Weight is BRTHW
     from the BORN file. Birth weight by Technician matches the dam to
     that fresh event. Each figure is the last 7 days over the last 30

@@ -11,10 +11,15 @@ as the Youngstock SenseHub and Colostrum Quality tiles. Today and the
 days before it are included. A blank value is left out. A window with
 no stored value stays empty.
 
-Days in close up is the days in the pen the animal was in when she
-freshened. That pen is the from-pen of the first MOVE after the FRESH,
-or the to-pen of the last MOVE before it, or the PEN stored on the
-events. Days run from the MOVE or TOCLOSE that put her in that pen.
+Days in close up is the close-up stay. On SFR that stay is pens 309
+and 311. On PRK it is pen 207. On COF, Cherry Orchard, it is pen 86.
+Days run from when she entered the first of those pens until she
+freshened. A move between those pens does not restart the clock.
+ALH and BNK keep the last-pen rule: the days in the pen she was in
+when she freshened. That pen is the from-pen of the first MOVE after
+the FRESH, or the to-pen of the last MOVE before it, or the PEN stored
+on the events. Days then run from the MOVE or TOCLOSE that put her in
+that pen.
 The fresh is counted in a section when a calf in that section was born
 to that dam. Heifers are LACT 1. Cows are LACT above 1. Each group has
 its own tile, still the last 7 days over the last 30 days. A FRESH with
@@ -61,6 +66,15 @@ _CLOSE_UP_HEIFERS = "days_in_close_up_heifers"
 _CLOSE_UP_COWS = "days_in_close_up_cows"
 # Saved snapshots from the LACT 0 / LACT above 0 split are filled once.
 _CLOSE_UP_SPLIT = "lact-1"
+# Saved snapshots from the last-pen close-up count are filled once.
+_CLOSE_UP_RULE = "listed-pens-stay"
+# Close-up pens whose stay is counted as one spell. ALH and BNK keep
+# the last-pen rule.
+_CLOSE_UP_PENS: dict[str, frozenset[int]] = {
+    "SFR": frozenset({309, 311}),
+    "PRK": frozenset({207}),
+    "COF": frozenset({86}),
+}
 _YIELD = "colostrum_yield"
 _SCORE = "colostrum_score"
 _WEIGHT = "birth_weight"
@@ -84,6 +98,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
         or _CLOSE_UP_HEIFERS not in dairy
         or _CLOSE_UP_COWS not in dairy
         or yard.get("close_up_split") != _CLOSE_UP_SPLIT
+        or yard.get("close_up_rule") != _CLOSE_UP_RULE
     ):
         return True
     rows = yard.get("beef")
@@ -279,6 +294,54 @@ def _pen_at_fresh(fresh: CowEvent, history: list[CowEvent]) -> int | None:
     return earlier_pen
 
 
+def _farm_code(value: Any) -> str:
+    return str(value or "").strip().upper()
+
+
+def _close_up_pens(farm: Any) -> frozenset[int] | None:
+    return _CLOSE_UP_PENS.get(_farm_code(farm))
+
+
+def _entered_close_up(
+    fresh: CowEvent,
+    history: list[CowEvent],
+    pens: frozenset[int],
+) -> dt.date | None:
+    """Day she entered the first of these close-up pens for this stay."""
+    fresh_day = fresh.event_date
+    if fresh_day is None:
+        return None
+    entered: dt.date | None = None
+    for row in history:
+        day = row.event_date
+        if day is None or day > fresh_day:
+            continue
+        if day == fresh_day and (row.id or 0) > (fresh.id or 0):
+            continue
+        name = _event_name(row.event)
+        if name == "MOVE":
+            moved = _move_pens(row.remark)
+            if moved is not None:
+                if moved[1] in pens:
+                    if entered is None:
+                        entered = day
+                else:
+                    entered = None
+        elif name == "TOCLOSE":
+            if entered is None:
+                entered = day
+        elif name == "DRY" and entered is None:
+            stored = _pen_number(row.pen)
+            if stored in pens:
+                entered = day
+        stored = _pen_number(row.pen)
+        if stored is not None and stored not in pens and name != "FRESH":
+            entered = None
+        elif stored in pens and entered is None:
+            entered = day
+    return entered
+
+
 def _entered_pen(fresh: CowEvent, history: list[CowEvent], pen: int) -> dt.date | None:
     fresh_day = fresh.event_date
     if fresh_day is None:
@@ -339,10 +402,14 @@ def _days_in_close_up(
         if lact is None:
             continue
         history = _cow_history(grouped, str(fresh.farm or ""), fresh.cow_id, fresh.etag)
-        pen = _pen_at_fresh(fresh, history)
-        if pen is None:
-            continue
-        entered = _entered_pen(fresh, history, pen)
+        close_up = _close_up_pens(fresh.farm)
+        if close_up is not None:
+            entered = _entered_close_up(fresh, history, close_up)
+        else:
+            pen = _pen_at_fresh(fresh, history)
+            if pen is None:
+                continue
+            entered = _entered_pen(fresh, history, pen)
         if entered is None:
             continue
         days = (day - entered).days
@@ -511,8 +578,11 @@ def _section_tiles(
         def filled(days: int, average: float, count: int) -> str:
             noun = singular if count == 1 else plural
             return (
-                f"Average days in the pen at freshening for the {count} {noun} "
-                f"who calved in the last {days} days ({average:g})."
+                f"Average days in close up for the {count} {noun} "
+                f"who calved in the last {days} days ({average:g}). "
+                f"SFR counts pens 309 and 311 from the first of those pens. "
+                f"PRK counts pen 207. COF counts pen 86. "
+                f"ALH and BNK count days in the pen at freshening."
             )
 
         return filled
@@ -673,6 +743,7 @@ def calving_yard_tiles(
         "dairy": section("dairy"),
         "beef": beef,
         "close_up_split": _CLOSE_UP_SPLIT,
+        "close_up_rule": _CLOSE_UP_RULE,
     }
 
 

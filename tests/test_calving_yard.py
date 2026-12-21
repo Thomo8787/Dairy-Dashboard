@@ -449,6 +449,223 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(tiles["days_in_close_up_cows"], 20.0)
         self.assertEqual(tiles["days_in_close_up_cows_avg_30"], 20.0)
 
+    def test_sfr_move_from_309_to_311_keeps_the_close_up_stay(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    farm="SFR",
+                    cow_id="801",
+                    etag="UK801",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=22),
+                    remark="F310T309",
+                    lact=2,
+                )
+            )
+            db.add(
+                _event(
+                    farm="SFR",
+                    cow_id="801",
+                    etag="UK801",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=6),
+                    remark="F309T311",
+                    lact=2,
+                )
+            )
+            db.add(
+                _event(
+                    farm="SFR",
+                    cow_id="801",
+                    etag="UK801",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    lact=2,
+                    pen="311",
+                )
+            )
+            db.add(
+                _event(
+                    farm="SFR",
+                    cow_id="801",
+                    etag="UK801",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="F311T300",
+                    lact=2,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="sfr-c",
+                    farm="SFR",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=41,
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+        with get_session() as db:
+            tiles = _dairy(calving_yard_tiles(db, today=_TODAY))
+        self.assertIsNone(tiles["days_in_close_up_heifers"])
+        self.assertEqual(tiles["days_in_close_up_cows"], 20.0)
+        self.assertEqual(tiles["days_in_close_up_cows_avg_30"], 20.0)
+
+    def test_prk_counts_days_in_pen_207(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    farm="PRK",
+                    cow_id="802",
+                    etag="UK802",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=16),
+                    remark="F200T207",
+                    lact=1,
+                )
+            )
+            db.add(
+                _event(
+                    farm="PRK",
+                    cow_id="802",
+                    etag="UK802",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    lact=1,
+                    pen="207",
+                )
+            )
+            db.add(
+                _event(
+                    farm="PRK",
+                    cow_id="802",
+                    etag="UK802",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="F207T001",
+                    lact=1,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="prk-h",
+                    farm="PRK",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=36,
+                    dam_id="802",
+                    dam_etag="UK802",
+                )
+            )
+        with get_session() as db:
+            tiles = _dairy(calving_yard_tiles(db, today=_TODAY))
+        self.assertEqual(tiles["days_in_close_up_heifers"], 14.0)
+        self.assertEqual(tiles["days_in_close_up_heifers_avg_30"], 14.0)
+        self.assertIsNone(tiles["days_in_close_up_cows"])
+
+    def test_cof_counts_days_in_pen_86(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    farm="COF",
+                    cow_id="803",
+                    etag="UK803",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=18),
+                    remark="F080T086",
+                    lact=3,
+                )
+            )
+            db.add(
+                _event(
+                    farm="COF",
+                    cow_id="803",
+                    etag="UK803",
+                    event_date=_TODAY - dt.timedelta(days=1),
+                    lact=3,
+                    pen="86",
+                )
+            )
+            db.add(
+                _event(
+                    farm="COF",
+                    cow_id="803",
+                    etag="UK803",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=1),
+                    remark="F086T001",
+                    lact=3,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="cof-c",
+                    farm="COF",
+                    bdat=_TODAY - dt.timedelta(days=1),
+                    birth_weight_kg=42,
+                    dam_id="803",
+                    dam_etag="UK803",
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+        self.assertEqual(tiles["dairy"]["days_in_close_up_cows"], 17.0)
+        self.assertEqual(tiles["dairy"]["days_in_close_up_cows_avg_30"], 17.0)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        self.assertIsNone(beef["COF"]["days_in_close_up_cows"])
+
+    def test_alh_still_counts_only_the_last_pen(self):
+        with get_session() as db:
+            db.add(
+                _event(
+                    cow_id="804",
+                    etag="UK804",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=20),
+                    remark="F010T020",
+                    lact=2,
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="804",
+                    etag="UK804",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=5),
+                    remark="F020T021",
+                    lact=2,
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="804",
+                    etag="UK804",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    lact=2,
+                    pen="21",
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="804",
+                    etag="UK804",
+                    event="MOVE",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="F021T001",
+                    lact=2,
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="alh-c",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    birth_weight_kg=40,
+                    dam_id="804",
+                    dam_etag="UK804",
+                )
+            )
+        with get_session() as db:
+            tiles = _dairy(calving_yard_tiles(db, today=_TODAY))
+        self.assertEqual(tiles["days_in_close_up_cows"], 3.0)
+        self.assertEqual(tiles["days_in_close_up_cows_avg_30"], 3.0)
+
     def test_lact_zero_is_left_out_of_both_close_up_tiles(self):
         with get_session() as db:
             db.add(
@@ -851,6 +1068,26 @@ class CalvingYardAverageTests(unittest.TestCase):
                 }
             )
         )
+        self.assertTrue(
+            herd_summary_missing_calving_yard(
+                {
+                    "calving_yard": {
+                        "dairy": {
+                            "days_in_close_up_heifers": None,
+                            "days_in_close_up_cows": None,
+                            "calving_ease": None,
+                        },
+                        "beef": [
+                            {"farm": "ALH"},
+                            {"farm": "COF"},
+                            {"farm": "SFR"},
+                            {"farm": "PRK"},
+                        ],
+                        "close_up_split": "lact-1",
+                    }
+                }
+            )
+        )
         self.assertFalse(
             herd_summary_missing_calving_yard(
                 {
@@ -867,6 +1104,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                             {"farm": "PRK"},
                         ],
                         "close_up_split": "lact-1",
+                        "close_up_rule": "listed-pens-stay",
                     }
                 }
             )
@@ -935,6 +1173,7 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertIn("dairy", summary["calving_yard"])
         self.assertIn("technicians", summary["calving_yard"]["dairy"])
         self.assertEqual(summary["calving_yard"]["close_up_split"], "lact-1")
+        self.assertEqual(summary["calving_yard"]["close_up_rule"], "listed-pens-stay")
         self.assertEqual(
             [row["farm"] for row in summary["calving_yard"]["beef"]],
             ["ALH", "COF", "SFR", "PRK"],
