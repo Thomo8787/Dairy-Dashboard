@@ -113,7 +113,7 @@
         <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else farm.code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
       </div>
       <div class="home-widgets home-production-row">
-        <a href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" class="home-widget status-loading is-milk-ecm" data-metric="milk_per_cow" aria-label="{{ farm.code }} milk per cow and energy-corrected milk">
+        <div class="home-widget status-loading is-milk-ecm" data-metric="milk_per_cow">
           <span class="widget-icon" aria-hidden="true">
             <svg viewBox="0 0 32 32" fill="currentColor">
               <path d="M16 4c0 0 8.5 10.2 8.5 16.2A8.5 8.5 0 1 1 7.5 20.2C7.5 14.2 16 4 16 4Z"/>
@@ -137,7 +137,9 @@
             <span></span>
             <span>ECM</span>
           </p>
-        </a>
+          <a class="milk-ecm-hit milk-ecm-hit-milk" href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" aria-label="{{ farm.code }} milk per cow"></a>
+          <a class="milk-ecm-hit milk-ecm-hit-ecm" href="#home-ecm-chart-card" aria-label="{{ farm.code }} ECM by day"></a>
+        </div>
         <a href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="cows_in_milk" aria-label="{{ farm.code }} cows in milk">
           <span class="widget-icon" aria-hidden="true">
             <svg viewBox="0 0 128 96" fill="currentColor">
@@ -267,20 +269,25 @@
         <canvas id="home-bactoscan-chart" aria-label="Daily BactoScan by farm for the last seven days"></canvas>
       </div>
     </div>
-    <div class="home-bactoscan-chart-card home-ecm-chart-card">
-      <div class="home-bactoscan-chart-head">
+    <div class="home-ecm-chart-card" id="home-ecm-chart-card">
+      <div class="home-ecm-chart-head">
         <h3>ECM by day</h3>
-        <a class="home-bactoscan-chart-link" href="{{ url_for('milk_quality_milk_per_cow') }}">Open Milk per Cow</a>
+        <div class="home-ecm-chart-actions">
+          <button type="button" class="home-ecm-chart-btn" id="home-ecm-reset" title="Reset zoom">⟲</button>
+          <a class="home-bactoscan-chart-link" href="{{ url_for('milk_quality_milk_per_cow') }}">Open Milk per Cow</a>
+        </div>
       </div>
       <div class="home-ecm-chart-toolbar">
         <label class="home-ecm-date">From
-          <input type="date" id="home-ecm-from" aria-label="ECM from date">
+          <span class="home-ecm-date-label" id="home-ecm-from-label">—</span>
+          <input type="range" id="home-ecm-from" min="0" max="0" value="0" aria-label="ECM from date">
         </label>
         <label class="home-ecm-date">To
-          <input type="date" id="home-ecm-to" aria-label="ECM to date">
+          <span class="home-ecm-date-label" id="home-ecm-to-label">—</span>
+          <input type="range" id="home-ecm-to" min="0" max="0" value="0" aria-label="ECM to date">
         </label>
       </div>
-      <div class="home-bactoscan-chart-wrap">
+      <div class="home-ecm-chart-wrap">
         <canvas id="home-ecm-chart" aria-label="Daily energy-corrected milk by farm"></canvas>
       </div>
       <div class="home-ecm-chart-key" id="home-ecm-chart-key" role="group" aria-label="Farms to show"></div>
@@ -1058,6 +1065,7 @@
 {% endif %}
 {% if current_user and current_user.perm_milk_quality %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
 <script>
 (() => {
   const root = document.getElementById("home-production");
@@ -1069,6 +1077,7 @@
   let ecmChartPayload = null;
   const ecmSelectedFarms = new Set();
   let ecmFarmsReady = false;
+  let ecmRangeReady = false;
 
   function fmtInt(value) {
     const n = Number(value);
@@ -1105,6 +1114,13 @@
     const d = new Date(iso + "T00:00:00");
     if (Number.isNaN(d.getTime())) return iso;
     return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  }
+
+  function formatEcmDateLabel(iso) {
+    if (!iso) return "";
+    const d = new Date(iso + "T00:00:00");
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   }
 
   function setStatus(widget, status) {
@@ -1292,10 +1308,6 @@
     });
   }
 
-  function isoDate(value) {
-    return String(value || "").slice(0, 10);
-  }
-
   function addDaysIso(iso, days) {
     const d = new Date(iso + "T00:00:00");
     if (Number.isNaN(d.getTime())) return iso;
@@ -1318,20 +1330,30 @@
   }
 
   function selectedEcmRange(chartPayload) {
+    const dates = (chartPayload && chartPayload.dates) || [];
     const bounds = ecmRangeBounds(chartPayload);
     const fromInput = document.getElementById("home-ecm-from");
     const toInput = document.getElementById("home-ecm-to");
-    let from = isoDate(fromInput && fromInput.value) || bounds.from;
-    let to = isoDate(toInput && toInput.value) || bounds.to;
-    if (bounds.min && from < bounds.min) from = bounds.min;
-    if (bounds.max && to > bounds.max) to = bounds.max;
-    if (from && to && from > to) {
-      const swap = from;
-      from = to;
-      to = swap;
+    const last = Math.max(0, dates.length - 1);
+    let fromIdx = fromInput ? parseInt(fromInput.value, 10) : 0;
+    let toIdx = toInput ? parseInt(toInput.value, 10) : last;
+    if (!Number.isFinite(fromIdx)) fromIdx = 0;
+    if (!Number.isFinite(toIdx)) toIdx = last;
+    fromIdx = Math.min(last, Math.max(0, fromIdx));
+    toIdx = Math.min(last, Math.max(0, toIdx));
+    if (fromIdx > toIdx) {
+      const swap = fromIdx;
+      fromIdx = toIdx;
+      toIdx = swap;
     }
-    if (fromInput && from) fromInput.value = from;
-    if (toInput && to) toInput.value = to;
+    if (fromInput) fromInput.value = String(fromIdx);
+    if (toInput) toInput.value = String(toIdx);
+    const from = dates[fromIdx] || bounds.from;
+    const to = dates[toIdx] || bounds.to;
+    const fromLabel = document.getElementById("home-ecm-from-label");
+    const toLabel = document.getElementById("home-ecm-to-label");
+    if (fromLabel) fromLabel.textContent = from ? formatEcmDateLabel(from) : "—";
+    if (toLabel) toLabel.textContent = to ? formatEcmDateLabel(to) : "—";
     return { from, to };
   }
 
@@ -1383,16 +1405,19 @@
     const bounds = ecmRangeBounds(chartPayload);
     const fromInput = document.getElementById("home-ecm-from");
     const toInput = document.getElementById("home-ecm-to");
+    const last = Math.max(0, dates.length - 1);
+    const defaultFrom = Math.max(0, dates.indexOf(bounds.from));
     if (fromInput) {
-      fromInput.min = bounds.min;
-      fromInput.max = bounds.max;
-      if (!fromInput.value) fromInput.value = bounds.from;
+      fromInput.min = 0;
+      fromInput.max = last;
+      if (!ecmRangeReady) fromInput.value = defaultFrom >= 0 ? defaultFrom : 0;
     }
     if (toInput) {
-      toInput.min = bounds.min;
-      toInput.max = bounds.max;
-      if (!toInput.value) toInput.value = bounds.to;
+      toInput.min = 0;
+      toInput.max = last;
+      if (!ecmRangeReady) toInput.value = last;
     }
+    ecmRangeReady = true;
     const range = selectedEcmRange(chartPayload);
     const indexes = [];
     dates.forEach((day, index) => {
@@ -1411,15 +1436,14 @@
           backgroundColor: color,
           tension: 0.35,
           spanGaps: true,
-          pointRadius: 3,
-          borderWidth: 2,
+          pointRadius: 0,
         };
       });
     renderEcmKey(farms);
     ecmChart = new Chart(canvas, {
       type: "line",
       data: {
-        labels: visibleDates.map(formatDateLabel),
+        labels: visibleDates.map(formatEcmDateLabel),
         datasets,
       },
       options: {
@@ -1433,7 +1457,7 @@
             callbacks: {
               title(items) {
                 const idx = items[0] && items[0].dataIndex;
-                return visibleDates[idx] || "";
+                return visibleDates[idx] ? formatEcmDateLabel(visibleDates[idx]) : "";
               },
               label(item) {
                 const value = item.parsed && item.parsed.y;
@@ -1447,16 +1471,44 @@
               },
             },
           },
+          zoom: {
+            pan: { enabled: true, mode: "xy", modifierKey: "ctrl" },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              drag: { enabled: true, backgroundColor: "rgba(30,58,95,0.15)", borderColor: "rgba(30,58,95,0.6)", borderWidth: 1 },
+              mode: "xy",
+            },
+          },
         },
         scales: {
           x: {
-            ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 },
-          },
-          y: {
-            title: { display: true, text: "ECM (kg/cow)" },
+            ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 },
           },
         },
       },
+    });
+  }
+
+  function bindEcmTileLinks() {
+    root.querySelectorAll(".milk-ecm-hit-ecm").forEach((link) => {
+      if (link.dataset.bound === "1") return;
+      link.dataset.bound = "1";
+      link.addEventListener("click", (event) => {
+        const card = document.getElementById("home-ecm-chart-card");
+        if (!card) return;
+        event.preventDefault();
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+
+  function bindEcmReset() {
+    const button = document.getElementById("home-ecm-reset");
+    if (!button || button.dataset.bound === "1") return;
+    button.dataset.bound = "1";
+    button.addEventListener("click", () => {
+      if (ecmChart && typeof ecmChart.resetZoom === "function") ecmChart.resetZoom();
     });
   }
 
@@ -1465,7 +1517,7 @@
       const input = document.getElementById(id);
       if (!input || input.dataset.bound === "1") return;
       input.dataset.bound = "1";
-      input.addEventListener("change", () => renderEcmChart(ecmChartPayload || {}));
+      input.addEventListener("input", () => renderEcmChart(ecmChartPayload || {}));
     });
   }
 
@@ -1509,7 +1561,8 @@
               d30.ecm_per_cow
             );
             setStatus(widget, milkPerCowStatus(d7[metric], d30[metric]));
-            widget.href = perCowHref;
+            const milkHit = widget.querySelector(".milk-ecm-hit-milk");
+            if (milkHit) milkHit.href = perCowHref;
             return;
           }
           setWidget(
@@ -1537,6 +1590,7 @@
       });
       renderBactoscanChart(data.bactoscan_chart || {});
       bindEcmDateRange();
+      bindEcmTileLinks();
       renderEcmChart(data.ecm_chart || {});
       if (window.setHomeIssues) window.setHomeIssues("milk", data.issues || []);
     } catch (_err) {
@@ -1545,6 +1599,8 @@
     }
   }
 
+  bindEcmTileLinks();
+  bindEcmReset();
   loadProduction();
   loadCowsInMilk();
 

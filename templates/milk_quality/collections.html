@@ -403,13 +403,13 @@
         </div>
         <div class="chart-card">
           <div class="chart-head">
-            <h3>Urea</h3>
+            <h3>ECM / cow</h3>
             <div class="chart-actions">
-              <button type="button" class="chart-btn chart-reset" data-canvas="chart-urea" title="Reset zoom">⟲</button>
-              <button type="button" class="chart-expand" data-canvas="chart-urea" data-title="Urea" title="View larger">⤢</button>
+              <button type="button" class="chart-btn chart-reset" data-canvas="chart-ecm" title="Reset zoom">⟲</button>
+              <button type="button" class="chart-expand" data-canvas="chart-ecm" data-title="ECM / cow" title="View larger">⤢</button>
             </div>
           </div>
-          <div class="chart-wrap"><canvas id="chart-urea"></canvas></div>
+          <div class="chart-wrap"><canvas id="chart-ecm"></canvas></div>
         </div>
         <div class="chart-card">
           <div class="chart-head">
@@ -440,6 +440,16 @@
             </div>
           </div>
           <div class="chart-wrap"><canvas id="chart-temp"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head">
+            <h3>Urea</h3>
+            <div class="chart-actions">
+              <button type="button" class="chart-btn chart-reset" data-canvas="chart-urea" title="Reset zoom">⟲</button>
+              <button type="button" class="chart-expand" data-canvas="chart-urea" data-title="Urea" title="View larger">⤢</button>
+            </div>
+          </div>
+          <div class="chart-wrap"><canvas id="chart-urea"></canvas></div>
         </div>
       </div>
       <div id="chart-modal" class="chart-modal" hidden>
@@ -529,10 +539,11 @@
     ["chart-per-cow", "litres_per_cow", "Milk / cow", "Milk / cow (L)"],
     ["chart-butterfat", "butterfat_pct", "Butterfat", "Butterfat (%)"],
     ["chart-protein", "protein_pct", "Protein", "Protein (%)"],
-    ["chart-urea", "urea_pct", "Urea", "Urea"],
+    ["chart-ecm", "ecm_per_cow", "ECM / cow", "ECM / cow"],
     ["chart-scc", "scc", "SCC", "SCC (x1000/ml)"],
     ["chart-bactoscan", "bactoscan", "BactoScan", "BactoScan (x1000/ml)"],
     ["chart-temp", "temp_c", "Milk temp", "Milk temp (°C)"],
+    ["chart-urea", "urea_pct", "Urea", "Urea"],
   ];
 
   function showMessage(text, isError) {
@@ -876,8 +887,26 @@
     }));
   }
 
+  // Same ECM formula as the Milk / cow tile:
+  // ECM = milk × (0.383 × fat % + 0.242 × protein % + 0.7832) / 3.1138.
+  function energyCorrectedMilk(milk, fat, protein) {
+    if (milk == null || fat == null || protein == null) return null;
+    const milkN = Number(milk);
+    const fatN = Number(fat);
+    const proteinN = Number(protein);
+    if ([milkN, fatN, proteinN].some((n) => Number.isNaN(n))) return null;
+    return Math.round((milkN * (0.383 * fatN + 0.242 * proteinN + 0.7832) / 3.1138) * 10) / 10;
+  }
+
+  function ecmPoints(farm) {
+    return (trend[farm] || []).map((point) => ({
+      ...point,
+      ecm_per_cow: energyCorrectedMilk(point.litres_per_cow, point.butterfat_pct, point.protein_pct),
+    }));
+  }
+
   function seriesFor(farm, metric, labels, mode) {
-    const points = cleanedPoints(farm, metric);
+    const points = metric === "ecm_per_cow" ? ecmPoints(farm) : cleanedPoints(farm, metric);
     let byDate;
     if (mode === "avg") byDate = rollingByDate(points, metric, [6, 7]);
     else if (mode === "avg30") byDate = rollingByDate(points, metric, [30]);
