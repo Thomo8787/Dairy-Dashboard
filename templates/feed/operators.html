@@ -49,7 +49,7 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 2px var(--accent);
     }
-    .operator-detail { margin: 0 0 1.5rem; }
+    .operator-detail { margin: 0 0 1.5rem; scroll-margin-top: 1rem; }
     .operator-detail h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
     .operator-load-list {
       display: grid;
@@ -192,7 +192,7 @@
           {% for row in section.operators %}
             <a
               class="ration-group{% if selected_operator and selected_operator.operator_key == row.operator_key %} is-selected{% endif %}"
-              href="{{ url_for('feed_operators', month=report.month, operator=row.operator_key) }}"
+              href="{{ url_for('feed_operators', month=report.month, operator=row.operator_key) }}#operator-loads"
               data-operator="{{ row.operator_name }}"
               data-tone="{{ row.tone }}"
             >
@@ -216,27 +216,27 @@
       </section>
     {% endfor %}
     {% if selected_operator %}
-      <section class="operator-detail" data-operator-loads="{{ selected_operator.operator_name }}">
+      <section class="operator-detail" id="operator-loads" data-operator-loads="{{ selected_operator.operator_name }}">
         <p class="operator-back">
           <a href="{{ url_for('feed_operators', month=report.month) }}">All operators</a>
         </p>
         <h2>{{ selected_operator.operator_name }} · loads below 95%</h2>
         {% if selected_operator.loads %}
-          <p class="feed-meta">Each load shows the date it was mixed. Accuracy is the loaded mix matched to the planned weight.</p>
+          <p class="feed-meta">Each load shows the date it was mixed and the load name. Accuracy is the loaded mix matched to the planned weight.</p>
           <ul class="operator-load-list">
             {% for load in selected_operator.loads %}
               <li>
                 <a
                   class="operator-load{% if selected_load and selected_load.load_id == load.load_id %} is-selected{% endif %}"
-                  href="{{ url_for('feed_operators', month=report.month, operator=selected_operator.operator_key, load=load.load_id) }}"
+                  href="{{ url_for('feed_operators', month=report.month, operator=selected_operator.operator_key, load=load.load_id) }}#operator-loads"
                   data-load="{{ load.load_id }}"
                   data-load-date="{{ load.date_label }}"
                 >
                   <span class="operator-load-date">{{ load.date_label }}</span>
-                  <span>{{ "%.1f"|format(load.accuracy_percent) }}%</span>
                   {% if load.feed_plan_name %}
                     <span class="operator-load-meta">{{ load.feed_plan_name }}</span>
                   {% endif %}
+                  <span>{{ "%.1f"|format(load.accuracy_percent) }}%</span>
                 </a>
               </li>
             {% endfor %}
@@ -331,6 +331,11 @@
         }
       }
       if (shouldPoll || sessionStorage.getItem("feed-operators-import") === "1") poll();
+
+      if (window.location.hash === "#operator-loads") {
+        const loads = document.getElementById("operator-loads");
+        if (loads) loads.scrollIntoView({ block: "start" });
+      }
     })();
   </script>
 {% endblock %}
