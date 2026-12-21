@@ -42,9 +42,11 @@ colostrum yield, colostrum score, and calving ease by technician all
 use that match. Each of those figures is the last 7 days over the last
 30 days, the same windows as Birth weight by Technician.
 
-The Home tile save stores these figures with the other herd tiles.
-Opening Home reads the saved figures. The technician page reads the
-same figures.
+The Home tile save stores these figures with the other herd tiles,
+including the technician figures. Opening Home reads the saved figures.
+The technician page reads the same saved figures. A snapshot from
+before those technician figures is filled once, then later opens only
+read them.
 """
 
 from __future__ import annotations
@@ -117,6 +119,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
         or _CLOSE_UP_COWS not in dairy
         or yard.get("close_up_split") != _CLOSE_UP_SPLIT
         or yard.get("close_up_rule") != _CLOSE_UP_RULE
+        or "technician_traits" not in dairy
     ):
         return True
     rows = yard.get("beef")
@@ -125,7 +128,14 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
     farms = {row.get("farm") for row in rows if isinstance(row, dict)}
     if "BNK" in farms:
         return True
-    return any(farm not in farms for farm in BEEF_SECTIONS)
+    if any(farm not in farms for farm in BEEF_SECTIONS):
+        return True
+    return any(
+        isinstance(row, dict)
+        and row.get("farm") in BEEF_SECTIONS
+        and "technician_traits" not in row
+        for row in rows
+    )
 
 
 def _average(values: list[float], decimals: int) -> float:
@@ -858,23 +868,41 @@ def _technician_traits(technicians: list[dict[str, Any]]) -> list[dict[str, Any]
     return traits
 
 
-def calving_yard_technician_sections(
-    db: Session,
-    today: dt.date | None = None,
-) -> dict[str, Any]:
-    """Technician tiles grouped by trait, in the Calving Yard herd sections."""
-    tiles = calving_yard_tiles(db, today=today)
-    dairy = tiles.get("dairy") or {}
+def _saved_technician_traits(section: Any) -> list[dict[str, Any]]:
+    """Technician tiles already stored on one Calving Yard section."""
+    if not isinstance(section, dict):
+        return []
+    traits = section.get("technician_traits")
+    if isinstance(traits, list):
+        return traits
+    technicians = section.get("technicians")
+    if isinstance(technicians, list):
+        return _technician_traits(technicians)
+    return []
+
+
+def calving_yard_technician_sections(summary: Any) -> dict[str, Any]:
+    """Technician tiles from the saved Home herd snapshot."""
+    yard = summary.get("calving_yard") if isinstance(summary, dict) else None
+    if not isinstance(yard, dict):
+        yard = {}
+    dairy = yard.get("dairy")
+    rows = yard.get("beef") if isinstance(yard.get("beef"), list) else []
+    by_farm = {
+        row.get("farm"): row
+        for row in rows
+        if isinstance(row, dict) and row.get("farm")
+    }
     beef = []
-    for row in tiles.get("beef") or []:
+    for farm in BEEF_SECTIONS:
         beef.append(
             {
-                "farm": row.get("farm"),
-                "traits": row.get("technician_traits") or [],
+                "farm": farm,
+                "traits": _saved_technician_traits(by_farm.get(farm)),
             }
         )
     return {
-        "dairy": {"traits": dairy.get("technician_traits") or []},
+        "dairy": {"traits": _saved_technician_traits(dairy)},
         "beef": beef,
     }
 
