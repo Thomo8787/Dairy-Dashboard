@@ -1317,6 +1317,19 @@ def feed_operator_load_detail(
 
 
 DMI_AVERAGE_DAYS = 30
+# Same 6-day and 7-day windows Collections uses for its rolling-average lines.
+DMI_CHART_ROLLING_DAYS = (6, 7)
+DMI_GROUP_CHART_COLORS = {
+    "milkers": "#1f7a4c",
+    "close-up": "#1f3b5a",
+    "far-off": "#c47a12",
+    "bulling-heifer": "#6b3fa0",
+    "pregnant-heifer": "#c45c12",
+    "youngstock": "#0f766e",
+    "in-calf-heifers": "#b45309",
+    "dry-cows": "#7c2d12",
+    "other": "#4b5563",
+}
 
 
 def dmi_gauge_figures(daily: dict[dt.date, float]) -> dict[str, Any]:
@@ -1459,6 +1472,186 @@ def _dmi_group_for_pen(pen_name: str | None, rations_by_pen: dict[str, list[str]
     return min(groups, key=dmi_group_rank)
 
 
+def dmi_chart_window(today: dt.date) -> tuple[dt.date, dt.date]:
+    """Previous calendar month. The graphs show last month only."""
+    previous = previous_calendar_month(today)
+    return month_bounds(previous.year, previous.month)
+
+
+def dmi_rolling_average(daily: dict[dt.date, float]) -> dict[dt.date, float]:
+    """Collections rolling average: the mean of the 6-day and 7-day trailing means.
+
+    Days without a figure are left out. They are not treated as zero. A day
+    with no figure in either window is left out of the result.
+    """
+    dates = sorted(day for day, value in daily.items() if value is not None)
+    result: dict[dt.date, float] = {}
+    for index, day in enumerate(dates):
+        parts: list[float] = []
+        for window in DMI_CHART_ROLLING_DAYS:
+            start = day - dt.timedelta(days=window - 1)
+            samples = [
+                float(daily[earlier])
+                for earlier in dates[: index + 1]
+                if start <= earlier <= day
+            ]
+            if samples:
+                parts.append(sum(samples) / len(samples))
+        if parts:
+            result[day] = round(sum(parts) / len(parts), 2)
+    return result
+
+
+def _dmi_records_for_charts(
+    db: Session, *, start: dt.date, end: dt.date
+) -> list[FeedDmiRecord]:
+    """Intake rows for the chart window, plus a few days before it.
+
+    The extra days let the rolling average at the start of last month use
+    the days just before the 1st, when those days are stored.
+    """
+    warmup = start - dt.timedelta(days=max(DMI_CHART_ROLLING_DAYS) - 1)
+    pen_id = func.trim(FeedDmiRecord.pen_id)
+    pen_name = func.trim(FeedDmiRecord.pen_name)
+    return list(
+        db.scalars(
+            select(FeedDmiRecord)
+            .where(FeedDmiRecord.intake_date >= warmup)
+            .where(FeedDmiRecord.intake_date <= end)
+            .where(FeedDmiRecord.dmi_kg_per_cow.is_not(None))
+            .where(or_(pen_id != "", pen_name != ""))
+            .order_by(FeedDmiRecord.intake_date, FeedDmiRecord.id)
+        ).all()
+    )
+
+
+def _dmi_pens_from_records(records: list[FeedDmiRecord]) -> dict[str, dict[str, Any]]:
+    pens: dict[str, dict[str, Any]] = {}
+    for record in records:
+        if record.dmi_kg_per_cow is None or record.intake_date is None:
+            continue
+        key = (record.pen_id or "").strip() or (record.pen_name or "").strip()
+        if not key:
+            continue
+        pen = pens.get(key)
+        if pen is None:
+            pen = {"name": record.pen_name or key, "daily": {}}
+            pens[key] = pen
+        if record.pen_name:
+            pen["name"] = record.pen_name
+        pen["daily"][record.intake_date] = float(record.dmi_kg_per_cow)
+    return pens
+
+
+def _dmi_group_daily(
+    pens: list[dict[str, Any]],
+) -> dict[str, dict[dt.date, float]]:
+    """Mean kg per cow for each group on each day, the same mean the gauges use."""
+    from services.feed_rations import DISPLAY_ORDER
+
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for pen in pens:
+        buckets.setdefault(pen["group_id"], []).append(pen)
+    return {
+        group_id: _mean_by_day([pen["daily"] for pen in buckets[group_id]])
+        for group_id in DISPLAY_ORDER
+        if group_id != "pre-mixes" and buckets.get(group_id)
+    }
+
+
+def _dmi_chart_series(
+    group_daily: dict[str, dict[dt.date, float]],
+    *,
+    start: dt.date,
+    end: dt.date,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    from services.feed_rations import DISPLAY_ORDER, _GROUP_LABELS
+
+    labels: list[dt.date] = []
+    seen: set[dt.date] = set()
+    series: list[dict[str, Any]] = []
+    for group_id in DISPLAY_ORDER:
+        daily = group_daily.get(group_id)
+        if not daily:
+            continue
+        rolled = {
+            day: value
+            for day, value in dmi_rolling_average(daily).items()
+            if start <= day <= end
+        }
+        if not rolled:
+            continue
+        for day in rolled:
+            if day not in seen:
+                seen.add(day)
+                labels.append(day)
+        series.append(
+            {
+                "id": group_id,
+                "label": f"{_GROUP_LABELS[group_id]} (rolling avg)",
+                "color": DMI_GROUP_CHART_COLORS.get(group_id, "#555"),
+                "values": rolled,
+            }
+        )
+    labels.sort()
+    label_keys = [day.isoformat() for day in labels]
+    plotted = [
+        {
+            "id": item["id"],
+            "label": item["label"],
+            "color": item["color"],
+            "values": [item["values"].get(day) for day in labels],
+        }
+        for item in series
+    ]
+    return label_keys, plotted
+
+
+def _dmi_charts(
+    db: Session,
+    *,
+    today: dt.date,
+    rations_by_pen: dict[str, list[str]],
+) -> list[dict[str, Any]]:
+    """Six last-month graphs: all farms, then ALH, BNK, SFR, PRK, and COF.
+
+    Each line is one Dry Matter Intake group. The daily figure is the mean
+    of that group's pens, the same mean the gauges use, then the Collections
+    rolling average.
+    """
+    from services.farms import HERD_FARM_OPTIONS
+    from services.feed_rations import farm_code_from_pen
+
+    start, end = dmi_chart_window(today)
+    records = _dmi_records_for_charts(db, start=start, end=end)
+    pens = list(_dmi_pens_from_records(records).values())
+    for pen in pens:
+        pen["group_id"] = _dmi_group_for_pen(pen["name"], rations_by_pen)
+        pen["farm_code"] = farm_code_from_pen(pen["name"])
+
+    charts = []
+    scopes = [("all", "All farms", None)] + [
+        (farm_code, farm_code, farm_code) for farm_code in HERD_FARM_OPTIONS
+    ]
+    for chart_id, title, farm_code in scopes:
+        scoped = pens if farm_code is None else [
+            pen for pen in pens if pen["farm_code"] == farm_code
+        ]
+        labels, series = _dmi_chart_series(
+            _dmi_group_daily(scoped), start=start, end=end
+        )
+        charts.append(
+            {
+                "id": chart_id,
+                "title": title,
+                "canvas_id": f"chart-dmi-{chart_id.lower()}",
+                "labels": labels,
+                "series": series,
+            }
+        )
+    return charts
+
+
 def _dmi_records_for_gauges(db: Session, *, today: dt.date) -> list[FeedDmiRecord]:
     """Latest 30 days that have a figure, for each pen.
 
@@ -1579,4 +1772,6 @@ def feed_dmi_report(
         "row_count": len(pens),
         "latest_import": _fmt_when(latest_import),
         "source": "Feedlync Intake",
+        "charts": _dmi_charts(db, today=on_date, rations_by_pen=rations_by_pen),
+        "chart_month_label": dmi_chart_window(on_date)[0].strftime("%B %Y"),
     }

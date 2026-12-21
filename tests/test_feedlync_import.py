@@ -39,6 +39,8 @@ from services.feed_import import (  # noqa: E402
     _usage_status,
     accuracy_tone,
     dmi_gauge_figures,
+    dmi_chart_window,
+    dmi_rolling_average,
     feed_dmi_report,
     feed_operator_report,
     feed_rate_report,
@@ -2913,12 +2915,23 @@ class DryMatterIntakeTests(unittest.TestCase):
         self.assertIn("Import from Feedlync", page)
         self.assertNotIn("dmi-table", page)
         self.assertNotIn("Target", page)
-        self.assertNotIn("All farms", page)
         self.assertNotIn("ALH High milkers", page)
         self.assertNotIn(_SENTINEL_PASSWORD, page)
         self.assertNotIn("sentinel-user@example.com", page)
         herd = page.split('class="ration-groups ration-herd"', 1)[1].split('class="ration-farm"', 1)[0]
         self.assertNotIn("Show pens", herd)
+        self.assertNotIn("All farms", herd)
+        self.assertIn('id="dmi-charts"', page)
+        self.assertIn(">All farms</h3>", page)
+        self.assertIn(">ALH</h3>", page)
+        self.assertIn(">BNK</h3>", page)
+        self.assertIn(">SFR</h3>", page)
+        self.assertIn(">PRK</h3>", page)
+        self.assertIn(">COF</h3>", page)
+        self.assertIn("Reset zoom", page)
+        self.assertIn("View larger", page)
+        self.assertIn("MILKERS (rolling avg)", page)
+        self.assertIn("November 2026", page)
         opened = client.get("/feed/dmi?farm=ALH&group=milkers").get_data(as_text=True)
         self.assertIn("ALH High milkers", opened)
         self.assertIn("22.00", opened)
@@ -2948,6 +2961,7 @@ class DryMatterIntakeTests(unittest.TestCase):
             db.close()
         empty = client.get("/feed/dmi").get_data(as_text=True)
         self.assertIn("No dry matter intake imported yet.", empty)
+        self.assertNotIn('id="dmi-charts"', empty)
 
     def test_page_groups_pens_like_feed_percent_without_premixes(self):
         from services.feed_rations import classify_dmi_ration, classify_ration
@@ -3266,6 +3280,85 @@ class DryMatterIntakeTests(unittest.TestCase):
         self.assertNotIn("Internal Server Error", page)
         opened = client.get("/feed/dmi?farm=BNK&group=other").get_data(as_text=True)
         self.assertIn("BNK Premix", opened)
+
+    def test_charts_use_last_month_group_means_and_the_collections_rolling_average(self):
+        self.assertEqual(
+            dmi_chart_window(dt.date(2026, 12, 21)),
+            (dt.date(2026, 11, 1), dt.date(2026, 11, 30)),
+        )
+        daily = {
+            dt.date(2026, 11, 1): 10,
+            dt.date(2026, 11, 2): 20,
+            dt.date(2026, 11, 3): 30,
+        }
+        rolled = dmi_rolling_average(daily)
+        self.assertEqual(rolled[dt.date(2026, 11, 1)], 10)
+        self.assertEqual(rolled[dt.date(2026, 11, 2)], 15)
+        self.assertEqual(rolled[dt.date(2026, 11, 3)], 20)
+
+        db = SessionLocal()
+        try:
+            imported = dt.datetime(2026, 12, 21, 8, 0, tzinfo=dt.timezone.utc)
+
+            def add(pen_id, pen_name, day, value):
+                db.add(
+                    FeedDmiRecord(
+                        farm_id="thom-id",
+                        farm_name="Thomasson Farms",
+                        pen_id=pen_id,
+                        pen_name=pen_name,
+                        intake_date=day,
+                        dmi_kg_per_cow=value,
+                        import_timestamp=imported,
+                    )
+                )
+
+            add("alh-high", "ALH High milkers", dt.date(2026, 10, 30), 8)
+            add("alh-high", "ALH High milkers", dt.date(2026, 11, 1), 10)
+            add("alh-low", "ALH Low milkers", dt.date(2026, 11, 1), 14)
+            add("bnk-low", "BNK Low milkers", dt.date(2026, 11, 1), 18)
+            add("alh-dry", "ALH Dry Cows", dt.date(2026, 11, 2), 12)
+            add("alh-high", "ALH High milkers", dt.date(2026, 12, 14), 22)
+            add("cof-calves", "CO Calves", dt.date(2026, 11, 3), 8.5)
+            db.commit()
+            report = feed_dmi_report(db, today=dt.date(2026, 12, 21))
+        finally:
+            db.close()
+
+        charts = {chart["id"]: chart for chart in report["charts"]}
+        self.assertEqual(
+            [chart["id"] for chart in report["charts"]],
+            ["all", "ALH", "BNK", "SFR", "PRK", "COF"],
+        )
+        self.assertEqual(report["chart_month_label"], "November 2026")
+        all_series = {series["id"]: series for series in charts["all"]["series"]}
+        self.assertEqual(
+            [series["id"] for series in charts["all"]["series"]],
+            ["milkers", "youngstock", "dry-cows"],
+        )
+        self.assertEqual(all_series["milkers"]["label"], "MILKERS (rolling avg)")
+        self.assertNotIn("ALH", all_series["milkers"]["label"])
+        # 1 Nov milkers: mean of 10, 14, and 18 is 14. The rolling average
+        # also uses 30 Oct, when only ALH High milkers has a figure (8).
+        self.assertEqual(charts["all"]["labels"][0], "2026-11-01")
+        self.assertNotIn("2026-12-14", charts["all"]["labels"])
+        milkers_by_day = dict(zip(charts["all"]["labels"], all_series["milkers"]["values"]))
+        self.assertEqual(milkers_by_day["2026-11-01"], 11)
+        alh_series = {series["id"]: series for series in charts["ALH"]["series"]}
+        alh_milkers = dict(zip(charts["ALH"]["labels"], alh_series["milkers"]["values"]))
+        # ALH milkers on 1 Nov is the mean of 10 and 14. The rolling average
+        # also uses 30 Oct (8).
+        self.assertEqual(alh_milkers["2026-11-01"], 10)
+        self.assertEqual(
+            [series["id"] for series in charts["BNK"]["series"]],
+            ["milkers"],
+        )
+        self.assertEqual(charts["SFR"]["series"], [])
+        self.assertEqual(charts["PRK"]["series"], [])
+        self.assertEqual(
+            [series["id"] for series in charts["COF"]["series"]],
+            ["youngstock"],
+        )
 
 
 if __name__ == "__main__":

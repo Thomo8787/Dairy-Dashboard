@@ -152,6 +152,45 @@
       .ration-pen { flex-direction: column; align-items: stretch; }
       .ration-gauge { align-self: center; }
     }
+    .charts-section { margin-top: 1.25rem; }
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .chart-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.75rem;
+    }
+    .chart-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 0.5rem; margin-bottom: 0.5rem;
+    }
+    .chart-card h3 { margin: 0; font-size: 0.95rem; }
+    .chart-actions { display: flex; gap: 0.35rem; flex-shrink: 0; }
+    .chart-btn, .chart-expand {
+      border: 1px solid var(--line); background: #f3f4f6; color: var(--muted);
+      border-radius: 6px; width: 1.9rem; height: 1.9rem; line-height: 1;
+      font-size: 1rem; cursor: pointer; flex-shrink: 0; padding: 0;
+    }
+    .chart-btn:hover, .chart-expand:hover { background: #e5e7eb; color: var(--text); }
+    .chart-wrap { position: relative; height: 240px; }
+    .chart-hint { font-size: 0.75rem; color: var(--muted); margin: -0.25rem 0 1rem; }
+    .chart-modal { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; padding: 2vh 2vw; }
+    .chart-modal[hidden] { display: none; }
+    .chart-modal-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.5); }
+    .chart-modal-body {
+      position: relative; background: var(--panel); border-radius: 10px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.3); width: 96vw; max-width: 1200px;
+      height: 90vh; display: flex; flex-direction: column; padding: 1rem;
+    }
+    .chart-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
+    .chart-modal-head h3 { margin: 0; font-size: 1.1rem; }
+    .chart-modal-actions { display: flex; gap: 0.5rem; }
+    .chart-modal-canvas { position: relative; flex: 1 1 auto; min-height: 0; }
 {% endblock %}
 
 {% block content %}
@@ -260,8 +299,174 @@
         {% endfor %}
       </section>
     {% endfor %}
+    <div class="charts-section" id="dmi-charts">
+      <p class="feed-meta">{{ report.chart_month_label }}. Kg dry matter per cow, rolling average by group.</p>
+      <div class="charts-grid">
+        {% for chart in report.charts %}
+          <div class="chart-card" data-chart="{{ chart.id }}">
+            <div class="chart-head">
+              <h3>{{ chart.title }}</h3>
+              <div class="chart-actions">
+                <button type="button" class="chart-btn chart-reset" data-canvas="{{ chart.canvas_id }}" title="Reset zoom">⟲</button>
+                <button type="button" class="chart-expand" data-canvas="{{ chart.canvas_id }}" data-title="{{ chart.title }}" title="View larger">⤢</button>
+              </div>
+            </div>
+            <div class="chart-wrap"><canvas id="{{ chart.canvas_id }}"></canvas></div>
+          </div>
+        {% endfor %}
+      </div>
+      <div id="chart-modal" class="chart-modal" hidden>
+        <div class="chart-modal-backdrop" data-close="1"></div>
+        <div class="chart-modal-body" role="dialog" aria-modal="true" aria-labelledby="chart-modal-title">
+          <div class="chart-modal-head">
+            <h3 id="chart-modal-title">Chart</h3>
+            <div class="chart-modal-actions">
+              <button type="button" class="secondary small" id="chart-modal-reset">Reset zoom</button>
+              <button type="button" class="secondary small" data-close="1">Close</button>
+            </div>
+          </div>
+          <div class="chart-modal-canvas"><canvas id="chart-modal-canvas"></canvas></div>
+        </div>
+      </div>
+      <p class="chart-hint">Scroll to zoom, drag to box-zoom, hold Ctrl and drag to pan, double-click to reset. Click ⤢ to enlarge.</p>
+    </div>
   {% else %}
     <p class="feed-meta">No dry matter intake imported yet.</p>
+  {% endif %}
+  {% if report.row_count %}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
+  <script>
+    (function () {
+      const chartsData = {{ report.charts | tojson }};
+      const charts = {};
+      const chartSpecs = {};
+      let modalChart = null;
+      let openModalCanvasId = null;
+
+      function formatDate(value) {
+        if (!value) return "";
+        const [year, month, day] = String(value).split("-").map(Number);
+        return new Date(year, month - 1, day).toLocaleDateString("en-GB", {
+          day: "numeric", month: "short", year: "numeric",
+        });
+      }
+
+      function cardTickLimit() {
+        return window.innerWidth < 700 ? 4 : 6;
+      }
+
+      function destroyChart(key) {
+        if (charts[key]) { charts[key].destroy(); delete charts[key]; }
+      }
+
+      function cloneDatasets(datasets) {
+        return JSON.parse(JSON.stringify(datasets));
+      }
+
+      function buildLineConfig(datasets, labels, maxTicks) {
+        return {
+          type: "line",
+          data: { labels, datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { position: "bottom", labels: { boxWidth: 12, font: { size: 11 } } },
+              zoom: {
+                pan: { enabled: true, mode: "xy", modifierKey: "ctrl" },
+                zoom: {
+                  wheel: { enabled: true },
+                  pinch: { enabled: true },
+                  drag: { enabled: true, backgroundColor: "rgba(30,58,95,0.15)", borderColor: "rgba(30,58,95,0.6)", borderWidth: 1 },
+                  mode: "xy",
+                },
+              },
+            },
+            scales: { x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: maxTicks || 6, font: { size: 10 } } } },
+          },
+        };
+      }
+
+      function datasetsFor(chart) {
+        return (chart.series || []).map((series) => ({
+          label: series.label,
+          data: series.values,
+          borderColor: series.color,
+          backgroundColor: series.color,
+          tension: 0.35,
+          spanGaps: true,
+          pointRadius: 0,
+        }));
+      }
+
+      function renderModalChart(canvasId) {
+        const spec = chartSpecs[canvasId];
+        if (!spec || typeof Chart === "undefined") return;
+        if (modalChart) { modalChart.destroy(); modalChart = null; }
+        modalChart = new Chart(
+          document.getElementById("chart-modal-canvas"),
+          buildLineConfig(cloneDatasets(spec.datasets), spec.labels.slice(), 8)
+        );
+      }
+
+      function openChartModal(canvasId, title) {
+        if (!chartSpecs[canvasId]) return;
+        openModalCanvasId = canvasId;
+        document.getElementById("chart-modal-title").textContent = title || chartSpecs[canvasId].title || "Chart";
+        document.getElementById("chart-modal").hidden = false;
+        renderModalChart(canvasId);
+      }
+
+      function closeChartModal() {
+        document.getElementById("chart-modal").hidden = true;
+        if (modalChart) { modalChart.destroy(); modalChart = null; }
+        openModalCanvasId = null;
+      }
+
+      function renderCharts() {
+        if (typeof Chart === "undefined") return;
+        chartsData.forEach((chart) => {
+          const canvas = document.getElementById(chart.canvas_id);
+          if (!canvas) return;
+          const labels = (chart.labels || []).map(formatDate);
+          const datasets = datasetsFor(chart);
+          chartSpecs[chart.canvas_id] = { title: chart.title, labels, datasets };
+          destroyChart(chart.canvas_id);
+          charts[chart.canvas_id] = new Chart(canvas, buildLineConfig(cloneDatasets(datasets), labels.slice(), cardTickLimit()));
+        });
+      }
+
+      renderCharts();
+      window.addEventListener("resize", () => {
+        window.clearTimeout(window.dmiChartResizeTimer);
+        window.dmiChartResizeTimer = window.setTimeout(renderCharts, 150);
+      });
+      document.querySelectorAll(".chart-expand").forEach((btn) => {
+        btn.addEventListener("click", () => openChartModal(btn.dataset.canvas, btn.dataset.title));
+      });
+      document.querySelectorAll(".chart-reset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.canvas;
+          if (charts[id] && typeof charts[id].resetZoom === "function") charts[id].resetZoom();
+        });
+      });
+      document.querySelectorAll("#chart-modal [data-close]").forEach((el) => {
+        el.addEventListener("click", closeChartModal);
+      });
+      document.getElementById("chart-modal-reset").addEventListener("click", () => {
+        if (modalChart && typeof modalChart.resetZoom === "function") modalChart.resetZoom();
+      });
+      document.getElementById("chart-modal-canvas").addEventListener("dblclick", () => {
+        if (modalChart && typeof modalChart.resetZoom === "function") modalChart.resetZoom();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !document.getElementById("chart-modal").hidden) closeChartModal();
+      });
+    })();
+  </script>
   {% endif %}
   <script>
     (function () {
