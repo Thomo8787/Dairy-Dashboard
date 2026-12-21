@@ -48,7 +48,13 @@
       box-sizing: border-box;
       margin-top: 0.2rem;
     }
-    .ration-gauge { display: flex; flex-direction: column; align-items: center; }
+    .ration-gauge {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+      cursor: help;
+    }
     .ration-gauge-ring {
       width: 8.4rem;
       height: 8.4rem;
@@ -56,6 +62,30 @@
       display: grid;
       place-items: center;
       background: conic-gradient(var(--gauge) calc(var(--fill) * 1%), #e3ebe5 0);
+    }
+    .ration-gauge-tip {
+      display: none;
+      position: absolute;
+      left: 50%;
+      bottom: calc(100% + 0.4rem);
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 14.5rem;
+      padding: 0.45rem 0.6rem;
+      border-radius: 8px;
+      background: #1f2a24;
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 500;
+      line-height: 1.35;
+      text-align: left;
+      z-index: 6;
+      pointer-events: none;
+      box-shadow: var(--shadow);
+    }
+    .ration-gauge:hover .ration-gauge-tip,
+    .ration-gauge:focus-within .ration-gauge-tip {
+      display: block;
     }
     .ration-gauge-hole {
       width: 6.5rem;
@@ -77,7 +107,7 @@
     }
     .ration-gauge-target {
       color: var(--muted);
-      font-size: 0.62rem;
+      font-size: 0.78rem;
       margin-top: 0.12rem;
       white-space: nowrap;
     }
@@ -138,12 +168,14 @@
       The centre is that day. Under it is the average of the last 30 days with a figure.
       {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     </p>
+    {% set dmi_hover = "The centre is the latest day. The figure under it is the average of the last 30 days with a figure." %}
     {% macro dmi_gauge(group) %}
-      <div class="ration-gauge tone-{{ group.tone }}" style="--fill: {{ '%.1f'|format(group.fill) }};">
+      <div class="ration-gauge tone-{{ group.tone }}" style="--fill: {{ '%.1f'|format(group.fill) }};" title="{{ dmi_hover }}">
+        <span class="ration-gauge-tip" role="tooltip">{{ dmi_hover }}</span>
         <div class="ration-gauge-ring">
           <div class="ration-gauge-hole">
             <span class="ration-gauge-value">{{ "{:,.2f}".format(group.latest) if group.latest is not none else "—" }}</span>
-            <span class="ration-gauge-target">{% if group.average is not none %}30-day {{ "{:,.2f}".format(group.average) }}{% else %}—{% endif %}</span>
+            <span class="ration-gauge-target">{% if group.average is not none %}{{ "{:,.2f}".format(group.average) }}{% else %}—{% endif %}</span>
           </div>
         </div>
       </div>
@@ -159,11 +191,12 @@
         <div class="ration-pens">
           {% for pen in group.pens %}
             <article class="ration-pen" data-pen="{{ pen.name }}" data-farm="{{ farm.id }}">
-              <div class="ration-gauge tone-{{ pen.tone }}" style="--fill: {{ '%.1f'|format(pen.fill) }};">
+              <div class="ration-gauge tone-{{ pen.tone }}" style="--fill: {{ '%.1f'|format(pen.fill) }};" title="{{ dmi_hover }}">
+                <span class="ration-gauge-tip" role="tooltip">{{ dmi_hover }}</span>
                 <div class="ration-gauge-ring">
                   <div class="ration-gauge-hole">
                     <span class="ration-gauge-value">{{ "{:,.2f}".format(pen.latest) if pen.latest is not none else "—" }}</span>
-                    <span class="ration-gauge-target">{% if pen.average is not none %}30-day {{ "{:,.2f}".format(pen.average) }}{% else %}—{% endif %}</span>
+                    <span class="ration-gauge-target">{% if pen.average is not none %}{{ "{:,.2f}".format(pen.average) }}{% else %}—{% endif %}</span>
                   </div>
                 </div>
               </div>

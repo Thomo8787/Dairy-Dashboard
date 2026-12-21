@@ -2339,7 +2339,11 @@ class DryMatterIntakeTests(unittest.TestCase):
         self.assertIn("Dry Matter Intake", page)
         self.assertIn("ration-gauge", page)
         self.assertIn("14 December 2026", page)
-        self.assertIn("30-day", page)
+        self.assertIn("The centre is that day. Under it is the average of the last 30 days with a figure.", page)
+        self.assertIn(
+            "The centre is the latest day. The figure under it is the average of the last 30 days with a figure.",
+            page,
+        )
         self.assertIn("MILKERS", page)
         self.assertIn("YOUNGSTOCK", page)
         self.assertIn(">ALH</h2>", page)
@@ -2347,7 +2351,9 @@ class DryMatterIntakeTests(unittest.TestCase):
         self.assertIn(">COF</h2>", page)
         self.assertIn("Show pens", page)
         self.assertIn("20.00", page)
-        self.assertIn("30-day 15.00", page)
+        self.assertIn(">15.00</span>", page)
+        self.assertNotIn("30-day 15.00", page)
+        self.assertNotIn(">30-day ", page)
         self.assertIn("Import from Feedlync", page)
         self.assertNotIn("dmi-table", page)
         self.assertNotIn("Target", page)
@@ -2360,7 +2366,12 @@ class DryMatterIntakeTests(unittest.TestCase):
         opened = client.get("/feed/dmi?farm=ALH&group=milkers").get_data(as_text=True)
         self.assertIn("ALH High milkers", opened)
         self.assertIn("22.00", opened)
-        self.assertIn("30-day 16.00", opened)
+        self.assertIn(">16.00</span>", opened)
+        self.assertNotIn("30-day 16.00", opened)
+        self.assertIn(
+            "The centre is the latest day. The figure under it is the average of the last 30 days with a figure.",
+            opened,
+        )
         self.assertIn("14 Dec", opened)
         self.assertNotIn("BNK Low milkers", opened)
         self.assertNotIn("CO Calves", opened)
