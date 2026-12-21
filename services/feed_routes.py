@@ -29,6 +29,7 @@ from services.feed_import import (
     uk_today,
     usage_month_choices,
 )
+from services.farms import FARM_CHART_COLORS
 from services.feed_cost_per_litre import feed_cost_per_litre_report
 from services.feed_parameters import BANDS, FeedParameterError, editor_sections, save_ration_parameters
 from services.feed_rations import feed_rations_report
@@ -294,6 +295,7 @@ def register_feed_routes(app, page_context_fn):
             "feed/cost_per_l.html",
             report=report,
             importing=request.args.get("importing") == "1",
+            farm_chart_colors=FARM_CHART_COLORS,
             **_page(
                 page_context_fn,
                 active_nav="feed-cost-per-l",

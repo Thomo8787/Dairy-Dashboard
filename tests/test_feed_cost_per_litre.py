@@ -23,8 +23,10 @@ from services.database import (  # noqa: E402
 )
 from services.feed_cost_per_litre import (  # noqa: E402
     cost_per_litre,
+    day_change_is_out,
     feed_cost_per_litre_report,
 )
+from services.feed_import import uk_today  # noqa: E402
 from services.feedlync_api import summary_to_dmi_rows  # noqa: E402
 from services.navigation import NAV_ITEMS  # noqa: E402
 
@@ -34,6 +36,7 @@ import app as dashboard  # noqa: E402
 WHEN = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
 DAY = dt.date(2026, 12, 14)
 EARLIER = dt.date(2026, 12, 13)
+TODAY = dt.date(2026, 12, 15)
 
 
 class FeedCostPerLitreTests(unittest.TestCase):
@@ -111,6 +114,14 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertIsNone(cost_per_litre(200.0, 0.0))
         self.assertIsNone(cost_per_litre(200.0, None))
 
+    def test_day_change_turns_red_only_when_more_than_ten_percent_out(self):
+        self.assertTrue(day_change_is_out(0.221, 0.200))
+        self.assertTrue(day_change_is_out(0.179, 0.200))
+        self.assertFalse(day_change_is_out(0.220, 0.200))
+        self.assertFalse(day_change_is_out(0.180, 0.200))
+        self.assertFalse(day_change_is_out(0.200, None))
+        self.assertFalse(day_change_is_out(None, 0.200))
+
     def test_feed_menu_lists_cost_per_l_first(self):
         feed = next(item for item in NAV_ITEMS if item["id"] == "feed")
         self.assertEqual(feed["children"][0]["label"], "Cost per L")
@@ -134,7 +145,7 @@ class FeedCostPerLitreTests(unittest.TestCase):
         )
         self.assertEqual(rows[0]["cost"], 123.45)
 
-    def test_latest_shared_day_uses_milkers_and_dry_cows_only(self):
+    def test_yesterday_uses_milkers_and_dry_cows_only(self):
         db = SessionLocal()
         try:
             self._ration(db, "ALH High milkers", "Milkers")
@@ -143,7 +154,6 @@ class FeedCostPerLitreTests(unittest.TestCase):
             self._ration(db, "ALH Calf shed", "Youngstock")
             self._ration(db, "ALH Near Yokee", "In calf")
             self._ration(db, "BNK Low milkers", "Milkers")
-            # Later milk day has no feed cost, so the tiles use 14 Dec.
             self._dmi(db, "ALH High milkers", EARLIER, 50.0)
             self._dmi(db, "ALH High milkers", DAY, 100.0)
             self._dmi(db, "ALH Far Yokes", DAY, 40.0)
@@ -152,10 +162,11 @@ class FeedCostPerLitreTests(unittest.TestCase):
             self._dmi(db, "ALH Near Yokee", DAY, 888.0)
             self._dmi(db, "BNK Low milkers", DAY, 80.0)
             self._milk(db, "ALH", DAY, 1000.0, "alh-14")
-            self._milk(db, "ALH", dt.date(2026, 12, 15), 1100.0, "alh-15")
+            # Later milk day has no feed cost. Tiles stay on yesterday, 14 Dec.
+            self._milk(db, "ALH", TODAY, 1100.0, "alh-15")
             self._milk(db, "BNK", DAY, 400.0, "bnk-14")
             db.commit()
-            report = feed_cost_per_litre_report(db, today=dt.date(2026, 12, 16))
+            report = feed_cost_per_litre_report(db, today=TODAY)
         finally:
             db.close()
 
@@ -172,6 +183,104 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertIsNone(farms["PRK"]["value"])
         self.assertIsNone(farms["COF"]["value"])
         self.assertEqual([tile["id"] for tile in report["tiles"]], ["total", "ALH", "BNK", "SFR", "PRK", "COF"])
+        self.assertEqual(report["through_label"], "14 December 2026")
+
+    def test_missing_yesterday_stays_blank_and_does_not_fall_back(self):
+        db = SessionLocal()
+        try:
+            self._ration(db, "ALH High milkers", "Milkers")
+            self._ration(db, "PRK High milkers", "Milkers")
+            self._dmi(db, "ALH High milkers", EARLIER, 100.0)
+            self._dmi(db, "PRK High milkers", DAY, 80.0)
+            self._milk(db, "ALH", EARLIER, 1000.0, "alh-13")
+            self._milk(db, "PRK", DAY, 400.0, "prk-14")
+            db.commit()
+            report = feed_cost_per_litre_report(db, today=TODAY)
+        finally:
+            db.close()
+        farms = {farm["id"]: farm for farm in report["farms"]}
+        self.assertIsNone(farms["ALH"]["value"])
+        self.assertIsNone(farms["ALH"]["latest_date"])
+        self.assertAlmostEqual(farms["PRK"]["value"], 0.200)
+        self.assertEqual(farms["PRK"]["latest_date"], DAY)
+        self.assertEqual(farms["ALH"]["tone"], "unknown")
+
+    def test_tile_turns_red_when_yesterday_is_more_than_ten_percent_out(self):
+        db = SessionLocal()
+        try:
+            self._ration(db, "ALH High milkers", "Milkers")
+            self._ration(db, "BNK Low milkers", "Milkers")
+            self._ration(db, "SFR High milkers", "Milkers")
+            self._dmi(db, "ALH High milkers", EARLIER, 200.0)
+            self._dmi(db, "ALH High milkers", DAY, 230.0)
+            self._dmi(db, "BNK Low milkers", EARLIER, 100.0)
+            self._dmi(db, "BNK Low milkers", DAY, 110.0)
+            self._dmi(db, "SFR High milkers", DAY, 90.0)
+            self._milk(db, "ALH", EARLIER, 1000.0, "alh-13")
+            self._milk(db, "ALH", DAY, 1000.0, "alh-14")
+            self._milk(db, "BNK", EARLIER, 500.0, "bnk-13")
+            self._milk(db, "BNK", DAY, 500.0, "bnk-14")
+            self._milk(db, "SFR", DAY, 450.0, "sfr-14")
+            db.commit()
+            report = feed_cost_per_litre_report(db, today=TODAY)
+        finally:
+            db.close()
+        farms = {farm["id"]: farm for farm in report["farms"]}
+        # ALH 0.230 vs 0.200 is 15% out. BNK 0.220 vs 0.200 is exactly 10%.
+        self.assertAlmostEqual(farms["ALH"]["value"], 0.230)
+        self.assertEqual(farms["ALH"]["tone"], "red")
+        self.assertAlmostEqual(farms["BNK"]["value"], 0.220)
+        self.assertEqual(farms["BNK"]["tone"], "unknown")
+        self.assertAlmostEqual(farms["SFR"]["value"], 0.200)
+        self.assertEqual(farms["SFR"]["tone"], "unknown")
+        self.assertIsNone(farms["SFR"]["previous_value"])
+
+    def test_tile_turns_red_when_litres_are_more_than_ten_percent_out(self):
+        db = SessionLocal()
+        try:
+            self._ration(db, "ALH High milkers", "Milkers")
+            self._ration(db, "BNK Low milkers", "Milkers")
+            # Cost per L stays 0.200. ALH litres move 15%. BNK litres move 10%.
+            self._dmi(db, "ALH High milkers", EARLIER, 200.0)
+            self._dmi(db, "ALH High milkers", DAY, 230.0)
+            self._dmi(db, "BNK Low milkers", EARLIER, 100.0)
+            self._dmi(db, "BNK Low milkers", DAY, 110.0)
+            self._milk(db, "ALH", EARLIER, 1000.0, "alh-13")
+            self._milk(db, "ALH", DAY, 1150.0, "alh-14")
+            self._milk(db, "BNK", EARLIER, 500.0, "bnk-13")
+            self._milk(db, "BNK", DAY, 550.0, "bnk-14")
+            db.commit()
+            report = feed_cost_per_litre_report(db, today=TODAY)
+        finally:
+            db.close()
+        farms = {farm["id"]: farm for farm in report["farms"]}
+        self.assertAlmostEqual(farms["ALH"]["value"], 0.200)
+        self.assertEqual(farms["ALH"]["tone"], "red")
+        self.assertAlmostEqual(farms["BNK"]["value"], 0.200)
+        self.assertEqual(farms["BNK"]["tone"], "unknown")
+
+    def test_chart_covers_the_last_month_ending_yesterday(self):
+        db = SessionLocal()
+        try:
+            self._ration(db, "ALH High milkers", "Milkers")
+            self._dmi(db, "ALH High milkers", DAY, 150.0)
+            self._milk(db, "ALH", DAY, 1000.0, "alh-14")
+            self._milk(db, "ALH", TODAY, 1100.0, "alh-15")
+            db.commit()
+            report = feed_cost_per_litre_report(db, today=TODAY)
+        finally:
+            db.close()
+        chart = report["chart"]
+        self.assertEqual(chart["end"], DAY.isoformat())
+        self.assertEqual(chart["start"], (DAY - dt.timedelta(days=29)).isoformat())
+        self.assertEqual(chart["dates"][0], chart["start"])
+        self.assertEqual(chart["dates"][-1], DAY.isoformat())
+        self.assertEqual(len(chart["dates"]), 30)
+        self.assertNotIn("total", chart["farms"])
+        self.assertEqual(list(chart["farms"]), ["ALH", "BNK", "SFR", "PRK", "COF"])
+        alh_yesterday = next(point for point in chart["farms"]["ALH"] if point["date"] == DAY.isoformat())
+        self.assertAlmostEqual(alh_yesterday["cost_per_l"], 0.15)
+        self.assertFalse(any(point["date"] == TODAY.isoformat() for point in chart["farms"]["ALH"]))
 
     def test_zero_litres_or_no_milkers_leaves_the_circle_blank(self):
         db = SessionLocal()
@@ -183,7 +292,7 @@ class FeedCostPerLitreTests(unittest.TestCase):
             self._milk(db, "ALH", DAY, 0.0, "alh-zero")
             self._milk(db, "SFR", DAY, 500.0, "sfr-14")
             db.commit()
-            report = feed_cost_per_litre_report(db, today=DAY)
+            report = feed_cost_per_litre_report(db, today=TODAY)
         finally:
             db.close()
         farms = {farm["id"]: farm for farm in report["farms"]}
@@ -192,11 +301,12 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertFalse(farms["SFR"]["has_milkers"])
 
     def test_page_shows_total_then_each_farm(self):
+        yesterday = uk_today() - dt.timedelta(days=1)
         db = SessionLocal()
         try:
             self._ration(db, "ALH High milkers", "Milkers")
-            self._dmi(db, "ALH High milkers", DAY, 150.0)
-            self._milk(db, "ALH", DAY, 1000.0, "alh-14")
+            self._dmi(db, "ALH High milkers", yesterday, 150.0)
+            self._milk(db, "ALH", yesterday, 1000.0, "alh-yesterday")
             db.commit()
         finally:
             db.close()
@@ -214,6 +324,15 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertIn(">PRK<", html)
         self.assertIn(">COF<", html)
         self.assertIn("ration-gauge", html)
+        self.assertIn("Litres", html)
+        self.assertIn("1,000 L", html)
+        self.assertIn("cost-tiles", html)
+        self.assertIn("cost-per-l-chart", html)
+        self.assertIn("Reset zoom", html)
+        self.assertIn("Close", html)
+        self.assertIn("(rolling avg)", html)
+        self.assertNotIn("TOTAL MILKERS Cost per L", html)
         self.assertNotIn("sentinel-secret-value", html)
         herd = html.split('data-tile="total"', 1)[1].split('data-tile="ALH"', 1)[0]
         self.assertIn("£0.150", herd)
+        self.assertIn("1,000 L", herd)

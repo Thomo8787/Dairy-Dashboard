@@ -7,44 +7,41 @@
     .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
     .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
     .feed-status { margin: 0 0 1rem; }
-    .ration-groups {
+    .cost-tiles {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 0.85rem;
       margin: 0 0 1.25rem;
     }
-    .ration-group {
+    .cost-tile {
       display: flex;
-      flex-direction: column;
+      gap: 0.85rem;
       align-items: center;
-      gap: 0.35rem;
-      text-align: center;
-      text-decoration: none;
-      color: inherit;
       background: #fff;
       border: 1px solid var(--line);
-      border-radius: 16px;
+      border-radius: 14px;
       box-shadow: var(--shadow);
-      padding: 0.9rem 0.6rem 0.85rem;
+      padding: 0.85rem;
+      min-width: 0;
     }
-    .ration-group-name {
-      font-size: 0.82rem;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-    }
-    .ration-group-meta { color: var(--muted); font-size: 0.78rem; }
-    .ration-gauge { display: flex; flex-direction: column; align-items: center; }
+    .cost-tile.tone-red { border-color: #b42318; }
+    .cost-tile h3 { margin: 0 0 0.15rem; font-size: 1rem; letter-spacing: 0.03em; }
+    .cost-tile-day { margin: 0 0 0.45rem; color: var(--muted); font-size: 0.82rem; }
+    .cost-tile dl { display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.75rem; margin: 0; }
+    .cost-tile dt { color: var(--muted); font-size: 0.75rem; }
+    .cost-tile dd { margin: 0; font-variant-numeric: tabular-nums; font-size: 0.85rem; text-align: right; }
+    .ration-gauge { display: flex; flex-direction: column; align-items: center; flex: 0 0 auto; }
     .ration-gauge-ring {
-      width: 8.4rem;
-      height: 8.4rem;
+      width: 7.4rem;
+      height: 7.4rem;
       border-radius: 50%;
       display: grid;
       place-items: center;
       background: conic-gradient(var(--gauge) calc(var(--fill) * 1%), #e3ebe5 0);
     }
     .ration-gauge-hole {
-      width: 6.5rem;
-      height: 6.5rem;
+      width: 5.35rem;
+      height: 5.35rem;
       border-radius: 50%;
       background: #fff;
       display: flex;
@@ -67,34 +64,50 @@
       white-space: nowrap;
     }
     .tone-unknown { --gauge: #5d6f63; }
+    .tone-red { --gauge: #b42318; }
+    .chart-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.75rem;
+      margin: 0 0 1rem;
+    }
+    .chart-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 0.5rem; margin-bottom: 0.5rem;
+    }
+    .chart-card h3 { margin: 0; font-size: 0.95rem; }
+    .chart-actions { display: flex; gap: 0.35rem; flex-shrink: 0; }
+    .chart-btn, .chart-expand {
+      border: 1px solid var(--line); background: #f3f4f6; color: var(--muted);
+      border-radius: 6px; width: 1.9rem; height: 1.9rem; line-height: 1;
+      font-size: 1rem; cursor: pointer; flex-shrink: 0; padding: 0;
+    }
+    .chart-btn:hover, .chart-expand:hover { background: #e5e7eb; color: var(--text); }
+    .chart-wrap { position: relative; height: 280px; }
+    .chart-hint { font-size: 0.75rem; color: var(--muted); margin: -0.25rem 0 1rem; }
+    .chart-modal { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; padding: 2vh 2vw; }
+    .chart-modal[hidden] { display: none; }
+    .chart-modal-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.5); }
+    .chart-modal-body {
+      position: relative; background: var(--panel); border-radius: 10px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.3); width: 96vw; max-width: 1200px;
+      height: 90vh; display: flex; flex-direction: column; padding: 1rem;
+    }
+    .chart-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
+    .chart-modal-head h3 { margin: 0; font-size: 1.1rem; }
+    .chart-modal-actions { display: flex; gap: 0.5rem; }
+    .chart-modal-canvas { position: relative; flex: 1 1 auto; min-height: 0; }
+    .secondary.small { padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+    @media (max-width: 980px) {
+      .cost-tiles { grid-template-columns: 1fr; }
+    }
     @media (max-width: 520px) {
-      .ration-groups {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 0.5rem;
-        margin-bottom: 0.85rem;
-      }
-      .ration-group {
-        min-width: 0;
-        padding: 0.45rem 0.35rem 0.4rem;
-        gap: 0.2rem;
-        border-radius: 12px;
-      }
-      .ration-group .ration-gauge-ring {
-        width: 4.6rem;
-        height: 4.6rem;
-      }
-      .ration-group .ration-gauge-hole {
-        width: 3.35rem;
-        height: 3.35rem;
-      }
-      .ration-group .ration-gauge-value { font-size: 0.82rem; }
-      .ration-group .ration-gauge-target { font-size: 0.58rem; margin-top: 0.05rem; }
-      .ration-group-name {
-        font-size: 0.68rem;
-        letter-spacing: 0.02em;
-        line-height: 1.15;
-      }
-      .ration-group-meta { font-size: 0.62rem; line-height: 1.2; }
+      .cost-tile { padding: 0.7rem; gap: 0.7rem; }
+      .cost-tile .ration-gauge-ring { width: 6.2rem; height: 6.2rem; }
+      .cost-tile .ration-gauge-hole { width: 4.5rem; height: 4.5rem; }
+      .cost-tile .ration-gauge-value { font-size: 1.02rem; }
+      .cost-tile h3 { font-size: 0.95rem; }
     }
 {% endblock %}
 
@@ -106,35 +119,58 @@
   <p class="feed-meta">
     Cost per litre is milkers and dry cow feed cost divided by that day's milk litres.
     Youngstock and in-calf heifers are left out.
-    {% if report.through_label %}Latest day {{ report.through_label }}. {% endif %}
+    {% if report.through_label %}Figures for {{ report.through_label }}. {% endif %}
     {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     {% if not report.has_cost %}Import from Feedlync to load the day's pen feed cost.{% endif %}
   </p>
-  {% macro cost_gauge(tile) %}
-    <div class="ration-gauge tone-{{ tile.tone }}" style="--fill: {{ '%.1f'|format(tile.fill) }};">
-      <div class="ration-gauge-ring">
-        <div class="ration-gauge-hole">
-          <span class="ration-gauge-value">{% if tile.value is not none %}£{{ "{:,.3f}".format(tile.value) }}{% else %}—{% endif %}</span>
-          <span class="ration-gauge-target">{% if tile.latest_label %}{{ tile.latest_label }}{% else %}—{% endif %}</span>
-        </div>
-      </div>
-    </div>
-    <span class="ration-group-name">{{ tile.label }}</span>
-    <span class="ration-group-meta">
-      {% if tile.feed_cost is not none and tile.litres is not none %}
-        £{{ "{:,.0f}".format(tile.feed_cost) }} · {{ "{:,.0f}".format(tile.litres) }} L
-      {% else %}
-        —
-      {% endif %}
-    </span>
-  {% endmacro %}
-  <div class="ration-groups ration-herd">
+  <div class="cost-tiles">
     {% for tile in report.tiles %}
-      <div class="ration-group" data-tile="{{ tile.id }}" data-scope="{{ 'herd' if tile.id == 'total' else 'farm' }}" data-tone="{{ tile.tone }}">
-        {{ cost_gauge(tile) }}
-      </div>
+      <article class="cost-tile tone-{{ tile.tone }}" data-tile="{{ tile.id }}" data-scope="{{ 'herd' if tile.id == 'total' else 'farm' }}" data-tone="{{ tile.tone }}">
+        <div class="ration-gauge tone-{{ tile.tone }}" style="--fill: {{ '%.1f'|format(tile.fill) }};">
+          <div class="ration-gauge-ring">
+            <div class="ration-gauge-hole">
+              <span class="ration-gauge-value">{% if tile.value is not none %}£{{ "{:,.3f}".format(tile.value) }}{% else %}—{% endif %}</span>
+              <span class="ration-gauge-target">{% if tile.latest_label %}{{ tile.latest_label }}{% else %}—{% endif %}</span>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h3>{{ tile.label }}</h3>
+          <p class="cost-tile-day">{% if tile.latest_label %}{{ tile.latest_label }}{% else %}—{% endif %}</p>
+          <dl>
+            <dt>Feed cost</dt>
+            <dd>{% if tile.feed_cost is not none %}£{{ "{:,.0f}".format(tile.feed_cost) }}{% else %}—{% endif %}</dd>
+            <dt>Litres</dt>
+            <dd>{% if tile.litres is not none %}{{ "{:,.0f}".format(tile.litres) }} L{% else %}—{% endif %}</dd>
+          </dl>
+        </div>
+      </article>
     {% endfor %}
   </div>
+  <div class="chart-card">
+    <div class="chart-head">
+      <h3>Cost per L</h3>
+      <div class="chart-actions">
+        <button type="button" class="chart-btn chart-reset" id="cost-chart-reset" title="Reset zoom">⟲</button>
+        <button type="button" class="chart-expand" id="cost-chart-expand" title="View larger">⤢</button>
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="cost-per-l-chart" aria-label="Cost per L by farm"></canvas></div>
+  </div>
+  <div id="chart-modal" class="chart-modal" hidden>
+    <div class="chart-modal-backdrop" data-close="1"></div>
+    <div class="chart-modal-body" role="dialog" aria-modal="true" aria-labelledby="chart-modal-title">
+      <div class="chart-modal-head">
+        <h3 id="chart-modal-title">Cost per L</h3>
+        <div class="chart-modal-actions">
+          <button type="button" class="secondary small" id="chart-modal-reset">Reset zoom</button>
+          <button type="button" class="secondary small" data-close="1">Close</button>
+        </div>
+      </div>
+      <div class="chart-modal-canvas"><canvas id="chart-modal-canvas"></canvas></div>
+    </div>
+  </div>
+  <p class="chart-hint">Scroll to zoom, drag to box-zoom, hold Ctrl and drag to pan, double-click to reset. Click ⤢ to enlarge.</p>
   <script>
     (function () {
       const statusUrl = {{ url_for('feed_dmi_status') | tojson }};
@@ -165,4 +201,156 @@
       if (shouldPoll || sessionStorage.getItem("feed-cost-per-l-import") === "1") poll();
     })();
   </script>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
+<script>
+(function () {
+  const FARM_COLORS = {{ farm_chart_colors | tojson }};
+  const CHART = {{ report.chart | tojson }};
+  const FARMS = ["ALH", "BNK", "SFR", "PRK", "COF"];
+  let chart = null;
+  let modalChart = null;
+
+  function parseIso(iso) {
+    const [y, m, d] = String(iso).split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+
+  function formatDate(value) {
+    if (!value) return "";
+    return parseIso(String(value).split("T")[0]).toLocaleDateString(undefined, {
+      day: "numeric", month: "short", year: "numeric",
+    });
+  }
+
+  function rollingMeanAt(points, endIdx, windowDays) {
+    const end = parseIso(points[endIdx].date);
+    const start = new Date(end);
+    start.setDate(start.getDate() - (windowDays - 1));
+    let sum = 0;
+    let weight = 0;
+    for (let j = 0; j <= endIdx; j++) {
+      const day = parseIso(points[j].date);
+      if (day < start || day > end) continue;
+      const value = points[j].cost_per_l;
+      if (value == null) continue;
+      const litres = Number(points[j].litres);
+      const dayWeight = Number.isFinite(litres) && litres > 0 ? litres : 1;
+      sum += Number(value) * dayWeight;
+      weight += dayWeight;
+    }
+    return weight ? sum / weight : null;
+  }
+
+  function rollingByDate(points) {
+    const result = {};
+    for (let i = 0; i < points.length; i++) {
+      const parts = [6, 7].map((days) => rollingMeanAt(points, i, days)).filter((v) => v != null);
+      result[points[i].date] = parts.length
+        ? Math.round((parts.reduce((a, b) => a + b, 0) / parts.length) * 1000) / 1000
+        : null;
+    }
+    return result;
+  }
+
+  function seriesFor(farm, labels) {
+    const points = (CHART.farms && CHART.farms[farm]) || [];
+    const byDate = rollingByDate(points);
+    return labels.map((d) => (byDate[d] === undefined ? null : byDate[d]));
+  }
+
+  function buildLineConfig(datasets, labels) {
+    return {
+      type: "line",
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { position: "bottom", labels: { boxWidth: 12, font: { size: 11 } } },
+          zoom: {
+            pan: { enabled: true, mode: "xy", modifierKey: "ctrl" },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              drag: { enabled: true, backgroundColor: "rgba(30,58,95,0.15)", borderColor: "rgba(30,58,95,0.6)", borderWidth: 1 },
+              mode: "xy",
+            },
+          },
+        },
+        scales: { x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } } },
+      },
+    };
+  }
+
+  function datasetsFor(labels) {
+    return FARMS.map((farm) => {
+      const color = FARM_COLORS[farm] || "#555";
+      return {
+        label: farm + " Cost per L (rolling avg)",
+        data: seriesFor(farm, labels),
+        borderColor: color,
+        backgroundColor: color,
+        tension: 0.35,
+        spanGaps: true,
+        pointRadius: 0,
+      };
+    });
+  }
+
+  function renderChart() {
+    if (typeof Chart === "undefined") return;
+    const labels = CHART.dates || [];
+    const displayLabels = labels.map(formatDate);
+    const datasets = datasetsFor(labels);
+    if (chart) chart.destroy();
+    chart = new Chart(document.getElementById("cost-per-l-chart"), buildLineConfig(datasets, displayLabels));
+    if (modalChart) {
+      modalChart.destroy();
+      modalChart = new Chart(
+        document.getElementById("chart-modal-canvas"),
+        buildLineConfig(JSON.parse(JSON.stringify(datasets)), displayLabels.slice())
+      );
+    }
+  }
+
+  function openChartModal() {
+    document.getElementById("chart-modal").hidden = false;
+    const labels = (CHART.dates || []).map(formatDate);
+    if (modalChart) modalChart.destroy();
+    modalChart = new Chart(
+      document.getElementById("chart-modal-canvas"),
+      buildLineConfig(JSON.parse(JSON.stringify(datasetsFor(CHART.dates || []))), labels)
+    );
+  }
+
+  function closeChartModal() {
+    document.getElementById("chart-modal").hidden = true;
+    if (modalChart) { modalChart.destroy(); modalChart = null; }
+  }
+
+  document.getElementById("cost-chart-reset").addEventListener("click", () => {
+    if (chart && typeof chart.resetZoom === "function") chart.resetZoom();
+  });
+  document.getElementById("cost-chart-expand").addEventListener("click", openChartModal);
+  document.querySelectorAll("#chart-modal [data-close]").forEach((el) => {
+    el.addEventListener("click", closeChartModal);
+  });
+  document.getElementById("chart-modal-reset").addEventListener("click", () => {
+    if (modalChart && typeof modalChart.resetZoom === "function") modalChart.resetZoom();
+  });
+  document.getElementById("chart-modal-canvas").addEventListener("dblclick", () => {
+    if (modalChart && typeof modalChart.resetZoom === "function") modalChart.resetZoom();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !document.getElementById("chart-modal").hidden) closeChartModal();
+  });
+  renderChart();
+})();
+</script>
 {% endblock %}

@@ -1,11 +1,14 @@
 """Cost per litre of milk from milkers and dry cow feed.
 
-The circle is feed cost divided by milk litres on the latest day that has
-both figures. Feed cost is the day's pen cost for Milkers, Dry Cows, Close
-Up, and Far Off, using the same headings as Feed %'s and Dry Matter Intake.
-Youngstock, in-calf heifers, bulling heifers, and other groups are left out.
-Litres are that day's milk, weighbridge when present, otherwise the tanker
-ticket. A farm with no milkers, or a zero litre figure, stays blank.
+Every tile uses yesterday. Feed cost is that day's pen cost for Milkers,
+Dry Cows, Close Up, and Far Off, using the same headings as Feed %'s and
+Dry Matter Intake. Youngstock, in-calf heifers, bulling heifers, and other
+groups are left out. Litres are that day's milk, weighbridge when present,
+otherwise the tanker ticket. A farm with no figures for yesterday stays
+blank. The tile turns red when yesterday's litres, or yesterday's cost per
+litre, is more than 10% away from the day before. No previous day leaves
+the tile as it is. The chart is the last 30 days ending yesterday, one
+line per farm.
 """
 
 from __future__ import annotations
@@ -25,6 +28,11 @@ from services.nml_results import _load_weight
 # Dry cow feed includes Close Up and Far Off. Those cows are dry.
 COST_GROUPS = frozenset({"milkers", "dry-cows", "close-up", "far-off"})
 MILKER_GROUP = "milkers"
+# More than this share away from the day before turns the tile red.
+DAY_CHANGE_LIMIT = 0.10
+CHART_DAYS = 30
+# Rolling average on the milk graph uses 6-day and 7-day windows.
+CHART_LOOKBACK_DAYS = 6
 
 
 def cost_per_litre(feed_cost: float | None, litres: float | None) -> float | None:
@@ -34,6 +42,20 @@ def cost_per_litre(feed_cost: float | None, litres: float | None) -> float | Non
     if float(litres) <= 0:
         return None
     return float(feed_cost) / float(litres)
+
+
+def day_change_is_out(current: float | None, previous: float | None) -> bool:
+    """True when current is more than 10% away from previous.
+
+    A missing day, or a previous figure of zero, does not turn the tile red.
+    """
+    if current is None or previous is None:
+        return False
+    if float(previous) == 0:
+        return False
+    delta = abs(float(current) - float(previous))
+    limit = DAY_CHANGE_LIMIT * abs(float(previous))
+    return delta > limit + 1e-12
 
 
 def _day_label(day: dt.date | None) -> str | None:
@@ -111,17 +133,15 @@ def _feed_cost_by_scope_day(
     return herd_cost, farm_cost, farm_has_milkers, herd_has_milkers
 
 
-def _latest_shared_day(
-    costs: dict[dt.date, float], litres: dict[dt.date, float]
-) -> dt.date | None:
-    shared = [
-        day
-        for day, cost in costs.items()
-        if cost is not None and litres.get(day) is not None and float(litres[day]) > 0
-    ]
-    if not shared:
-        return None
-    return max(shared)
+def _figures_on_day(
+    day: dt.date,
+    costs: dict[dt.date, float],
+    litres: dict[dt.date, float],
+) -> tuple[float | None, float | None, float | None]:
+    feed_cost = costs.get(day)
+    milk_litres = litres.get(day)
+    value = cost_per_litre(feed_cost, milk_litres)
+    return feed_cost, milk_litres, value
 
 
 def _tile(
@@ -131,21 +151,36 @@ def _tile(
     has_milkers: bool,
     costs: dict[dt.date, float],
     litres: dict[dt.date, float],
+    yesterday: dt.date,
+    day_before: dt.date,
 ) -> dict[str, Any]:
-    day = _latest_shared_day(costs, litres) if has_milkers else None
-    feed_cost = None if day is None else costs.get(day)
-    milk_litres = None if day is None else litres.get(day)
-    value = cost_per_litre(feed_cost, milk_litres) if has_milkers else None
+    feed_cost = milk_litres = value = None
+    previous_value = None
+    day = None
+    if has_milkers:
+        feed_cost, milk_litres, value = _figures_on_day(yesterday, costs, litres)
+        _previous_cost, previous_litres, previous_value = _figures_on_day(
+            day_before, costs, litres
+        )
+        if value is not None:
+            day = yesterday
+    else:
+        previous_litres = None
+    litres_out = day_change_is_out(milk_litres, previous_litres)
+    cost_out = day_change_is_out(value, previous_value)
+    tone = "red" if value is not None and (litres_out or cost_out) else "unknown"
     return {
         "id": tile_id,
         "label": label,
         "value": None if value is None else round(value, 3),
+        "previous_value": None if previous_value is None else round(previous_value, 3),
+        "previous_litres": None if previous_litres is None else round(float(previous_litres), 0),
         "feed_cost": None if feed_cost is None else round(float(feed_cost), 2),
         "litres": None if milk_litres is None else round(float(milk_litres), 0),
         "latest_date": day,
         "latest_label": _day_label(day),
         "fill": 100.0 if value is not None else 0.0,
-        "tone": "unknown",
+        "tone": tone,
         "has_milkers": has_milkers,
     }
 
@@ -153,8 +188,10 @@ def _tile(
 def feed_cost_per_litre_report(
     db: Session, *, today: dt.date | None = None
 ) -> dict[str, Any]:
-    """One herd tile, then one tile per farm, for cost per litre."""
+    """One herd tile, then one tile per farm, for yesterday's cost per litre."""
     on_date = today or uk_today()
+    yesterday = on_date - dt.timedelta(days=1)
+    day_before = on_date - dt.timedelta(days=2)
     milk = _milk_litres_by_farm_day(db, today=on_date)
     herd_cost, farm_cost, farm_has_milkers, herd_has_milkers = _feed_cost_by_scope_day(
         db, today=on_date
@@ -170,6 +207,8 @@ def feed_cost_per_litre_report(
         has_milkers=herd_has_milkers,
         costs=herd_cost,
         litres=herd_litres,
+        yesterday=yesterday,
+        day_before=day_before,
     )
     farms = [
         _tile(
@@ -178,6 +217,8 @@ def feed_cost_per_litre_report(
             has_milkers=farm_has_milkers.get(code, False),
             costs=farm_cost.get(code, {}),
             litres=milk.get(code, {}),
+            yesterday=yesterday,
+            day_before=day_before,
         )
         for code in HERD_FARM_OPTIONS
     ]
@@ -187,17 +228,40 @@ def feed_cost_per_litre_report(
     cost_rows = db.scalar(
         select(FeedDmiRecord.id).where(FeedDmiRecord.cost.is_not(None)).limit(1)
     )
-    through = herd["latest_date"]
-    for farm in farms:
-        farm_day = farm["latest_date"]
-        if farm_day is not None and (through is None or farm_day > through):
-            through = farm_day
+    chart_start = yesterday - dt.timedelta(days=CHART_DAYS - 1)
+    lookback_start = chart_start - dt.timedelta(days=CHART_LOOKBACK_DAYS)
+    chart_dates = [
+        lookback_start + dt.timedelta(days=offset)
+        for offset in range((yesterday - lookback_start).days + 1)
+    ]
+    chart_farms = {}
+    for code in HERD_FARM_OPTIONS:
+        points = []
+        farm_costs = farm_cost.get(code, {})
+        farm_litres = milk.get(code, {})
+        for day in chart_dates:
+            feed_cost, milk_litres, value = _figures_on_day(day, farm_costs, farm_litres)
+            points.append(
+                {
+                    "date": day.isoformat(),
+                    "cost_per_l": None if value is None else round(value, 4),
+                    "litres": None if milk_litres is None else round(float(milk_litres), 1),
+                    "feed_cost": None if feed_cost is None else round(float(feed_cost), 2),
+                }
+            )
+        chart_farms[code] = points
     return {
         "herd": herd,
         "farms": farms,
         "tiles": [herd, *farms],
-        "through_label": _through_label(through),
+        "through_label": _through_label(yesterday),
         "latest_import": _fmt_when(latest_import),
         "has_cost": cost_rows is not None,
         "row_count": 1 if cost_rows is not None else 0,
+        "chart": {
+            "start": chart_start.isoformat(),
+            "end": yesterday.isoformat(),
+            "dates": [day.isoformat() for day in chart_dates if day >= chart_start],
+            "farms": chart_farms,
+        },
     }
