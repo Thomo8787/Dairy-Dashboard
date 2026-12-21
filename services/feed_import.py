@@ -951,16 +951,23 @@ def feed_usage_report(
     }
 
 
-def accuracy_tone(load_error: float | None) -> str:
-    """Match the Feedlync operator scale: under 10 green, under 15 orange, else red."""
-    if load_error is None:
+def accuracy_tone(load_accuracy: float | None) -> str:
+    """Green above 97.4, amber above 94.9, otherwise red."""
+    if load_accuracy is None:
         return "unknown"
-    shown = float(f"{abs(load_error):.1f}")
-    if shown < 10:
+    shown = float(f"{load_accuracy:.1f}")
+    if shown > 97.4:
         return "green"
-    if shown < 15:
-        return "orange"
+    if shown > 94.9:
+        return "amber"
     return "red"
+
+
+_OPERATOR_SECTIONS = (
+    ("green", "Green"),
+    ("amber", "Amber"),
+    ("red", "Red"),
+)
 
 
 def operator_month_options(db: Session, *, today: dt.date | None = None) -> list[str]:
@@ -1021,11 +1028,6 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         else:
             load_error = None
         latest = max(measured, key=lambda row: row.accuracy_date) if measured else None
-        latest_error = None
-        if latest is not None and latest.error_percent is not None:
-            latest_error = abs(float(latest.error_percent))
-        elif latest is not None and latest.accuracy_percent is not None:
-            latest_error = max(0.0, 100.0 - float(latest.accuracy_percent))
         latest_date = None
         if latest is not None and latest.accuracy_date is not None:
             latest_date = (
@@ -1053,13 +1055,19 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
                 ),
                 "latest_date": latest_date,
                 "days_loaded": len(measured),
-                "tone": accuracy_tone(load_error),
-                "latest_tone": accuracy_tone(latest_error),
+                "tone": accuracy_tone(shown_accuracy),
+                "latest_tone": accuracy_tone(
+                    _shown_percent(
+                        float(latest.accuracy_percent) if latest is not None else None
+                    )
+                ),
             }
         )
+    tone_rank = {tone: index for index, (tone, _label) in enumerate(_OPERATOR_SECTIONS)}
     operators.sort(
         key=lambda row: (
-            str(row["farm_name"] or "").casefold(),
+            tone_rank.get(str(row["tone"]), len(tone_rank)),
+            -(row["load_accuracy"] if row["load_accuracy"] is not None else -1.0),
             str(row["operator_name"] or "").casefold(),
         )
     )
@@ -1071,6 +1079,11 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
             farm_index[name] = len(farms)
             farms.append({"name": name, "operators": []})
         farms[farm_index[name]]["operators"].append(operator)
+    sections = []
+    for tone, label in _OPERATOR_SECTIONS:
+        grouped = [row for row in operators if row["tone"] == tone]
+        if grouped:
+            sections.append({"tone": tone, "label": label, "operators": grouped})
     latest_import = None
     if records:
         stamps = [record.import_timestamp for record in records if record.import_timestamp]
@@ -1084,6 +1097,7 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         "show_farm": len({operator["farm_name"] or "" for operator in operators}) > 1,
         "operators": operators,
         "farms": farms,
+        "sections": sections,
         "row_count": len(operators),
         "latest_import": _fmt_when(latest_import),
         "source": "Feedlync mixes",
