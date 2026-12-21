@@ -110,7 +110,7 @@
         <span class="home-herd-file-mark {{ 'ok' if file_ok else 'bad' }}" title="{{ file_status.title if file_status else 'No herd file imported' }}" aria-label="{{ file_status.aria if file_status else farm.code ~ ' has no herd file' }}">{% if file_ok %}✓{% else %}✕{% endif %}</span>
       </div>
       <div class="home-widgets home-production-row">
-        <a href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="milk_per_cow" aria-label="{{ farm.code }} milk per cow">
+        <a href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="milk_per_cow" aria-label="{{ farm.code }} milk per cow and energy-corrected milk">
           <span class="widget-icon" aria-hidden="true">
             <svg viewBox="0 0 32 32" fill="currentColor">
               <path d="M16 4c0 0 8.5 10.2 8.5 16.2A8.5 8.5 0 1 1 7.5 20.2C7.5 14.2 16 4 16 4Z"/>
@@ -119,7 +119,9 @@
           </span>
           <p class="widget-kicker">Milk / cow</p>
           <p class="widget-title">—</p>
+          <p class="widget-ecm" title="7-day energy-corrected milk">ECM —</p>
           <p class="widget-sub">—</p>
+          <p class="widget-ecm widget-ecm-sub" title="30-day energy-corrected milk">ECM —</p>
         </a>
         <a href="{{ url_for('milk_quality_milk_per_cow') }}?farm={{ farm.code }}" class="home-widget status-loading" data-metric="cows_in_milk" aria-label="{{ farm.code }} cows in milk">
           <span class="widget-icon" aria-hidden="true">
@@ -1252,6 +1254,20 @@
     if (href) widget.href = href;
   }
 
+  function setMilkEcm(widget, recent, baseline) {
+    const lines = widget.querySelectorAll(".widget-ecm");
+    const recentEl = lines[0];
+    const baselineEl = lines[1];
+    if (recentEl) {
+      recentEl.textContent = `ECM ${formatMetric("milk_per_cow", recent)}`;
+      recentEl.title = "7-day energy-corrected milk (yesterday and the 6 days before)";
+    }
+    if (baselineEl) {
+      baselineEl.textContent = `ECM ${formatMetric("milk_per_cow", baseline)}`;
+      baselineEl.title = "30-day energy-corrected milk (ending yesterday)";
+    }
+  }
+
   function markError() {
     farmBlocks.forEach((block) => {
       block.querySelectorAll(".home-widget:not([data-metric='cows_in_milk'])").forEach((widget) => {
@@ -1366,6 +1382,7 @@
               : undefined
           );
           if (metric === "milk_per_cow") {
+            setMilkEcm(widget, d7.ecm_per_cow, d30.ecm_per_cow);
             setStatus(widget, milkPerCowStatus(d7[metric], d30[metric]));
           }
           if (metric === "scc") {

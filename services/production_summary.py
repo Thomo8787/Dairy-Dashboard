@@ -4,7 +4,8 @@ Windows end yesterday (UK), so today's incomplete tanker volumes are excluded.
 The headline figure is a plain 7-day calendar mean (yesterday and the six days
 before). BactoScan is the exception: the headline is the last 3 days. Daily
 quality points are litre-weighted from tanker loads. Days in the window with
-no figure are skipped. COF and BNK milk per cow, for both the 7-day and
+no figure are skipped. Energy-corrected milk uses that same window's milk
+per cow, fat %, and protein %. Missing fat or protein leaves ECM empty. COF and BNK milk per cow, for both the 7-day and
 30-day figures, uses days with two collections that have a volume.
 A single collection also counts when that day's volume is within 5% of the
 7-day milk-per-day average, so a farm that has moved to once-a-day collection
@@ -57,6 +58,39 @@ def _mean(values: list[float], dp: int) -> float | None:
     if not values:
         return None
     return round(sum(values) / len(values), dp)
+
+
+def energy_corrected_milk(
+    milk: Any,
+    fat_pct: Any,
+    protein_pct: Any,
+) -> float | None:
+    """ECM from the tile milk figure and the same window's fat and protein.
+
+    ECM = milk × (0.383 × fat % + 0.242 × protein % + 0.7832) / 3.1138.
+    Missing milk, fat, or protein leaves ECM empty.
+    """
+    if milk is None or fat_pct is None or protein_pct is None:
+        return None
+    try:
+        milk_n = float(milk)
+        fat_n = float(fat_pct)
+        protein_n = float(protein_pct)
+    except (TypeError, ValueError):
+        return None
+    return round(
+        milk_n * (0.383 * fat_n + 0.242 * protein_n + 0.7832) / 3.1138,
+        1,
+    )
+
+
+def _set_energy_corrected_milk(bundle: dict[str, Any]) -> None:
+    """Fill ECM from this window's milk, fat, and protein figures."""
+    bundle["ecm_per_cow"] = energy_corrected_milk(
+        bundle.get("milk_per_cow"),
+        bundle.get("butterfat_pct"),
+        bundle.get("protein_pct"),
+    )
 
 
 def _metric_window(
@@ -138,6 +172,9 @@ def _bundle_for_days(
         "days_with_volume": volume["days_with_data"],
         "window_end": volume["window_end"],
         "milk_per_cow": per_cow["value"],
+        "ecm_per_cow": energy_corrected_milk(
+            per_cow["value"], fat["value"], protein["value"]
+        ),
         "milk_per_day": volume["value"],
         "butterfat_pct": fat["value"],
         "protein_pct": protein["value"],
@@ -151,6 +188,11 @@ def _bundle_for_days(
                 "days_with_data": volume["days_with_data"],
             },
             "milk_per_cow": {
+                "from": per_cow["from"],
+                "to": per_cow["to"],
+                "days_with_data": per_cow["days_with_data"],
+            },
+            "ecm_per_cow": {
                 "from": per_cow["from"],
                 "to": per_cow["to"],
                 "days_with_data": per_cow["days_with_data"],
@@ -235,6 +277,12 @@ def _apply_two_collection_milk_per_cow(
     window["from"] = per_cow["from"]
     window["to"] = per_cow["to"]
     window["days_with_data"] = per_cow["days_with_data"]
+    bundle["windows"]["ecm_per_cow"] = {
+        "from": per_cow["from"],
+        "to": per_cow["to"],
+        "days_with_data": per_cow["days_with_data"],
+    }
+    _set_energy_corrected_milk(bundle)
 
 
 def _annotate_volume_and_cows(trend: dict[str, list[dict[str, Any]]]) -> None:
@@ -454,6 +502,8 @@ def get_production_summary(*, as_of: dt.date | None = None) -> dict[str, Any]:
                 window_end=completed_through,
                 daily_average=daily_average,
             )
+        _set_energy_corrected_milk(d7)
+        _set_energy_corrected_milk(d30)
         farms_out.append(
             {
                 "farm": farm,

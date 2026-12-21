@@ -164,6 +164,21 @@ def _production_missing_ave_days(payload: dict[str, Any]) -> bool:
     return False
 
 
+def _production_missing_ecm(payload: dict[str, Any]) -> bool:
+    """True when a saved milk snapshot has farms but no energy-corrected milk."""
+    farms = payload.get("farms")
+    if not isinstance(farms, list) or not farms:
+        return False
+    for row in farms:
+        if not isinstance(row, dict):
+            return True
+        for window in ("d7", "d30"):
+            bundle = row.get(window)
+            if not isinstance(bundle, dict) or "ecm_per_cow" not in bundle:
+                return True
+    return False
+
+
 def stored_production_summary(db: Session) -> dict[str, Any]:
     found = _read(db, "production")
     # Snapshots saved before the Issues tab have no comment list. A snapshot
@@ -174,6 +189,7 @@ def stored_production_summary(db: Session) -> dict[str, Any]:
         or "issues" not in found
         or found.get("collection_issues") != "missing-weighbridge"
         or _production_missing_ave_days(found)
+        or _production_missing_ecm(found)
     ):
         _write(db, "production", get_production_summary())
         found = _read(db, "production")

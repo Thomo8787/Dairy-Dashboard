@@ -1199,6 +1199,25 @@ html.is-pwa .pwa-refresh {
   margin: 0;
 }
 
+.home-production .home-widget .widget-ecm {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0.95rem;
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-align: center;
+  color: var(--muted);
+}
+
+.home-production .home-widget.status-loading .widget-ecm {
+  color: transparent;
+}
+
 .home-production .home-widget .widget-sub-pair,
 #home-fertility .home-widget .widget-sub-pair {
   flex: 0 0 auto;
