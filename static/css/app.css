@@ -1485,6 +1485,26 @@ html.is-pwa .pwa-refresh {
   .home-production .home-widget {
     max-width: none;
   }
+
+  /* Phone: Fertility, Cow Health, and Youngstock Health wrap like
+     Production. Two tiles sit side by side on a typical phone, and the
+     page scrolls down. Desktop keeps the fixed Fertility tiles and the
+     eight-tile Cow Health rows. */
+  #home-health .home-widgets {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: var(--home-tile-gap);
+  }
+
+  #home-fertility .home-widget,
+  #home-health .home-widget,
+  #home-youngstock-health .home-widget {
+    width: auto;
+    min-width: 6.75rem;
+    max-width: none;
+    flex: 1 1 6.75rem;
+  }
 }
 
 .actions {
