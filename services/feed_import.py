@@ -1172,6 +1172,35 @@ def _fmt_load_date(load_date: dt.date | None, started: dt.datetime | None) -> st
     return f"{load_date.day} {load_date.strftime('%b %Y')}"
 
 
+def _operator_tile_name(db: Session, period_start: dt.date, operator_key: str) -> str:
+    """Name shown on the operator tile Mark clicked."""
+    key = (operator_key or "").strip()
+    if not key:
+        return ""
+    rows = list(
+        db.scalars(
+            select(FeedOperatorRecord).where(
+                FeedOperatorRecord.period_start == period_start
+            )
+        ).all()
+    )
+    for row in rows:
+        if (row.operator_id and row.operator_id == key) or (
+            (row.operator_name or "").casefold() == key.casefold()
+        ):
+            name = (row.operator_name or "").strip()
+            if name:
+                return name
+    return ""
+
+
+def _shown_operator_name(tile_name: str, stored_name: str, operator_key: str) -> str:
+    stored = (stored_name or "").strip()
+    if stored.casefold() == "unnamed operator":
+        stored = ""
+    return tile_name or stored or operator_key
+
+
 def _operator_matches_load(record: FeedOperatorLoadRecord, operator_key: str) -> bool:
     key = (operator_key or "").strip()
     if not key:
@@ -1216,24 +1245,17 @@ def feed_operator_low_loads(
                 "accuracy_percent": _shown_percent(accuracy),
             }
         )
-    operator_name = stored[0].operator_name if stored else ""
-    if not operator_name:
-        named = list(
-            db.scalars(
-                select(FeedOperatorRecord).where(
-                    FeedOperatorRecord.period_start == period_start
-                )
-            ).all()
-        )
-        for row in named:
-            if (row.operator_id and row.operator_id == operator_key) or (
-                (row.operator_name or "").casefold() == operator_key.casefold()
-            ):
-                operator_name = row.operator_name
-                break
+    stored_name = stored[0].operator_name if stored else ""
+    operator_name = _shown_operator_name(
+        _operator_tile_name(db, period_start, operator_key),
+        stored_name,
+        operator_key,
+    )
+    for load in loads:
+        load["operator_name"] = operator_name
     return {
         "operator_key": operator_key,
-        "operator_name": operator_name or operator_key,
+        "operator_name": operator_name,
         "loads": loads,
         "stored_count": len(stored),
         "has_load_rows": bool(records),
@@ -1266,9 +1288,14 @@ def feed_operator_load_detail(
         ).all()
     )
     accuracy = None if record.accuracy_percent is None else float(record.accuracy_percent)
+    operator_name = _shown_operator_name(
+        _operator_tile_name(db, period_start, operator_key),
+        record.operator_name or "",
+        operator_key,
+    )
     return {
         "load_id": record.load_id,
-        "operator_name": record.operator_name,
+        "operator_name": operator_name,
         "date_label": _fmt_load_date(record.load_date, record.load_started_at),
         "feed_plan_name": record.feed_plan_name,
         "planned_kg": record.planned_kg,

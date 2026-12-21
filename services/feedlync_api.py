@@ -8,7 +8,7 @@ load accuracy comes from Loads/OperatorAccuracy, with names filled from
 Operators. The number of loads is Loads/LoadsWithPagination totalCount for
 that operator. Individual loads, dates, planned and loaded weights, and
 ingredients come from Loads/LoadsWithPagination, with Loads/{id} filling
-ingredients when the list omits them. The farm is whichever farm the login
+ingredients or names when the list omits them. The farm is whichever farm the login
 can see whose name contains Thomasson. Ration lists from other farms are not used.
 """
 from __future__ import annotations
@@ -853,6 +853,41 @@ def _load_operator_name(item: dict[str, Any]) -> str:
     return ""
 
 
+def _nested_label(value: Any, *keys: str) -> str:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, dict):
+        for key in keys:
+            text = value.get(key)
+            if isinstance(text, str) and text.strip():
+                return text.strip()
+    return ""
+
+
+def _load_feed_plan_name(item: dict[str, Any]) -> str:
+    """Load title shown beside the date: feed plan, or the concentrate ingredient."""
+    for key in ("feedPlanName", "rationName", "loadName"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    nested = _nested_label(
+        item.get("feedPlan") or item.get("feedplan"),
+        "name",
+        "feedPlanName",
+        "rationName",
+    )
+    if nested:
+        return nested
+    name = item.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    if item.get("concentrate"):
+        ingredients = _ingredient_rows(item)
+        if ingredients:
+            return str(ingredients[0]["ingredient_name"])
+    return ""
+
+
 def _operator_name(item: dict[str, Any]) -> str:
     for key in ("name", "operatorName"):
         value = item.get(key)
@@ -1290,13 +1325,23 @@ def operator_load_row(
         "load_id": load_id,
         "load_date": load_date,
         "load_started_at": started,
-        "feed_plan_name": str(item.get("feedPlanName") or item.get("name") or "").strip(),
+        "feed_plan_name": _load_feed_plan_name(item),
         "planned_kg": planned,
         "loaded_kg": loaded,
         "error_percent": error,
         "accuracy_percent": accuracy,
         "ingredients": _ingredient_rows(item),
     }
+
+
+def _operator_names_by_id(payload: Any) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for item in _list_items(payload):
+        operator_id = _operator_id(item)
+        name = _operator_name(item)
+        if operator_id and name:
+            names[operator_id] = name
+    return names
 
 
 def _hidden_operators(payload: Any) -> tuple[set[str], set[str]]:
@@ -1353,6 +1398,9 @@ def _fetch_operator_load_pages(
             "pageSize": str(_LOAD_PAGE_SIZE),
             "loadStatus": ["1", "2", "3"],
             "removeDuplicates": "true",
+            "feedPlan": "true",
+            "loadOperator": "true",
+            "device": "true",
         }
         if operator_id:
             params["operators"] = operator_id
@@ -1367,6 +1415,8 @@ def _fetch_operator_load_pages(
                     "to": end,
                     "pageNumber": str(page),
                     "pageSize": str(_LOAD_PAGE_SIZE),
+                    "feedPlan": "true",
+                    "loadOperator": "true",
                     **({"operators": operator_id} if operator_id else {}),
                 },
             ),
@@ -1409,6 +1459,7 @@ def fetch_operator_load_rows(
             except ValueError:
                 operators_payload = []
             hidden_ids, hidden_names = _hidden_operators(operators_payload)
+            names_by_id = _operator_names_by_id(operators_payload)
             items = _fetch_operator_load_pages(
                 http,
                 headers=headers,
@@ -1421,7 +1472,14 @@ def fetch_operator_load_rows(
                 if load_id and load_id in seen:
                     continue
                 detail = item
-                if not _ingredient_rows(item) and load_id:
+                operator_id = _load_operator_id(item)
+                missing_plan = not _load_feed_plan_name(item)
+                missing_operator = not _load_operator_name(item) and not (
+                    operator_id and operator_id in names_by_id
+                )
+                if load_id and (
+                    not _ingredient_rows(item) or missing_plan or missing_operator
+                ):
                     fetched = _fetch_load_detail(http, headers=headers, load_id=load_id)
                     if fetched:
                         detail = {**item, **fetched}
@@ -1436,6 +1494,14 @@ def fetch_operator_load_rows(
                 )
                 if row is None:
                     continue
+                if (
+                    (not row["operator_name"] or row["operator_name"] == "Unnamed operator")
+                    and row["operator_id"]
+                    and row["operator_id"] in names_by_id
+                ):
+                    row["operator_name"] = names_by_id[row["operator_id"]]
+                    if hidden_names and row["operator_name"].casefold() in hidden_names:
+                        continue
                 if load_id:
                     seen.add(load_id)
                 rows.append(row)

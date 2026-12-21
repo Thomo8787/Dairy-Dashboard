@@ -370,6 +370,47 @@ class SelectionAndParsingTests(unittest.TestCase):
         self.assertEqual(row["accuracy_percent"], 94)
         self.assertEqual(row["ingredients"][0]["ingredient_name"], "Grass Silage")
         self.assertEqual(row["ingredients"][0]["accuracy_percent"], 90)
+        nested = operator_load_row(
+            {
+                "id": "load-nested",
+                "operatorId": "nigel",
+                "loadOperator": {"id": "nigel", "name": "Nigel"},
+                "utcDate": "2026-12-05T08:15:00Z",
+                "feedPlan": {"name": "ALH High milkers"},
+                "plannedQuantity": 1000,
+                "quantity": 917,
+            },
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 12, 1),
+            period_end=dt.date(2026, 12, 31),
+        )
+        self.assertIsNotNone(nested)
+        self.assertEqual(nested["operator_name"], "Nigel")
+        self.assertEqual(nested["feed_plan_name"], "ALH High milkers")
+        concentrate = operator_load_row(
+            {
+                "id": "load-conc",
+                "operatorId": "nigel",
+                "operatorName": "Nigel",
+                "utcDate": "2026-12-05T09:00:00Z",
+                "concentrate": True,
+                "plannedQuantity": 200,
+                "quantity": 180,
+                "loadIngredients": [
+                    {
+                        "ingredientName": "Blend",
+                        "plannedQuantity": 200,
+                        "quantity": 180,
+                    }
+                ],
+            },
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 12, 1),
+            period_end=dt.date(2026, 12, 31),
+        )
+        self.assertEqual(concentrate["feed_plan_name"], "Blend")
         hidden = operator_load_row(
             {
                 "id": "load-2",
@@ -814,6 +855,87 @@ class ImportStorageTests(unittest.TestCase):
                 db.query(FeedOperatorLoadIngredientRecord).filter_by(load_id="low-1").one()
             )
             self.assertEqual(ingredient.ingredient_name, "Grass Silage")
+        finally:
+            db.close()
+
+    def test_operator_load_import_fills_names_the_list_omits(self):
+        detail_calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"access_token": "access-token"})
+            if request.url.path.endswith("/farms/summary"):
+                return httpx.Response(
+                    200, json=[{"id": "thom-id", "name": "Thomasson Farms"}]
+                )
+            if request.url.path.endswith("/Operators"):
+                return httpx.Response(
+                    200, json=[{"id": "nigel", "name": "Nigel"}]
+                )
+            if request.url.path.endswith("/LoadsWithPagination"):
+                self.assertEqual(request.url.params.get("feedPlan"), "true")
+                self.assertEqual(request.url.params.get("loadOperator"), "true")
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [
+                            {
+                                "id": "nigel-low-1",
+                                "operatorId": "nigel",
+                                "utcDate": "2026-12-05T08:15:00Z",
+                                "plannedQuantity": 1000,
+                                "quantity": 917,
+                            }
+                        ],
+                        "totalCount": 1,
+                    },
+                )
+            if request.url.path.endswith("/Loads/nigel-low-1"):
+                detail_calls.append(str(request.url))
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "nigel-low-1",
+                        "operatorId": "nigel",
+                        "utcDate": "2026-12-05T08:15:00Z",
+                        "feedPlan": {"name": "ALH High milkers"},
+                        "plannedQuantity": 1000,
+                        "quantity": 917,
+                        "loadIngredients": [
+                            {
+                                "ingredientName": "Grass Silage",
+                                "plannedQuantity": 600,
+                                "quantity": 540,
+                            },
+                            {
+                                "ingredientName": "Blend",
+                                "plannedQuantity": 400,
+                                "quantity": 400,
+                            },
+                        ],
+                    },
+                )
+            return httpx.Response(404)
+
+        db = SessionLocal()
+        try:
+            save_refresh_token(db, "stored-token")
+            with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+                loads = fetch_operator_load_rows(
+                    db,
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    client=client,
+                )
+            self.assertEqual(len(loads), 1)
+            self.assertEqual(loads[0]["operator_name"], "Nigel")
+            self.assertEqual(loads[0]["feed_plan_name"], "ALH High milkers")
+            self.assertEqual(
+                [row["ingredient_name"] for row in loads[0]["ingredients"]],
+                ["Grass Silage", "Blend"],
+            )
+            self.assertEqual(loads[0]["ingredients"][1]["accuracy_percent"], 100)
+            self.assertEqual(len(detail_calls), 1)
         finally:
             db.close()
 
@@ -1493,8 +1615,10 @@ class FeedPageTests(unittest.TestCase):
         ).get_data(as_text=True)
         self.assertIn("Chris W · loads below 95%", loads_page)
         self.assertIn("12 Dec 2026", loads_page)
+        self.assertIn("ALH High milkers", loads_page)
         self.assertIn("94.0%", loads_page)
         self.assertIn("load=low-1", loads_page)
+        self.assertIn("#operator-loads", loads_page)
         self.assertNotIn("13 Dec 2026", loads_page)
         self.assertNotIn("load=ok-1", loads_page)
         self.assertIn('data-section="red"', loads_page)
@@ -1507,6 +1631,98 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("Blend", detail)
         self.assertIn("540.0", detail)
         self.assertIn("90.0%", detail)
+        self.assertIn("100.0%", detail)
+        self.assertIn("#operator-loads", detail)
+        self.assertIn('id="operator-loads"', detail)
+
+    def test_clicking_nigel_uses_the_tile_name_when_loads_were_stored_unnamed(self):
+        imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+        db = SessionLocal()
+        try:
+            db.add(
+                FeedOperatorRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    operator_id="nigel",
+                    operator_name="Nigel",
+                    accuracy_date=dt.date(2026, 12, 5),
+                    error_percent=5.4,
+                    accuracy_percent=94.6,
+                    load_count=21,
+                    import_timestamp=imported,
+                )
+            )
+            db.add(
+                FeedOperatorLoadRecord(
+                    farm_id="thom-id",
+                    farm_name="Thomasson Farms",
+                    period_start=dt.date(2026, 12, 1),
+                    period_end=dt.date(2026, 12, 31),
+                    operator_id="nigel",
+                    operator_name="Unnamed operator",
+                    load_id="nigel-low-1",
+                    load_date=dt.date(2026, 12, 5),
+                    load_started_at=dt.datetime(2026, 12, 5, 8, 15, tzinfo=dt.timezone.utc),
+                    feed_plan_name="ALH High milkers",
+                    planned_kg=1000,
+                    loaded_kg=917,
+                    error_percent=-8.3,
+                    accuracy_percent=91.7,
+                    import_timestamp=imported,
+                )
+            )
+            db.add_all(
+                [
+                    FeedOperatorLoadIngredientRecord(
+                        farm_id="thom-id",
+                        period_start=dt.date(2026, 12, 1),
+                        load_id="nigel-low-1",
+                        ingredient_name="Grass Silage",
+                        planned_kg=600,
+                        loaded_kg=540,
+                        accuracy_percent=90,
+                        sort_order=0,
+                        import_timestamp=imported,
+                    ),
+                    FeedOperatorLoadIngredientRecord(
+                        farm_id="thom-id",
+                        period_start=dt.date(2026, 12, 1),
+                        load_id="nigel-low-1",
+                        ingredient_name="Blend",
+                        planned_kg=400,
+                        loaded_kg=400,
+                        accuracy_percent=100,
+                        sort_order=1,
+                        import_timestamp=imported,
+                    ),
+                ]
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        client = dashboard.app.test_client()
+        self._login(client, self.keeper.email)
+        loads_page = client.get(
+            "/feed/operators?month=2026-12&operator=nigel"
+        ).get_data(as_text=True)
+        self.assertIn("Nigel · loads below 95%", loads_page)
+        self.assertNotIn("Unnamed operator · loads below 95%", loads_page)
+        self.assertIn("5 Dec 2026", loads_page)
+        self.assertIn("ALH High milkers", loads_page)
+        self.assertIn("91.7%", loads_page)
+
+        detail = client.get(
+            "/feed/operators?month=2026-12&operator=nigel&load=nigel-low-1"
+        ).get_data(as_text=True)
+        self.assertIn("Nigel", detail)
+        self.assertNotIn("Unnamed operator", detail)
+        self.assertIn("Grass Silage", detail)
+        self.assertIn("Blend", detail)
+        self.assertIn("100.0%", detail)
+        self.assertIn('id="operator-loads"', detail)
 
     def test_refresh_from_feedlync_reuses_the_feed_rate_import(self):
         client = dashboard.app.test_client()
