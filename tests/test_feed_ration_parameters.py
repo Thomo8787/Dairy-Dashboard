@@ -97,7 +97,7 @@ class FeedRationParameterTests(unittest.TestCase):
         self.assertEqual(
             [(child["label"], child["endpoint"]) for child in feed["children"]],
             [
-                ("Feed Rations", "feed_rations"),
+                ("Feed %'s", "feed_rations"),
                 ("Parameters", "feed_parameters"),
                 ("Feed Rate", "feed_rate"),
                 ("Feed Usage", "feed_usage"),

@@ -852,7 +852,7 @@ class FeedPageTests(unittest.TestCase):
         self.assertNotIn("All farms", usage)
         self.assertNotIn(_SENTINEL_PASSWORD, usage)
         nav = usage.split("<nav", 1)[1].split("</nav>", 1)[0]
-        self.assertIn("Feed Rations", nav)
+        self.assertIn("Feed %&#39;s", nav)
         self.assertIn("Feed Rate", nav)
         self.assertIn("Feed Usage", nav)
         self.assertIn("Operators", nav)
@@ -1269,6 +1269,9 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn('class="btn ration-group-action"', page)
         self.assertIn("Show pens", page)
         self.assertIn(">ALH</h2>", page)
+        self.assertIn("Feed %&#39;s", page)
+        self.assertIn('class="page-title">Feed %&#39;s</h1>', page)
+        self.assertNotIn("Feed Rations", page)
         self.assertIn("Refresh from Feedlync", page)
         self.assertIn("Latest import", page)
         self.assertIn("Thomasson Farms", page)
@@ -1292,6 +1295,7 @@ class FeedPageTests(unittest.TestCase):
 
         milkers = client.get("/feed/rations?farm=ALH&group=milkers").get_data(as_text=True)
         self.assertIn("MILKERS pens", milkers)
+        self.assertIn('class="ration-line"', milkers)
         self.assertIn("Hide pens", milkers)
         self.assertIn('class="btn ration-group-action"', milkers)
         self.assertIn("High group", milkers)
@@ -1637,7 +1641,7 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertEqual(herd["dry-cows"]["cow_count"], 18)
         self.assertEqual(
             [pen["name"] for pen in herd["pre-mixes"]["pens"]],
-            ["ALH Pre-mix", "ALH Premix"],
+            ["ALH Premix", "ALH Pre-mix"],
         )
         self.assertEqual(herd["pre-mixes"]["label"], "PRE-MIXES")
         self.assertEqual(herd["pre-mixes"]["pen_count"], 2)
@@ -1655,7 +1659,7 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertAlmostEqual(herd["milkers"]["feed_percent"], (50 * 80.0 + 20 * 97.0) / 70)
         self.assertEqual(
             [pen["name"] for pen in herd["other"]["pens"]],
-            ["ALH straw yard", "BNK FRESH"],
+            ["BNK FRESH", "ALH straw yard"],
         )
 
         by_farm = {farm["id"]: farm for farm in report["farms"]}
@@ -1667,7 +1671,7 @@ class FeedRationGroupingTests(unittest.TestCase):
         )
         self.assertEqual(
             [pen["name"] for pen in alh["pre-mixes"]["pens"]],
-            ["ALH Pre-mix", "ALH Premix"],
+            ["ALH Premix", "ALH Pre-mix"],
         )
         self.assertEqual(alh["pre-mixes"]["cow_count"], 0)
         self.assertAlmostEqual(alh["pre-mixes"]["feed_percent"], (4 * 100.0 + 1000 * 50.0) / 1004)
@@ -1808,7 +1812,7 @@ class FeedRationGroupingTests(unittest.TestCase):
         by_name = {pen["name"]: pen for pen in milkers["pens"]}
         self.assertEqual(
             list(by_name),
-            ["ALH HIGH 1", "ALH HIGH 2", "ALH LOW 1", "ALH SHED 10", "ALH SHED 9"],
+            ["ALH HIGH 2", "ALH LOW 1", "ALH SHED 10", "ALH SHED 9", "ALH HIGH 1"],
         )
         self.assertEqual(milkers["pen_count"], 5)
         self.assertEqual(milkers["cow_count"], 40 + 30 + 22 + 18 + 15)
@@ -1850,6 +1854,156 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertEqual(
             [pen["name"] for pen in alh["milkers"]["pens"]],
             list(by_name),
+        )
+
+    def test_premix_and_close_dry_heifers_leave_youngstock(self):
+        self.assertEqual(classify_ration("SFR Premix Heifer", "SFR Premix Heifer"), "pre-mixes")
+        self.assertEqual(classify_ration("Heifers", "SFR Premix Heifer"), "pre-mixes")
+        self.assertEqual(
+            classify_ration("ALH Premix Close Dry Heifers", "ALH Premix Close Dry Heifers"),
+            "pre-mixes",
+        )
+        self.assertEqual(
+            classify_ration("BNK Premix Heifer", "Bank Premix Heifer"),
+            "pre-mixes",
+        )
+        self.assertEqual(
+            classify_ration("ALH Close Dry Heifers", "ALH Near Yokee"),
+            "in-calf-heifers",
+        )
+        self.assertEqual(
+            classify_ration("ALH Close Dry Heifers", "ALH Pen 15"),
+            "in-calf-heifers",
+        )
+        self.assertEqual(
+            classify_ration("SFR Close Dry Heifers", "SFR Heifer shed"),
+            "in-calf-heifers",
+        )
+        self.assertEqual(classify_ration("WW1 Young calf 1mr", "ALH Calf shed"), "youngstock")
+        self.assertEqual(classify_ration("ALH Close Drys", "ALH Far Yokes"), "dry-cows")
+        self.assertEqual(classify_ration("Youngstock", "Calf shed"), "youngstock")
+
+        init_db()
+        db = SessionLocal()
+        pens = (
+            ("SFR Premix Heifer", "SFR Premix Heifer", 500, 100.0),
+            ("SFR Sand pen", "Milkers", 40, 99.0),
+            ("ALH Premix Close Dry Heifers", "ALH Premix Close Dry Heifers", 12, 100.0),
+            ("ALH Near Yokee", "ALH Close Dry Heifers", 14, 100.0),
+            ("ALH Pen 15", "ALH Close Dry Heifers", 6, 99.0),
+            ("ALH Pen 14", "ALH Close Dry Heifers", 13, 99.0),
+            ("ALH Sawdust Shed", "ALH Close Dry Heifers", 28, 103.0),
+            ("ALH Calf shed", "WW1 Young calf 1mr", 0, 100.0),
+            ("ALH Far Yokes", "ALH Close Drys", 9, 100.0),
+            ("BNK Premix Heifer", "BNK Premix Heifer", 80, 100.0),
+            ("BNK Close pen", "BNK Close Dry Heifers", 11, 98.0),
+        )
+        try:
+            db.query(FeedRateRecord).delete()
+            for pen_name, ration_name, cows, percent in pens:
+                db.add(
+                    FeedRateRecord(
+                        farm_id="alh-header",
+                        farm_name="ALH Farm",
+                        ration_name=ration_name,
+                        group_name=pen_name,
+                        cow_count=cows,
+                        feed_percent=percent,
+                        scraped_date=dt.date(2026, 12, 21),
+                        import_timestamp=dt.datetime(2026, 12, 21, 8, 0, tzinfo=dt.timezone.utc),
+                    )
+                )
+            db.commit()
+            report = feed_rations_report(db)
+        finally:
+            db.close()
+
+        by_farm = {farm["id"]: farm for farm in report["farms"]}
+        sfr = {group["id"]: group for group in by_farm["SFR"]["groups"]}
+        alh = {group["id"]: group for group in by_farm["ALH"]["groups"]}
+        bnk = {group["id"]: group for group in by_farm["BNK"]["groups"]}
+        self.assertEqual([pen["name"] for pen in sfr["pre-mixes"]["pens"]], ["SFR Premix Heifer"])
+        self.assertNotIn("youngstock", sfr)
+        self.assertEqual(
+            [pen["name"] for pen in alh["pre-mixes"]["pens"]],
+            ["ALH Premix Close Dry Heifers"],
+        )
+        self.assertEqual(alh["in-calf-heifers"]["label"], "IN CALF HEIFERS")
+        self.assertEqual(
+            [pen["name"] for pen in alh["in-calf-heifers"]["pens"]],
+            ["ALH Near Yokee", "ALH Pen 14", "ALH Pen 15", "ALH Sawdust Shed"],
+        )
+        self.assertEqual([pen["name"] for pen in alh["youngstock"]["pens"]], ["ALH Calf shed"])
+        self.assertEqual([pen["name"] for pen in alh["dry-cows"]["pens"]], ["ALH Far Yokes"])
+        self.assertEqual([pen["name"] for pen in bnk["pre-mixes"]["pens"]], ["BNK Premix Heifer"])
+        self.assertEqual(
+            [pen["name"] for pen in bnk["in-calf-heifers"]["pens"]],
+            ["BNK Close pen"],
+        )
+
+    def test_opened_pens_follow_ration_then_gauge_colour(self):
+        init_db()
+        db = SessionLocal()
+        pens = (
+            ("ALH Back shed", "ALH High milkers", 20, 84.0),
+            ("ALH EAST 1", "ALH Fresh", 172, 108.0),
+            ("ALH EAST 2", "ALH High milkers", 229, 88.0),
+            ("ALH Sand Pen", "ALH High milkers", 6, 94.0),
+            ("ALH HIGH 1", "ALH High milkers", 291, 105.0),
+            ("ALH FRESH", "ALH Fresh", 54, 86.0),
+            ("ALH SHED 11", "ALH Low milkers", 230, 94.0),
+            ("ALH straw yard", "ALH Fresh", 348, 84.0),
+        )
+        try:
+            db.query(FeedRateRecord).delete()
+            for pen_name, ration_name, cows, percent in pens:
+                db.add(
+                    FeedRateRecord(
+                        farm_id="alh-header",
+                        farm_name="ALH Farm",
+                        ration_name=ration_name,
+                        group_name=pen_name,
+                        cow_count=cows,
+                        feed_percent=percent,
+                        scraped_date=dt.date(2026, 12, 21),
+                        import_timestamp=dt.datetime(2026, 12, 21, 8, 0, tzinfo=dt.timezone.utc),
+                    )
+                )
+            db.commit()
+            report = feed_rations_report(db, selected_group="milkers", selected_farm="ALH")
+        finally:
+            db.close()
+
+        milkers = next(
+            group
+            for farm in report["farms"]
+            if farm["id"] == "ALH"
+            for group in farm["groups"]
+            if group["id"] == "milkers"
+        )
+        self.assertEqual(
+            [line["ration_name"] for line in milkers["ration_lines"]],
+            ["ALH Fresh", "ALH High milkers", "ALH Low milkers"],
+        )
+        self.assertEqual(
+            [pen["name"] for pen in milkers["ration_lines"][0]["pens"]],
+            ["ALH EAST 1", "ALH FRESH", "ALH straw yard"],
+        )
+        self.assertEqual(
+            [pen["tone"] for pen in milkers["ration_lines"][0]["pens"]],
+            ["orange", "red", "red"],
+        )
+        self.assertEqual(
+            [pen["name"] for pen in milkers["ration_lines"][1]["pens"]],
+            ["ALH Sand Pen", "ALH HIGH 1", "ALH Back shed", "ALH EAST 2"],
+        )
+        self.assertEqual(
+            [pen["tone"] for pen in milkers["ration_lines"][1]["pens"]],
+            ["green", "orange", "red", "red"],
+        )
+        self.assertEqual(
+            [pen["name"] for pen in milkers["ration_lines"][2]["pens"]],
+            ["ALH SHED 11"],
         )
 
 
