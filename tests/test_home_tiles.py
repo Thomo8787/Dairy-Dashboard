@@ -71,6 +71,23 @@ _HERD = {
             "colostrum_quality_avg_30": None,
         }
     ],
+    "calving_yard": {
+        "dairy": {
+            "days_in_close_up": None,
+            "colostrum_yield": None,
+            "colostrum_score": None,
+            "birth_weight": None,
+            "calving_ease": None,
+            "technicians": [],
+        },
+        "beef": [
+            {"farm": "ALH", "calving_ease": None, "days_in_close_up": None, "technicians": []},
+            {"farm": "BNK", "calving_ease": None, "days_in_close_up": None, "technicians": []},
+            {"farm": "COF", "calving_ease": None, "days_in_close_up": None, "technicians": []},
+            {"farm": "SFR", "calving_ease": None, "days_in_close_up": None, "technicians": []},
+            {"farm": "PRK", "calving_ease": None, "days_in_close_up": None, "technicians": []},
+        ],
+    },
     "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],
 }
 _ISSUES = [

@@ -27,6 +27,10 @@ from services.beef_days_on_farm import (
     apply_beef_days_on_farm,
     herd_summary_missing_beef_days_on_farm,
 )
+from services.calving_yard import (
+    apply_calving_yard,
+    herd_summary_missing_calving_yard,
+)
 from services.colostrum_quality import (
     apply_colostrum_quality,
     herd_summary_missing_colostrum_quality,
@@ -196,6 +200,7 @@ def _empty_herd_summary() -> dict[str, Any]:
         "youngstock": {},
         "calves": {},
         "beef_calves": [],
+        "calving_yard": {},
     }
 
 
@@ -328,6 +333,7 @@ def _herd_summary_needs_work(summary: dict[str, Any] | None) -> bool:
         or herd_summary_missing_tai_services(summary)
         or herd_summary_missing_beef_days_on_farm(summary)
         or herd_summary_missing_colostrum_quality(summary)
+        or herd_summary_missing_calving_yard(summary)
         or not _derived_health_saved(summary)
     )
 
@@ -389,7 +395,9 @@ def stored_herd_summary(db: Session) -> dict[str, Any]:
     Opening the page only reads what was saved. It does not rebuild the
     SenseHub daily counts. A snapshot from before Colostrum Quality gets
     those ALH averages added and saved once. Opening the page after that
-    only reads them. Nothing saved
+    only reads them. A snapshot from before Calving Yard gets those
+    figures added and saved once. Opening the page after that only
+    reads them. Nothing saved
     yet is computed once and stored. Threads
     that arrive together share that
     one compute: the second waits, then reads what the first saved.
@@ -437,6 +445,13 @@ def _stored_herd_summary(db: Session) -> dict[str, Any]:
                 return _empty_herd_summary()
         if herd_summary_missing_colostrum_quality(found):
             apply_colostrum_quality(db, found)
+            _write(db, "herd_summary", found)
+            db.commit()
+            found = _read(db, "herd_summary")
+            if found is None:
+                return _empty_herd_summary()
+        if herd_summary_missing_calving_yard(found):
+            apply_calving_yard(db, found)
             _write(db, "herd_summary", found)
             db.commit()
             found = _read(db, "herd_summary")

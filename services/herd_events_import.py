@@ -38,8 +38,9 @@ logger = logging.getLogger(__name__)
 _BATCH_SIZE = 2000
 _CSV_CHUNK_SIZE = 25_000
 _EVENT_DATE_COLUMNS = ("BDAT", "FDAT", "EDAT", "Date")
-# Bump this when the date parser or ALH/BNK BNAME split changes so cron reimports.
-_EVENTS_DATE_PARSER = "yy-yyyy-bname-v1"
+# Bump this when the date parser, ALH/BNK BNAME split, or stored columns change
+# so cron reimports. calving-v1 keeps PEN, COLYD, and DCOL.
+_EVENTS_DATE_PARSER = "yy-yyyy-bname-calving-v1"
 
 
 def events_source_fingerprint(source_file: str, last_modified: str) -> str:
@@ -47,12 +48,33 @@ def events_source_fingerprint(source_file: str, last_modified: str) -> str:
 
 
 _EVENT_ENCODING = "windows-1252"
+_EVENT_OPTIONAL_COLUMNS = {
+    "PEN": "PEN",
+    "COLYD": "COLYD",
+    "DCOL": "DCOL",
+}
 
 
 def _clean_events_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    rename: dict[Any, str] = {}
+    present = {str(col) for col in df.columns}
+    for col in df.columns:
+        key = str(col).strip().lstrip("\ufeff").upper()
+        target = _EVENT_OPTIONAL_COLUMNS.get(key)
+        if target is None or str(col) == target or target in present:
+            continue
+        rename[col] = target
+        present.add(target)
+    if rename:
+        df = df.rename(columns=rename)
+
     str_cols = df.select_dtypes(include=["object", "string"]).columns
     if len(str_cols):
         df[str_cols] = df[str_cols].apply(lambda col: col.str.strip())
+
+    for col in ("COLYD", "DCOL"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
 
     for col in _EVENT_DATE_COLUMNS:
         if col in df.columns:
@@ -197,6 +219,9 @@ def _dataframe_to_mappings(
             "protocols": series_str("Protocols"),
             "technician": series_str("Technician"),
             "dest": series_str("DEST"),
+            "pen": series_str("PEN"),
+            "colyd": series_float("COLYD"),
+            "dcol": series_float("DCOL"),
             "farm": farm,
             "month_label": series_str("mmm-yy"),
             "fiscal_year": series_int("Fiscal Year"),

@@ -48,6 +48,7 @@ from services.auth import (
     visible_farms_from_form,
     PermissionContext,
 )
+from services.calving_yard import BEEF_SECTIONS as CALVING_YARD_BEEF_FARMS
 from services.events_common import (
     BEEF_CALF_FARMS,
     HEALTH_DISEASE_QUERY,
@@ -570,6 +571,7 @@ def home():
         health_tile_display=health_display,
         health_tile_period=health_period,
         beef_calf_farms=BEEF_CALF_FARMS,
+        calving_yard_beef_farms=CALVING_YARD_BEEF_FARMS,
         beef_calf_href=beef_calf_href,
         health_disease_href=health_disease_href,
         health_disease_query=HEALTH_DISEASE_QUERY,

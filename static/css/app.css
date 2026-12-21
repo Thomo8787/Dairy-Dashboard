@@ -1135,7 +1135,8 @@ html.is-pwa .pwa-refresh {
    The gap between the lines is the same 0.65rem as the gap between tiles. */
 #home-fertility,
 #home-health,
-#home-youngstock-health {
+#home-youngstock-health,
+#home-calving-yard {
   --home-tile-w: 9.5rem;
   --home-tile-h: 7.55rem;
   --home-tile-gap: 0.65rem;
@@ -1302,13 +1303,19 @@ html.is-pwa .pwa-refresh {
    height, so spare space is not left above the figure. A wrapping heading,
    the mastitis unit, and a rate such as DLWG stay inside the box. */
 #home-fertility .home-widgets,
-#home-youngstock-health .home-widgets {
+#home-youngstock-health .home-widgets,
+#home-calving-yard .home-widgets {
   align-items: flex-start;
+}
+
+#home-calving-yard .home-widget[hidden] {
+  display: none;
 }
 
 #home-fertility .home-widget,
 #home-health .home-widget,
-#home-youngstock-health .home-widget {
+#home-youngstock-health .home-widget,
+#home-calving-yard .home-widget {
   display: grid;
   grid-template-rows: 1.98rem 1.45rem 1.05rem;
   align-content: center;
@@ -1339,7 +1346,8 @@ html.is-pwa .pwa-refresh {
 
 #home-fertility .home-widget .widget-kicker,
 #home-health .home-widget .widget-kicker,
-#home-youngstock-health .home-widget .widget-kicker {
+#home-youngstock-health .home-widget .widget-kicker,
+#home-calving-yard .home-widget .widget-kicker {
   flex: 0 0 auto;
   height: calc(2 * 1.15em);
   max-height: none;
@@ -1352,7 +1360,8 @@ html.is-pwa .pwa-refresh {
 
 #home-fertility .home-widget .widget-title,
 #home-health .home-widget .widget-title,
-#home-youngstock-health .home-widget .widget-title {
+#home-youngstock-health .home-widget .widget-title,
+#home-calving-yard .home-widget .widget-title {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1368,6 +1377,7 @@ html.is-pwa .pwa-refresh {
 #home-youngstock-health .home-widget .health-rate-value,
 #home-health .home-widget .widget-title,
 #home-youngstock-health .home-widget .widget-title,
+#home-calving-yard .home-widget .widget-title,
 #home-fertility .home-widget .widget-title {
   font-size: 1.35rem;
   line-height: 1;
@@ -1384,7 +1394,8 @@ html.is-pwa .pwa-refresh {
 
 #home-fertility .home-widget .widget-sub,
 #home-health .home-widget .widget-sub,
-#home-youngstock-health .home-widget .widget-sub {
+#home-youngstock-health .home-widget .widget-sub,
+#home-calving-yard .home-widget .widget-sub {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1490,7 +1501,7 @@ html.is-pwa .pwa-refresh {
     max-width: none;
   }
 
-  /* Phone: Fertility, Cow Health, and Youngstock Health wrap like
+  /* Phone: Fertility, Cow Health, Youngstock Health, and Calving Yard wrap like
      Production. Two tiles sit side by side on a typical phone, and the
      page scrolls down. Desktop keeps the fixed Fertility tiles and the
      eight-tile Cow Health rows. */
@@ -1503,7 +1514,8 @@ html.is-pwa .pwa-refresh {
 
   #home-fertility .home-widget,
   #home-health .home-widget,
-  #home-youngstock-health .home-widget {
+  #home-youngstock-health .home-widget,
+  #home-calving-yard .home-widget {
     width: auto;
     min-width: 6.75rem;
     max-width: none;

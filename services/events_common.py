@@ -4694,6 +4694,13 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     COLBX is stored from ALHBORN. A blank COLBX is left out. Other farms
     do not get this tile. The Home tile save stores those averages.
     Opening Home reads them.
+    Calving Yard tiles are herd totals. Days in close up is the average
+    days in the pen at freshening. Colostrum Yield and Colostrum Score
+    are COLYD and DCOL on the fresh event. Average Birth Weight is BRTHW
+    from the BORN file. Birth weight by Technician matches the dam to
+    that fresh event. Each figure is the last 7 days over the last 30
+    days. A blank value is left out. The Home tile save stores them.
+    Opening Home reads them.
     Discharge, gut upset, fresh rumination, and misc illness are cow
     disease episodes, counted the same way as retained placenta, over
     the last 30 days and the last 12 months. Those four tiles stay green.
@@ -4884,6 +4891,10 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         today=today,
     )
 
+    from services.calving_yard import calving_yard_tiles
+
+    calving_yard = calving_yard_tiles(db, today=today)
+
     from services.heifer_calving_in import calved_in_tile
 
     youngstock.update(calved_in_tile(db, today))
@@ -4893,6 +4904,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         "youngstock": youngstock,
         "calves": calves,
         "beef_calves": beef_calves,
+        "calving_yard": calving_yard,
         "gut_upset_codes": GUT_UPSET_CODES_VERSION,
     }
     attach_health_tile_percents(db, summary)

@@ -329,6 +329,11 @@ class CowEvent(Base):
     protocols = Column(String(255))
     technician = Column(String(128))
     dest = Column(String(128))
+    # PEN is the pen on the events file. Older files omit it.
+    pen = Column(String(32))
+    # COLYD and DCOL sit on the FRESH event. Older files omit them.
+    colyd = Column(Float)
+    dcol = Column(Float)
     farm = Column(String(8), nullable=False, index=True)
     month_label = Column(String(16))
     fiscal_year = Column(Integer, index=True)
@@ -486,6 +491,8 @@ class HerdBirth(Base):
     birth_weight_kg = Column(Float)
     # COLBX from ALHBORN. Other birth files omit it. A blank cell stays empty.
     colbx = Column(Float)
+    # EASE is calving ease on the BORN file. Older files omit it.
+    ease = Column(Float)
     farm = Column(String(8), nullable=False, index=True)
     fiscal_year = Column(Integer, index=True)
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
@@ -1792,6 +1799,25 @@ def _ensure_stock_accrual_columns(engine) -> None:
             conn.execute(text(ddl))
 
 
+def _ensure_cow_event_columns(engine) -> None:
+    """create_all will not add columns to an existing cow_events table."""
+    inspector = inspect(engine)
+    if "cow_events" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("cow_events")}
+    needed = {
+        "pen": "ALTER TABLE cow_events ADD COLUMN pen VARCHAR(32)",
+        "colyd": "ALTER TABLE cow_events ADD COLUMN colyd FLOAT",
+        "dcol": "ALTER TABLE cow_events ADD COLUMN dcol FLOAT",
+    }
+    statements = [ddl for column, ddl in needed.items() if column not in existing]
+    if not statements:
+        return
+    with engine.begin() as conn:
+        for ddl in statements:
+            conn.execute(text(ddl))
+
+
 def _ensure_herd_birth_columns(engine) -> None:
     """create_all will not add columns to an existing herd_births table."""
     inspector = inspect(engine)
@@ -1804,6 +1830,7 @@ def _ensure_herd_birth_columns(engine) -> None:
         "sire_id": "ALTER TABLE herd_births ADD COLUMN sire_id VARCHAR(64)",
         "birth_weight_kg": "ALTER TABLE herd_births ADD COLUMN birth_weight_kg FLOAT",
         "colbx": "ALTER TABLE herd_births ADD COLUMN colbx FLOAT",
+        "ease": "ALTER TABLE herd_births ADD COLUMN ease FLOAT",
     }
     statements = [ddl for column, ddl in needed.items() if column not in existing]
     if not statements:
@@ -1856,6 +1883,7 @@ def init_db():
     _ensure_embryo_batch_columns(engine)
     _ensure_embryo_implant_columns(engine)
     _ensure_herd_inventory_columns(engine)
+    _ensure_cow_event_columns(engine)
     _ensure_herd_birth_columns(engine)
     _ensure_nml_milk_result_columns(engine)
     _ensure_sales_payment_columns(engine)
