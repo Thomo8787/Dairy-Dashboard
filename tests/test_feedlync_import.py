@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -1160,8 +1161,17 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn("£1,234.50", rate)
         self.assertIn("Import from Feedlync", rate)
         self.assertIn("Thomasson Farms", rate)
+        self.assertIn("table-layout: fixed", rate)
+        self.assertIn('class="col-pen"', rate)
+        self.assertIn('class="col-cost"', rate)
         self.assertNotIn(_SENTINEL_PASSWORD, rate)
         self.assertNotIn("sentinel-user@example.com", rate)
+
+        rations = client.get("/feed/rations").get_data(as_text=True)
+        self.assertIn("Table by Ration", rations)
+        self.assertIn('href="/feed/rate"', rations)
+        rations_nav = rations.split("<nav", 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn("Feed Rate", rations_nav)
 
         usage = client.get("/feed/usage?month=2026-11").get_data(as_text=True)
         self.assertIn("Rape Meal", usage)
@@ -1174,11 +1184,23 @@ class FeedPageTests(unittest.TestCase):
         self.assertNotIn("All farms", usage)
         self.assertNotIn(_SENTINEL_PASSWORD, usage)
         nav = usage.split("<nav", 1)[1].split("</nav>", 1)[0]
-        self.assertIn("Feed %&#39;s", nav)
-        self.assertIn("Feed Rate", nav)
-        self.assertIn("Feed Usage", nav)
-        self.assertIn("Operators", nav)
-        self.assertIn("Dry Matter Intake", nav)
+        self.assertNotIn("Feed Rate", nav)
+        feed_sub_hrefs = [
+            href
+            for href in re.findall(r'class="nav-sub-link[^"]*"\s+href="(/feed/[^"]+)"', nav)
+        ]
+        self.assertEqual(
+            feed_sub_hrefs,
+            [
+                "/feed/cost-per-l",
+                "/feed/dmi",
+                "/feed/rations",
+                "/feed/operators",
+                "/feed/usage",
+                "/feed/parameters",
+            ],
+        )
+        self.assertNotIn('href="/feed/rate"', nav)
 
     def test_usage_page_filters_imported_rows_by_farm(self):
         db = SessionLocal()

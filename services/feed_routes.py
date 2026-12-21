@@ -59,7 +59,7 @@ def register_feed_routes(app, page_context_fn):
             "feed/rate.html",
             report=report,
             importing=request.args.get("importing") == "1",
-            **_page(page_context_fn, active_nav="feed-rate", page_heading="Feed Rate"),
+            **_page(page_context_fn, active_nav="feed-rations", page_heading="Table by Ration"),
         )
 
     @app.route("/feed/rate/import", methods=["POST"])

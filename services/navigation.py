@@ -93,37 +93,13 @@ NAV_ITEMS = [
     {
         "id": "feed",
         "label": "Feed",
-        "endpoint": "feed_rate",
+        "endpoint": "feed_rations",
         "permission": "perm_feed",
         "children": [
             {
-                "id": "feed-rations",
-                "label": "Feed %'s",
-                "endpoint": "feed_rations",
-                "permission": "perm_feed",
-            },
-            {
-                "id": "feed-parameters",
-                "label": "Parameters",
-                "endpoint": "feed_parameters",
-                "permission": "perm_feed",
-            },
-            {
-                "id": "feed-rate",
-                "label": "Feed Rate",
-                "endpoint": "feed_rate",
-                "permission": "perm_feed",
-            },
-            {
-                "id": "feed-usage",
-                "label": "Feed Usage",
-                "endpoint": "feed_usage",
-                "permission": "perm_feed",
-            },
-            {
-                "id": "feed-operators",
-                "label": "Operators",
-                "endpoint": "feed_operators",
+                "id": "feed-cost-per-l",
+                "label": "Cost per L",
+                "endpoint": "feed_cost_per_l",
                 "permission": "perm_feed",
             },
             {
@@ -133,9 +109,27 @@ NAV_ITEMS = [
                 "permission": "perm_feed",
             },
             {
-                "id": "feed-cost-per-l",
-                "label": "Cost per L",
-                "endpoint": "feed_cost_per_l",
+                "id": "feed-rations",
+                "label": "Feed %'s",
+                "endpoint": "feed_rations",
+                "permission": "perm_feed",
+            },
+            {
+                "id": "feed-operators",
+                "label": "Operators",
+                "endpoint": "feed_operators",
+                "permission": "perm_feed",
+            },
+            {
+                "id": "feed-usage",
+                "label": "Feed Usage",
+                "endpoint": "feed_usage",
+                "permission": "perm_feed",
+            },
+            {
+                "id": "feed-parameters",
+                "label": "Parameters",
+                "endpoint": "feed_parameters",
                 "permission": "perm_feed",
             },
         ],

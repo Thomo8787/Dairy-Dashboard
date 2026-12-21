@@ -92,18 +92,17 @@ class FeedRationParameterTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_feed_menu_lists_parameters_after_feed_rations(self):
+    def test_feed_menu_lists_pages_in_the_requested_order(self):
         feed = next(item for item in NAV_ITEMS if item["id"] == "feed")
         self.assertEqual(
             [(child["label"], child["endpoint"]) for child in feed["children"]],
             [
-                ("Feed %'s", "feed_rations"),
-                ("Parameters", "feed_parameters"),
-                ("Feed Rate", "feed_rate"),
-                ("Feed Usage", "feed_usage"),
-                ("Operators", "feed_operators"),
-                ("Dry Matter Intake", "feed_dmi"),
                 ("Cost per L", "feed_cost_per_l"),
+                ("Dry Matter Intake", "feed_dmi"),
+                ("Feed %'s", "feed_rations"),
+                ("Operators", "feed_operators"),
+                ("Feed Usage", "feed_usage"),
+                ("Parameters", "feed_parameters"),
             ],
         )
 

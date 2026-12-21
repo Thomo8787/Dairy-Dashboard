@@ -405,7 +405,7 @@ def first_allowed_endpoint(user: User) -> str:
         ("perm_sensehub", "sensehub"),
         ("perm_bcms", "bcms_cts_reconcile"),
         ("perm_ad", "ad_daily"),
-        ("perm_feed", "feed_rate"),
+        ("perm_feed", "feed_rations"),
     )
     for perm, endpoint in mapping:
         if user_has_permission(user, perm):

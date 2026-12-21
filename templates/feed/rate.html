@@ -11,6 +11,18 @@
     .ration-title { margin: 1.25rem 0 0.4rem; font-size: 1.05rem; }
     td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
     tr.total td { font-weight: 700; }
+    .feed-table {
+      table-layout: fixed;
+      width: 100%;
+      min-width: 44rem;
+    }
+    .feed-table col.col-pen { width: 26%; }
+    .feed-table col.col-cows { width: 10%; }
+    .feed-table col.col-feed { width: 11%; }
+    .feed-table col.col-fresh { width: 13%; }
+    .feed-table col.col-dm { width: 12%; }
+    .feed-table col.col-dmcow { width: 14%; }
+    .feed-table col.col-cost { width: 14%; }
     .feed-table th:first-child,
     .feed-table td:first-child {
       position: sticky;
@@ -18,6 +30,7 @@
       background: #f4f7f3;
       z-index: 1;
       box-shadow: 4px 0 6px -4px rgba(26, 42, 31, 0.45);
+      overflow-wrap: anywhere;
     }
     .feed-scroll-hint {
       display: none;
@@ -48,6 +61,15 @@
       <p class="feed-scroll-hint">Swipe sideways for dry matter per cow and cost.</p>
       <div class="table-wrap">
         <table class="feed-table">
+          <colgroup>
+            <col class="col-pen">
+            <col class="col-cows">
+            <col class="col-feed">
+            <col class="col-fresh">
+            <col class="col-dm">
+            <col class="col-dmcow">
+            <col class="col-cost">
+          </colgroup>
           <thead>
             <tr>
               <th>Pen</th>

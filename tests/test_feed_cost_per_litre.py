@@ -111,10 +111,10 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertIsNone(cost_per_litre(200.0, 0.0))
         self.assertIsNone(cost_per_litre(200.0, None))
 
-    def test_feed_menu_lists_cost_per_l_after_dry_matter_intake(self):
+    def test_feed_menu_lists_cost_per_l_first(self):
         feed = next(item for item in NAV_ITEMS if item["id"] == "feed")
-        self.assertEqual(feed["children"][-1]["label"], "Cost per L")
-        self.assertEqual(feed["children"][-1]["endpoint"], "feed_cost_per_l")
+        self.assertEqual(feed["children"][0]["label"], "Cost per L")
+        self.assertEqual(feed["children"][0]["endpoint"], "feed_cost_per_l")
 
     def test_summary_keeps_pen_cost_with_intake(self):
         rows = summary_to_dmi_rows(
