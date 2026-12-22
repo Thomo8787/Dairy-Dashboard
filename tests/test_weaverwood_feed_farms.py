@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ os.environ["FEEDLYNC_PASSWORD"] = "sentinel-secret-value"
 os.environ["FEEDLYNC_USERNAME"] = "sentinel-user@example.com"
 
 from services.database import (  # noqa: E402
+    AppSetting,
     FeedDmiRecord,
     FeedOperatorRecord,
     FeedRateRecord,
@@ -117,14 +119,14 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
             )
         )
 
-    def _add_dmi(self, db, *, farm_name, pen_id, pen_name, value=8.0):
+    def _add_dmi(self, db, *, farm_name, pen_id, pen_name, value=8.0, day=None):
         db.add(
             FeedDmiRecord(
                 farm_id=farm_name,
                 farm_name=farm_name,
                 pen_id=pen_id,
                 pen_name=pen_name,
-                intake_date=DAY,
+                intake_date=day or DAY,
                 dmi_kg_per_cow=value,
                 import_timestamp=WHEN,
             )
@@ -340,3 +342,70 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
         self.assertEqual([farm["id"] for farm in saved_rations["farms"]], ["ALH", "WWF"])
         self.assertEqual(saved_rations["farms"][1]["name"], "WeaverWood")
         self.assertEqual([farm["id"] for farm in saved_dmi["farms"]], ["WWF"])
+
+    def test_saved_dmi_page_keeps_the_weaverwood_graph(self):
+        db = SessionLocal()
+        try:
+            self._add_rate(
+                db,
+                farm_name="WeaverWood Farm",
+                pen_name="WeaverWood heifers",
+                ration_name="WW1 Young calf 1mr",
+            )
+            self._add_rate(
+                db,
+                farm_name="WeaverWood Farm",
+                pen_name="WWF bulling",
+                ration_name="Bulling heifer",
+            )
+            for day in range(1, 31):
+                intake_day = dt.date(2026, 11, day)
+                self._add_dmi(
+                    db,
+                    farm_name="WeaverWood Farm",
+                    pen_id="ww-heifers",
+                    pen_name="WeaverWood heifers",
+                    value=6.5,
+                    day=intake_day,
+                )
+                self._add_dmi(
+                    db,
+                    farm_name="WeaverWood Farm",
+                    pen_id="ww-bulling",
+                    pen_name="WWF bulling",
+                    value=8.2,
+                    day=intake_day,
+                )
+            db.commit()
+            save_feed_pages(db, today=DAY)
+            saved = stored_dmi_report(db, today=DAY)
+            charts = {chart["id"]: chart for chart in saved["charts"]}
+            self.assertEqual(charts["WWF"]["title"], "WeaverWood")
+            self.assertEqual(
+                [series["id"] for series in charts["WWF"]["series"]],
+                ["bulling-heifer", "youngstock"],
+            )
+            self.assertEqual(
+                charts["WWF"]["series"][0]["label"],
+                "BULLING HEIFER (rolling avg)",
+            )
+            self.assertEqual(charts["WWF"]["labels"][0], "2026-11-01")
+            self.assertEqual(charts["WWF"]["labels"][-1], "2026-11-30")
+
+            row = db.query(AppSetting).filter_by(key="feed.pages.dmi").one()
+            stale = json.loads(row.value)
+            stale["charts"] = [chart for chart in stale["charts"] if chart["id"] != "WWF"]
+            stale["farms"] = [farm for farm in stale["farms"] if farm["id"] != "WWF"]
+            row.value = json.dumps(stale)
+            db.commit()
+            refreshed = stored_dmi_report(db, today=DAY)
+        finally:
+            db.close()
+
+        refreshed_charts = {chart["id"]: chart for chart in refreshed["charts"]}
+        self.assertEqual(refreshed_charts["WWF"]["title"], "WeaverWood")
+        self.assertEqual(
+            [series["id"] for series in refreshed_charts["WWF"]["series"]],
+            ["bulling-heifer", "youngstock"],
+        )
+        self.assertEqual([farm["id"] for farm in refreshed["farms"]], ["WWF"])
