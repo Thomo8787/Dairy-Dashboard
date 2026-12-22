@@ -1341,9 +1341,8 @@ DMI_GROUP_CHART_COLORS = {
     "close-up": "#1f3b5a",
     "far-off": "#c47a12",
     "bulling-heifer": "#6b3fa0",
-    "pregnant-heifer": "#c45c12",
-    "youngstock": "#0f766e",
     "in-calf-heifers": "#b45309",
+    "youngstock": "#0f766e",
     "dry-cows": "#7c2d12",
     "other": "#4b5563",
 }

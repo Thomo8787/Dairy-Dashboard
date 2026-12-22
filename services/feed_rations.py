@@ -29,7 +29,7 @@ TARGET_PERCENT = 100.0
 # More specific headings first so "bulling heifer" is not filed as youngstock.
 RATION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("bulling-heifer", "BULLING HEIFER", ("bulling",)),
-    ("pregnant-heifer", "PREGNANT HEIFER", ("pregnant", "in calf")),
+    ("in-calf-heifers", "IN CALF HEIFERS", ("pregnant", "in calf")),
     ("close-up", "CLOSE UP", ("close up",)),
     ("far-off", "FAR OFF", ("far off",)),
     ("milkers", "MILKERS", ("milker", "milking")),
@@ -38,7 +38,6 @@ RATION_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 _GROUP_ORDER = {group_id: index for index, (group_id, _label, _tokens) in enumerate(RATION_GROUPS)}
 _GROUP_LABELS = {group_id: label for group_id, label, _tokens in RATION_GROUPS}
 _GROUP_LABELS["other"] = "OTHER"
-_GROUP_LABELS["in-calf-heifers"] = "IN CALF HEIFERS"
 # Pens that would otherwise be Other. Read from the pen name only, so a
 # Milkers ration is not pulled apart. ALH FRESH is Milkers. A straw yard
 # stays Other unless the ration is ALH Fresh.
@@ -60,15 +59,16 @@ _PEN_FARM_TOKENS = {
     "alh": "ALH",
 }
 # Shown left to right. Classification above stays most-specific-first.
+# Pregnant heifers and in-calf heifers are one group: In Calf Heifers.
+# Close Up and Far Off stay after Dry Cows so those pens still have a heading.
 DISPLAY_ORDER = (
     "milkers",
+    "dry-cows",
     "close-up",
     "far-off",
-    "bulling-heifer",
-    "pregnant-heifer",
-    "youngstock",
     "in-calf-heifers",
-    "dry-cows",
+    "bulling-heifer",
+    "youngstock",
     "pre-mixes",
     "other",
 )
@@ -227,8 +227,6 @@ def classify_dmi_ration(ration_name: str | None, pen_name: str | None) -> str:
 
 def dmi_group_rank(group_id: str) -> int:
     """Most specific Feed % heading first, so a pen on two rations keeps one tile."""
-    if group_id == "in-calf-heifers":
-        return -1
     if group_id in _GROUP_ORDER:
         return _GROUP_ORDER[group_id]
     if group_id == "dry-cows":
