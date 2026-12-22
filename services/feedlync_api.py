@@ -9,7 +9,8 @@ Operators. The number of loads is Loads/LoadsWithPagination totalCount for
 that operator. Individual loads, dates, planned and loaded weights, and
 ingredients come from Loads/LoadsWithPagination, with Loads/{id} filling
 ingredients or names when the list omits them. The farm is whichever farm the login
-can see whose name contains Thomasson. Ration lists from other farms are not used.
+can see whose name contains Thomasson. WeaverWood and Dorfold farms are
+kept as well when the login can see them. Other farms are not used.
 """
 from __future__ import annotations
 
@@ -128,25 +129,63 @@ def iter_farms(summary: Any) -> list[dict[str, str]]:
     return rows
 
 
+def _compact_farm_name(name: str | None) -> str:
+    return "".join((name or "").casefold().split())
+
+
+def _is_weaverwood_farm(name: str | None) -> bool:
+    compact = _compact_farm_name(name)
+    words = (name or "").casefold().replace("-", " ").split()
+    return "weaverwood" in compact or "wwf" in words
+
+
+def _is_dorfold_farm(name: str | None) -> bool:
+    return "dorfold" in (name or "").casefold()
+
+
+def _extra_feed_farms(farms: list[dict[str, str]]) -> list[dict[str, str]]:
+    return [
+        farm
+        for farm in farms
+        if _is_weaverwood_farm(farm.get("name")) or _is_dorfold_farm(farm.get("name"))
+    ]
+
+
 def select_thomasson_farms(
     summary: Any, *, farm_id_override: str = ""
 ) -> list[dict[str, str]]:
     """Use a Thomasson farm from the login's farm list.
 
-    A name match wins. One visible farm is used when the name does not say
-    Thomasson. An explicit farm id is only a fallback when several farms are
-    visible and none of them is named Thomasson.
+    A name match wins. WeaverWood and Dorfold farms are kept with that
+    match so their rations can be imported. One visible farm is used when
+    the name does not say Thomasson. An explicit farm id is only a fallback
+    when several farms are visible and none of them is named Thomasson.
     """
     farms = iter_farms(summary)
     matches = [farm for farm in farms if "thomasson" in farm["name"].casefold()]
+    extras = _extra_feed_farms(farms)
     if matches:
-        return matches
+        seen = {farm["id"] for farm in matches}
+        chosen = list(matches)
+        for farm in extras:
+            if farm["id"] not in seen:
+                chosen.append(farm)
+                seen.add(farm["id"])
+        return chosen
     if len(farms) == 1:
         return farms
+    if extras and len(extras) == len(farms):
+        return extras
     override_ids = [part.strip() for part in (farm_id_override or "").split(",") if part.strip()]
     if override_ids:
         by_id = {farm["id"]: farm for farm in farms}
-        return [by_id.get(farm_id) or {"id": farm_id, "name": ""} for farm_id in override_ids]
+        chosen = [by_id.get(farm_id) or {"id": farm_id, "name": ""} for farm_id in override_ids]
+        seen = {farm["id"] for farm in chosen}
+        for farm in extras:
+            if farm["id"] not in seen:
+                chosen.append(farm)
+                seen.add(farm["id"])
+        return chosen
     visible = ", ".join(farm["name"] or farm["id"] for farm in farms) or "none"
     raise ValueError(
         "Feedlync login can see more than one farm and none is named Thomasson "

@@ -10,7 +10,8 @@ group name. A pen fed twice in a day is two rows; the gauge keeps one
 output, the two feed shares added together, and counts that pen's cows
 once. Feedlync files every pen under one farm header, so a farm gauge
 reads the farm from the pen name: Bank is BNK, CO is COF, Parkes is PRK,
-SFR is SFR, and ALH is ALH.
+SFR is SFR, and ALH is ALH. A WeaverWood pen, ration, or Feedlync farm
+is WeaverWood. A Dorfold pen, ration, or Feedlync farm is ALH.
 """
 
 from __future__ import annotations
@@ -23,6 +24,12 @@ from sqlalchemy.orm import Session
 from services.database import FeedRateRecord
 from services.farms import HERD_FARM_OPTIONS
 from services.feed_import import _farm_label, _fmt_when
+
+# Feed pages keep the herd farms and add WeaverWood. Dorfold is not a farm
+# on these pages: those pens sit with ALH. Herd pages stay on HERD_FARM_OPTIONS.
+WEAVERWOOD_FARM_ID = "WWF"
+WEAVERWOOD_FARM_NAME = "WeaverWood"
+FEED_FARM_OPTIONS: tuple[str, ...] = HERD_FARM_OPTIONS + (WEAVERWOOD_FARM_ID,)
 
 TARGET_PERCENT = 100.0
 
@@ -429,6 +436,78 @@ def farm_code_from_pen(pen_name: str | None) -> str | None:
     return None
 
 
+def _compact_name(value: str | None) -> str:
+    return _normalise(value).replace(" ", "")
+
+
+def name_is_weaverwood(value: str | None) -> bool:
+    """WeaverWood Farm on the dashboard, Weaverwood in the land title, or WWF."""
+    text = _normalise(value)
+    if not text:
+        return False
+    compact = text.replace(" ", "")
+    return "weaverwood" in compact or _contains(text, "wwf")
+
+
+def name_is_dorfold(value: str | None) -> bool:
+    """Dorfold, including a Dorfold Hall pen or farm name."""
+    return _contains(_normalise(value), "dorfold")
+
+
+def feed_farm_display_name(farm_code: str) -> str:
+    if farm_code == WEAVERWOOD_FARM_ID:
+        return WEAVERWOOD_FARM_NAME
+    return farm_code
+
+
+def feed_farm_code(
+    pen_name: str | None,
+    *,
+    farm_name: str | None = None,
+    ration_name: str | None = None,
+) -> str | None:
+    """Farm for Feed %'s and Dry Matter Intake.
+
+    An existing herd token on the pen still wins, so ALH Calf shed stays
+    ALH. Otherwise WeaverWood is its own farm and Dorfold is ALH. The
+    Feedlync farm name is used when the pen itself does not name a farm.
+    """
+    existing = farm_code_from_pen(pen_name)
+    if existing:
+        return existing
+    for value in (pen_name, farm_name, ration_name):
+        if name_is_dorfold(value):
+            return "ALH"
+        if name_is_weaverwood(value):
+            return WEAVERWOOD_FARM_ID
+    return None
+
+
+def grouped_feed_farm_name(
+    farm_name: str | None,
+    *,
+    sibling_names: list[str] | None = None,
+) -> str:
+    """Operators and Feed Usage farm label.
+
+    WeaverWood stays WeaverWood. Dorfold uses the ALH or Thomasson farm
+    name already in the same import, or ALH when that name is missing.
+    """
+    raw = (farm_name or "").strip()
+    if name_is_weaverwood(raw):
+        return WEAVERWOOD_FARM_NAME
+    if name_is_dorfold(raw):
+        for sibling in sibling_names or []:
+            label = (sibling or "").strip()
+            if not label or name_is_dorfold(label) or name_is_weaverwood(label):
+                continue
+            compact = _compact_name(label)
+            if "alh" in compact or "thomasson" in compact:
+                return label
+        return "ALH"
+    return raw
+
+
 def _group_view(group_id: str, rows: list[FeedRateRecord]) -> dict[str, Any]:
     pens = _pens_from_rows(rows)
     percent = combined_feed_percent(pens)
@@ -486,7 +565,11 @@ def feed_rations_report(
     for record in records:
         group_id = classify_ration(record.ration_name, record.group_name)
         herd_buckets.setdefault(group_id, []).append(record)
-        farm_code = farm_code_from_pen(record.group_name)
+        farm_code = feed_farm_code(
+            record.group_name,
+            farm_name=record.farm_name,
+            ration_name=record.ration_name,
+        )
         if farm_code:
             farm_buckets.setdefault(farm_code, {}).setdefault(group_id, []).append(record)
 
@@ -494,10 +577,10 @@ def feed_rations_report(
     farms = [
         {
             "id": farm_code,
-            "name": farm_code,
+            "name": feed_farm_display_name(farm_code),
             "groups": _groups_from_buckets(farm_buckets[farm_code]),
         }
-        for farm_code in HERD_FARM_OPTIONS
+        for farm_code in FEED_FARM_OPTIONS
         if farm_buckets.get(farm_code)
     ]
 

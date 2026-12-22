@@ -3350,7 +3350,7 @@ class DryMatterIntakeTests(unittest.TestCase):
         charts = {chart["id"]: chart for chart in report["charts"]}
         self.assertEqual(
             [chart["id"] for chart in report["charts"]],
-            ["all", "ALH", "BNK", "SFR", "PRK", "COF"],
+            ["all", "ALH", "BNK", "SFR", "PRK", "COF", "WWF"],
         )
         self.assertEqual(report["chart_month_label"], "November 2026")
         all_series = {series["id"]: series for series in charts["all"]["series"]}
