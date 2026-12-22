@@ -6,6 +6,7 @@ import datetime as dt
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 _fd, _DB_PATH = tempfile.mkstemp(prefix="feed-cost-per-l-", suffix=".sqlite")
 os.close(_fd)
@@ -27,7 +28,7 @@ from services.feed_cost_per_litre import (  # noqa: E402
     day_change_is_out,
     feed_cost_per_litre_report,
 )
-from services.feed_import import uk_today  # noqa: E402
+from services.feed_import import import_feed_dmi, uk_today  # noqa: E402
 from services.feedlync_api import summary_to_dmi_rows  # noqa: E402
 from services.navigation import NAV_ITEMS  # noqa: E402
 
@@ -84,7 +85,7 @@ class FeedCostPerLitreTests(unittest.TestCase):
             )
         )
 
-    def _dmi(self, db, pen_name, day, cost, dmi=18.0):
+    def _dmi(self, db, pen_name, day, cost, dmi=18.0, cows=None, fresh=None, dm=None):
         db.add(
             FeedDmiRecord(
                 farm_id="thom-id",
@@ -94,6 +95,9 @@ class FeedCostPerLitreTests(unittest.TestCase):
                 intake_date=day,
                 dmi_kg_per_cow=dmi,
                 cost=cost,
+                cow_count=cows,
+                total_fresh=fresh,
+                total_dm=dm,
                 import_timestamp=WHEN,
             )
         )
@@ -138,6 +142,9 @@ class FeedCostPerLitreTests(unittest.TestCase):
                     "date": "2026-12-14T00:00:00",
                     "drymatterQuantityPerAnimal": 18.5,
                     "cost": 123.45,
+                    "maxNumberOfAnimals": 42,
+                    "quantity": 980,
+                    "drymatterQuantity": 410,
                 }
             ],
             farm_id="thom-id",
@@ -146,6 +153,57 @@ class FeedCostPerLitreTests(unittest.TestCase):
             period_end=dt.date(2026, 12, 31),
         )
         self.assertEqual(rows[0]["cost"], 123.45)
+        self.assertEqual(rows[0]["cow_count"], 42)
+        self.assertEqual(rows[0]["total_fresh"], 980)
+        self.assertEqual(rows[0]["total_dm"], 410)
+
+    def test_summary_leaves_missing_pen_figures_blank(self):
+        rows = summary_to_dmi_rows(
+            [
+                {
+                    "penId": "high",
+                    "penName": "ALH High milkers",
+                    "date": "2026-12-14T00:00:00",
+                    "drymatterQuantityPerAnimal": 18.5,
+                    "cost": 123.45,
+                }
+            ],
+            farm_id="thom-id",
+            farm_name="Thomasson Farms",
+            period_start=dt.date(2026, 12, 1),
+            period_end=dt.date(2026, 12, 31),
+        )
+        self.assertIsNone(rows[0]["cow_count"])
+        self.assertIsNone(rows[0]["total_fresh"])
+        self.assertIsNone(rows[0]["total_dm"])
+
+    def test_dmi_import_saves_yesterday_pen_figures(self):
+        fetched = [
+            {
+                "farm_id": "thom-id",
+                "farm_name": "Thomasson Farms",
+                "pen_id": "high",
+                "pen_name": "ALH High milkers",
+                "intake_date": DAY,
+                "dmi_kg_per_cow": 18.5,
+                "cost": 150.0,
+                "cow_count": 120,
+                "total_fresh": 3000,
+                "total_dm": 1400,
+            }
+        ]
+        db = SessionLocal()
+        try:
+            with unittest.mock.patch(
+                "services.feed_import.fetch_dmi_rows", return_value=fetched
+            ):
+                import_feed_dmi(db, month=dt.date(2026, 12, 1))
+            saved = db.query(FeedDmiRecord).filter_by(pen_name="ALH High milkers").one()
+            self.assertEqual(saved.cow_count, 120)
+            self.assertEqual(saved.total_fresh, 3000)
+            self.assertEqual(saved.total_dm, 1400)
+        finally:
+            db.close()
 
     def test_yesterday_uses_milkers_and_dry_cows_only(self):
         db = SessionLocal()
@@ -186,6 +244,73 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertIsNone(farms["COF"]["value"])
         self.assertEqual([tile["id"] for tile in report["tiles"]], ["total", "ALH", "BNK", "SFR", "PRK", "COF"])
         self.assertEqual(report["through_label"], "14 December 2026")
+        self.assertIsNone(herd["cows"])
+        self.assertIsNone(herd["fresh_kg"])
+        self.assertIsNone(herd["dm_kg"])
+
+    def test_yesterday_pen_figures_use_milkers_and_dry_cows_only(self):
+        db = SessionLocal()
+        try:
+            self._ration(db, "ALH High milkers", "Milkers")
+            self._ration(db, "ALH Far Yokes", "ALH Close Drys")
+            self._ration(db, "ALH Close up", "Close up")
+            self._ration(db, "ALH Calf shed", "Youngstock")
+            self._ration(db, "ALH Near Yokee", "In calf")
+            self._ration(db, "BNK Low milkers", "Milkers")
+            self._dmi(db, "ALH High milkers", EARLIER, 50.0, cows=80, fresh=2000, dm=900)
+            self._dmi(db, "ALH High milkers", DAY, 100.0, cows=100, fresh=2500, dm=1100)
+            self._dmi(db, "ALH Far Yokes", DAY, 40.0, cows=20, fresh=400, dm=180)
+            self._dmi(db, "ALH Close up", DAY, 10.0, cows=8, fresh=160, dm=70)
+            self._dmi(db, "ALH Calf shed", DAY, 999.0, cows=50, fresh=900, dm=300)
+            self._dmi(db, "ALH Near Yokee", DAY, 888.0, cows=40, fresh=800, dm=280)
+            self._dmi(db, "BNK Low milkers", DAY, 80.0, cows=60, fresh=1500, dm=700)
+            self._milk(db, "ALH", DAY, 1000.0, "alh-14")
+            self._milk(db, "BNK", DAY, 400.0, "bnk-14")
+            db.commit()
+            report = feed_cost_per_litre_report(db, today=TODAY)
+        finally:
+            db.close()
+
+        herd = report["herd"]
+        farms = {farm["id"]: farm for farm in report["farms"]}
+        # ALH milkers + dry cows: 100+20+8 cows, 2500+400+160 fresh, 1100+180+70 DM.
+        self.assertEqual(farms["ALH"]["cows"], 128)
+        self.assertEqual(farms["ALH"]["fresh_kg"], 3060)
+        self.assertEqual(farms["ALH"]["dm_kg"], 1350)
+        self.assertEqual(farms["BNK"]["cows"], 60)
+        self.assertEqual(farms["BNK"]["fresh_kg"], 1500)
+        self.assertEqual(farms["BNK"]["dm_kg"], 700)
+        self.assertEqual(herd["cows"], 188)
+        self.assertEqual(herd["fresh_kg"], 4560)
+        self.assertEqual(herd["dm_kg"], 2050)
+        self.assertIsNone(farms["SFR"]["cows"])
+        self.assertIsNone(farms["PRK"]["fresh_kg"])
+        self.assertIsNone(farms["COF"]["dm_kg"])
+
+    def test_missing_yesterday_pen_figures_stay_blank(self):
+        db = SessionLocal()
+        try:
+            self._ration(db, "ALH High milkers", "Milkers")
+            self._ration(db, "PRK High milkers", "Milkers")
+            self._dmi(db, "ALH High milkers", EARLIER, 100.0, cows=90, fresh=2200, dm=980)
+            self._dmi(db, "ALH High milkers", DAY, 110.0)
+            self._dmi(db, "PRK High milkers", DAY, 80.0, cows=40, fresh=900, dm=400)
+            self._milk(db, "ALH", DAY, 1000.0, "alh-14")
+            self._milk(db, "PRK", DAY, 400.0, "prk-14")
+            db.commit()
+            report = feed_cost_per_litre_report(db, today=TODAY)
+        finally:
+            db.close()
+        farms = {farm["id"]: farm for farm in report["farms"]}
+        self.assertIsNone(farms["ALH"]["cows"])
+        self.assertIsNone(farms["ALH"]["fresh_kg"])
+        self.assertIsNone(farms["ALH"]["dm_kg"])
+        self.assertEqual(farms["PRK"]["cows"], 40)
+        self.assertEqual(farms["PRK"]["fresh_kg"], 900)
+        self.assertEqual(farms["PRK"]["dm_kg"], 400)
+        self.assertIsNone(report["herd"]["cows"])
+        self.assertIsNone(report["herd"]["fresh_kg"])
+        self.assertIsNone(report["herd"]["dm_kg"])
 
     def test_missing_yesterday_stays_blank_and_does_not_fall_back(self):
         db = SessionLocal()
@@ -307,7 +432,7 @@ class FeedCostPerLitreTests(unittest.TestCase):
         db = SessionLocal()
         try:
             self._ration(db, "ALH High milkers", "Milkers")
-            self._dmi(db, "ALH High milkers", yesterday, 150.0)
+            self._dmi(db, "ALH High milkers", yesterday, 150.0, cows=120, fresh=3000, dm=1400)
             self._milk(db, "ALH", yesterday, 1000.0, "alh-yesterday")
             db.commit()
         finally:
@@ -326,6 +451,9 @@ class FeedCostPerLitreTests(unittest.TestCase):
         self.assertIn(">PRK<", html)
         self.assertIn(">COF<", html)
         self.assertIn("ration-gauge", html)
+        self.assertIn("Cows", html)
+        self.assertIn("Fresh kg", html)
+        self.assertIn("DM kg", html)
         self.assertIn("Litres", html)
         self.assertIn("1,000 L", html)
         self.assertIn("cost-tiles", html)
@@ -338,3 +466,14 @@ class FeedCostPerLitreTests(unittest.TestCase):
         herd = html.split('data-tile="total"', 1)[1].split('data-tile="ALH"', 1)[0]
         self.assertIn("£0.150", herd)
         self.assertIn("1,000 L", herd)
+        self.assertIn("Cows", herd)
+        self.assertIn("120", herd)
+        self.assertIn("3,000", herd)
+        self.assertIn("1,400", herd)
+        alh = html.split('data-tile="ALH"', 1)[1].split('data-tile="BNK"', 1)[0]
+        self.assertIn("120", alh)
+        self.assertIn("3,000", alh)
+        self.assertIn("1,400", alh)
+        bnk = html.split('data-tile="BNK"', 1)[1].split('data-tile="SFR"', 1)[0]
+        self.assertIn("Cows", bnk)
+        self.assertIn("—", bnk)

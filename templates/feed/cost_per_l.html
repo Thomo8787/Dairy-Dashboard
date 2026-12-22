@@ -138,6 +138,12 @@
           <h3>{{ tile.label }}</h3>
           <p class="cost-tile-day">{% if tile.latest_label %}{{ tile.latest_label }}{% else %}—{% endif %}</p>
           <dl>
+            <dt>Cows</dt>
+            <dd>{% if tile.cows is not none %}{{ "{:,.0f}".format(tile.cows) }}{% else %}—{% endif %}</dd>
+            <dt>Fresh kg</dt>
+            <dd>{% if tile.fresh_kg is not none %}{{ "{:,.0f}".format(tile.fresh_kg) }}{% else %}—{% endif %}</dd>
+            <dt>DM kg</dt>
+            <dd>{% if tile.dm_kg is not none %}{{ "{:,.0f}".format(tile.dm_kg) }}{% else %}—{% endif %}</dd>
             <dt>Feed cost</dt>
             <dd>{% if tile.feed_cost is not none %}£{{ "{:,.0f}".format(tile.feed_cost) }}{% else %}—{% endif %}</dd>
             <dt>Litres</dt>
