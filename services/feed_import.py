@@ -853,11 +853,27 @@ def _farm_label(names: list[str]) -> str:
     return ", ".join(unique)
 
 
-def _usage_farm_names(records: list[FeedUsageRecord]) -> list[str]:
+def _usage_source_farm_names(records: list[FeedUsageRecord]) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
     for record in records:
         name = (record.farm_name or "").strip()
+        key = name.casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    return names
+
+
+def _usage_farm_names(records: list[FeedUsageRecord]) -> list[str]:
+    from services.feed_rations import grouped_feed_farm_name
+
+    siblings = _usage_source_farm_names(records)
+    names: list[str] = []
+    seen: set[str] = set()
+    for record in records:
+        name = grouped_feed_farm_name(record.farm_name, sibling_names=siblings)
         key = name.casefold()
         if not key or key in seen:
             continue
@@ -971,6 +987,9 @@ def feed_usage_report(
             .order_by(FeedUsageRecord.farm_name, FeedUsageRecord.ingredient_name)
         ).all()
     )
+    from services.feed_rations import grouped_feed_farm_name
+
+    siblings = _usage_source_farm_names(records)
     farms = _usage_farm_names(records)
     selected_farm = _selected_usage_farm(farm, farms)
     if selected_farm is not None:
@@ -978,18 +997,30 @@ def feed_usage_report(
         records = [
             record
             for record in records
-            if (record.farm_name or "").strip().casefold() == selected_key
+            if grouped_feed_farm_name(record.farm_name, sibling_names=siblings).casefold()
+            == selected_key
         ]
-    ingredients = [
-        {
-            "farm_name": record.farm_name,
-            "ingredient_name": record.ingredient_name,
-            "as_fed_kg": record.as_fed_kg,
-            "dm_kg": record.dm_kg,
-            "cost": record.cost,
-        }
-        for record in records
-    ]
+    combined: dict[tuple[str, str], dict[str, Any]] = {}
+    order: list[tuple[str, str]] = []
+    for record in records:
+        farm_label = grouped_feed_farm_name(record.farm_name, sibling_names=siblings)
+        ingredient = record.ingredient_name or ""
+        key = (farm_label.casefold(), ingredient.casefold())
+        row = combined.get(key)
+        if row is None:
+            row = {
+                "farm_name": farm_label,
+                "ingredient_name": record.ingredient_name,
+                "as_fed_kg": 0.0,
+                "dm_kg": 0.0,
+                "cost": 0.0,
+            }
+            combined[key] = row
+            order.append(key)
+        row["as_fed_kg"] += _num(record.as_fed_kg)
+        row["dm_kg"] += _num(record.dm_kg)
+        row["cost"] += _num(record.cost)
+    ingredients = [combined[key] for key in order]
     ingredients.sort(key=lambda row: (row["ingredient_name"] or "").casefold())
     totals = {
         "as_fed_kg": sum(_num(row["as_fed_kg"]) for row in ingredients),
@@ -1007,7 +1038,12 @@ def feed_usage_report(
         "period_start": period_start.isoformat(),
         "period_end": period_end.isoformat(),
         "days": days,
-        "farm_label": _farm_label([record.farm_name for record in records]),
+        "farm_label": _farm_label(
+            [
+                grouped_feed_farm_name(record.farm_name, sibling_names=siblings)
+                for record in records
+            ]
+        ),
         "farms": farms,
         "selected_farm": selected_farm or "",
         "show_farm": selected_farm is None and len(farms) > 1,
@@ -1067,6 +1103,8 @@ def _shown_percent(value: float | None) -> float | None:
 
 def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
     period_start, period_end = month_bounds(month.year, month.month)
+    from services.feed_rations import grouped_feed_farm_name
+
     records = list(
         db.scalars(
             select(FeedOperatorRecord)
@@ -1074,6 +1112,14 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
             .order_by(FeedOperatorRecord.farm_name, FeedOperatorRecord.operator_name)
         ).all()
     )
+    sibling_names = []
+    seen_farms: set[str] = set()
+    for record in records:
+        name = (record.farm_name or "").strip()
+        key = name.casefold()
+        if name and key not in seen_farms:
+            seen_farms.add(key)
+            sibling_names.append(name)
     grouped: dict[tuple[str, str], list[FeedOperatorRecord]] = {}
     for record in records:
         key = (record.farm_id or "", record.operator_id or (record.operator_name or "").casefold())
@@ -1113,7 +1159,9 @@ def feed_operator_report(db: Session, *, month: dt.date) -> dict[str, Any]:
         operators.append(
             {
                 "farm_id": rows[0].farm_id,
-                "farm_name": rows[0].farm_name,
+                "farm_name": grouped_feed_farm_name(
+                    rows[0].farm_name, sibling_names=sibling_names
+                ),
                 "operator_id": rows[0].operator_id,
                 "operator_key": rows[0].operator_id or (rows[0].operator_name or ""),
                 "operator_name": rows[0].operator_name,
@@ -1551,10 +1599,16 @@ def _dmi_pens_from_records(records: list[FeedDmiRecord]) -> dict[str, dict[str, 
             continue
         pen = pens.get(key)
         if pen is None:
-            pen = {"name": record.pen_name or key, "daily": {}}
+            pen = {
+                "name": record.pen_name or key,
+                "daily": {},
+                "farm_name": record.farm_name or "",
+            }
             pens[key] = pen
         if record.pen_name:
             pen["name"] = record.pen_name
+        if record.farm_name:
+            pen["farm_name"] = record.farm_name
         pen["daily"][record.intake_date] = float(record.dmi_kg_per_cow)
     return pens
 
@@ -1629,25 +1683,34 @@ def _dmi_charts(
     today: dt.date,
     rations_by_pen: dict[str, list[str]],
 ) -> list[dict[str, Any]]:
-    """Six last-month graphs: all farms, then ALH, BNK, SFR, PRK, and COF.
+    """Last-month graphs: all farms, then ALH, BNK, SFR, PRK, COF, and WeaverWood.
 
     Each line is one Dry Matter Intake group. The daily figure is the mean
     of that group's pens, the same mean the gauges use, then the Collections
     rolling average.
     """
-    from services.farms import HERD_FARM_OPTIONS
-    from services.feed_rations import farm_code_from_pen
+    from services.feed_rations import (
+        FEED_FARM_OPTIONS,
+        feed_farm_code,
+        feed_farm_display_name,
+    )
 
     start, end = dmi_chart_window(today)
     records = _dmi_records_for_charts(db, start=start, end=end)
     pens = list(_dmi_pens_from_records(records).values())
     for pen in pens:
         pen["group_id"] = _dmi_group_for_pen(pen["name"], rations_by_pen)
-        pen["farm_code"] = farm_code_from_pen(pen["name"])
+        rations = rations_by_pen.get((pen["name"] or "").strip().casefold()) or []
+        pen["farm_code"] = feed_farm_code(
+            pen["name"],
+            farm_name=pen.get("farm_name"),
+            ration_name=rations[0] if rations else None,
+        )
 
     charts = []
     scopes = [("all", "All farms", None)] + [
-        (farm_code, farm_code, farm_code) for farm_code in HERD_FARM_OPTIONS
+        (farm_code, feed_farm_display_name(farm_code), farm_code)
+        for farm_code in FEED_FARM_OPTIONS
     ]
     for chart_id, title, farm_code in scopes:
         scoped = pens if farm_code is None else [
@@ -1713,10 +1776,14 @@ def feed_dmi_report(
     December is included when those days are in December. There is no target.
     Headings match Feed %'s, including In Calf Heifers, except there is no
     Pre-Mixes group. Farm sections use the farm named in the pen (Bank is
-    BNK, CO is COF, Parkes is PRK, SFR is SFR, ALH is ALH).
+    BNK, CO is COF, Parkes is PRK, SFR is SFR, ALH is ALH). WeaverWood is
+    its own farm. Dorfold pens sit with ALH.
     """
-    from services.farms import HERD_FARM_OPTIONS
-    from services.feed_rations import farm_code_from_pen
+    from services.feed_rations import (
+        FEED_FARM_OPTIONS,
+        feed_farm_code,
+        feed_farm_display_name,
+    )
 
     on_date = today or uk_today()
     records = _dmi_records_for_gauges(db, today=on_date)
@@ -1731,10 +1798,16 @@ def feed_dmi_report(
             continue
         pen = pens.get(key)
         if pen is None:
-            pen = {"name": record.pen_name or key, "daily": {}}
+            pen = {
+                "name": record.pen_name or key,
+                "daily": {},
+                "farm_name": record.farm_name or "",
+            }
             pens[key] = pen
         if record.pen_name:
             pen["name"] = record.pen_name
+        if record.farm_name:
+            pen["farm_name"] = record.farm_name
         pen["daily"][record.intake_date] = float(record.dmi_kg_per_cow)
 
     herd_buckets: dict[str, list[dict[str, Any]]] = {}
@@ -1749,7 +1822,11 @@ def feed_dmi_report(
         pen["cost"] = figures.get("cost")
         group_id = _dmi_group_for_pen(pen["name"], rations_by_pen)
         herd_buckets.setdefault(group_id, []).append(pen)
-        farm_code = farm_code_from_pen(pen["name"])
+        farm_code = feed_farm_code(
+            pen["name"],
+            farm_name=pen.get("farm_name"),
+            ration_name=pen.get("ration_name"),
+        )
         if farm_code:
             farm_buckets.setdefault(farm_code, {}).setdefault(group_id, []).append(pen)
 
@@ -1757,10 +1834,10 @@ def feed_dmi_report(
     farms = [
         {
             "id": farm_code,
-            "name": farm_code,
+            "name": feed_farm_display_name(farm_code),
             "groups": _dmi_groups(farm_buckets[farm_code]),
         }
-        for farm_code in HERD_FARM_OPTIONS
+        for farm_code in FEED_FARM_OPTIONS
         if farm_buckets.get(farm_code)
     ]
     farm = next((item for item in farms if item["id"] == selected_farm), None)
