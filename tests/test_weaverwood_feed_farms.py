@@ -342,6 +342,11 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
         self.assertEqual([farm["id"] for farm in saved_rations["farms"]], ["ALH", "WWF"])
         self.assertEqual(saved_rations["farms"][1]["name"], "WeaverWood")
         self.assertEqual([farm["id"] for farm in saved_dmi["farms"]], ["WWF"])
+        self.assertEqual(
+            [section["id"] for section in saved_dmi["group_sections"]],
+            ["youngstock"],
+        )
+        self.assertEqual(saved_dmi["group_sections"][0]["farms"][0]["name"], "WeaverWood")
 
     def test_saved_dmi_page_keeps_the_weaverwood_graph(self):
         db = SessionLocal()
@@ -396,6 +401,7 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
             stale = json.loads(row.value)
             stale["charts"] = [chart for chart in stale["charts"] if chart["id"] != "WWF"]
             stale["farms"] = [farm for farm in stale["farms"] if farm["id"] != "WWF"]
+            stale.pop("group_sections", None)
             row.value = json.dumps(stale)
             db.commit()
             refreshed = stored_dmi_report(db, today=DAY)
@@ -409,3 +415,4 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
             ["bulling-heifer", "youngstock"],
         )
         self.assertEqual([farm["id"] for farm in refreshed["farms"]], ["WWF"])
+        self.assertEqual(refreshed["group_sections"][0]["farms"][0]["name"], "WeaverWood")

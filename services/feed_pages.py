@@ -230,13 +230,17 @@ def _saved_groups_need_refresh(report: dict[str, Any] | None) -> bool:
 
 
 def _saved_dmi_needs_refresh(report: dict[str, Any] | None) -> bool:
-    """Old saved Dry Matter Intake pages can miss the WeaverWood graph."""
+    """Old saved Dry Matter Intake pages can miss WeaverWood or group sections."""
     if _saved_groups_need_refresh(report):
         return True
     if not isinstance(report, dict):
         return True
     chart_ids = [str(chart.get("id") or "") for chart in report.get("charts") or []]
-    return "WWF" not in chart_ids
+    if "WWF" not in chart_ids:
+        return True
+    if report.get("farms") and not report.get("group_sections"):
+        return True
+    return False
 
 
 def stored_dmi_report(
