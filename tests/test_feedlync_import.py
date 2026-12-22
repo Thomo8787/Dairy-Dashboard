@@ -1805,6 +1805,7 @@ class FeedPageTests(unittest.TestCase):
                 feed_percent=100.0,
                 cows=20,
             )
+            self._add_ration(db, ration_name="Hospital", pen_name="ALH Far Dome", feed_percent=100.0, cows=18)
             self._add_ration(db, ration_name="Dry cows", pen_name="ALH Close-up", feed_percent=100.0, cows=30)
             self._add_ration(db, ration_name="Dry cows", pen_name="ALH Far off", feed_percent=102.7, cows=40)
             self._add_ration(db, ration_name="Bulling Heifer", pen_name="ALH Bulling shed", feed_percent=97.5, cows=15)
@@ -1826,20 +1827,23 @@ class FeedPageTests(unittest.TestCase):
         page = client.get("/feed/rations").get_data(as_text=True)
         for heading in (
             "MILKERS",
+            "DRY COWS",
             "CLOSE UP",
             "FAR OFF",
+            "IN CALF HEIFERS",
             "BULLING HEIFER",
-            "PREGNANT HEIFER",
             "YOUNGSTOCK",
             "OTHER",
         ):
             self.assertIn(heading, page)
+        self.assertNotIn("PREGNANT HEIFER", page)
         group_order = [
             "milkers",
+            "dry-cows",
             "close-up",
             "far-off",
+            "in-calf-heifers",
             "bulling-heifer",
-            "pregnant-heifer",
             "youngstock",
             "other",
         ]
@@ -1902,8 +1906,9 @@ class FeedPageTests(unittest.TestCase):
         self.assertIn('data-pen="ALH Close-up"', close_up)
         self.assertIn("100.0", close_up)
 
-        pregnant = client.get("/feed/rations?farm=ALH&group=pregnant-heifer").get_data(as_text=True)
+        pregnant = client.get("/feed/rations?farm=ALH&group=in-calf-heifers").get_data(as_text=True)
         self.assertIn("Pregnant heifer shed", pregnant)
+        self.assertIn("IN CALF HEIFERS pens", pregnant)
 
         other = client.get("/feed/rations?farm=ALH&group=other").get_data(as_text=True)
         self.assertIn("Sick pen", other)
@@ -1982,7 +1987,8 @@ class FeedRationGroupingTests(unittest.TestCase):
         self.assertEqual(classify_ration("Dry cows", "Close-up"), "close-up")
         self.assertEqual(classify_ration("Dry cows", "Far off"), "far-off")
         self.assertEqual(classify_ration("Bulling Heifer", "Pen 4"), "bulling-heifer")
-        self.assertEqual(classify_ration("Heifers", "Pregnant heifer shed"), "pregnant-heifer")
+        self.assertEqual(classify_ration("Heifers", "Pregnant heifer shed"), "in-calf-heifers")
+        self.assertEqual(classify_ration("In calf heifers", "Pen 8"), "in-calf-heifers")
         self.assertEqual(classify_ration("Youngstock", "Calf shed"), "youngstock")
         self.assertEqual(classify_ration("Hospital", "Sick pen"), "other")
 
@@ -3350,7 +3356,7 @@ class DryMatterIntakeTests(unittest.TestCase):
         all_series = {series["id"]: series for series in charts["all"]["series"]}
         self.assertEqual(
             [series["id"] for series in charts["all"]["series"]],
-            ["milkers", "youngstock", "dry-cows"],
+            ["milkers", "dry-cows", "youngstock"],
         )
         self.assertEqual(all_series["milkers"]["label"], "MILKERS (rolling avg)")
         self.assertNotIn("ALH", all_series["milkers"]["label"])

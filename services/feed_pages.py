@@ -32,7 +32,7 @@ from services.feed_import import (
     usage_month_options,
 )
 from services.feed_parameters import editor_sections
-from services.feed_rations import feed_rations_report
+from services.feed_rations import DISPLAY_ORDER, feed_rations_report
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +204,31 @@ def stored_cost_per_litre_report(
     return dict(found)
 
 
+def _group_ids(report: dict[str, Any]) -> list[str]:
+    ids = [str(group.get("id") or "") for group in report.get("groups") or []]
+    for farm in report.get("farms") or []:
+        ids.extend(str(group.get("id") or "") for group in farm.get("groups") or [])
+    return ids
+
+
+def _saved_groups_need_refresh(report: dict[str, Any] | None) -> bool:
+    """Old saved pages still have Pregnant Heifers or the previous group order."""
+    if not isinstance(report, dict):
+        return True
+    ids = _group_ids(report)
+    if "pregnant-heifer" in ids:
+        return True
+    rank = {group_id: index for index, group_id in enumerate(DISPLAY_ORDER)}
+    herd = [str(group.get("id") or "") for group in report.get("groups") or []]
+    if herd != sorted(herd, key=lambda group_id: rank.get(group_id, len(rank))):
+        return True
+    for farm in report.get("farms") or []:
+        farm_ids = [str(group.get("id") or "") for group in farm.get("groups") or []]
+        if farm_ids != sorted(farm_ids, key=lambda group_id: rank.get(group_id, len(rank))):
+            return True
+    return False
+
+
 def stored_dmi_report(
     db: Session,
     *,
@@ -212,7 +237,12 @@ def stored_dmi_report(
     selected_farm: str | None = None,
 ) -> dict[str, Any]:
     on_date = today or uk_today()
-    found = _ensure(db, "dmi", lambda: feed_dmi_report(db, today=on_date))
+    found = _read(db, "dmi")
+    if _saved_groups_need_refresh(found if isinstance(found, dict) else None):
+        found = feed_dmi_report(db, today=on_date)
+        with _LOCK:
+            _write(db, "dmi", found)
+            db.commit()
     return _apply_group_selection(
         dict(found),
         selected_group=selected_group,
@@ -226,7 +256,12 @@ def stored_rations_report(
     selected_group: str | None = None,
     selected_farm: str | None = None,
 ) -> dict[str, Any]:
-    found = _ensure(db, "rations", lambda: feed_rations_report(db))
+    found = _read(db, "rations")
+    if _saved_groups_need_refresh(found if isinstance(found, dict) else None):
+        found = feed_rations_report(db)
+        with _LOCK:
+            _write(db, "rations", found)
+            db.commit()
     return _apply_group_selection(
         dict(found),
         selected_group=selected_group,
