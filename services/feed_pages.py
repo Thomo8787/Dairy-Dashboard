@@ -229,6 +229,16 @@ def _saved_groups_need_refresh(report: dict[str, Any] | None) -> bool:
     return False
 
 
+def _saved_dmi_needs_refresh(report: dict[str, Any] | None) -> bool:
+    """Old saved Dry Matter Intake pages can miss the WeaverWood graph."""
+    if _saved_groups_need_refresh(report):
+        return True
+    if not isinstance(report, dict):
+        return True
+    chart_ids = [str(chart.get("id") or "") for chart in report.get("charts") or []]
+    return "WWF" not in chart_ids
+
+
 def stored_dmi_report(
     db: Session,
     *,
@@ -238,7 +248,7 @@ def stored_dmi_report(
 ) -> dict[str, Any]:
     on_date = today or uk_today()
     found = _read(db, "dmi")
-    if _saved_groups_need_refresh(found if isinstance(found, dict) else None):
+    if _saved_dmi_needs_refresh(found if isinstance(found, dict) else None):
         found = feed_dmi_report(db, today=on_date)
         with _LOCK:
             _write(db, "dmi", found)
