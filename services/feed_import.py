@@ -616,6 +616,13 @@ def run_scheduled_import(db: Session, *, today: dt.date | None = None) -> dict[s
             operator_errors.append(message)
             logger.error("Operator accuracy import failed: %s", message)
     operators_error = "; ".join(operator_errors) or None
+    from services.feed_pages import save_feed_pages
+
+    try:
+        save_feed_pages(db, today=on_date)
+    except Exception:
+        logger.exception("Could not save Feed pages after the scheduled Feedlync import")
+        db.rollback()
     return {
         "feed_rate": rate,
         "feed_rate_error": rate_error,
@@ -672,6 +679,13 @@ def run_requested_import(
         logger.error("Feedlync import failed: %s", public_error(exc))
     finally:
         db.close()
+    if error is None:
+        from services.feed_pages import save_feed_pages_after_import
+
+        try:
+            save_feed_pages_after_import(today=today)
+        except Exception:
+            logger.exception("Could not save Feed pages after the Feedlync import")
     saved = _persist_memory_status(kind, bucket)
     if error is not None and saved.get("status") != "error":
         saved = _write_job_status(

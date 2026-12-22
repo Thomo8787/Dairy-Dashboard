@@ -31,6 +31,7 @@ from services.database import (  # noqa: E402
     SessionLocal,
     init_db,
 )
+from services.feed_pages import clear_saved_feed_pages  # noqa: E402
 from services.feed_import import (  # noqa: E402
     _dmi_records_for_gauges,
     _dmi_status,
@@ -1108,6 +1109,7 @@ class FeedPageTests(unittest.TestCase):
             db.query(FeedOperatorLoadRecord).delete()
             db.query(FeedOperatorRecord).delete()
             db.query(FeedImportStatus).delete()
+            clear_saved_feed_pages(db)
             imported = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
             db.add(
                 FeedRateRecord(
@@ -1966,6 +1968,15 @@ class FeedPageTests(unittest.TestCase):
 
 
 class FeedRationGroupingTests(unittest.TestCase):
+    def setUp(self):
+        init_db()
+        db = SessionLocal()
+        try:
+            clear_saved_feed_pages(db)
+            db.commit()
+        finally:
+            db.close()
+
     def test_headings_come_from_the_ration_or_pen_name(self):
         self.assertEqual(classify_ration("Milkers", "High group"), "milkers")
         self.assertEqual(classify_ration("Dry cows", "Close-up"), "close-up")
@@ -2604,6 +2615,7 @@ class DryMatterIntakeTests(unittest.TestCase):
             db.query(FeedDmiRecord).delete()
             db.query(FeedRateRecord).delete()
             db.query(FeedImportStatus).delete()
+            clear_saved_feed_pages(db)
             db.commit()
         finally:
             db.close()
@@ -2956,6 +2968,7 @@ class DryMatterIntakeTests(unittest.TestCase):
         db = SessionLocal()
         try:
             db.query(FeedDmiRecord).delete()
+            clear_saved_feed_pages(db)
             db.commit()
         finally:
             db.close()

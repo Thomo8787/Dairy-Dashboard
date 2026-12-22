@@ -1,4 +1,4 @@
-"""Feed Rate, Feed %'s, Feed Usage, Operators, Dry Matter Intake, and Cost per L pages."""
+"""Feed pages read the figures saved after a Feedlync import."""
 
 from __future__ import annotations
 
@@ -9,12 +9,6 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 from services.auth import current_user, permission_required, user_has_permission
 from services.database import get_session
 from services.feed_import import (
-    feed_dmi_report,
-    feed_operator_load_detail,
-    feed_operator_low_loads,
-    feed_operator_report,
-    feed_rate_report,
-    feed_usage_report,
     get_dmi_import_status,
     get_operator_import_status,
     get_rate_import_status,
@@ -30,9 +24,19 @@ from services.feed_import import (
     usage_month_choices,
 )
 from services.farms import FARM_CHART_COLORS
-from services.feed_cost_per_litre import feed_cost_per_litre_report
+from services.feed_pages import (
+    save_parameters_page,
+    stored_cost_per_litre_report,
+    stored_dmi_report,
+    stored_operator_load_detail,
+    stored_operator_low_loads,
+    stored_operator_report,
+    stored_parameters_sections,
+    stored_rate_report,
+    stored_rations_report,
+    stored_usage_report,
+)
 from services.feed_parameters import BANDS, FeedParameterError, editor_sections, save_ration_parameters
-from services.feed_rations import feed_rations_report
 
 
 def _page(page_context_fn, *, active_nav: str, page_heading: str, **extra):
@@ -55,7 +59,7 @@ def register_feed_routes(app, page_context_fn):
     @permission_required("perm_feed")
     def feed_rate():
         with get_session() as db:
-            report = feed_rate_report(db)
+            report = stored_rate_report(db)
         return render_template(
             "feed/rate.html",
             report=report,
@@ -82,7 +86,7 @@ def register_feed_routes(app, page_context_fn):
         selected = (request.args.get("group") or "").strip() or None
         farm = (request.args.get("farm") or "").strip() or None
         with get_session() as db:
-            report = feed_rations_report(db, selected_group=selected, selected_farm=farm)
+            report = stored_rations_report(db, selected_group=selected, selected_farm=farm)
         return render_template(
             "feed/rations.html",
             report=report,
@@ -104,7 +108,7 @@ def register_feed_routes(app, page_context_fn):
 
     def _render_parameters(source=None):
         with get_session() as db:
-            sections = editor_sections(db, source)
+            sections = editor_sections(db, source) if source is not None else stored_parameters_sections(db)
         return render_template(
             "feed/parameters.html",
             sections=sections,
@@ -125,6 +129,7 @@ def register_feed_routes(app, page_context_fn):
             try:
                 with get_session() as db:
                     save_ration_parameters(db, request.form, updated_by=email)
+                    save_parameters_page(db)
             except FeedParameterError as exc:
                 flash(str(exc), "error")
                 return _render_parameters(request.form)
@@ -141,7 +146,7 @@ def register_feed_routes(app, page_context_fn):
             month = resolve_usage_month(None, today=uk_today())
         farm = (request.args.get("farm") or "").strip() or None
         with get_session() as db:
-            report = feed_usage_report(db, month=month, farm=farm)
+            report = stored_usage_report(db, month=month, farm=farm)
             months = usage_month_choices(db, today=uk_today())
         if not any(choice["value"] == report["month"] for choice in months):
             year, mon = report["month"].split("-")
@@ -195,15 +200,15 @@ def register_feed_routes(app, page_context_fn):
         operator_key = (request.args.get("operator") or "").strip()
         load_id = (request.args.get("load") or "").strip()
         with get_session() as db:
-            report = feed_operator_report(db, month=month)
+            report = stored_operator_report(db, month=month)
             months = operator_month_choices(db, today=uk_today())
             selected_operator = (
-                feed_operator_low_loads(db, month=month, operator_key=operator_key)
+                stored_operator_low_loads(db, month=month, operator_key=operator_key)
                 if operator_key
                 else None
             )
             selected_load = (
-                feed_operator_load_detail(
+                stored_operator_load_detail(
                     db, month=month, operator_key=operator_key, load_id=load_id
                 )
                 if operator_key and load_id
@@ -259,7 +264,7 @@ def register_feed_routes(app, page_context_fn):
         selected = (request.args.get("group") or "").strip() or None
         farm = (request.args.get("farm") or "").strip() or None
         with get_session() as db:
-            report = feed_dmi_report(db, selected_group=selected, selected_farm=farm)
+            report = stored_dmi_report(db, selected_group=selected, selected_farm=farm)
         return render_template(
             "feed/dmi.html",
             report=report,
@@ -290,7 +295,7 @@ def register_feed_routes(app, page_context_fn):
     @permission_required("perm_feed")
     def feed_cost_per_l():
         with get_session() as db:
-            report = feed_cost_per_litre_report(db)
+            report = stored_cost_per_litre_report(db)
         return render_template(
             "feed/cost_per_l.html",
             report=report,

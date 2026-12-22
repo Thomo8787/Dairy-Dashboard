@@ -21,6 +21,7 @@ from services.database import (  # noqa: E402
     SessionLocal,
     init_db,
 )
+from services.feed_pages import clear_saved_feed_pages  # noqa: E402
 from services.feed_cost_per_litre import (  # noqa: E402
     cost_per_litre,
     day_change_is_out,
@@ -57,6 +58,7 @@ class FeedCostPerLitreTests(unittest.TestCase):
             db.query(FeedDmiRecord).delete()
             db.query(FeedRateRecord).delete()
             db.query(NmlMilkResult).delete()
+            clear_saved_feed_pages(db)
             db.commit()
         finally:
             db.close()
