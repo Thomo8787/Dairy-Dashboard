@@ -1443,7 +1443,7 @@ def _dmi_pen_views(pens: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "average": figures["average"],
                 "latest_label": _dmi_day_label(figures["latest_date"]),
                 "fill": 100.0 if figures["latest"] is not None else 0.0,
-                "tone": "unknown",
+                "tone": "green",
                 "ration_name": pen.get("ration_name") or "",
                 "cow_count": pen.get("cow_count"),
                 "total_fresh": pen.get("total_fresh"),
@@ -1466,7 +1466,7 @@ def _dmi_group_view(group_id: str, label: str, pens: list[dict[str, Any]]) -> di
         "average": figures["average"],
         "latest_label": _dmi_day_label(figures["latest_date"]),
         "fill": 100.0 if figures["latest"] is not None else 0.0,
-        "tone": "unknown",
+        "tone": "green",
         "pen_count": len(pen_views),
         "pens": pen_views,
     }
