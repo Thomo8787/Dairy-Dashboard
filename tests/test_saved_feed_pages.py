@@ -178,6 +178,10 @@ class SavedFeedPageTests(unittest.TestCase):
             self.assertEqual(saved_cost["herd"]["feed_cost"], live["cost"]["herd"]["feed_cost"])
             self.assertEqual(saved_cost["chart"], live["cost"]["chart"])
             self.assertEqual(stored_dmi_report(db)["groups"], live["dmi"]["groups"])
+            self.assertEqual(
+                stored_dmi_report(db)["group_sections"],
+                live["dmi"]["group_sections"],
+            )
             self.assertEqual(stored_rations_report(db)["groups"], live["rations"]["groups"])
             self.assertEqual(stored_rate_report(db)["rations"], live["rate"]["rations"])
             self.assertEqual(

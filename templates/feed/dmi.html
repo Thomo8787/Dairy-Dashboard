@@ -214,7 +214,7 @@
       {% if report.latest_import %}Last import {{ report.latest_import }}.{% endif %}
     </p>
     {% set dmi_hover = "The centre is the latest day. The figure under it is the average of the last 30 days with a figure." %}
-    {% macro dmi_gauge(group) %}
+    {% macro dmi_gauge(group, caption=none) %}
       <div class="ration-gauge tone-{{ group.tone }}" style="--fill: {{ '%.1f'|format(group.fill) }};" title="{{ dmi_hover }}">
         <span class="ration-gauge-tip" role="tooltip">{{ dmi_hover }}</span>
         <div class="ration-gauge-ring">
@@ -224,14 +224,14 @@
           </div>
         </div>
       </div>
-      <span class="ration-group-name">{{ group.label }}</span>
+      <span class="ration-group-name">{{ caption if caption else group.label }}</span>
       <span class="ration-group-meta">{{ group.pen_count }} pen{{ 's' if group.pen_count != 1 else '' }}{% if group.latest_label %} · {{ group.latest_label }}{% endif %}</span>
     {% endmacro %}
     {% macro dmi_pens(group, farm) %}
       <section class="ration-pens-panel" id="pens" aria-label="{{ farm.name }} {{ group.label }} pens">
         <div class="ration-pens-head">
           <h2>{{ farm.name }} · {{ group.label }} pens</h2>
-          <a class="btn" href="{{ url_for('feed_dmi') }}#farm-{{ farm.id }}">Hide pens</a>
+          <a class="btn" href="{{ url_for('feed_dmi') }}#group-{{ group.id }}">Hide pens</a>
         </div>
         <div class="ration-pens">
           {% for pen in group.pens %}
@@ -275,11 +275,12 @@
         </div>
       {% endfor %}
     </div>
-    {% for farm in report.farms %}
-      <section class="ration-farm" id="farm-{{ farm.id }}" data-farm="{{ farm.id }}">
-        <h2 class="ration-farm-name">{{ farm.name }}</h2>
+    {% for section in report.group_sections %}
+      <section class="ration-farm" id="group-{{ section.id }}" data-group="{{ section.id }}">
+        <h2 class="ration-farm-name">{{ section.label }}</h2>
         <div class="ration-groups">
-          {% for group in farm.groups %}
+          {% for farm in section.farms %}
+            {% set group = farm.group %}
             {% set is_open = farm.id == report.selected_farm and group.id == report.selected_group %}
             <a
               class="ration-group {% if is_open %}is-selected{% endif %}"
@@ -287,16 +288,16 @@
               data-farm="{{ farm.id }}"
               data-scope="farm"
               data-tone="{{ group.tone }}"
-              href="{% if is_open %}{{ url_for('feed_dmi') }}#farm-{{ farm.id }}{% else %}{{ url_for('feed_dmi', farm=farm.id, group=group.id) }}#farm-{{ farm.id }}{% endif %}"
+              href="{% if is_open %}{{ url_for('feed_dmi') }}#group-{{ section.id }}{% else %}{{ url_for('feed_dmi', farm=farm.id, group=group.id) }}#group-{{ section.id }}{% endif %}"
               aria-expanded="{{ 'true' if is_open else 'false' }}"
             >
-              {{ dmi_gauge(group) }}
+              {{ dmi_gauge(group, farm.name) }}
               <span class="btn ration-group-action">{% if is_open %}Hide pens{% else %}Show pens{% endif %}</span>
             </a>
           {% endfor %}
         </div>
-        {% for group in farm.groups if farm.id == report.selected_farm and group.id == report.selected_group %}
-          {{ dmi_pens(group, farm) }}
+        {% for farm in section.farms if farm.id == report.selected_farm and farm.group.id == report.selected_group %}
+          {{ dmi_pens(farm.group, farm) }}
         {% endfor %}
       </section>
     {% endfor %}

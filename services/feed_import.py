@@ -1484,6 +1484,44 @@ def _dmi_groups(buckets: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]
     ]
 
 
+def _dmi_group_sections(farms: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One section per group, with a ring for each farm that has that group.
+
+    Farm order stays ALH, BNK, SFR, PRK, COF, then WeaverWood. A farm with
+    no pens in the group is left out of that section.
+    """
+    from services.feed_rations import DISPLAY_ORDER, _GROUP_LABELS
+
+    sections: list[dict[str, Any]] = []
+    for group_id in DISPLAY_ORDER:
+        if group_id == "pre-mixes":
+            continue
+        farm_rings: list[dict[str, Any]] = []
+        for farm in farms:
+            group = next(
+                (item for item in farm.get("groups") or [] if item.get("id") == group_id),
+                None,
+            )
+            if group is None:
+                continue
+            farm_rings.append(
+                {
+                    "id": farm["id"],
+                    "name": farm["name"],
+                    "group": group,
+                }
+            )
+        if farm_rings:
+            sections.append(
+                {
+                    "id": group_id,
+                    "label": _GROUP_LABELS[group_id],
+                    "farms": farm_rings,
+                }
+            )
+    return sections
+
+
 def _dmi_rations_by_pen(db: Session) -> dict[str, list[str]]:
     """Current Feed % ration names for each pen, keyed by pen name."""
     rations: dict[str, list[str]] = {}
@@ -1775,9 +1813,11 @@ def feed_dmi_report(
     number under it is the average of the last 30 days that have a figure.
     December is included when those days are in December. There is no target.
     Headings match Feed %'s, including In Calf Heifers, except there is no
-    Pre-Mixes group. Farm sections use the farm named in the pen (Bank is
-    BNK, CO is COF, Parkes is PRK, SFR is SFR, ALH is ALH). WeaverWood is
-    its own farm. Dorfold pens sit with ALH.
+    Pre-Mixes group. The herd row is one ring per group. Below that, each
+    group is a section with one ring per farm that has the group. Farm
+    rings use the farm named in the pen (Bank is BNK, CO is COF, Parkes is
+    PRK, SFR is SFR, ALH is ALH). WeaverWood is its own farm. Dorfold pens
+    sit with ALH.
     """
     from services.feed_rations import (
         FEED_FARM_OPTIONS,
@@ -1840,6 +1880,7 @@ def feed_dmi_report(
         for farm_code in FEED_FARM_OPTIONS
         if farm_buckets.get(farm_code)
     ]
+    group_sections = _dmi_group_sections(farms)
     farm = next((item for item in farms if item["id"] == selected_farm), None)
     farm_groups = {group["id"] for group in farm["groups"]} if farm else set()
     selected = selected_group if farm and selected_group in farm_groups else None
@@ -1856,6 +1897,7 @@ def feed_dmi_report(
     return {
         "groups": groups,
         "farms": farms,
+        "group_sections": group_sections,
         "selected_group": selected,
         "selected_farm": farm["id"] if selected else None,
         "farm_label": _farm_label([record.farm_name for record in records]),

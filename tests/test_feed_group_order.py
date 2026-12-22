@@ -197,6 +197,14 @@ class FeedGroupOrderTests(unittest.TestCase):
             [group["id"] for group in saved_dmi["groups"]],
             [group_id for group_id in WANTED if group_id != "pre-mixes"],
         )
+        self.assertEqual(
+            [section["id"] for section in saved_dmi["group_sections"]],
+            [group_id for group_id in WANTED if group_id != "pre-mixes"],
+        )
+        milkers = next(
+            section for section in saved_dmi["group_sections"] if section["id"] == "milkers"
+        )
+        self.assertEqual([farm["name"] for farm in milkers["farms"]], ["ALH", "BNK"])
 
         client = dashboard.app.test_client()
         client.post(
