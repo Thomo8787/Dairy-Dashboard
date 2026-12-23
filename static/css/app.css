@@ -1704,7 +1704,11 @@ html.is-pwa .pwa-refresh {
   letter-spacing: 0.01em;
   white-space: nowrap;
   line-height: 1.15;
-  margin-top: 0.2rem;
+  margin: 0 0 0.2rem;
+}
+
+#dairy-semen-widget #dairy-semen-avg {
+  margin-top: 0.28rem;
 }
 
 #sensehub-today-widget .widget-icon {
@@ -1736,7 +1740,7 @@ html.is-pwa .pwa-refresh {
     min-width: 0;
   }
 
-  #dairy-semen-widget .widget-kicker,
+  #dairy-semen-widget .dairy-semen-half .widget-sub,
   #sensehub-today-widget .widget-kicker {
     white-space: normal;
   }

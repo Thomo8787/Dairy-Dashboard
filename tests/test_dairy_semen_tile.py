@@ -171,13 +171,16 @@ class DairySemenBuildTests(unittest.TestCase):
             stored = json.loads(row.value)
         self.assertEqual(saved["count"], 1)
         self.assertIn("expected_heifers", saved)
+        self.assertIn("avg_30d_120", saved)
         self.assertEqual(stored["expected_heifers"], saved["expected_heifers"])
+        self.assertEqual(stored["avg_30d_120"], saved["avg_30d_120"])
         self.assertEqual(stored["snapshot"], "expected-heifers")
 
         with get_session() as db:
             again = stored_dairy_semen(db)
         self.assertEqual(again["count"], saved["count"])
         self.assertEqual(again["expected_heifers"], saved["expected_heifers"])
+        self.assertEqual(again["avg_30d_120"], saved["avg_30d_120"])
 
     def test_old_snapshot_without_heifers_is_rebuilt_once(self):
         recent = _TODAY - dt.timedelta(days=2)
@@ -221,10 +224,15 @@ class DairySemenHomePageTests(unittest.TestCase):
         self.assertIn('class="dairy-semen-split"', tile)
         self.assertIn('id="dairy-semen-count"', tile)
         self.assertIn('id="dairy-semen-heifers"', tile)
+        self.assertIn('id="dairy-semen-avg"', tile)
+        self.assertLess(tile.index(">Dairy Services<"), tile.index('id="dairy-semen-count"'))
+        self.assertLess(tile.index(">Expected heifers<"), tile.index('id="dairy-semen-heifers"'))
         self.assertLess(tile.index('id="dairy-semen-count"'), tile.index('id="dairy-semen-heifers"'))
-        self.assertIn(">Services<", tile)
+        self.assertLess(tile.index('id="dairy-semen-heifers"'), tile.index('id="dairy-semen-avg"'))
+        self.assertIn(">Dairy Services<", tile)
         self.assertIn(">Expected heifers<", tile)
-        self.assertNotIn('id="dairy-semen-avg"', tile)
+        self.assertNotIn("Dairy Semen - 30 Days", tile)
+        self.assertNotIn(">Services<", tile)
 
 
 if __name__ == "__main__":

@@ -38,17 +38,17 @@
           <rect x="57.6" y="7" width="5.4" height="4" rx="0.7" fill="#8e9aa5"/>
         </svg>
       </span>
-      <p class="widget-kicker">Dairy Semen - 30 Days</p>
       <div class="dairy-semen-split">
         <div class="dairy-semen-half">
+          <p class="widget-sub">Dairy Services</p>
           <p class="widget-title" id="dairy-semen-count" title="Dairy semen services in the last 30 days">—</p>
-          <p class="widget-sub">Services</p>
         </div>
         <div class="dairy-semen-half">
-          <p class="widget-title" id="dairy-semen-heifers" title="Cow dairy services times the last 3 months dairy-semen conception rate on cows, plus Lact=0 dairy services times the last 3 months heifer conception rate, times 0.92">—</p>
           <p class="widget-sub">Expected heifers</p>
+          <p class="widget-title" id="dairy-semen-heifers" title="Cow dairy services times the last 3 months dairy-semen conception rate on cows, plus Lact=0 dairy services times the last 3 months heifer conception rate, times 0.92">—</p>
         </div>
       </div>
+      <p class="widget-sub" id="dairy-semen-avg" title="120-day dairy semen ÷ 4 (avg per 30 days)">—</p>
     </a>
     <a href="{% if current_user.perm_sensehub %}{{ url_for('sensehub') }}{% else %}#{% endif %}" class="home-widget home-widget-wide status-loading" id="sensehub-today-widget" aria-label="Animals with a health index of 86 or below">
       <span class="widget-icon" aria-hidden="true">
@@ -651,7 +651,8 @@
   const widget = document.getElementById("dairy-semen-widget");
   const countEl = document.getElementById("dairy-semen-count");
   const heifersEl = document.getElementById("dairy-semen-heifers");
-  if (!widget || !countEl || !heifersEl) return;
+  const avgEl = document.getElementById("dairy-semen-avg");
+  if (!widget || !countEl || !heifersEl || !avgEl) return;
 
   function formatCount(value) {
     if (value == null || value === "") return "—";
@@ -672,6 +673,9 @@
       widget.className = `home-widget home-widget-wide status-${status}`;
       countEl.textContent = formatCount(data.count);
       heifersEl.textContent = formatCount(data.expected_heifers);
+      avgEl.textContent = formatCount(data.avg_30d_120);
+      const avgTone = data.avg_status || "unknown";
+      avgEl.className = `widget-sub tone-${avgTone}`;
       if (data.href) widget.href = data.href;
     } catch (_err) {
       widget.className = "home-widget home-widget-wide status-error";
