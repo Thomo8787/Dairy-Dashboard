@@ -148,10 +148,15 @@ def _compute(db: Session, name: str) -> dict[str, Any]:
 
 
 def _dairy_semen_missing_heifers(payload: dict[str, Any] | None) -> bool:
-    """True when a saved Dairy Semen snapshot has no expected-heifer figure."""
+    """True when a saved Dairy Semen snapshot is missing a tile figure."""
     if not isinstance(payload, dict):
         return True
-    return payload.get("snapshot") != "expected-heifers" or "expected_heifers" not in payload
+    return (
+        payload.get("snapshot") != "expected-heifers-90d"
+        or "expected_heifers" not in payload
+        or "count_90" not in payload
+        or "expected_heifers_90" not in payload
+    )
 
 
 def _ensure(db: Session, name: str) -> dict[str, Any]:
@@ -238,8 +243,9 @@ def stored_cows_in_milk(db: Session) -> dict[str, Any]:
 def stored_dairy_semen(db: Session) -> dict[str, Any]:
     """Dairy Semen figures saved by the herd import.
 
-    A snapshot from before expected heifers is rebuilt once and saved.
-    Opening Home after that only reads what was saved.
+    A snapshot from before expected heifers, or from before the 90-day
+    figures, is rebuilt once and saved. Opening Home after that only
+    reads what was saved.
     """
     found = _read(db, "dairy_semen")
     if found is not None and not _dairy_semen_missing_heifers(found):

@@ -126,6 +126,12 @@ class DairySemenBuildTests(unittest.TestCase):
         self.assertEqual(payload["count"], 3)
         self.assertEqual(payload["cow_services"], 2)
         self.assertEqual(payload["heifer_services"], 1)
+        # Previous 90 days: 4 diagnosed cow dairy services and 3 diagnosed
+        # heifer dairy services. The beef cow and beef heifer stay out of
+        # the dairy-semen counts, matching the 30-day split.
+        self.assertEqual(payload["count_90"], 7)
+        self.assertEqual(payload["cow_services_90"], 4)
+        self.assertEqual(payload["heifer_services_90"], 3)
         self.assertEqual(cow_counts[0], 2)
         self.assertEqual(cow_counts[1], 2)
         self.assertEqual(heifer_counts[0], 3)
@@ -140,7 +146,13 @@ class DairySemenBuildTests(unittest.TestCase):
         )
         # (2*0.5 + 1*0.75) * 0.92 = 1.61, rounds to 2.
         self.assertEqual(payload["expected_heifers"], 2)
-        self.assertEqual(payload["snapshot"], "expected-heifers")
+        self.assertEqual(
+            payload["expected_heifers_90"],
+            _expected_heifers(4, 3, cow_rate, heifer_rate),
+        )
+        # (4*0.5 + 3*0.75) * 0.92 = 3.91, rounds to 4.
+        self.assertEqual(payload["expected_heifers_90"], 4)
+        self.assertEqual(payload["snapshot"], "expected-heifers-90d")
 
     def test_herd_save_stores_expected_heifers_and_home_reads_them(self):
         recent = _TODAY - dt.timedelta(days=3)
@@ -171,15 +183,21 @@ class DairySemenBuildTests(unittest.TestCase):
             stored = json.loads(row.value)
         self.assertEqual(saved["count"], 1)
         self.assertIn("expected_heifers", saved)
+        self.assertIn("count_90", saved)
+        self.assertIn("expected_heifers_90", saved)
         self.assertIn("avg_30d_120", saved)
         self.assertEqual(stored["expected_heifers"], saved["expected_heifers"])
+        self.assertEqual(stored["count_90"], saved["count_90"])
+        self.assertEqual(stored["expected_heifers_90"], saved["expected_heifers_90"])
         self.assertEqual(stored["avg_30d_120"], saved["avg_30d_120"])
-        self.assertEqual(stored["snapshot"], "expected-heifers")
+        self.assertEqual(stored["snapshot"], "expected-heifers-90d")
 
         with get_session() as db:
             again = stored_dairy_semen(db)
         self.assertEqual(again["count"], saved["count"])
         self.assertEqual(again["expected_heifers"], saved["expected_heifers"])
+        self.assertEqual(again["count_90"], saved["count_90"])
+        self.assertEqual(again["expected_heifers_90"], saved["expected_heifers_90"])
         self.assertEqual(again["avg_30d_120"], saved["avg_30d_120"])
 
     def test_old_snapshot_without_heifers_is_rebuilt_once(self):
@@ -197,8 +215,39 @@ class DairySemenBuildTests(unittest.TestCase):
         with get_session() as db:
             payload = stored_dairy_semen(db)
         self.assertEqual(payload["count"], 1)
-        self.assertEqual(payload["snapshot"], "expected-heifers")
+        self.assertEqual(payload["snapshot"], "expected-heifers-90d")
         self.assertIn("expected_heifers", payload)
+        self.assertIn("count_90", payload)
+        self.assertIn("expected_heifers_90", payload)
+
+    def test_snapshot_without_90_day_figures_is_rebuilt_once(self):
+        recent = _TODAY - dt.timedelta(days=2)
+        prior = _TODAY - dt.timedelta(days=50)
+        with get_session() as db:
+            _add_event(db, cow_id="C1", lact=2, event="BRED", day=recent, remark="VOGUE.s")
+            _add_event(db, cow_id="C2", lact=2, event="BRED", day=prior, remark="VOGUE.s")
+            db.add(
+                AppSetting(
+                    key="home.tiles.dairy_semen",
+                    value=json.dumps(
+                        {
+                            "count": 86,
+                            "expected_heifers": 40,
+                            "avg_30d_120": 21,
+                            "status": "unknown",
+                            "snapshot": "expected-heifers",
+                        }
+                    ),
+                    updated_at=dt.datetime.now(dt.timezone.utc),
+                )
+            )
+        conception_report._CACHE.update({"stamp": None, "cube": None})
+        with get_session() as db:
+            payload = stored_dairy_semen(db)
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["count_90"], 1)
+        self.assertEqual(payload["snapshot"], "expected-heifers-90d")
+        self.assertIn("expected_heifers_90", payload)
 
 
 class DairySemenHomePageTests(unittest.TestCase):
@@ -224,15 +273,20 @@ class DairySemenHomePageTests(unittest.TestCase):
         self.assertIn('class="dairy-semen-split"', tile)
         self.assertIn('id="dairy-semen-count"', tile)
         self.assertIn('id="dairy-semen-heifers"', tile)
-        self.assertIn('id="dairy-semen-avg"', tile)
+        self.assertIn('id="dairy-semen-count-90"', tile)
+        self.assertIn('id="dairy-semen-heifers-90"', tile)
+        self.assertLess(tile.index(">Dairy Services - 30 Days<"), tile.index(">Dairy Services<"))
         self.assertLess(tile.index(">Dairy Services<"), tile.index('id="dairy-semen-count"'))
+        self.assertLess(tile.index('id="dairy-semen-count"'), tile.index('id="dairy-semen-count-90"'))
         self.assertLess(tile.index(">Expected heifers<"), tile.index('id="dairy-semen-heifers"'))
-        self.assertLess(tile.index('id="dairy-semen-count"'), tile.index('id="dairy-semen-heifers"'))
-        self.assertLess(tile.index('id="dairy-semen-heifers"'), tile.index('id="dairy-semen-avg"'))
+        self.assertLess(tile.index('id="dairy-semen-heifers"'), tile.index('id="dairy-semen-heifers-90"'))
+        self.assertLess(tile.index('id="dairy-semen-count-90"'), tile.index('id="dairy-semen-heifers"'))
+        self.assertIn(">Dairy Services - 30 Days<", tile)
         self.assertIn(">Dairy Services<", tile)
         self.assertIn(">Expected heifers<", tile)
         self.assertNotIn("Dairy Semen - 30 Days", tile)
         self.assertNotIn(">Services<", tile)
+        self.assertNotIn('id="dairy-semen-avg"', tile)
 
 
 if __name__ == "__main__":

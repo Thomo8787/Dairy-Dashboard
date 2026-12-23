@@ -1667,6 +1667,11 @@ html.is-pwa .pwa-refresh {
   color: #166534;
 }
 
+#dairy-semen-widget,
+#sensehub-today-widget {
+  justify-content: flex-start;
+}
+
 #dairy-semen-widget {
   min-width: 16.5rem;
   padding-left: 0.45rem;
@@ -1675,8 +1680,12 @@ html.is-pwa .pwa-refresh {
 
 #dairy-semen-widget .widget-icon {
   width: 4.2rem;
-  height: 1.35rem;
-  margin-bottom: 0.08rem;
+  height: 1.7rem;
+  margin-bottom: 0.04rem;
+}
+
+#dairy-semen-widget .widget-kicker {
+  white-space: nowrap;
 }
 
 #dairy-semen-widget .dairy-semen-split {
@@ -1691,7 +1700,8 @@ html.is-pwa .pwa-refresh {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  gap: 0.2rem;
   text-align: center;
 }
 
@@ -1704,11 +1714,12 @@ html.is-pwa .pwa-refresh {
   letter-spacing: 0.01em;
   white-space: nowrap;
   line-height: 1.15;
-  margin: 0 0 0.2rem;
+  margin: 0;
 }
 
-#dairy-semen-widget #dairy-semen-avg {
-  margin-top: 0.28rem;
+#dairy-semen-widget .dairy-semen-half .widget-title + .widget-sub {
+  font-size: 0.8rem;
+  line-height: 1;
 }
 
 #sensehub-today-widget .widget-icon {
@@ -1720,6 +1731,18 @@ html.is-pwa .pwa-refresh {
 #sensehub-today-widget .widget-kicker {
   letter-spacing: 0.04em;
   white-space: nowrap;
+}
+
+#sensehub-today-widget .widget-sub {
+  margin: 0;
+}
+
+#sensehub-today-widget .sensehub-today-align {
+  font-size: 0.68rem;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
+  margin: 0;
+  visibility: hidden;
 }
 
 /* Two 9.5rem tiles wrap onto separate lines below about 360px. */
@@ -1740,6 +1763,7 @@ html.is-pwa .pwa-refresh {
     min-width: 0;
   }
 
+  #dairy-semen-widget .widget-kicker,
   #dairy-semen-widget .dairy-semen-half .widget-sub,
   #sensehub-today-widget .widget-kicker {
     white-space: normal;
