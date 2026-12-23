@@ -360,6 +360,120 @@ class FeedRateByDayTests(unittest.TestCase):
         )
         self.assertEqual(report["rations"][0]["rows"][0]["feed_percents"], [101.5, 98.0])
 
+    def test_twice_fed_pen_shows_the_combined_load_total(self):
+        db = SessionLocal()
+        try:
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        group_name="ALH HIGH 1",
+                        cow_count=289,
+                        feed_percent=87.0,
+                        scraped_date=TODAY,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        group_name="ALH HIGH 1",
+                        cow_count=289,
+                        feed_percent=20.0,
+                        scraped_date=TODAY,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        group_name="ALH HIGH 1",
+                        cow_count=None,
+                        feed_percent=86.0,
+                        scraped_date=OLDER,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        group_name="ALH HIGH 1",
+                        cow_count=None,
+                        feed_percent=20.0,
+                        scraped_date=OLDER,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        ration_name="ALH Low milkers",
+                        group_name="ALH SHED 10",
+                        cow_count=270,
+                        feed_percent=89.0,
+                        scraped_date=TODAY,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        ration_name="ALH High milkers",
+                        group_name="ALH SHED 10",
+                        cow_count=270,
+                        feed_percent=13.0,
+                        scraped_date=TODAY,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        ration_name="ALH High milkers",
+                        group_name="ALH HIGH 2",
+                        cow_count=285,
+                        feed_percent=89.0,
+                        scraped_date=TODAY,
+                    )
+                )
+            )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        ration_name="ALH High milkers",
+                        group_name="ALH HIGH 2",
+                        cow_count=285,
+                        feed_percent=20.0,
+                        scraped_date=TODAY,
+                    )
+                )
+            )
+            db.commit()
+            report = feed_rate_by_day_report(db)
+            by_ration = {ration["ration_name"]: ration for ration in report["rations"]}
+            milkers = by_ration["Milkers"]
+            high = next(row for row in milkers["rows"] if row["group_name"] == "ALH HIGH 1")
+            self.assertEqual(high["feed_percents"], [107.0, 106.0])
+            high_milkers = by_ration["ALH High milkers"]
+            shed = next(
+                row for row in high_milkers["rows"] if row["group_name"] == "ALH SHED 10"
+            )
+            self.assertEqual(shed["feed_percents"][0], 13.0)
+            high2 = next(
+                row for row in high_milkers["rows"] if row["group_name"] == "ALH HIGH 2"
+            )
+            self.assertEqual(high2["feed_percents"][0], 109.0)
+            total = high_milkers["rows"][-1]
+            self.assertTrue(total["is_total"])
+            self.assertAlmostEqual(
+                total["feed_percents"][0],
+                (109.0 * 285 + 13.0 * 270) / (285 + 270),
+            )
+            low = by_ration["ALH Low milkers"]
+            low_shed = next(row for row in low["rows"] if row["group_name"] == "ALH SHED 10")
+            self.assertEqual(low_shed["feed_percents"][0], 89.0)
+        finally:
+            db.close()
+
 
 _FACTOR_CHANGE = (
     "Ration factor for Pen {{property}} has changed from "
