@@ -191,6 +191,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
             "close_up_split": "lact-1",
             "close_up_rule": "heifer-edat",
             "technician_protein_match": "calf-dam-fresh",
+            "protein_cutoff": "five-and-under",
             "dairy": {
                 "days_in_close_up_heifers": None,
                 "days_in_close_up_cows": None,
@@ -728,7 +729,7 @@ class CalvingYardAverageTests(unittest.TestCase):
             sections = calving_yard_technician_sections({"calving_yard": tiles})
         dairy = _dairy(tiles)
         by_name = {row["name"]: row for row in dairy["technicians"]}
-        self.assertEqual(by_name["Ann"]["tech_total_protein"], 50.0)
+        self.assertEqual(by_name["Ann"]["tech_total_protein"], 100.0)
         self.assertEqual(by_name["Ann"]["tech_total_protein_avg_30"], 66.7)
         self.assertEqual(by_name["Bea"]["tech_total_protein"], 100.0)
         self.assertIsNone(by_name["Bea"]["tech_total_protein_avg_30"])
@@ -738,7 +739,7 @@ class CalvingYardAverageTests(unittest.TestCase):
             [row["name"] for row in dairy_traits["tech_total_protein"]["rows"]],
             ["Ann", "Bea"],
         )
-        self.assertEqual(dairy_traits["tech_total_protein"]["rows"][0]["value"], 50.0)
+        self.assertEqual(dairy_traits["tech_total_protein"]["rows"][0]["value"], 100.0)
         self.assertEqual(dairy_traits["tech_total_protein"]["rows"][0]["avg_30"], 66.7)
         beef = {row["farm"]: row for row in tiles["beef"]}
         beef_tech = {row["name"]: row for row in beef["ALH"]["technicians"]}
@@ -850,7 +851,7 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(beef["ALH"]["birth_weight"], 50.0)
         self.assertNotIn("BNK", beef)
 
-    def test_total_protein_counts_under_five_and_the_prior_seven_day_average(self):
+    def test_total_protein_counts_five_and_under_and_the_prior_seven_day_average(self):
         def stp(**kwargs):
             values = {
                 "event": "STP",
@@ -896,9 +897,11 @@ class CalvingYardAverageTests(unittest.TestCase):
         with get_session() as db:
             tiles = calving_yard_tiles(db, today=_TODAY)
         dairy = tiles["dairy"]
-        self.assertEqual(dairy["total_protein"], 2)
+        self.assertEqual(dairy["total_protein"], 3)
         self.assertEqual(dairy["total_protein_count_prior"], 4)
         self.assertEqual(dairy["total_protein_avg_7"], 1.0)
+        self.assertIn("5 and under", dairy["total_protein_title"])
+        self.assertIn("5 and under", dairy["total_protein_avg_7_title"])
         beef = {row["farm"]: row for row in tiles["beef"]}
         self.assertEqual(beef["ALH"]["total_protein"], 1)
         self.assertEqual(beef["ALH"]["total_protein_avg_7"], 0)
@@ -2037,6 +2040,45 @@ class CalvingYardAverageTests(unittest.TestCase):
                         "close_up_split": "lact-1",
                         "close_up_rule": "heifer-edat",
                         "technician_protein_match": "calf-dam-fresh",
+                        "protein_cutoff": "five-and-under",
+                    }
+                }
+            )
+        )
+        self.assertTrue(
+            herd_summary_missing_calving_yard(
+                {
+                    "calving_yard": {
+                        "dairy": {
+                            "days_in_close_up_heifers": None,
+                            "days_in_close_up_cows": None,
+                            "calving_ease": None,
+                            "total_protein": None,
+                            "technician_traits": [
+                                {
+                                    "metric": "tech_total_protein",
+                                    "label": "Total Protein",
+                                    "rows": [],
+                                }
+                            ],
+                        },
+                        "beef": [
+                            {
+                                "farm": farm,
+                                "total_protein": None,
+                                "technician_traits": [
+                                    {
+                                        "metric": "tech_total_protein",
+                                        "label": "Total Protein",
+                                        "rows": [],
+                                    }
+                                ],
+                            }
+                            for farm in ("ALH", "COF", "SFR", "PRK")
+                        ],
+                        "close_up_split": "lact-1",
+                        "close_up_rule": "heifer-edat",
+                        "technician_protein_match": "calf-dam-fresh",
                     }
                 }
             )
@@ -2186,7 +2228,7 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn(">Total Protein<", html)
         self.assertIn("last 7 days", html)
         self.assertIn("last 30 days", html)
-        self.assertIn("under 5", html)
+        self.assertIn("5 and under", html)
         self.assertIn("90 days before that", html)
         self.assertIn('href="/?screen=calving-yard"', html)
         self.assertIn("calving-yard-technicians-page", html)
@@ -2392,6 +2434,10 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertEqual(
             summary["calving_yard"]["technician_protein_match"],
             "calf-dam-fresh",
+        )
+        self.assertEqual(
+            summary["calving_yard"]["protein_cutoff"],
+            "five-and-under",
         )
         self.assertEqual(
             [row["farm"] for row in summary["calving_yard"]["beef"]],

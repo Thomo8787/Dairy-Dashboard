@@ -38,8 +38,8 @@ average over the 90 days before that. A blank EASE is left out.
 
 Total Protein uses the same DairyComp STP calf events and protein
 value as Events → Total Protein. The main figure is the count of
-animals with total protein under 5 in the last 7 days. The figure
-underneath is the under-5 count in the 28 days before those 7 days,
+animals with total protein 5 and under in the last 7 days. The figure
+underneath is the 5-and-under count in the 28 days before those 7 days,
 divided by 4.
 
 Technician figures match the dam on the birth to the FRESH event for
@@ -53,7 +53,7 @@ Events → Total Protein: calves (LACT 0), age 0–7 days, and the protein
 value already read from the event. Each test is traced from the calf
 to its birth, then to the dam on that birth, then to the dam's FRESH
 on the calf's birth date. The technician is the one on that fresh.
-The main figure is the percent of those calves under 5 in the last
+The main figure is the percent of those calves 5 and under in the last
 30 days. The figure underneath is that same share over the 90 days
 before that, which is the 30-day average for those 90 days. A test
 with no protein value is left out.
@@ -98,7 +98,7 @@ _HISTORY_DAYS = 30
 _EASE_RECENT_DAYS = 30
 _EASE_PRIOR_DAYS = 90
 _PROTEIN_PRIOR_DAYS = 28
-_PROTEIN_UNDER = 5.0
+_PROTEIN_FIVE_AND_UNDER = 5.0
 _PEN_EVENTS = ("FRESH", "MOVE", "TOCLOSE", "DRY")
 _CLOSE_UP_HEIFERS = "days_in_close_up_heifers"
 _CLOSE_UP_COWS = "days_in_close_up_cows"
@@ -108,6 +108,8 @@ _CLOSE_UP_SPLIT = "lact-1"
 _CLOSE_UP_RULE = "heifer-edat"
 # Saved snapshots from the exact STP birth-date join are filled once.
 _TECH_PROTEIN_MATCH = "calf-dam-fresh"
+# Saved snapshots from the previous Total Protein cutoff are filled once.
+_PROTEIN_CUTOFF = "five-and-under"
 _HEIFER_MAX_DAYS = 40
 # Close-up pens whose stay is counted as one spell. ALH and BNK keep
 # the last-pen rule.
@@ -163,6 +165,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
         or yard.get("close_up_split") != _CLOSE_UP_SPLIT
         or yard.get("close_up_rule") != _CLOSE_UP_RULE
         or yard.get("technician_protein_match") != _TECH_PROTEIN_MATCH
+        or yard.get("protein_cutoff") != _PROTEIN_CUTOFF
         or not _traits_have_total_protein(dairy.get("technician_traits"))
     ):
         return True
@@ -726,14 +729,14 @@ def _stp_in_section(row: CowEvent, section: str) -> bool:
     return breed == STP_BREED_BEEF and calf_tile_farm(farm) == section
 
 
-def _stp_under_five(row: CowEvent) -> bool:
+def _stp_five_and_under(row: CowEvent) -> bool:
     if row.lact != 0 or row.bdat is None or row.event_date is None:
         return False
     age_days = (row.event_date - row.bdat).days
     if age_days < 0 or age_days > STP_MAX_AGE_DAYS:
         return False
     protein = _parse_protein_value(row.remark, row.r, row.t)
-    return protein is not None and protein < _PROTEIN_UNDER
+    return protein is not None and protein <= _PROTEIN_FIVE_AND_UNDER
 
 
 def _protein_count(
@@ -747,7 +750,7 @@ def _protein_count(
         day = row.event_date
         if day is None or not (start <= day <= end):
             continue
-        if not _stp_in_section(row, section) or not _stp_under_five(row):
+        if not _stp_in_section(row, section) or not _stp_five_and_under(row):
             continue
         animals.add(_stp_animal_key(row))
     return len(animals)
@@ -769,11 +772,11 @@ def _protein_tile(
     return {
         _PROTEIN: recent,
         f"{_PROTEIN}_title": (
-            f"{recent} {noun} with total protein under 5 in the last 7 days."
+            f"{recent} {noun} with total protein 5 and under in the last 7 days."
         ),
         _PROTEIN_AVG: average,
         f"{_PROTEIN_AVG}_title": (
-            f"{prior} {prior_noun} with total protein under 5 in the 28 days "
+            f"{prior} {prior_noun} with total protein 5 and under in the 28 days "
             f"before the last 7 days, divided by 4 ({average:g})."
         ),
         f"{_PROTEIN}_count_prior": prior,
@@ -841,7 +844,7 @@ def _tech_protein_tile(
     def filled(pct: float, count: int, window: str) -> str:
         noun = "calf" if count == 1 else "calves"
         return (
-            f"{pct:g}% of the {count} {noun} matched to {name} were under 5 "
+            f"{pct:g}% of the {count} {noun} matched to {name} were 5 and under "
             f"total protein {window}. A test with no protein value is left out."
         )
 
@@ -919,7 +922,9 @@ def _protein_by_section(
         name = _technician_name(fresh.technician, aliases)
         if not name:
             continue
-        found[section][name].append((day, 1.0 if value < _PROTEIN_UNDER else 0.0))
+        found[section][name].append(
+            (day, 1.0 if value <= _PROTEIN_FIVE_AND_UNDER else 0.0)
+        )
     return found
 
 
@@ -1330,6 +1335,7 @@ def calving_yard_tiles(
         "close_up_split": _CLOSE_UP_SPLIT,
         "close_up_rule": _CLOSE_UP_RULE,
         "technician_protein_match": _TECH_PROTEIN_MATCH,
+        "protein_cutoff": _PROTEIN_CUTOFF,
     }
 
 

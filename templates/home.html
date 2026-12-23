@@ -631,8 +631,8 @@
       </a>
       <a href="{{ url_for('events_total_protein') }}" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="total_protein" data-neutral="1" aria-label="{{ prefix }}Total Protein">
         <p class="widget-kicker">Total Protein</p>
-        <p class="widget-title" title="Calves with total protein under 5 in the last 7 days.">—</p>
-        <p class="widget-sub" title="Under-5 count in the 28 days before the last 7 days, divided by 4.">—</p>
+        <p class="widget-title" title="Calves with total protein 5 and under in the last 7 days.">—</p>
+        <p class="widget-sub" title="5-and-under count in the 28 days before the last 7 days, divided by 4.">—</p>
       </a>
     </div>
     {% endmacro %}
