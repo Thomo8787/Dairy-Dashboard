@@ -2240,9 +2240,10 @@ class FeedRationGroupingTests(unittest.TestCase):
         herd = {group["id"]: group for group in report["groups"]}
         self.assertEqual(
             [group["id"] for group in report["groups"]],
-            ["milkers", "dry-cows", "pre-mixes", "other"],
+            ["milkers", "dry-cows", "other"],
         )
         self.assertNotIn("fresh", herd)
+        self.assertNotIn("pre-mixes", herd)
         self.assertEqual(herd["dry-cows"]["label"], "DRY COWS")
         self.assertEqual(
             [pen["name"] for pen in herd["dry-cows"]["pens"]],
@@ -2250,14 +2251,9 @@ class FeedRationGroupingTests(unittest.TestCase):
         )
         self.assertEqual(herd["dry-cows"]["pen_count"], 2)
         self.assertEqual(herd["dry-cows"]["cow_count"], 18)
-        self.assertEqual(
-            [pen["name"] for pen in herd["pre-mixes"]["pens"]],
-            ["ALH Premix", "ALH Pre-mix"],
-        )
-        self.assertEqual(herd["pre-mixes"]["label"], "PRE-MIXES")
-        self.assertEqual(herd["pre-mixes"]["pen_count"], 2)
-        self.assertEqual(herd["pre-mixes"]["cow_count"], 0)
-        self.assertAlmostEqual(herd["pre-mixes"]["feed_percent"], (4 * 100.0 + 1000 * 50.0) / 1004)
+        shown_pens = [pen["name"] for group in report["groups"] for pen in group["pens"]]
+        self.assertNotIn("ALH Premix", shown_pens)
+        self.assertNotIn("ALH Pre-mix", shown_pens)
         self.assertEqual(
             sum(group["cow_count"] for group in report["groups"]),
             70 + 18 + 8,
@@ -2280,12 +2276,10 @@ class FeedRationGroupingTests(unittest.TestCase):
             [pen["name"] for pen in alh["dry-cows"]["pens"]],
             ["ALH Close Drys", "ALH Far Dome"],
         )
-        self.assertEqual(
-            [pen["name"] for pen in alh["pre-mixes"]["pens"]],
-            ["ALH Premix", "ALH Pre-mix"],
-        )
-        self.assertEqual(alh["pre-mixes"]["cow_count"], 0)
-        self.assertAlmostEqual(alh["pre-mixes"]["feed_percent"], (4 * 100.0 + 1000 * 50.0) / 1004)
+        self.assertNotIn("pre-mixes", alh)
+        alh_pens = [pen["name"] for group in alh.values() for pen in group["pens"]]
+        self.assertNotIn("ALH Premix", alh_pens)
+        self.assertNotIn("ALH Pre-mix", alh_pens)
         self.assertEqual(
             [pen["name"] for pen in alh["milkers"]["pens"]],
             ["ALH FRESH", "ALH Low milkers"],
@@ -2327,6 +2321,7 @@ class FeedRationGroupingTests(unittest.TestCase):
                 )
             db.commit()
             report = feed_rations_report(db, selected_group="pre-mixes", selected_farm="ALH")
+            open_milkers = feed_rations_report(db, selected_group="milkers", selected_farm="ALH")
         finally:
             db.close()
 
@@ -2342,11 +2337,10 @@ class FeedRationGroupingTests(unittest.TestCase):
             ["ALH Far Yokes", "ALH Near Dome"],
         )
         self.assertEqual(herd["dry-cows"]["cow_count"], 16)
-        self.assertEqual(
-            [pen["name"] for pen in herd["pre-mixes"]["pens"]],
-            ["ALH Premix Fresh", "Caustic Wheat SFR"],
-        )
-        self.assertEqual(herd["pre-mixes"]["cow_count"], 0)
+        self.assertNotIn("pre-mixes", herd)
+        shown_pens = [pen["name"] for group in report["groups"] for pen in group["pens"]]
+        self.assertNotIn("ALH Premix Fresh", shown_pens)
+        self.assertNotIn("Caustic Wheat SFR", shown_pens)
         self.assertEqual(
             [pen["name"] for pen in herd["other"]["pens"]],
             ["ALH straw yard"],
@@ -2355,26 +2349,21 @@ class FeedRationGroupingTests(unittest.TestCase):
 
         by_farm = {farm["id"]: farm for farm in report["farms"]}
         alh = {group["id"]: group for group in by_farm["ALH"]["groups"]}
-        sfr = {group["id"]: group for group in by_farm["SFR"]["groups"]}
         self.assertEqual(
             [pen["name"] for pen in alh["milkers"]["pens"]],
             ["ALH EAST 1", "ALH FRESH", "ALH straw yard"],
         )
-        self.assertEqual(
-            [pen["name"] for pen in alh["pre-mixes"]["pens"]],
-            ["ALH Premix Fresh"],
-        )
-        self.assertEqual(alh["pre-mixes"]["cow_count"], 0)
+        self.assertNotIn("pre-mixes", alh)
         self.assertEqual(
             [pen["name"] for pen in alh["dry-cows"]["pens"]],
             ["ALH Far Yokes", "ALH Near Dome"],
         )
         self.assertEqual([pen["name"] for pen in alh["other"]["pens"]], ["ALH straw yard"])
-        self.assertEqual(list(sfr), ["pre-mixes"])
-        self.assertEqual([pen["name"] for pen in sfr["pre-mixes"]["pens"]], ["Caustic Wheat SFR"])
-        self.assertEqual(sfr["pre-mixes"]["cow_count"], 0)
-        self.assertEqual(report["selected_farm"], "ALH")
-        self.assertEqual(report["selected_group"], "pre-mixes")
+        self.assertNotIn("SFR", by_farm)
+        self.assertIsNone(report["selected_farm"])
+        self.assertIsNone(report["selected_group"])
+        self.assertEqual(open_milkers["selected_farm"], "ALH")
+        self.assertEqual(open_milkers["selected_group"], "milkers")
 
     def test_two_feeds_for_one_pen_become_one_output(self):
         init_db()
@@ -2450,14 +2439,9 @@ class FeedRationGroupingTests(unittest.TestCase):
             (106 * 40 + 100 * 30 + 100 * 22 + 100 * 18 + 99 * 15) / (40 + 30 + 22 + 18 + 15),
         )
 
-        premix = herd["pre-mixes"]
-        self.assertEqual(premix["pen_count"], 1)
-        self.assertEqual(premix["cow_count"], 0)
-        self.assertEqual(len(premix["pens"]), 1)
-        self.assertEqual(premix["pens"][0]["name"], "ALH Premix")
-        self.assertEqual(premix["pens"][0]["cow_count"], 100)
-        self.assertAlmostEqual(premix["pens"][0]["feed_percent"], 100.0)
-        self.assertAlmostEqual(premix["feed_percent"], 100.0)
+        self.assertNotIn("pre-mixes", herd)
+        shown_pens = [pen["name"] for group in report["groups"] for pen in group["pens"]]
+        self.assertNotIn("ALH Premix", shown_pens)
 
         alh = {group["id"]: group for group in report["farms"][0]["groups"]}
         self.assertEqual(alh["milkers"]["pen_count"], 5)
@@ -2466,6 +2450,7 @@ class FeedRationGroupingTests(unittest.TestCase):
             [pen["name"] for pen in alh["milkers"]["pens"]],
             list(by_name),
         )
+        self.assertNotIn("pre-mixes", alh)
 
     def test_premix_and_close_dry_heifers_leave_youngstock(self):
         self.assertEqual(classify_ration("SFR Premix Heifer", "SFR Premix Heifer"), "pre-mixes")
@@ -2533,11 +2518,14 @@ class FeedRationGroupingTests(unittest.TestCase):
         sfr = {group["id"]: group for group in by_farm["SFR"]["groups"]}
         alh = {group["id"]: group for group in by_farm["ALH"]["groups"]}
         bnk = {group["id"]: group for group in by_farm["BNK"]["groups"]}
-        self.assertEqual([pen["name"] for pen in sfr["pre-mixes"]["pens"]], ["SFR Premix Heifer"])
+        self.assertNotIn("pre-mixes", sfr)
+        self.assertNotIn("SFR Premix Heifer", [pen["name"] for group in sfr.values() for pen in group["pens"]])
+        self.assertEqual([pen["name"] for pen in sfr["milkers"]["pens"]], ["SFR Sand pen"])
         self.assertNotIn("youngstock", sfr)
-        self.assertEqual(
-            [pen["name"] for pen in alh["pre-mixes"]["pens"]],
-            ["ALH Premix Close Dry Heifers"],
+        self.assertNotIn("pre-mixes", alh)
+        self.assertNotIn(
+            "ALH Premix Close Dry Heifers",
+            [pen["name"] for group in alh.values() for pen in group["pens"]],
         )
         self.assertEqual(alh["in-calf-heifers"]["label"], "IN CALF HEIFERS")
         self.assertEqual(
@@ -2546,7 +2534,11 @@ class FeedRationGroupingTests(unittest.TestCase):
         )
         self.assertEqual([pen["name"] for pen in alh["youngstock"]["pens"]], ["ALH Calf shed"])
         self.assertEqual([pen["name"] for pen in alh["dry-cows"]["pens"]], ["ALH Far Yokes"])
-        self.assertEqual([pen["name"] for pen in bnk["pre-mixes"]["pens"]], ["BNK Premix Heifer"])
+        self.assertNotIn("pre-mixes", bnk)
+        self.assertNotIn(
+            "BNK Premix Heifer",
+            [pen["name"] for group in bnk.values() for pen in group["pens"]],
+        )
         self.assertEqual(
             [pen["name"] for pen in bnk["in-calf-heifers"]["pens"]],
             ["BNK Close pen"],

@@ -44,7 +44,6 @@ WANTED = [
     "in-calf-heifers",
     "bulling-heifer",
     "youngstock",
-    "pre-mixes",
     "other",
 ]
 
@@ -124,6 +123,7 @@ class FeedGroupOrderTests(unittest.TestCase):
             "in-calf-heifers",
         )
         self.assertNotIn("pregnant-heifer", DISPLAY_ORDER)
+        self.assertIn("pre-mixes", DISPLAY_ORDER)
         self.assertEqual(
             [group_id for group_id in DISPLAY_ORDER if group_id in WANTED],
             WANTED,
@@ -142,6 +142,7 @@ class FeedGroupOrderTests(unittest.TestCase):
             [group["id"] for group in rations["groups"]],
             WANTED,
         )
+        self.assertNotIn("pre-mixes", [group["id"] for group in rations["groups"]])
         self.assertNotIn("pregnant-heifer", [group["id"] for group in rations["groups"]])
         in_calf = next(group for group in rations["groups"] if group["id"] == "in-calf-heifers")
         self.assertEqual(in_calf["label"], "IN CALF HEIFERS")
@@ -171,7 +172,7 @@ class FeedGroupOrderTests(unittest.TestCase):
             ["ALH Near Yokee", "ALH Pregnant heifer shed"],
         )
 
-        dmi_wanted = [group_id for group_id in WANTED if group_id != "pre-mixes"]
+        dmi_wanted = list(WANTED)
         self.assertEqual([group["id"] for group in dmi["groups"]], dmi_wanted)
         self.assertNotIn("pre-mixes", [group["id"] for group in dmi["groups"]])
         self.assertNotIn("pregnant-heifer", [group["id"] for group in dmi["groups"]])
@@ -195,11 +196,11 @@ class FeedGroupOrderTests(unittest.TestCase):
         self.assertEqual([group["id"] for group in saved["groups"]], WANTED)
         self.assertEqual(
             [group["id"] for group in saved_dmi["groups"]],
-            [group_id for group_id in WANTED if group_id != "pre-mixes"],
+            WANTED,
         )
         self.assertEqual(
             [section["id"] for section in saved_dmi["group_sections"]],
-            [group_id for group_id in WANTED if group_id != "pre-mixes"],
+            WANTED,
         )
         milkers = next(
             section for section in saved_dmi["group_sections"] if section["id"] == "milkers"
@@ -219,7 +220,7 @@ class FeedGroupOrderTests(unittest.TestCase):
         self.assertIn("IN CALF HEIFERS", dmi)
         ration_positions = [rations.index(f'data-group="{group_id}"') for group_id in WANTED]
         self.assertEqual(ration_positions, sorted(ration_positions))
-        dmi_wanted = [group_id for group_id in WANTED if group_id != "pre-mixes"]
-        dmi_positions = [dmi.index(f'data-group="{group_id}"') for group_id in dmi_wanted]
+        self.assertNotIn('data-group="pre-mixes"', rations)
+        dmi_positions = [dmi.index(f'data-group="{group_id}"') for group_id in WANTED]
         self.assertEqual(dmi_positions, sorted(dmi_positions))
         self.assertNotIn('data-group="pre-mixes"', dmi)

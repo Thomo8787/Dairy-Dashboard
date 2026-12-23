@@ -1002,15 +1002,28 @@ def _selected_usage_farm(farm: str | None, farms: list[str]) -> str | None:
     return None
 
 
+def _feed_percent_table_records(records: list[Any]) -> list[Any]:
+    """Drop Pre-Mixes pens from Table by Ration and Table by Day."""
+    from services.feed_rations import feed_percent_pen_is_premix
+
+    return [
+        record
+        for record in records
+        if not feed_percent_pen_is_premix(record.ration_name, record.group_name)
+    ]
+
+
 def feed_rate_report(db: Session) -> dict[str, Any]:
-    records = list(
-        db.scalars(
-            select(FeedRateRecord).order_by(
-                FeedRateRecord.farm_name,
-                FeedRateRecord.ration_name,
-                FeedRateRecord.group_name,
-            )
-        ).all()
+    records = _feed_percent_table_records(
+        list(
+            db.scalars(
+                select(FeedRateRecord).order_by(
+                    FeedRateRecord.farm_name,
+                    FeedRateRecord.ration_name,
+                    FeedRateRecord.group_name,
+                )
+            ).all()
+        )
     )
     grouped: dict[tuple[str, str], list[FeedRateRecord]] = {}
     for record in records:
@@ -1232,20 +1245,22 @@ def feed_rate_by_day_report(
     keep_feed_rate_day(db)
     drop_feed_rate_days_outside_window(db, today=on_date)
     window_start, window_end = two_full_months_plus_current_bounds(on_date)
-    records = list(
-        db.scalars(
-            select(FeedRateDayRecord)
-            .where(
-                FeedRateDayRecord.scraped_date >= window_start,
-                FeedRateDayRecord.scraped_date <= window_end,
-            )
-            .order_by(
-                FeedRateDayRecord.farm_name,
-                FeedRateDayRecord.ration_name,
-                FeedRateDayRecord.group_name,
-                FeedRateDayRecord.scraped_date,
-            )
-        ).all()
+    records = _feed_percent_table_records(
+        list(
+            db.scalars(
+                select(FeedRateDayRecord)
+                .where(
+                    FeedRateDayRecord.scraped_date >= window_start,
+                    FeedRateDayRecord.scraped_date <= window_end,
+                )
+                .order_by(
+                    FeedRateDayRecord.farm_name,
+                    FeedRateDayRecord.ration_name,
+                    FeedRateDayRecord.group_name,
+                    FeedRateDayRecord.scraped_date,
+                )
+            ).all()
+        )
     )
     dates = sorted({record.scraped_date for record in records}, reverse=True)
     grouped: dict[tuple[str, str], list[FeedRateDayRecord]] = {}
