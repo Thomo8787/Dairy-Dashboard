@@ -151,6 +151,19 @@ class CalvesDueReportTests(unittest.TestCase):
             "Holstein Heifers",
         )
 
+    def test_hol_heifers_filter_counts_the_heifer_share(self):
+        report = self._report(breeds=["Hol Heifers"])
+        self.assertEqual(report["grand_total"]["total"], 92)
+        self.assertEqual(
+            report["farm_breed_summary"]["breeds"][0]["breed"],
+            "Holstein Heifers",
+        )
+
+    def test_hol_bulls_filter_counts_the_remaining_share(self):
+        report = self._report(breeds=["Hol Bulls"])
+        self.assertEqual(report["grand_total"]["total"], 8)
+        self.assertEqual(report["farm_breed_summary"]["breeds"][0]["breed"], "Holst Bulls")
+
     def test_holstein_filter_counts_heifers_on_graph_table_and_summary(self):
         report = self._report(breeds=["Holstein Heifers"])
         self.assertEqual(report["grand_total"]["ALH"], 46)
@@ -241,7 +254,8 @@ class CalvesDuePageTests(unittest.TestCase):
 
     def test_breed_buttons_use_short_heifer_label_and_stay_side_by_side(self):
         html = self.client.get("/stock-inventory/calves-due").get_data(as_text=True)
-        self.assertIn('breed === "Holstein Heifers" ? "Holstein Hfrs" : breed', html)
+        self.assertIn('if (breed === "Holstein Heifers") return "Hol Heifers";', html)
+        self.assertIn('if (breed === "Holst Bulls") return "Hol Bulls";', html)
         self.assertIn("grid-template-columns: repeat(2, 1fr);", html)
         self.assertIn('button.textContent = "Select all"', html)
         self.assertIn("selectOnlyBreed", html)

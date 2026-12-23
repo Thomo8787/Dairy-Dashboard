@@ -620,9 +620,15 @@
 
     function applyBreedSlicersFromUrl() {
       if (!REQUESTED_BREEDS.length) return;
-      const wanted = new Set(REQUESTED_BREEDS.map(breed => (
-        breed === "Holstein Hfrs" || breed === "Holstein" ? "Holstein Heifers" : breed
-      )));
+      const wanted = new Set(REQUESTED_BREEDS.map(breed => {
+        if (breed === "Holstein Hfrs" || breed === "Holstein" || breed === "Hol Heifers") {
+          return "Holstein Heifers";
+        }
+        if (breed === "Hol Bulls" || breed === "Holst Bull") {
+          return "Holst Bulls";
+        }
+        return breed;
+      }));
       document.querySelectorAll(".breed-slicer .slicer-btn").forEach(btn => {
         const on = wanted.has(btn.dataset.value);
         btn.classList.toggle("selected", on);
@@ -653,7 +659,9 @@
     }
 
     function breedButtonLabel(breed) {
-      return breed === "Holstein Heifers" ? "Holstein Hfrs" : breed;
+      if (breed === "Holstein Heifers") return "Hol Heifers";
+      if (breed === "Holst Bulls") return "Hol Bulls";
+      return breed;
     }
 
     function breedColorIndex(breed) {
