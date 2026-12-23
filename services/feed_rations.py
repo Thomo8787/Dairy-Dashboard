@@ -11,7 +11,8 @@ output, the two feed shares added together, and counts that pen's cows
 once. Feedlync files every pen under one farm header, so a farm gauge
 reads the farm from the pen name: Bank is BNK, CO is COF, Parkes is PRK,
 SFR is SFR, and ALH is ALH. A WeaverWood pen, ration, or Feedlync farm
-is WeaverWood. A Dorfold pen, ration, or Feedlync farm is ALH.
+is WeaverWood. WW in Feedlync is WeaverWood, including names such as WW1.
+A Dorfold pen, ration, or Feedlync farm is ALH.
 """
 
 from __future__ import annotations
@@ -440,13 +441,22 @@ def _compact_name(value: str | None) -> str:
     return _normalise(value).replace(" ", "")
 
 
+def _word_is_weaverwood_code(word: str) -> bool:
+    """WW, WWF, or WW followed by digits, as in WW1."""
+    if word in {"ww", "wwf"}:
+        return True
+    return word.startswith("ww") and word[2:].isdigit()
+
+
 def name_is_weaverwood(value: str | None) -> bool:
-    """WeaverWood Farm on the dashboard, Weaverwood in the land title, or WWF."""
+    """WeaverWood Farm, Weaverwood, WWF, or WW, including WW1."""
     text = _normalise(value)
     if not text:
         return False
     compact = text.replace(" ", "")
-    return "weaverwood" in compact or _contains(text, "wwf")
+    if "weaverwood" in compact:
+        return True
+    return any(_word_is_weaverwood_code(word) for word in text.split())
 
 
 def name_is_dorfold(value: str | None) -> bool:
@@ -469,8 +479,9 @@ def feed_farm_code(
     """Farm for Feed %'s and Dry Matter Intake.
 
     An existing herd token on the pen still wins, so ALH Calf shed stays
-    ALH. Otherwise WeaverWood is its own farm and Dorfold is ALH. The
-    Feedlync farm name is used when the pen itself does not name a farm.
+    ALH. Otherwise WeaverWood is its own farm and Dorfold is ALH. WW,
+    including WW1, is WeaverWood. The Feedlync farm name is used when the
+    pen itself does not name a farm.
     """
     existing = farm_code_from_pen(pen_name)
     if existing:

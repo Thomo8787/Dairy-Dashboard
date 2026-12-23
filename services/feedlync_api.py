@@ -135,8 +135,13 @@ def _compact_farm_name(name: str | None) -> str:
 
 def _is_weaverwood_farm(name: str | None) -> bool:
     compact = _compact_farm_name(name)
-    words = (name or "").casefold().replace("-", " ").split()
-    return "weaverwood" in compact or "wwf" in words
+    words = (name or "").casefold().replace("-", " ").replace("_", " ").split()
+    if "weaverwood" in compact:
+        return True
+    return any(
+        word in {"ww", "wwf"} or (word.startswith("ww") and word[2:].isdigit())
+        for word in words
+    )
 
 
 def _is_dorfold_farm(name: str | None) -> bool:

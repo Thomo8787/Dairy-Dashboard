@@ -1816,8 +1816,8 @@ def feed_dmi_report(
     Pre-Mixes group. The herd row is one ring per group. Below that, each
     group is a section with one ring per farm that has the group. Farm
     rings use the farm named in the pen (Bank is BNK, CO is COF, Parkes is
-    PRK, SFR is SFR, ALH is ALH). WeaverWood is its own farm. Dorfold pens
-    sit with ALH.
+    PRK, SFR is SFR, ALH is ALH). WeaverWood is its own farm. WW, including
+    WW1, is WeaverWood. Dorfold pens sit with ALH.
     """
     from services.feed_rations import (
         FEED_FARM_OPTIONS,
@@ -1909,4 +1909,5 @@ def feed_dmi_report(
         "source": "Feedlync Intake",
         "charts": _dmi_charts(db, today=on_date, rations_by_pen=rations_by_pen),
         "chart_month_label": dmi_chart_window(on_date)[0].strftime("%B %Y"),
+        "ww_names_are_weaverwood": True,
     }

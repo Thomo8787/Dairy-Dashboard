@@ -240,6 +240,8 @@ def _saved_dmi_needs_refresh(report: dict[str, Any] | None) -> bool:
         return True
     if report.get("farms") and not report.get("group_sections"):
         return True
+    if not report.get("ww_names_are_weaverwood"):
+        return True
     return False
 
 
