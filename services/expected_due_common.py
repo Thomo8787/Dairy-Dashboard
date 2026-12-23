@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from sqlalchemy import func, select
@@ -10,6 +11,11 @@ from sqlalchemy.orm import Session
 
 from services.database import HerdInventory
 from services.farms import HERD_FARM_OPTIONS
+
+HOLSTEIN_BREED = "Holstein"
+HOLST_BULL_BREED = "Holst Bull"
+# Sexed Holstein calves are heifers 92% of the time. Holst Bull is the rest.
+_HOLSTEIN_HEIFER_SHARE = Decimal("0.92")
 
 
 def normalize_farms(farms: list[str] | None) -> list[str]:
@@ -148,6 +154,65 @@ def _get_breed_options(
     return [str(row[0]) for row in rows if row[0]]
 
 
+def holstein_heifer_count(count: int) -> int:
+    if count <= 0:
+        return 0
+    value = Decimal(int(count)) * _HOLSTEIN_HEIFER_SHARE
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def holstein_bull_count(count: int) -> int:
+    total = int(count)
+    if total <= 0:
+        return 0
+    return total - holstein_heifer_count(total)
+
+
+def breed_options_with_holst_bull(options: list[str]) -> list[str]:
+    if HOLSTEIN_BREED not in options or HOLST_BULL_BREED in options:
+        return list(options)
+    out: list[str] = []
+    for breed in options:
+        out.append(breed)
+        if breed == HOLSTEIN_BREED:
+            out.append(HOLST_BULL_BREED)
+    return out
+
+
+def lsbrd_values_for_breed_filter(breeds: list[str] | None) -> list[str] | None:
+    if not breeds:
+        return None
+    values: list[str] = []
+    seen: set[str] = set()
+    for breed in breeds:
+        mapped = HOLSTEIN_BREED if breed == HOLST_BULL_BREED else breed
+        if mapped not in seen:
+            seen.add(mapped)
+            values.append(mapped)
+    return values
+
+
+def display_breed_counts(
+    lsbrd: str | None,
+    count: int,
+    selected: set[str] | None,
+    *,
+    split_holstein_sex: bool,
+) -> list[tuple[str, int]]:
+    breed = str(lsbrd) if lsbrd else "Unknown"
+    total = int(count)
+    if split_holstein_sex and breed == HOLSTEIN_BREED:
+        parts = [
+            (HOLSTEIN_BREED, holstein_heifer_count(total)),
+            (HOLST_BULL_BREED, holstein_bull_count(total)),
+        ]
+    else:
+        parts = [(breed, total)]
+    if selected is None:
+        return parts
+    return [(name, value) for name, value in parts if name in selected]
+
+
 def _build_farm_breed_summary(
     db: Session,
     *,
@@ -249,6 +314,66 @@ def _empty_farm_breed_summary() -> dict[str, Any]:
     }
 
 
+def _farm_breed_summary_from_counts(
+    farm_pivot: dict[str, dict[str, int]],
+    *,
+    selected_farms: list[str],
+    month_count: int,
+) -> dict[str, Any]:
+    def avg(total: int) -> float:
+        return round(total / month_count, 1) if month_count else 0.0
+
+    farm_sections: list[dict[str, Any]] = []
+    grand_total = 0
+    for farm in selected_farms:
+        breed_counts = farm_pivot.get(farm, {})
+        breed_list: list[dict[str, Any]] = []
+        farm_total = 0
+        for breed in sorted(breed_counts.keys()):
+            total = breed_counts[breed]
+            farm_total += total
+            breed_list.append(
+                {
+                    "breed": breed,
+                    "total": total,
+                    "average_per_month": avg(total),
+                }
+            )
+        grand_total += farm_total
+        farm_sections.append(
+            {
+                "farm": farm,
+                "breeds": breed_list,
+                "total": farm_total,
+                "average_per_month": avg(farm_total),
+            }
+        )
+
+    breed_totals: dict[str, int] = {}
+    for farm in selected_farms:
+        for breed, count in farm_pivot.get(farm, {}).items():
+            breed_totals[breed] = breed_totals.get(breed, 0) + count
+
+    combined_breeds: list[dict[str, Any]] = []
+    for breed in sorted(breed_totals.keys()):
+        total = breed_totals[breed]
+        combined_breeds.append(
+            {
+                "breed": breed,
+                "total": total,
+                "average_per_month": avg(total),
+            }
+        )
+
+    return {
+        "month_count": month_count,
+        "farms": farm_sections,
+        "breeds": combined_breeds,
+        "total": grand_total,
+        "average_per_month": avg(grand_total),
+    }
+
+
 def _zero_fill_rows(
     pivot: dict[tuple[int, str], dict[str, int]],
     due_from: dt.date,
@@ -285,9 +410,22 @@ def build_expected_due_report(
     include_breed_options: bool = False,
     include_farm_breed_summary: bool = False,
     rc_values: tuple[int, ...] | None = None,
+    split_holstein_sex: bool = False,
 ) -> dict[str, Any]:
     selected_farms = normalize_farms(farms)
     latest_import = db.scalar(select(func.max(HerdInventory.import_timestamp)))
+    selected_breeds = set(breeds) if breeds else None
+    query_breeds = (
+        lsbrd_values_for_breed_filter(breeds) if split_holstein_sex else breeds
+    )
+
+    def breed_options() -> list[str]:
+        options = _get_breed_options(
+            db, category, selected_farms, rc_values=rc_values
+        )
+        if split_holstein_sex:
+            return breed_options_with_holst_bull(options)
+        return options
 
     empty_result: dict[str, Any] = {
         "rows": [],
@@ -296,9 +434,7 @@ def build_expected_due_report(
         "latest_import": latest_import.isoformat() if latest_import else None,
     }
     if include_breed_options:
-        empty_result["breed_options"] = _get_breed_options(
-            db, category, selected_farms, rc_values=rc_values
-        )
+        empty_result["breed_options"] = breed_options()
     if include_farm_breed_summary:
         empty_result["farm_breed_summary"] = _empty_farm_breed_summary()
 
@@ -311,9 +447,7 @@ def build_expected_due_report(
     if bounds_min is None or bounds_max is None:
         empty_result["date_bounds"] = None
         if include_breed_options:
-            empty_result["breed_options"] = _get_breed_options(
-                db, category, selected_farms, rc_values=rc_values
-            )
+            empty_result["breed_options"] = breed_options()
         return empty_result
 
     date_bounds = {
@@ -326,13 +460,23 @@ def build_expected_due_report(
     if effective_from > effective_to:
         effective_from, effective_to = effective_to, effective_from
 
+    count_columns = [
+        HerdInventory.sort_key,
+        HerdInventory.expected_month,
+        HerdInventory.farm,
+        func.count(),
+    ]
+    group_columns = [
+        HerdInventory.sort_key,
+        HerdInventory.expected_month,
+        HerdInventory.farm,
+    ]
+    if split_holstein_sex:
+        count_columns.insert(3, HerdInventory.lsbrd)
+        group_columns.append(HerdInventory.lsbrd)
+
     query = _apply_report_filters(
-        select(
-            HerdInventory.sort_key,
-            HerdInventory.expected_month,
-            HerdInventory.farm,
-            func.count(),
-        ),
+        select(*count_columns),
         category=category,
         selected_farms=selected_farms,
         rc_values=rc_values,
@@ -341,25 +485,44 @@ def build_expected_due_report(
         HerdInventory.expected_due <= effective_to
     )
 
-    if breeds:
-        query = query.where(HerdInventory.lsbrd.in_(breeds))
+    if query_breeds:
+        query = query.where(HerdInventory.lsbrd.in_(query_breeds))
 
     counts = db.execute(
-        query.group_by(
-            HerdInventory.sort_key,
-            HerdInventory.expected_month,
-            HerdInventory.farm,
-        ).order_by(HerdInventory.sort_key)
+        query.group_by(*group_columns).order_by(HerdInventory.sort_key)
     ).all()
 
     pivot: dict[tuple[int, str], dict[str, int]] = {}
-    for sort_key, expected_month, farm, count in counts:
-        if sort_key is None or not expected_month:
-            continue
-        key = (int(sort_key), str(expected_month))
-        pivot.setdefault(key, _farm_zero_counts())
-        if farm in pivot[key]:
-            pivot[key][farm] = int(count)
+    farm_breed_counts: dict[str, dict[str, int]] = {}
+    if split_holstein_sex:
+        for sort_key, expected_month, farm, lsbrd, count in counts:
+            if sort_key is None or not expected_month:
+                continue
+            key = (int(sort_key), str(expected_month))
+            pivot.setdefault(key, _farm_zero_counts())
+            month_add = 0
+            for display_breed, value in display_breed_counts(
+                lsbrd,
+                int(count),
+                selected_breeds,
+                split_holstein_sex=True,
+            ):
+                month_add += value
+                if farm in selected_farms and value:
+                    farm_breed_counts.setdefault(farm, {})
+                    farm_breed_counts[farm][display_breed] = (
+                        farm_breed_counts[farm].get(display_breed, 0) + value
+                    )
+            if farm in pivot[key]:
+                pivot[key][farm] = pivot[key].get(farm, 0) + month_add
+    else:
+        for sort_key, expected_month, farm, count in counts:
+            if sort_key is None or not expected_month:
+                continue
+            key = (int(sort_key), str(expected_month))
+            pivot.setdefault(key, _farm_zero_counts())
+            if farm in pivot[key]:
+                pivot[key][farm] = int(count)
 
     rows = _zero_fill_rows(pivot, effective_from, effective_to)
 
@@ -377,18 +540,23 @@ def build_expected_due_report(
         "latest_import": latest_import.isoformat() if latest_import else None,
     }
     if include_breed_options:
-        result["breed_options"] = _get_breed_options(
-            db, category, selected_farms, rc_values=rc_values
-        )
+        result["breed_options"] = breed_options()
     if include_farm_breed_summary:
-        result["farm_breed_summary"] = _build_farm_breed_summary(
-            db,
-            category=category,
-            selected_farms=selected_farms,
-            effective_from=effective_from,
-            effective_to=effective_to,
-            rc_values=rc_values,
-            breeds=breeds,
-            month_count=month_count,
-        )
+        if split_holstein_sex:
+            result["farm_breed_summary"] = _farm_breed_summary_from_counts(
+                farm_breed_counts,
+                selected_farms=selected_farms,
+                month_count=month_count,
+            )
+        else:
+            result["farm_breed_summary"] = _build_farm_breed_summary(
+                db,
+                category=category,
+                selected_farms=selected_farms,
+                effective_from=effective_from,
+                effective_to=effective_to,
+                rc_values=rc_values,
+                breeds=breeds,
+                month_count=month_count,
+            )
     return result

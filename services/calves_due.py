@@ -26,4 +26,5 @@ def get_calves_due_report(
         include_breed_options=True,
         include_farm_breed_summary=True,
         rc_values=(5, 6),
+        split_holstein_sex=True,
     )
