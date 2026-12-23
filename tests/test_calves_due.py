@@ -1,4 +1,4 @@
-"""Calves Due splits Holstein-sired calves into Holstein heifers and Holst Bull."""
+"""Calves Due splits Holstein-sired calves into Holstein Heifers and Holst Bulls."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ class CalvesDueReportTests(unittest.TestCase):
         report = self._report()
         self.assertEqual(
             report["breed_options"],
-            ["Angus", "Holstein", "Holst Bull", "Wagyu"],
+            ["Angus", "Holstein Heifers", "Holst Bulls", "Wagyu"],
         )
 
     def test_all_breeds_keep_the_full_holstein_sired_total(self):
@@ -137,13 +137,14 @@ class CalvesDueReportTests(unittest.TestCase):
         summary = {
             row["breed"]: row["total"] for row in report["farm_breed_summary"]["breeds"]
         }
-        self.assertEqual(summary["Holstein"], 92)
-        self.assertEqual(summary["Holst Bull"], 8)
+        self.assertEqual(summary["Holstein Heifers"], 92)
+        self.assertEqual(summary["Holst Bulls"], 8)
+        self.assertNotIn("Holstein", summary)
         self.assertEqual(summary["Wagyu"], 20)
         self.assertEqual(summary["Angus"], 10)
 
     def test_holstein_filter_counts_heifers_on_graph_table_and_summary(self):
-        report = self._report(breeds=["Holstein"])
+        report = self._report(breeds=["Holstein Heifers"])
         self.assertEqual(report["grand_total"]["ALH"], 46)
         self.assertEqual(report["grand_total"]["SFR"], 46)
         self.assertEqual(report["grand_total"]["total"], 92)
@@ -155,19 +156,24 @@ class CalvesDueReportTests(unittest.TestCase):
             section["farm"]: section for section in report["farm_breed_summary"]["farms"]
         }
         self.assertEqual(farms["ALH"]["breeds"], [
-            {"breed": "Holstein", "total": 46, "average_per_month": 15.3},
+            {"breed": "Holstein Heifers", "total": 46, "average_per_month": 15.3},
         ])
         self.assertEqual(report["farm_breed_summary"]["total"], 92)
 
     def test_holst_bull_filter_counts_the_remaining_share(self):
-        report = self._report(breeds=["Holst Bull"])
+        report = self._report(breeds=["Holst Bulls"])
         self.assertEqual(report["grand_total"]["total"], 8)
-        self.assertEqual(report["farm_breed_summary"]["breeds"][0]["breed"], "Holst Bull")
+        self.assertEqual(report["farm_breed_summary"]["breeds"][0]["breed"], "Holst Bulls")
         self.assertEqual(report["farm_breed_summary"]["total"], 8)
 
     def test_holstein_and_holst_bull_together_match_the_sired_count(self):
-        report = self._report(breeds=["Holstein", "Holst Bull"])
+        report = self._report(breeds=["Holstein Heifers", "Holst Bulls"])
         self.assertEqual(report["grand_total"]["total"], 100)
+        summary = {
+            row["breed"]: row["total"] for row in report["farm_breed_summary"]["breeds"]
+        }
+        self.assertEqual(summary["Holstein Heifers"], 92)
+        self.assertEqual(summary["Holst Bulls"], 8)
 
     def test_other_breeds_stay_as_full_counts(self):
         report = self._report(breeds=["Wagyu", "Angus"])

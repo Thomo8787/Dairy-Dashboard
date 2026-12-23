@@ -12,10 +12,13 @@ from sqlalchemy.orm import Session
 from services.database import HerdInventory
 from services.farms import HERD_FARM_OPTIONS
 
-HOLSTEIN_BREED = "Holstein"
-HOLST_BULL_BREED = "Holst Bull"
-# Sexed Holstein calves are heifers 92% of the time. Holst Bull is the rest.
+HOLSTEIN_LSBRD = "Holstein"
+HOLSTEIN_HEIFERS_BREED = "Holstein Heifers"
+HOLST_BULLS_BREED = "Holst Bulls"
+# Sexed Holstein calves are heifers 92% of the time. Holst Bulls are the rest.
 _HOLSTEIN_HEIFER_SHARE = Decimal("0.92")
+_HOLSTEIN_HEIFER_FILTERS = {HOLSTEIN_LSBRD, HOLSTEIN_HEIFERS_BREED}
+_HOLST_BULL_FILTERS = {"Holst Bull", HOLST_BULLS_BREED}
 
 
 def normalize_farms(farms: list[str] | None) -> list[str]:
@@ -169,23 +172,48 @@ def holstein_bull_count(count: int) -> int:
 
 
 def breed_options_with_holst_bull(options: list[str]) -> list[str]:
-    if HOLSTEIN_BREED not in options or HOLST_BULL_BREED in options:
+    if HOLSTEIN_LSBRD not in options:
         return list(options)
     out: list[str] = []
     for breed in options:
-        out.append(breed)
-        if breed == HOLSTEIN_BREED:
-            out.append(HOLST_BULL_BREED)
+        if breed == HOLSTEIN_LSBRD:
+            out.append(HOLSTEIN_HEIFERS_BREED)
+            out.append(HOLST_BULLS_BREED)
+        elif breed not in {HOLSTEIN_HEIFERS_BREED, HOLST_BULLS_BREED}:
+            out.append(breed)
     return out
 
 
-def lsbrd_values_for_breed_filter(breeds: list[str] | None) -> list[str] | None:
+def normalize_calves_due_breeds(breeds: list[str] | None) -> list[str] | None:
     if not breeds:
         return None
     values: list[str] = []
     seen: set[str] = set()
     for breed in breeds:
-        mapped = HOLSTEIN_BREED if breed == HOLST_BULL_BREED else breed
+        if breed in _HOLSTEIN_HEIFER_FILTERS:
+            mapped = HOLSTEIN_HEIFERS_BREED
+        elif breed in _HOLST_BULL_FILTERS:
+            mapped = HOLST_BULLS_BREED
+        else:
+            mapped = breed
+        if mapped not in seen:
+            seen.add(mapped)
+            values.append(mapped)
+    return values
+
+
+def lsbrd_values_for_breed_filter(breeds: list[str] | None) -> list[str] | None:
+    normalized = normalize_calves_due_breeds(breeds)
+    if not normalized:
+        return None
+    values: list[str] = []
+    seen: set[str] = set()
+    for breed in normalized:
+        mapped = (
+            HOLSTEIN_LSBRD
+            if breed in {HOLSTEIN_HEIFERS_BREED, HOLST_BULLS_BREED}
+            else breed
+        )
         if mapped not in seen:
             seen.add(mapped)
             values.append(mapped)
@@ -201,10 +229,10 @@ def display_breed_counts(
 ) -> list[tuple[str, int]]:
     breed = str(lsbrd) if lsbrd else "Unknown"
     total = int(count)
-    if split_holstein_sex and breed == HOLSTEIN_BREED:
+    if split_holstein_sex and breed == HOLSTEIN_LSBRD:
         parts = [
-            (HOLSTEIN_BREED, holstein_heifer_count(total)),
-            (HOLST_BULL_BREED, holstein_bull_count(total)),
+            (HOLSTEIN_HEIFERS_BREED, holstein_heifer_count(total)),
+            (HOLST_BULLS_BREED, holstein_bull_count(total)),
         ]
     else:
         parts = [(breed, total)]
@@ -414,6 +442,8 @@ def build_expected_due_report(
 ) -> dict[str, Any]:
     selected_farms = normalize_farms(farms)
     latest_import = db.scalar(select(func.max(HerdInventory.import_timestamp)))
+    if split_holstein_sex:
+        breeds = normalize_calves_due_breeds(breeds)
     selected_breeds = set(breeds) if breeds else None
     query_breeds = (
         lsbrd_values_for_breed_filter(breeds) if split_holstein_sex else breeds
