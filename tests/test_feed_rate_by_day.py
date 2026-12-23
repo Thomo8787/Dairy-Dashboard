@@ -26,6 +26,7 @@ from services.feed_import import (  # noqa: E402
     backfill_feed_rate_days_from_changes,
     feed_rate_by_day_report,
     import_feed_rate,
+    two_full_months_plus_current_bounds,
 )
 from services.feedlync_api import (  # noqa: E402
     feed_plan_pens_from_ration,
@@ -45,7 +46,8 @@ WHEN = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
 TODAY = dt.date(2026, 12, 23)
 OLDER = dt.date(2026, 12, 12)
 NEWER = dt.date(2026, 12, 14)
-OUTSIDE = dt.date(2026, 11, 10)
+IN_WINDOW = dt.date(2026, 11, 10)
+OUTSIDE = dt.date(2026, 9, 30)
 GAP = dt.date(2026, 12, 13)
 
 
@@ -125,7 +127,7 @@ class FeedRateByDayTests(unittest.TestCase):
         db = SessionLocal()
         try:
             self._seed_days(db)
-            report = feed_rate_by_day_report(db)
+            report = feed_rate_by_day_report(db, today=TODAY)
             self.assertEqual(
                 [day["label"] for day in report["dates"]],
                 ["14 Dec 2026", "12 Dec 2026"],
@@ -226,7 +228,7 @@ class FeedRateByDayTests(unittest.TestCase):
             }
             self.assertEqual(days[OLDER], 98.0)
             self.assertEqual(days[NEWER], 101.5)
-            report = feed_rate_by_day_report(db)
+            report = feed_rate_by_day_report(db, today=NEWER)
             self.assertEqual(
                 [day["value"] for day in report["dates"]],
                 ["2026-12-14", "2026-12-12"],
@@ -234,7 +236,17 @@ class FeedRateByDayTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_default_range_is_the_last_thirty_days_and_skips_missing_days(self):
+    def test_window_is_the_last_two_full_months_plus_the_current_month(self):
+        self.assertEqual(
+            two_full_months_plus_current_bounds(TODAY),
+            (dt.date(2026, 10, 1), TODAY),
+        )
+        self.assertEqual(
+            two_full_months_plus_current_bounds(dt.date(2027, 1, 1)),
+            (dt.date(2026, 11, 1), dt.date(2027, 1, 1)),
+        )
+
+    def test_default_range_is_the_saved_window_and_skips_missing_days(self):
         db = SessionLocal()
         try:
             self._seed_days(db)
@@ -242,33 +254,49 @@ class FeedRateByDayTests(unittest.TestCase):
                 FeedRateDayRecord(
                     **_rate_row(
                         feed_percent=90.0,
-                        scraped_date=OUTSIDE,
+                        scraped_date=IN_WINDOW,
                         import_timestamp=dt.datetime(
                             2026, 11, 10, 8, 0, tzinfo=dt.timezone.utc
                         ),
                     )
                 )
             )
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        feed_percent=80.0,
+                        scraped_date=OUTSIDE,
+                        import_timestamp=dt.datetime(
+                            2026, 9, 30, 8, 0, tzinfo=dt.timezone.utc
+                        ),
+                    )
+                )
+            )
             db.commit()
-            save_feed_pages(db)
+            save_feed_pages(db, today=TODAY)
+            stored_days = {
+                row.scraped_date for row in db.query(FeedRateDayRecord).all()
+            }
+            self.assertNotIn(OUTSIDE, stored_days)
+            self.assertIn(IN_WINDOW, stored_days)
             report = stored_rate_by_day_report(db, today=TODAY)
-            self.assertEqual(report["date_from"], "2026-11-24")
+            self.assertEqual(report["date_from"], "2026-10-01")
             self.assertEqual(report["date_to"], "2026-12-23")
             self.assertEqual(
                 [day["value"] for day in report["dates"]],
-                ["2026-12-14", "2026-12-12"],
+                ["2026-12-14", "2026-12-12", "2026-11-10"],
             )
-            self.assertNotIn("2026-11-10", [day["value"] for day in report["dates"]])
+            self.assertNotIn("2026-09-30", [day["value"] for day in report["dates"]])
             self.assertNotIn(GAP.isoformat(), [day["value"] for day in report["dates"]])
             high = next(
                 row
                 for row in report["rations"][0]["rows"]
                 if row["group_name"] == "ALH High milkers"
             )
-            self.assertEqual(high["feed_percents"], [101.5, 98.0])
-            self.assertEqual(report["slider"]["from"], "2026-11-24")
+            self.assertEqual(high["feed_percents"], [101.5, 98.0, 90.0])
+            self.assertEqual(report["slider"]["from"], "2026-10-01")
             self.assertEqual(report["slider"]["to"], "2026-12-23")
-            self.assertEqual(report["slider"]["days"][0]["value"], "2026-11-10")
+            self.assertEqual(report["slider"]["days"][0]["value"], "2026-10-01")
             self.assertEqual(report["slider"]["days"][-1]["value"], "2026-12-23")
         finally:
             db.close()
@@ -280,14 +308,23 @@ class FeedRateByDayTests(unittest.TestCase):
             ranged = client.get(
                 "/feed/rate-by-day?from=2026-11-10&to=2026-12-12"
             ).get_data(as_text=True)
-        self.assertIn("14 Dec 2026", page)
-        self.assertNotIn("10 Nov 2026", page.split("<thead>", 1)[1].split("</thead>", 1)[0])
-        header = ranged.split("<thead>", 1)[1].split("</thead>", 1)[0]
-        self.assertIn("12 Dec 2026", header)
+            clamped = client.get(
+                "/feed/rate-by-day?from=2026-09-01&to=2026-12-23"
+            ).get_data(as_text=True)
+        header = page.split("<thead>", 1)[1].split("</thead>", 1)[0]
+        self.assertIn("14 Dec 2026", header)
         self.assertIn("10 Nov 2026", header)
-        self.assertNotIn("14 Dec 2026", header)
-        self.assertLess(header.index("12 Dec 2026"), header.index("10 Nov 2026"))
-        self.assertNotIn("13 Dec 2026", header)
+        self.assertNotIn("30 Sep 2026", header)
+        self.assertIn('id="from-label">01 Oct 2026</span>', page)
+        self.assertIn('id="to-label">23 Dec 2026</span>', page)
+        ranged_header = ranged.split("<thead>", 1)[1].split("</thead>", 1)[0]
+        self.assertIn("12 Dec 2026", ranged_header)
+        self.assertIn("10 Nov 2026", ranged_header)
+        self.assertNotIn("14 Dec 2026", ranged_header)
+        self.assertLess(ranged_header.index("12 Dec 2026"), ranged_header.index("10 Nov 2026"))
+        self.assertNotIn("13 Dec 2026", ranged_header)
+        self.assertIn('id="from-label">01 Oct 2026</span>', clamped)
+        self.assertNotIn("30 Sep 2026", clamped.split("<thead>", 1)[1].split("</thead>", 1)[0])
 
     def test_range_keeps_the_most_recent_stored_date_on_the_left(self):
         report = apply_feed_rate_by_day_range(
@@ -296,6 +333,7 @@ class FeedRateByDayTests(unittest.TestCase):
                     {"value": "2026-12-14", "label": "14 Dec 2026"},
                     {"value": "2026-12-12", "label": "12 Dec 2026"},
                     {"value": "2026-11-10", "label": "10 Nov 2026"},
+                    {"value": "2026-09-30", "label": "30 Sep 2026"},
                 ],
                 "rations": [
                     {
@@ -304,7 +342,7 @@ class FeedRateByDayTests(unittest.TestCase):
                         "rows": [
                             {
                                 "group_name": "ALH High milkers",
-                                "feed_percents": [101.5, 98.0, 90.0],
+                                "feed_percents": [101.5, 98.0, 90.0, 80.0],
                                 "is_total": False,
                             }
                         ],
@@ -519,7 +557,7 @@ class FeedPercentHistoryTests(unittest.TestCase):
                 "services.feed_import.fetch_reconstructed_feed_percent_days",
                 return_value=reconstructed,
             ):
-                result = backfill_feed_rate_days_from_changes(db)
+                result = backfill_feed_rate_days_from_changes(db, today=TODAY)
             self.assertEqual(result["days"], ["2026-12-09", "2026-12-22"])
             stored = {
                 row.scraped_date: row.feed_percent
@@ -529,11 +567,38 @@ class FeedPercentHistoryTests(unittest.TestCase):
             self.assertEqual(stored[dt.date(2026, 12, 22)], 99.0)
             self.assertEqual(stored[TODAY], 101.5)
             self.assertNotIn(dt.date(2026, 12, 8), stored)
-            report = feed_rate_by_day_report(db)
+            report = feed_rate_by_day_report(db, today=TODAY)
             self.assertEqual(
                 [day["value"] for day in report["dates"]],
                 ["2026-12-23", "2026-12-22", "2026-12-09"],
             )
+        finally:
+            db.close()
+
+    def test_fill_skips_history_days_outside_the_saved_window(self):
+        init_db()
+        db = SessionLocal()
+        later = dt.date(2027, 3, 15)
+        try:
+            db.query(FeedRateDayRecord).delete()
+            db.commit()
+            with patch(
+                "services.feed_import.fetch_reconstructed_feed_percent_days",
+                return_value=[
+                    {
+                        "farm_id": "thom-id",
+                        "farm_name": "Thomasson Farms",
+                        "ration_name": "Milkers",
+                        "group_name": "ALH High milkers",
+                        "feed_percent": 98.0,
+                        "scraped_date": dt.date(2026, 12, 9),
+                    }
+                ],
+            ) as fetch:
+                result = backfill_feed_rate_days_from_changes(db, today=later)
+            fetch.assert_not_called()
+            self.assertEqual(result["days"], [])
+            self.assertEqual(db.query(FeedRateDayRecord).count(), 0)
         finally:
             db.close()
 
