@@ -36,6 +36,12 @@ Calving Ease is EASE on the BORN file. The main figure is the average
 ease of calves born in the last 30 days. The figure underneath is the
 average over the 90 days before that. A blank EASE is left out.
 
+Total Protein uses the same DairyComp STP calf events and protein
+value as Events → Total Protein. The main figure is the count of
+animals with total protein under 5 in the last 7 days. The figure
+underneath is the under-5 count in the 28 days before those 7 days,
+divided by 4.
+
 Technician figures match the dam on the birth to the FRESH event for
 that dam, and use the technician on the fresh event. Birth weight,
 colostrum yield, colostrum score, and calving ease by technician all
@@ -65,12 +71,22 @@ from services.duplicate_animals import ear_tag_key
 from services.events_common import calf_tile_farm
 from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY, category_from_birth
+from services.stp_report import (
+    STP_BREED_BEEF,
+    STP_BREED_DAIRY,
+    STP_EVENT,
+    STP_MAX_AGE_DAYS,
+    _parse_protein_value,
+    classify_stp_breed,
+)
 
 MOVE_REMARK = re.compile(r"^F(\d{3})T(\d{3})$")
 _RECENT_DAYS = 7
 _HISTORY_DAYS = 30
 _EASE_RECENT_DAYS = 30
 _EASE_PRIOR_DAYS = 90
+_PROTEIN_PRIOR_DAYS = 28
+_PROTEIN_UNDER = 5.0
 _PEN_EVENTS = ("FRESH", "MOVE", "TOCLOSE", "DRY")
 _CLOSE_UP_HEIFERS = "days_in_close_up_heifers"
 _CLOSE_UP_COWS = "days_in_close_up_cows"
@@ -91,6 +107,8 @@ _SCORE = "colostrum_score"
 _WEIGHT = "birth_weight"
 _EASE = "calving_ease"
 _EASE_PRIOR = "calving_ease_prior"
+_PROTEIN = "total_protein"
+_PROTEIN_AVG = "total_protein_avg_7"
 _TECH_WEIGHT = "tech_birth_weight"
 _TECH_YIELD = "tech_colostrum_yield"
 _TECH_SCORE = "tech_colostrum_score"
@@ -115,6 +133,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
     if (
         not isinstance(dairy, dict)
         or _EASE not in dairy
+        or _PROTEIN not in dairy
         or _CLOSE_UP_HEIFERS not in dairy
         or _CLOSE_UP_COWS not in dairy
         or yard.get("close_up_split") != _CLOSE_UP_SPLIT
@@ -133,7 +152,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
     return any(
         isinstance(row, dict)
         and row.get("farm") in BEEF_SECTIONS
-        and "technician_traits" not in row
+        and ("technician_traits" not in row or _PROTEIN not in row)
         for row in rows
     )
 
@@ -559,6 +578,80 @@ def _in_section(birth: HerdBirth, section: str) -> bool:
     return kind == CATEGORY_BEEF and farm == section
 
 
+def _stp_animal_key(row: CowEvent) -> str:
+    cow = str(row.cow_id or "").strip()
+    if cow:
+        return f"id:{cow}"
+    tag = ear_tag_key(str(row.etag) if row.etag is not None else None)
+    if tag:
+        return f"tag:{tag}"
+    return f"row:{row.id}"
+
+
+def _stp_in_section(row: CowEvent, section: str) -> bool:
+    farm = str(row.farm or "")
+    if farm not in HERD_FARM_OPTIONS:
+        return False
+    breed = classify_stp_breed(row.cbrd)
+    if section == "dairy":
+        return breed == STP_BREED_DAIRY
+    return breed == STP_BREED_BEEF and calf_tile_farm(farm) == section
+
+
+def _stp_under_five(row: CowEvent) -> bool:
+    if row.lact != 0 or row.bdat is None or row.event_date is None:
+        return False
+    age_days = (row.event_date - row.bdat).days
+    if age_days < 0 or age_days > STP_MAX_AGE_DAYS:
+        return False
+    protein = _parse_protein_value(row.remark, row.r, row.t)
+    return protein is not None and protein < _PROTEIN_UNDER
+
+
+def _protein_count(
+    events: list[CowEvent],
+    start: dt.date,
+    end: dt.date,
+    section: str,
+) -> int:
+    animals: set[str] = set()
+    for row in events:
+        day = row.event_date
+        if day is None or not (start <= day <= end):
+            continue
+        if not _stp_in_section(row, section) or not _stp_under_five(row):
+            continue
+        animals.add(_stp_animal_key(row))
+    return len(animals)
+
+
+def _protein_tile(
+    events: list[CowEvent],
+    today: dt.date,
+    section: str,
+) -> dict[str, Any]:
+    recent_start = today - dt.timedelta(days=_RECENT_DAYS - 1)
+    prior_end = recent_start - dt.timedelta(days=1)
+    prior_start = prior_end - dt.timedelta(days=_PROTEIN_PRIOR_DAYS - 1)
+    recent = _protein_count(events, recent_start, today, section)
+    prior = _protein_count(events, prior_start, prior_end, section)
+    average = round(prior / 4, 2)
+    noun = "calf" if recent == 1 else "calves"
+    prior_noun = "calf" if prior == 1 else "calves"
+    return {
+        _PROTEIN: recent,
+        f"{_PROTEIN}_title": (
+            f"{recent} {noun} with total protein under 5 in the last 7 days."
+        ),
+        _PROTEIN_AVG: average,
+        f"{_PROTEIN_AVG}_title": (
+            f"{prior} {prior_noun} with total protein under 5 in the 28 days "
+            f"before the last 7 days, divided by 4 ({average:g})."
+        ),
+        f"{_PROTEIN}_count_prior": prior,
+    }
+
+
 def _ease_tile(
     values: list[tuple[dt.date, float]],
     today: dt.date,
@@ -603,6 +696,8 @@ def _section_tiles(
     aliases: dict[str, str],
     today: dt.date,
     history_start: dt.date,
+    stp_events: list[CowEvent],
+    section: str,
 ) -> dict[str, Any]:
     weights: list[tuple[dt.date, float]] = []
     ease_values: list[tuple[dt.date, float]] = []
@@ -770,6 +865,7 @@ def _section_tiles(
         )
     )
     tiles.update(_ease_tile(ease_values, today))
+    tiles.update(_protein_tile(stp_events, today, section))
 
     names = sorted(
         set(by_tech_weight) | set(by_tech_yield) | set(by_tech_score) | set(by_tech_ease),
@@ -915,6 +1011,7 @@ def calving_yard_tiles(
     today = today or dt.date.today()
     history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
     ease_start = today - dt.timedelta(days=_EASE_RECENT_DAYS + _EASE_PRIOR_DAYS - 1)
+    protein_start = today - dt.timedelta(days=_RECENT_DAYS + _PROTEIN_PRIOR_DAYS - 1)
     # A birth can match a fresh one day either side, so load that extra day.
     freshes = _fresh_events(db, history_start - dt.timedelta(days=1), today + dt.timedelta(days=1))
     cows: set[tuple[str, str]] = set()
@@ -934,6 +1031,16 @@ def calving_yard_tiles(
             .where(HerdBirth.farm.in_(HERD_FARM_OPTIONS))
         ).all()
     )
+    stp_events = list(
+        db.scalars(
+            select(CowEvent)
+            .where(CowEvent.event == STP_EVENT)
+            .where(CowEvent.event_date.isnot(None))
+            .where(CowEvent.event_date >= protein_start)
+            .where(CowEvent.event_date <= today)
+            .where(CowEvent.farm.in_(HERD_FARM_OPTIONS))
+        ).all()
+    )
 
     def section(name: str) -> dict[str, Any]:
         chosen = [birth for birth in births if _in_section(birth, name)]
@@ -950,6 +1057,8 @@ def calving_yard_tiles(
             aliases=aliases,
             today=today,
             history_start=history_start,
+            stp_events=stp_events,
+            section=name,
         )
 
     beef = []

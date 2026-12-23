@@ -93,6 +93,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
             "days_in_close_up_heifers": None,
             "days_in_close_up_cows": None,
             "calving_ease": None,
+            "total_protein": None,
             "technicians": [],
             "technician_traits": [],
         }
@@ -170,6 +171,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
                 "days_in_close_up_heifers": None,
                 "days_in_close_up_cows": None,
                 "calving_ease": None,
+                "total_protein": None,
                 "technicians": [],
                 "technician_traits": traits,
             },
@@ -560,6 +562,60 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(beef["ALH"]["calving_ease"], 5.0)
         self.assertEqual(beef["ALH"]["birth_weight"], 50.0)
         self.assertNotIn("BNK", beef)
+
+    def test_total_protein_counts_under_five_and_the_prior_seven_day_average(self):
+        def stp(**kwargs):
+            values = {
+                "event": "STP",
+                "lact": 0,
+                "cbrd": 1,
+                "bdat": _TODAY - dt.timedelta(days=2),
+                "event_date": _TODAY,
+                "remark": "4.8",
+            }
+            values.update(kwargs)
+            if "bdat" not in kwargs:
+                values["bdat"] = values["event_date"] - dt.timedelta(days=2)
+            return _event(**values)
+
+        with get_session() as db:
+            db.add(stp(cow_id="p1", etag="UKP1", remark="4.9"))
+            db.add(stp(cow_id="p2", etag="UKP2", remark="4.2", event_date=_TODAY - dt.timedelta(days=6)))
+            db.add(stp(cow_id="p3", etag="UKP3", remark="5.0"))
+            db.add(stp(cow_id="p4", etag="UKP4", remark="5.4"))
+            db.add(stp(cow_id="p1", etag="UKP1", remark="4.1", event_date=_TODAY - dt.timedelta(days=1)))
+            db.add(stp(cow_id="p5", etag="UKP5", remark="4.7", event_date=_TODAY - dt.timedelta(days=7)))
+            db.add(stp(cow_id="p6", etag="UKP6", remark="4.6", event_date=_TODAY - dt.timedelta(days=20)))
+            db.add(stp(cow_id="p7", etag="UKP7", remark="4.5", event_date=_TODAY - dt.timedelta(days=34)))
+            db.add(stp(cow_id="p8", etag="UKP8", remark="4.4", event_date=_TODAY - dt.timedelta(days=35)))
+            db.add(stp(cow_id="p9", etag="UKP9", remark="4.3", lact=1))
+            db.add(
+                stp(
+                    cow_id="p10",
+                    etag="UKP10",
+                    remark="4.0",
+                    cbrd=110,
+                    farm="BNK",
+                )
+            )
+            db.add(
+                stp(
+                    cow_id="p11",
+                    etag="UKP11",
+                    remark="STP 4.4",
+                    event_date=_TODAY - dt.timedelta(days=10),
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+        dairy = tiles["dairy"]
+        self.assertEqual(dairy["total_protein"], 2)
+        self.assertEqual(dairy["total_protein_count_prior"], 4)
+        self.assertEqual(dairy["total_protein_avg_7"], 1.0)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        self.assertEqual(beef["ALH"]["total_protein"], 1)
+        self.assertEqual(beef["ALH"]["total_protein_avg_7"], 0)
+        self.assertEqual(beef["COF"]["total_protein"], 0)
 
     def test_sections_keep_dairy_and_each_beef_farm_apart(self):
         with get_session() as db:
@@ -1636,13 +1692,14 @@ class CalvingYardAverageTests(unittest.TestCase):
                             "days_in_close_up_heifers": None,
                             "days_in_close_up_cows": None,
                             "calving_ease": None,
+                            "total_protein": None,
                             "technician_traits": [],
                         },
                         "beef": [
-                            {"farm": "ALH", "technician_traits": []},
-                            {"farm": "COF", "technician_traits": []},
-                            {"farm": "SFR", "technician_traits": []},
-                            {"farm": "PRK", "technician_traits": []},
+                            {"farm": "ALH", "total_protein": None, "technician_traits": []},
+                            {"farm": "COF", "total_protein": None, "technician_traits": []},
+                            {"farm": "SFR", "total_protein": None, "technician_traits": []},
+                            {"farm": "PRK", "total_protein": None, "technician_traits": []},
                         ],
                         "close_up_split": "lact-1",
                         "close_up_rule": "heifer-edat",
@@ -1712,6 +1769,9 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn("Colostrum Score", yard)
         self.assertIn("Average Birth Weight", yard)
         self.assertIn("Calving Ease", yard)
+        self.assertIn("Total Protein", yard)
+        self.assertIn('data-metric="total_protein"', yard)
+        self.assertIn('href="/events/total-protein"', yard)
         self.assertNotIn(">Technicians</a>", yard)
         self.assertNotIn("calving-yard-toolbar", html)
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
@@ -1733,6 +1793,7 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn('days_in_close_up_heifers: "days_in_close_up_heifers_avg_30"', html)
         self.assertIn('days_in_close_up_cows: "days_in_close_up_cows_avg_30"', html)
         self.assertIn('calving_ease: "calving_ease_prior"', html)
+        self.assertIn('total_protein: "total_protein_avg_7"', html)
         self.assertIn('"calving-yard": document.getElementById("home-calving-yard")', html)
 
     def test_technicians_page_groups_traits_in_calving_yard_sections(self):
@@ -1862,6 +1923,7 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertIn("dairy", summary["calving_yard"])
         self.assertIn("technicians", summary["calving_yard"]["dairy"])
         self.assertIn("technician_traits", summary["calving_yard"]["dairy"])
+        self.assertIn("total_protein", summary["calving_yard"]["dairy"])
         self.assertEqual(summary["calving_yard"]["close_up_split"], "lact-1")
         self.assertEqual(summary["calving_yard"]["close_up_rule"], "heifer-edat")
         self.assertEqual(
