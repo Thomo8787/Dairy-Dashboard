@@ -52,6 +52,23 @@ def _event(**kwargs) -> CowEvent:
     return CowEvent(**values)
 
 
+def _stp(**kwargs) -> CowEvent:
+    values = {
+        "farm": "ALH",
+        "cow_id": "c1",
+        "etag": "UKC1",
+        "event": "STP",
+        "event_date": _TODAY,
+        "bdat": _TODAY,
+        "lact": 0,
+        "remark": "6.2",
+        "cbrd": 1,
+        "gndr": "F",
+    }
+    values.update(kwargs)
+    return CowEvent(**values)
+
+
 def _birth(**kwargs) -> HerdBirth:
     values = {
         "cow_id": "c1",
@@ -85,8 +102,14 @@ def _saved_trait(metric: str, label: str, name: str, value: float, avg_30: float
     }
 
 
+def _protein_trait_group() -> dict:
+    return {"metric": "tech_total_protein", "label": "Total Protein", "rows": []}
+
+
 def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> dict:
-    traits = technician_traits if technician_traits is not None else []
+    traits = list(technician_traits) if technician_traits is not None else []
+    if not any(row.get("metric") == "tech_total_protein" for row in traits):
+        traits.append(_protein_trait_group())
     beef = [
         {
             "farm": farm,
@@ -95,7 +118,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
             "calving_ease": None,
             "total_protein": None,
             "technicians": [],
-            "technician_traits": [],
+            "technician_traits": [_protein_trait_group()],
         }
         for farm in ("ALH", "COF", "SFR", "PRK")
     ]
@@ -501,6 +524,225 @@ class CalvingYardAverageTests(unittest.TestCase):
             [row["farm"] for row in sections["beef"]],
             ["ALH", "COF", "SFR", "PRK"],
         )
+
+    def test_technician_total_protein_uses_stp_and_the_fresh_technician(self):
+        recent_start = _TODAY - dt.timedelta(days=29)
+        prior_end = recent_start - dt.timedelta(days=1)
+        with get_session() as db:
+            db.add(
+                _event(
+                    cow_id="801",
+                    etag="UK801",
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    technician="Ann",
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="802",
+                    etag="UK802",
+                    event_date=_TODAY - dt.timedelta(days=3),
+                    technician="Bea",
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="803",
+                    etag="UK803",
+                    event_date=prior_end - dt.timedelta(days=10),
+                    technician="Ann",
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="804",
+                    etag="UK804",
+                    event_date=prior_end - dt.timedelta(days=40),
+                    technician="Ann",
+                )
+            )
+            db.add(
+                _event(
+                    cow_id="805",
+                    etag="UK805",
+                    event_date=prior_end - dt.timedelta(days=70),
+                    technician="Ann",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p1",
+                    etag="UKP1",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p2",
+                    etag="UKP2",
+                    bdat=_TODAY - dt.timedelta(days=3),
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p3",
+                    etag="UKP3",
+                    bdat=_TODAY - dt.timedelta(days=3),
+                    dam_id="802",
+                    dam_etag="UK802",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p4",
+                    etag="UKP4",
+                    bdat=prior_end - dt.timedelta(days=10),
+                    dam_id="803",
+                    dam_etag="UK803",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p5",
+                    etag="UKP5",
+                    bdat=prior_end - dt.timedelta(days=40),
+                    dam_id="804",
+                    dam_etag="UK804",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p6",
+                    etag="UKP6",
+                    bdat=prior_end - dt.timedelta(days=70),
+                    dam_id="805",
+                    dam_etag="UK805",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p7",
+                    etag="UKP7",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    cbrd=110,
+                    gndr="M",
+                    category="Beef",
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p1",
+                    etag="UKP1",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    event_date=_TODAY - dt.timedelta(days=1),
+                    remark="4.8",
+                    technician="Other",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p2",
+                    etag="UKP2",
+                    bdat=_TODAY - dt.timedelta(days=3),
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="5.0",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p3",
+                    etag="UKP3",
+                    bdat=_TODAY - dt.timedelta(days=3),
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="4.2",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p4",
+                    etag="UKP4",
+                    bdat=prior_end - dt.timedelta(days=10),
+                    event_date=prior_end - dt.timedelta(days=9),
+                    remark="4.1",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p5",
+                    etag="UKP5",
+                    bdat=prior_end - dt.timedelta(days=40),
+                    event_date=prior_end - dt.timedelta(days=39),
+                    remark="6.1",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p6",
+                    etag="UKP6",
+                    bdat=prior_end - dt.timedelta(days=70),
+                    event_date=prior_end - dt.timedelta(days=69),
+                    remark="4.9",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p7",
+                    etag="UKP7",
+                    bdat=_TODAY - dt.timedelta(days=2),
+                    event_date=_TODAY - dt.timedelta(days=1),
+                    remark="4.0",
+                    cbrd=110,
+                    gndr="M",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="p2",
+                    etag="UKP2",
+                    bdat=_TODAY - dt.timedelta(days=3),
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="",
+                    r="",
+                    t="",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="old",
+                    etag="UKOLD",
+                    bdat=_TODAY - dt.timedelta(days=12),
+                    event_date=_TODAY - dt.timedelta(days=2),
+                    remark="4.0",
+                    lact=0,
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+            sections = calving_yard_technician_sections({"calving_yard": tiles})
+        dairy = _dairy(tiles)
+        by_name = {row["name"]: row for row in dairy["technicians"]}
+        self.assertEqual(by_name["Ann"]["tech_total_protein"], 50.0)
+        self.assertEqual(by_name["Ann"]["tech_total_protein_avg_30"], 66.7)
+        self.assertEqual(by_name["Bea"]["tech_total_protein"], 100.0)
+        self.assertIsNone(by_name["Bea"]["tech_total_protein_avg_30"])
+        self.assertNotIn("Other", by_name)
+        dairy_traits = {row["metric"]: row for row in sections["dairy"]["traits"]}
+        self.assertEqual(
+            [row["name"] for row in dairy_traits["tech_total_protein"]["rows"]],
+            ["Ann", "Bea"],
+        )
+        self.assertEqual(dairy_traits["tech_total_protein"]["rows"][0]["value"], 50.0)
+        self.assertEqual(dairy_traits["tech_total_protein"]["rows"][0]["avg_30"], 66.7)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        beef_tech = {row["name"]: row for row in beef["ALH"]["technicians"]}
+        self.assertEqual(beef_tech["Ann"]["tech_total_protein"], 100.0)
+        self.assertEqual(dairy_traits["tech_total_protein"]["label"], "Total Protein")
 
     def test_missing_colyd_and_dcol_leave_those_tiles_empty(self):
         with get_session() as db:
@@ -1693,13 +1935,59 @@ class CalvingYardAverageTests(unittest.TestCase):
                             "days_in_close_up_cows": None,
                             "calving_ease": None,
                             "total_protein": None,
-                            "technician_traits": [],
+                            "technician_traits": [
+                                {
+                                    "metric": "tech_total_protein",
+                                    "label": "Total Protein",
+                                    "rows": [],
+                                }
+                            ],
                         },
                         "beef": [
-                            {"farm": "ALH", "total_protein": None, "technician_traits": []},
-                            {"farm": "COF", "total_protein": None, "technician_traits": []},
-                            {"farm": "SFR", "total_protein": None, "technician_traits": []},
-                            {"farm": "PRK", "total_protein": None, "technician_traits": []},
+                            {
+                                "farm": "ALH",
+                                "total_protein": None,
+                                "technician_traits": [
+                                    {
+                                        "metric": "tech_total_protein",
+                                        "label": "Total Protein",
+                                        "rows": [],
+                                    }
+                                ],
+                            },
+                            {
+                                "farm": "COF",
+                                "total_protein": None,
+                                "technician_traits": [
+                                    {
+                                        "metric": "tech_total_protein",
+                                        "label": "Total Protein",
+                                        "rows": [],
+                                    }
+                                ],
+                            },
+                            {
+                                "farm": "SFR",
+                                "total_protein": None,
+                                "technician_traits": [
+                                    {
+                                        "metric": "tech_total_protein",
+                                        "label": "Total Protein",
+                                        "rows": [],
+                                    }
+                                ],
+                            },
+                            {
+                                "farm": "PRK",
+                                "total_protein": None,
+                                "technician_traits": [
+                                    {
+                                        "metric": "tech_total_protein",
+                                        "label": "Total Protein",
+                                        "rows": [],
+                                    }
+                                ],
+                            },
                         ],
                         "close_up_split": "lact-1",
                         "close_up_rule": "heifer-edat",
@@ -1812,8 +2100,11 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn(">Colostrum yield<", html)
         self.assertIn(">Colostrum score<", html)
         self.assertIn(">Calving ease<", html)
+        self.assertIn(">Total Protein<", html)
         self.assertIn("last 7 days", html)
         self.assertIn("last 30 days", html)
+        self.assertIn("under 5", html)
+        self.assertIn("90 days before that", html)
         self.assertIn('href="/?screen=calving-yard"', html)
         self.assertIn("calving-yard-technicians-page", html)
 

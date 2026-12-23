@@ -8,14 +8,15 @@
     <p class="calving-yard-technicians-back">
       <a href="{{ url_for('home', screen='calving-yard') }}">Calving Yard</a>
     </p>
-    <p class="calving-yard-technicians-note">Each tile is the last 7 days, with the last 30 days underneath. The dam on the birth is matched to the fresh event, and the technician is the one on that fresh.</p>
+    <p class="calving-yard-technicians-note">Each tile is the last 7 days, with the last 30 days underneath. Total Protein is the percent of calves under 5 in the last 30 days, with the 30-day average for the 90 days before that underneath. The dam on the birth is matched to the fresh event, and the technician is the one on that fresh. Total Protein uses DairyComp STP tests on calves.</p>
 
-    {% macro figure(value) -%}
-      {%- if value is none -%}—{%- else -%}{{ "%.1f"|format(value) }}{%- endif -%}
+    {% macro figure(value, suffix="") -%}
+      {%- if value is none -%}—{%- else -%}{{ "%.1f"|format(value) }}{{ suffix }}{%- endif -%}
     {% endmacro %}
 
     {% macro trait_groups(traits, prefix) %}
       {% for trait in traits %}
+      {% set suffix = "%" if trait.metric == "tech_total_protein" else "" %}
       <div class="calving-yard-trait">
         <h4 class="home-row-label">{{ trait.label }}</h4>
         {% if trait.rows %}
@@ -23,8 +24,8 @@
           {% for row in trait.rows %}
           <div class="home-widget" aria-label="{{ prefix }}{{ row.name }} {{ trait.label }}">
             <p class="widget-kicker">{{ row.name }}</p>
-            <p class="widget-title" title="{{ row.title }}">{{ figure(row.value) }}</p>
-            <p class="widget-sub" title="{{ row.avg_title }}">{{ figure(row.avg_30) }}</p>
+            <p class="widget-title" title="{{ row.title }}">{{ figure(row.value, suffix) }}</p>
+            <p class="widget-sub" title="{{ row.avg_title }}">{{ figure(row.avg_30, suffix) }}</p>
           </div>
           {% endfor %}
         </div>

@@ -83,13 +83,15 @@ _HERD = {
             "calving_ease": None,
             "total_protein": None,
             "technicians": [],
-            "technician_traits": [],
+            "technician_traits": [
+                {"metric": "tech_total_protein", "label": "Total Protein", "rows": []}
+            ],
         },
         "beef": [
-            {"farm": "ALH", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": []},
-            {"farm": "COF", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": []},
-            {"farm": "SFR", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": []},
-            {"farm": "PRK", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": []},
+            {"farm": "ALH", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": [{"metric": "tech_total_protein", "label": "Total Protein", "rows": []}]},
+            {"farm": "COF", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": [{"metric": "tech_total_protein", "label": "Total Protein", "rows": []}]},
+            {"farm": "SFR", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": [{"metric": "tech_total_protein", "label": "Total Protein", "rows": []}]},
+            {"farm": "PRK", "calving_ease": None, "days_in_close_up_heifers": None, "days_in_close_up_cows": None, "total_protein": None, "technicians": [], "technician_traits": [{"metric": "tech_total_protein", "label": "Total Protein", "rows": []}]},
         ],
     },
     "dnb_heifers": [{"farm": "ALH", "dnb": 2, "animals": 10}],
