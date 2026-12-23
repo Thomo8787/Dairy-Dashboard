@@ -2512,7 +2512,8 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
     dairy-semen conception rate on cows, plus lactation-0 dairy services
     times the last 3 months' heifer conception rate, then times 0.92.
     The figures underneath are the same counts for the 90 days before
-    the last 30.
+    the last 30. Home divides those totals by 3 to show the average
+    per 30 days.
     """
     from services.conception_report import (
         conception_fraction,

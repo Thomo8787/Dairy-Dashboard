@@ -371,6 +371,13 @@
     let monthList = [];
     let dateBoundsInitialized = false;
     let storedDateBounds = null;
+    const PAGE_PARAMS = new URLSearchParams(window.location.search);
+    const REQUESTED_FARMS = PAGE_PARAMS.getAll("farm")
+      .map(value => String(value || "").trim().toUpperCase())
+      .filter(Boolean);
+    const REQUESTED_BREEDS = PAGE_PARAMS.getAll("breed")
+      .map(value => String(value || "").trim())
+      .filter(Boolean);
 
     function clearFilters() {
       resetFarmSlicers();
@@ -554,6 +561,26 @@
         .map(btn => btn.dataset.value);
     }
 
+    function applyFarmSlicersFromUrl() {
+      if (!REQUESTED_FARMS.length) return;
+      const wanted = new Set(REQUESTED_FARMS);
+      document.querySelectorAll(".farm-slicer .slicer-btn").forEach(btn => {
+        const on = wanted.has(btn.dataset.value);
+        btn.classList.toggle("selected", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
+    function applyBreedSlicersFromUrl() {
+      if (!REQUESTED_BREEDS.length) return;
+      const wanted = new Set(REQUESTED_BREEDS);
+      document.querySelectorAll(".breed-slicer .slicer-btn").forEach(btn => {
+        const on = wanted.has(btn.dataset.value);
+        btn.classList.toggle("selected", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
     function appendFarmParams(params) {
       selectedFarms().forEach(farm => params.append("farm", farm));
       return params;
@@ -618,6 +645,7 @@
           ${escapeAttr(breed)}
         </button>
       `).join("");
+      applyBreedSlicersFromUrl();
       bindBreedSlicers();
       breedOptionsInitialized = true;
     }
@@ -794,7 +822,12 @@
         return;
       }
 
-      const params = appendDateParams(appendBreedParams(appendFarmParams(new URLSearchParams())));
+      const params = appendDateParams(appendFarmParams(new URLSearchParams()));
+      if (breedOptionsInitialized) {
+        appendBreedParams(params);
+      } else {
+        REQUESTED_BREEDS.forEach(breed => params.append("breed", breed));
+      }
 
       const res = await fetch(`/stock-inventory/api/calves-due?${params}`, { signal });
       if (signal.aborted) return;
@@ -856,6 +889,7 @@
 
     bindDateInputs();
     bindFarmSlicers();
+    applyFarmSlicersFromUrl();
     document.getElementById("clear-filters-btn").addEventListener("click", clearFilters);
     loadReport();
   </script>

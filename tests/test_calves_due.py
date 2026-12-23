@@ -221,3 +221,12 @@ class CalvesDuePageTests(unittest.TestCase):
         page = self.client.get("/stock-inventory/calves-due")
         self.assertEqual(page.status_code, 200)
         self.assertIn("Calf breed (sire)", page.get_data(as_text=True))
+
+    def test_page_reads_breed_and_farm_from_the_query(self):
+        page = self.client.get("/stock-inventory/calves-due?breed=Holstein+Heifers")
+        html = page.get_data(as_text=True)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('PAGE_PARAMS.getAll("breed")', html)
+        self.assertIn("applyBreedSlicersFromUrl", html)
+        self.assertIn("applyFarmSlicersFromUrl", html)
+        self.assertIn("REQUESTED_BREEDS.forEach(breed => params.append(\"breed\", breed))", html)

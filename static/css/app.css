@@ -1688,6 +1688,19 @@ html.is-pwa .pwa-refresh {
   white-space: nowrap;
 }
 
+#dairy-semen-widget .dairy-semen-head,
+#dairy-semen-widget .dairy-semen-half {
+  text-decoration: none;
+  color: inherit;
+}
+
+#dairy-semen-widget .dairy-semen-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
 #dairy-semen-widget .dairy-semen-split {
   display: flex;
   align-self: stretch;

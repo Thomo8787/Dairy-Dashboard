@@ -257,7 +257,7 @@ class DairySemenHomePageTests(unittest.TestCase):
         cls.user = create_user(
             email="dairy-semen@example.com",
             password="test-pass-123",
-            permissions={"perm_home": True, "perm_events": True},
+            permissions={"perm_home": True, "perm_events": True, "perm_stock": True},
         )
         cls.client = dashboard.app.test_client()
         login = cls.client.post(
@@ -269,12 +269,18 @@ class DairySemenHomePageTests(unittest.TestCase):
 
     def test_home_tile_is_split_into_services_and_expected_heifers(self):
         html = self.client.get("/").get_data(as_text=True)
-        tile = html.split('id="dairy-semen-widget"', 1)[1].split("</a>", 1)[0]
+        tile = html.split('id="dairy-semen-widget"', 1)[1].split('id="sensehub-today-widget"', 1)[0]
         self.assertIn('class="dairy-semen-split"', tile)
         self.assertIn('id="dairy-semen-count"', tile)
         self.assertIn('id="dairy-semen-heifers"', tile)
         self.assertIn('id="dairy-semen-count-90"', tile)
         self.assertIn('id="dairy-semen-heifers-90"', tile)
+        self.assertIn('id="dairy-semen-services-link"', tile)
+        self.assertIn('id="dairy-semen-heifers-link"', tile)
+        self.assertIn('href="/events/breedings?semen=dairy"', tile)
+        self.assertIn("breed=Holstein", tile)
+        self.assertIn("/stock-inventory/calves-due", tile)
+        self.assertIn("÷ 3 (average per 30 days)", tile)
         self.assertLess(tile.index(">Dairy Services - 30 Days<"), tile.index(">Dairy Services<"))
         self.assertLess(tile.index(">Dairy Services<"), tile.index('id="dairy-semen-count"'))
         self.assertLess(tile.index('id="dairy-semen-count"'), tile.index('id="dairy-semen-count-90"'))
@@ -287,6 +293,8 @@ class DairySemenHomePageTests(unittest.TestCase):
         self.assertNotIn("Dairy Semen - 30 Days", tile)
         self.assertNotIn(">Services<", tile)
         self.assertNotIn('id="dairy-semen-avg"', tile)
+        self.assertIn("formatPriorAverage(data.count_90)", html)
+        self.assertIn("formatPriorAverage(data.expected_heifers_90)", html)
 
 
 if __name__ == "__main__":
