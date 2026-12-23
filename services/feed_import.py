@@ -1067,21 +1067,44 @@ def feed_rate_report(db: Session) -> dict[str, Any]:
     }
 
 
-def _day_feed_percent(rows: list[FeedRateDayRecord]) -> float | None:
-    values = [row for row in rows if row.feed_percent is not None]
-    if not values:
+def _pen_day_feed_percent(rows: list[FeedRateDayRecord]) -> float | None:
+    """One Feed % for a pen on one ration and date.
+
+    A pen fed twice is stored twice. Each row is that load's share of the
+    recipe, so the day's figure is those shares added together.
+    """
+    percents = [float(row.feed_percent) for row in rows if row.feed_percent is not None]
+    if not percents:
         return None
-    if len(values) == 1:
-        return float(values[0].feed_percent)
+    return sum(percents)
+
+
+def _pen_day_cows(rows: list[FeedRateDayRecord]) -> float:
+    """Cows on a pen that day. The same animals are counted once."""
+    counts = [float(row.cow_count) for row in rows if row.cow_count is not None]
+    return max(counts) if counts else 0.0
+
+
+def _ration_day_feed_percent(
+    pens: dict[str, dict[dt.date, list[FeedRateDayRecord]]],
+    day: dt.date,
+) -> float | None:
+    """Cow-weighted Feed % across pens. A pen fed twice counts once."""
     cows = 0.0
     portions = 0.0
-    for row in values:
-        cow_count = _num(row.cow_count)
+    percents: list[float] = []
+    for day_rows in (by_day.get(day) or [] for by_day in pens.values()):
+        percent = _pen_day_feed_percent(day_rows)
+        if percent is None:
+            continue
+        percents.append(percent)
+        cow_count = _pen_day_cows(day_rows)
         cows += cow_count
-        portions += cow_count * float(row.feed_percent) / 100.0
+        portions += cow_count * percent / 100.0
+    if not percents:
+        return None
     if cows:
         return portions / cows * 100.0
-    percents = [float(row.feed_percent) for row in values]
     return sum(percents) / len(percents)
 
 
@@ -1200,9 +1223,10 @@ def feed_rate_by_day_report(
     """Feed % by ration and pen, with recipe dates across the top.
 
     The most recent date is first. Each cell is that pen's Feed % on that
-    day. The current snapshot is stored under its recipe date when that
-    day is not already kept. Days older than the last 2 full months plus
-    the current month are dropped.
+    day. A pen with two stored rows on the same ration and date shows those
+    loads added together. The current snapshot is stored under its recipe
+    date when that day is not already kept. Days older than the last 2 full
+    months plus the current month are dropped.
     """
     on_date = today or uk_today()
     keep_feed_rate_day(db)
@@ -1242,7 +1266,7 @@ def feed_rate_by_day_report(
             cells = []
             for day in dates:
                 day_rows = pens[group_name].get(day) or []
-                cells.append(_day_feed_percent(day_rows) if day_rows else None)
+                cells.append(_pen_day_feed_percent(day_rows) if day_rows else None)
             body.append(
                 {
                     "group_name": group_name,
@@ -1252,8 +1276,7 @@ def feed_rate_by_day_report(
             )
         totals = []
         for day in dates:
-            day_rows = [row for row in rows if row.scraped_date == day]
-            totals.append(_day_feed_percent(day_rows) if day_rows else None)
+            totals.append(_ration_day_feed_percent(pens, day))
         body.append(
             {
                 "group_name": "Total",
