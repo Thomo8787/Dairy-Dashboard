@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block page_heading %}{{ page_heading }}{% endblock %}
+
+{% block extra_styles %}
+    main { max-width: none; }
+    .feed-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
+    .feed-meta { color: var(--muted); font-size: 0.9rem; margin: 0 0 1rem; }
+    .feed-status { margin: 0 0 1rem; }
+    .table-wrap { overflow-x: auto; margin-bottom: 1.5rem; }
+    .ration-title { margin: 1.25rem 0 0.4rem; font-size: 1.05rem; }
+    td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    tr.total td { font-weight: 700; }
+    .feed-table {
+      table-layout: auto;
+      width: max-content;
+      min-width: 100%;
+    }
+    .feed-table th:first-child,
+    .feed-table td:first-child {
+      position: sticky;
+      left: 0;
+      background: #f4f7f3;
+      z-index: 1;
+      box-shadow: 4px 0 6px -4px rgba(26, 42, 31, 0.45);
+      overflow-wrap: anywhere;
+      min-width: 12rem;
+    }
+    .feed-table th.num,
+    .feed-table td.num {
+      min-width: 6.75rem;
+    }
+    .feed-scroll-hint {
+      display: none;
+      margin: 0 0 0.35rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    @media (max-width: 700px) {
+      .feed-scroll-hint { display: block; }
+    }
+{% endblock %}
+
+{% block content %}
+  <form class="feed-toolbar" method="post" action="{{ url_for('feed_rate_by_day_import') }}" id="import-form">
+    <button class="btn" type="submit">Import from Feedlync</button>
+  </form>
+  <p class="feed-status" id="import-status" role="status"></p>
+  {% if report.row_count %}
+    <p class="feed-meta">
+      {% if report.farm_label %}{{ report.farm_label }}. {% endif %}
+      Last import {{ report.latest_import }}.
+    </p>
+    {% for ration in report.rations %}
+      <h2 class="ration-title">
+        {% if report.farm_label and "," in report.farm_label %}{{ ration.farm_name }} — {% endif %}{{ ration.ration_name }}
+      </h2>
+      <p class="feed-scroll-hint">Swipe sideways for earlier dates.</p>
+      <div class="table-wrap">
+        <table class="feed-table">
+          <thead>
+            <tr>
+              <th>Pen</th>
+              {% for day in report.dates %}
+                <th class="num">{{ day.label }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in ration.rows %}
+              <tr class="{{ 'total' if row.is_total else '' }}">
+                <td>{{ row.group_name }}</td>
+                {% for feed_percent in row.feed_percents %}
+                  <td class="num">{{ "{:,.1f}".format(feed_percent) if feed_percent is not none else "" }}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="feed-meta">No feed rate imported yet.</p>
+  {% endif %}
+  <script>
+    (function () {
+      const statusUrl = {{ url_for('feed_rate_status') | tojson }};
+      const shouldPoll = {{ importing | tojson }};
+      const statusEl = document.getElementById("import-status");
+      const form = document.getElementById("import-form");
+      form.addEventListener("submit", function () {
+        sessionStorage.setItem("feed-rate-by-day-import", "1");
+      });
+      function show(data) {
+        statusEl.textContent = data.message || "";
+      }
+      async function poll() {
+        const response = await fetch(statusUrl, { headers: { "Accept": "application/json" } });
+        if (!response.ok) return;
+        const data = await response.json();
+        show(data);
+        if (data.status === "running") {
+          window.setTimeout(poll, 3000);
+          return;
+        }
+        if (sessionStorage.getItem("feed-rate-by-day-import") === "1" && data.status === "complete") {
+          sessionStorage.removeItem("feed-rate-by-day-import");
+          window.location.href = {{ url_for('feed_rate_by_day') | tojson }};
+        }
+      }
+      if (shouldPoll || sessionStorage.getItem("feed-rate-by-day-import") === "1") poll();
+    })();
+  </script>
+{% endblock %}

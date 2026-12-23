@@ -25,6 +25,7 @@ from services.feed_import import (
     feed_operator_load_detail,
     feed_operator_low_loads,
     feed_operator_report,
+    feed_rate_by_day_report,
     feed_rate_report,
     feed_usage_report,
     operator_month_options,
@@ -143,6 +144,7 @@ def save_feed_pages(db: Session, *, today: dt.date | None = None) -> None:
         _write(db, "dmi", feed_dmi_report(db, today=on_date))
         _write(db, "rations", feed_rations_report(db))
         _write(db, "rate", feed_rate_report(db))
+        _write(db, "rate_by_day", feed_rate_by_day_report(db))
         _write(db, "parameters", {"sections": editor_sections(db)})
         for month_key in usage_month_options(db, today=on_date):
             year, month = month_key.split("-")
@@ -287,6 +289,10 @@ def stored_rations_report(
 
 def stored_rate_report(db: Session) -> dict[str, Any]:
     return dict(_ensure(db, "rate", lambda: feed_rate_report(db)))
+
+
+def stored_rate_by_day_report(db: Session) -> dict[str, Any]:
+    return dict(_ensure(db, "rate_by_day", lambda: feed_rate_by_day_report(db)))
 
 
 def stored_parameters_sections(db: Session) -> list[dict[str, Any]]:
