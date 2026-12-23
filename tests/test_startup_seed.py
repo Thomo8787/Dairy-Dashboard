@@ -193,6 +193,7 @@ class StartupSeedTests(unittest.TestCase):
         self.assertEqual(cows.get_json()["farms"][0]["today"], 420)
         self.assertEqual(semen.get_json()["count"], 86)
         self.assertEqual(semen.get_json()["expected_heifers"], 40)
+        self.assertEqual(semen.get_json()["avg_30d_120"], 21)
         self.assertEqual(page.status_code, 200)
         self.assertIn("BactoScan", page.get_data(as_text=True))
         self.assertEqual(full_rows.call_count, 0)

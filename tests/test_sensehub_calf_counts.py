@@ -750,8 +750,10 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertIn('id="sensehub-today-count"', top)
         self.assertIn('id="dairy-semen-count"', top)
         self.assertIn('id="dairy-semen-heifers"', top)
-        self.assertIn(">Services<", top)
+        self.assertIn(">Dairy Services<", top)
         self.assertIn(">Expected heifers<", top)
+        self.assertIn('id="dairy-semen-avg"', top)
+        self.assertNotIn("Dairy Semen - 30 Days", top)
         semen = top.split('id="sensehub-today-widget"', 1)[0]
         sense = top.split('id="sensehub-today-widget"', 1)[1].split("</a>", 1)[0]
         self.assertIn('class="icon-ai-gun"', semen)
@@ -772,7 +774,7 @@ class SenseHubCalfTileTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         at = css.index(".home-widgets.home-top-pair")
         self.assertIn("@media (max-width: 640px)", css[at - 80:at])
-        block = css[at:css.index("#dairy-semen-widget .widget-kicker", at)]
+        block = css[at:css.index("#dairy-semen-widget .dairy-semen-half .widget-sub", at)]
         self.assertIn("minmax(0, 1fr) minmax(0, 1fr)", block)
         self.assertIn("min-width: 0", block)
 
