@@ -190,6 +190,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
         "calving_yard": {
             "close_up_split": "lact-1",
             "close_up_rule": "heifer-edat",
+            "technician_protein_match": "calf-dam-fresh",
             "dairy": {
                 "days_in_close_up_heifers": None,
                 "days_in_close_up_cows": None,
@@ -743,6 +744,50 @@ class CalvingYardAverageTests(unittest.TestCase):
         beef_tech = {row["name"]: row for row in beef["ALH"]["technicians"]}
         self.assertEqual(beef_tech["Ann"]["tech_total_protein"], 100.0)
         self.assertEqual(dairy_traits["tech_total_protein"]["label"], "Total Protein")
+
+    def test_technician_total_protein_traces_the_calf_to_the_dam_fresh(self):
+        born = _TODAY - dt.timedelta(days=2)
+        with get_session() as db:
+            db.add(
+                _event(
+                    cow_id="801",
+                    etag="UK801",
+                    event_date=born,
+                    technician="Ann",
+                )
+            )
+            db.add(
+                _birth(
+                    cow_id="p1",
+                    etag="UKP1",
+                    bdat=born,
+                    dam_id="801",
+                    dam_etag="UK801",
+                )
+            )
+            db.add(
+                _stp(
+                    cow_id="UKP1",
+                    etag=None,
+                    bdat=born + dt.timedelta(days=1),
+                    event_date=born + dt.timedelta(days=2),
+                    remark="4.8",
+                    technician="Other",
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+            sections = calving_yard_technician_sections({"calving_yard": tiles})
+        dairy = _dairy(tiles)
+        by_name = {row["name"]: row for row in dairy["technicians"]}
+        self.assertEqual(by_name["Ann"]["tech_total_protein"], 100.0)
+        self.assertNotIn("Other", by_name)
+        dairy_traits = {row["metric"]: row for row in sections["dairy"]["traits"]}
+        self.assertEqual(
+            [row["name"] for row in dairy_traits["tech_total_protein"]["rows"]],
+            ["Ann"],
+        )
+        self.assertEqual(tiles["technician_protein_match"], "calf-dam-fresh")
 
     def test_missing_colyd_and_dcol_leave_those_tiles_empty(self):
         with get_session() as db:
@@ -1991,6 +2036,44 @@ class CalvingYardAverageTests(unittest.TestCase):
                         ],
                         "close_up_split": "lact-1",
                         "close_up_rule": "heifer-edat",
+                        "technician_protein_match": "calf-dam-fresh",
+                    }
+                }
+            )
+        )
+        self.assertTrue(
+            herd_summary_missing_calving_yard(
+                {
+                    "calving_yard": {
+                        "dairy": {
+                            "days_in_close_up_heifers": None,
+                            "days_in_close_up_cows": None,
+                            "calving_ease": None,
+                            "total_protein": None,
+                            "technician_traits": [
+                                {
+                                    "metric": "tech_total_protein",
+                                    "label": "Total Protein",
+                                    "rows": [],
+                                }
+                            ],
+                        },
+                        "beef": [
+                            {
+                                "farm": farm,
+                                "total_protein": None,
+                                "technician_traits": [
+                                    {
+                                        "metric": "tech_total_protein",
+                                        "label": "Total Protein",
+                                        "rows": [],
+                                    }
+                                ],
+                            }
+                            for farm in ("ALH", "COF", "SFR", "PRK")
+                        ],
+                        "close_up_split": "lact-1",
+                        "close_up_rule": "heifer-edat",
                     }
                 }
             )
@@ -2306,6 +2389,10 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertIn("total_protein", summary["calving_yard"]["dairy"])
         self.assertEqual(summary["calving_yard"]["close_up_split"], "lact-1")
         self.assertEqual(summary["calving_yard"]["close_up_rule"], "heifer-edat")
+        self.assertEqual(
+            summary["calving_yard"]["technician_protein_match"],
+            "calf-dam-fresh",
+        )
         self.assertEqual(
             [row["farm"] for row in summary["calving_yard"]["beef"]],
             ["ALH", "COF", "SFR", "PRK"],

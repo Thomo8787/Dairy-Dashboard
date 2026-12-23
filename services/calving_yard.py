@@ -50,18 +50,20 @@ use that match. Each of those figures is the last 7 days over the last
 
 Total Protein by technician uses the same DairyComp STP tests as
 Events → Total Protein: calves (LACT 0), age 0–7 days, and the protein
-value already read from the event. Each test is attributed through the
-calf's birth to the technician on that fresh. The main figure is the
-percent of those calves under 5 in the last 30 days. The figure
-underneath is that same share over the 90 days before that, which is
-the 30-day average for those 90 days. A test with no protein value is
-left out.
+value already read from the event. Each test is traced from the calf
+to its birth, then to the dam on that birth, then to the dam's FRESH
+on the calf's birth date. The technician is the one on that fresh.
+The main figure is the percent of those calves under 5 in the last
+30 days. The figure underneath is that same share over the 90 days
+before that, which is the 30-day average for those 90 days. A test
+with no protein value is left out.
 
 The Home tile save stores these figures with the other herd tiles,
 including the technician figures. Opening Home reads the saved figures.
 The technician page reads the same saved figures. A snapshot from
-before those technician figures, or from before Total Protein, is
-filled once, then later opens only read them.
+before those technician figures, from before Total Protein, or from
+before this calf-to-fresh match, is filled once, then later opens
+only read them.
 """
 
 from __future__ import annotations
@@ -104,6 +106,8 @@ _CLOSE_UP_COWS = "days_in_close_up_cows"
 _CLOSE_UP_SPLIT = "lact-1"
 # Saved snapshots from the COF-only heifer EDAT count are filled once.
 _CLOSE_UP_RULE = "heifer-edat"
+# Saved snapshots from the exact STP birth-date join are filled once.
+_TECH_PROTEIN_MATCH = "calf-dam-fresh"
 _HEIFER_MAX_DAYS = 40
 # Close-up pens whose stay is counted as one spell. ALH and BNK keep
 # the last-pen rule.
@@ -158,6 +162,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
         or _CLOSE_UP_COWS not in dairy
         or yard.get("close_up_split") != _CLOSE_UP_SPLIT
         or yard.get("close_up_rule") != _CLOSE_UP_RULE
+        or yard.get("technician_protein_match") != _TECH_PROTEIN_MATCH
         or not _traits_have_total_protein(dairy.get("technician_traits"))
     ):
         return True
@@ -223,14 +228,39 @@ def _pen_number(value: object) -> int | None:
     return int(number)
 
 
+def _id_key(value: Any) -> str:
+    """Cow id match key. A trailing .0 from a float export is not a different animal."""
+    text = str(value or "").strip()
+    if text.endswith(".0") and text[:-2].isdigit():
+        return text[:-2]
+    return text
+
+
 def _animal_keys(cow_id: Any, etag: Any) -> list[str]:
     keys: list[str] = []
-    cow = str(cow_id or "").strip()
+    cow = _id_key(cow_id)
     if cow:
         keys.append(f"id:{cow}")
     tag = ear_tag_key(str(etag) if etag is not None else None)
     if tag:
         keys.append(f"tag:{tag}")
+    return keys
+
+
+def _calf_keys(cow_id: Any, etag: Any) -> list[str]:
+    """Calf keys, including an ear tag stored in the ID column."""
+    keys = _animal_keys(cow_id, etag)
+    cow = _id_key(cow_id)
+    tag_from_id = ear_tag_key(cow) if cow else ""
+    if tag_from_id:
+        key = f"tag:{tag_from_id}"
+        if key not in keys:
+            keys.append(key)
+    tag_as_id = _id_key(etag)
+    if tag_as_id:
+        key = f"id:{tag_as_id}"
+        if key not in keys:
+            keys.append(key)
     return keys
 
 
@@ -570,36 +600,64 @@ def _fresh_lookup(freshes: list[CowEvent]) -> dict[tuple[str, str, dt.date], Cow
     return found
 
 
-def _birth_lookup(
+def _births_by_calf(
     births: list[HerdBirth],
-) -> dict[tuple[str, str, dt.date], HerdBirth]:
-    found: dict[tuple[str, str, dt.date], HerdBirth] = {}
+) -> dict[tuple[str, str], list[HerdBirth]]:
+    found: dict[tuple[str, str], list[HerdBirth]] = defaultdict(list)
     for birth in births:
-        day = birth.bdat
-        if day is None:
+        if birth.bdat is None:
             continue
         farm = str(birth.farm or "")
-        for key in _animal_keys(birth.cow_id, birth.etag):
-            found[(farm, key, day)] = birth
+        for key in _calf_keys(birth.cow_id, birth.etag):
+            found[(farm, key)].append(birth)
     return found
 
 
-def _match_birth(
-    lookup: dict[tuple[str, str, dt.date], HerdBirth],
+def _match_calf_birth(
+    lookup: dict[tuple[str, str], list[HerdBirth]],
     farm: str,
     cow_id: Any,
     etag: Any,
-    born: dt.date,
+    born: dt.date | None,
+    event_date: dt.date | None,
 ) -> HerdBirth | None:
-    keys = _animal_keys(cow_id, etag)
+    """Find the calf's birth. Prefer the STP birth date, then a birth in the STP age window."""
     farms = [farm]
     if farm in {"ALH", "BNK"}:
         farms.extend(code for code in ("ALH", "BNK") if code != farm)
+    candidates: list[HerdBirth] = []
+    seen: set[int] = set()
     for match_farm in farms:
-        for key in keys:
-            birth = lookup.get((match_farm, key, born))
-            if birth is not None:
-                return birth
+        for key in _calf_keys(cow_id, etag):
+            for birth in lookup.get((match_farm, key), []):
+                marker = id(birth)
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                candidates.append(birth)
+    if not candidates:
+        return None
+
+    def rank(birth: HerdBirth) -> tuple[int, int, int, int]:
+        day = birth.bdat
+        exact = 0 if born is not None and day == born else 1
+        near = (
+            0
+            if born is not None and day is not None and abs((day - born).days) <= 1
+            else 1
+        )
+        age_ok = 1
+        if event_date is not None and day is not None:
+            age = (event_date - day).days
+            if 0 <= age <= STP_MAX_AGE_DAYS:
+                age_ok = 0
+        delta = abs((day - born).days) if born is not None and day is not None else 999
+        return (exact, near, age_ok, delta)
+
+    chosen = min(candidates, key=rank)
+    exact, near, age_ok, _delta = rank(chosen)
+    if exact == 0 or near == 0 or age_ok == 0:
+        return chosen
     return None
 
 
@@ -823,7 +881,7 @@ def _protein_section(birth: HerdBirth) -> str | None:
 
 def _protein_by_section(
     stp_rows: list[CowEvent],
-    births: dict[tuple[str, str, dt.date], HerdBirth],
+    births: dict[tuple[str, str], list[HerdBirth]],
     lookup: dict[tuple[str, str, dt.date], CowEvent],
     aliases: dict[str, str],
 ) -> dict[str, dict[str, list[tuple[dt.date, float]]]]:
@@ -836,7 +894,14 @@ def _protein_by_section(
         value = _parse_protein_value(row.remark, row.r, row.t)
         if day is None or born is None or value is None:
             continue
-        birth = _match_birth(births, str(row.farm or ""), row.cow_id, row.etag, born)
+        birth = _match_calf_birth(
+            births,
+            str(row.farm or ""),
+            row.cow_id,
+            row.etag,
+            born,
+            day,
+        )
         if birth is None or birth.bdat is None:
             continue
         section = _protein_section(birth)
@@ -1223,7 +1288,7 @@ def calving_yard_tiles(
     stp_events = _stp_events(db, protein_start, today)
     protein = _protein_by_section(
         stp_events,
-        _birth_lookup(births),
+        _births_by_calf(births),
         lookup,
         aliases,
     )
@@ -1264,6 +1329,7 @@ def calving_yard_tiles(
         "beef": beef,
         "close_up_split": _CLOSE_UP_SPLIT,
         "close_up_rule": _CLOSE_UP_RULE,
+        "technician_protein_match": _TECH_PROTEIN_MATCH,
     }
 
 
