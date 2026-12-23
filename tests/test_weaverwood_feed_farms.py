@@ -38,6 +38,7 @@ from services.feed_pages import (  # noqa: E402
 )
 from services.feed_rations import (  # noqa: E402
     FEED_FARM_OPTIONS,
+    classify_dmi_ration,
     farm_code_from_pen,
     feed_farm_code,
     feed_rations_report,
@@ -76,8 +77,15 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
         self.assertEqual(feed_farm_code("ALH Calf shed", ration_name="WW1 Young calf 1mr"), "ALH")
         self.assertEqual(feed_farm_code("WeaverWood heifers"), "WWF")
         self.assertEqual(feed_farm_code("WWF bulling"), "WWF")
+        self.assertEqual(feed_farm_code("WW1 Youngstock"), "WWF")
+        self.assertEqual(feed_farm_code("WW bulling"), "WWF")
         self.assertEqual(
             feed_farm_code("Heifer shed", farm_name="WeaverWood Farm"),
+            "WWF",
+        )
+        self.assertEqual(feed_farm_code("Heifer shed", farm_name="WW"), "WWF")
+        self.assertEqual(
+            feed_farm_code("Pregnant heifers", ration_name="WW1 Pregnant heifers"),
             "WWF",
         )
         self.assertEqual(feed_farm_code("Dorfold heifers"), "ALH")
@@ -92,7 +100,7 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
             [
                 {"id": "cwrt-id", "name": "Cwrt Malle"},
                 {"id": "thom-id", "name": "THOMASSON Farms"},
-                {"id": "ww-id", "name": "WeaverWood Farm"},
+                {"id": "ww-id", "name": "WW"},
                 {"id": "dor-id", "name": "Dorfold"},
             ]
         )
@@ -100,7 +108,7 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
             chosen,
             [
                 {"id": "thom-id", "name": "THOMASSON Farms"},
-                {"id": "ww-id", "name": "WeaverWood Farm"},
+                {"id": "ww-id", "name": "WW"},
                 {"id": "dor-id", "name": "Dorfold"},
             ],
         )
@@ -416,3 +424,127 @@ class WeaverWoodFeedFarmTests(unittest.TestCase):
         )
         self.assertEqual([farm["id"] for farm in refreshed["farms"]], ["WWF"])
         self.assertEqual(refreshed["group_sections"][0]["farms"][0]["name"], "WeaverWood")
+
+    def test_ww1_pens_join_weaverwood_dmi_rings_and_keep_pregnant_in_calf(self):
+        self.assertEqual(
+            classify_dmi_ration("WW1 Pregnant heifers", "WW1 Pregnant heifers"),
+            "in-calf-heifers",
+        )
+        db = SessionLocal()
+        try:
+            self._add_rate(
+                db,
+                farm_name="ALH Farm",
+                pen_name="ALH Pregnant heifer shed",
+                ration_name="Pregnant heifers",
+            )
+            self._add_rate(
+                db,
+                farm_name="ALH Farm",
+                pen_name="WW1 Pregnant heifers",
+                ration_name="WW1 Pregnant heifers",
+            )
+            self._add_rate(
+                db,
+                farm_name="ALH Farm",
+                pen_name="WW1 Bulling",
+                ration_name="WW1 Bulling heifers",
+            )
+            self._add_rate(
+                db,
+                farm_name="ALH Farm",
+                pen_name="WW1 Youngstock",
+                ration_name="WW1 Young calf 1mr",
+            )
+            self._add_dmi(
+                db,
+                farm_name="ALH Farm",
+                pen_id="alh-preg",
+                pen_name="ALH Pregnant heifer shed",
+            )
+            self._add_dmi(
+                db,
+                farm_name="ALH Farm",
+                pen_id="ww1-preg",
+                pen_name="WW1 Pregnant heifers",
+            )
+            self._add_dmi(
+                db,
+                farm_name="ALH Farm",
+                pen_id="ww1-bull",
+                pen_name="WW1 Bulling",
+            )
+            self._add_dmi(
+                db,
+                farm_name="ALH Farm",
+                pen_id="ww1-young",
+                pen_name="WW1 Youngstock",
+            )
+            db.commit()
+            dmi = feed_dmi_report(db, today=DAY)
+        finally:
+            db.close()
+
+        groups = {group["id"]: group for group in dmi["groups"]}
+        self.assertEqual(groups["in-calf-heifers"]["pen_count"], 2)
+        self.assertNotIn("pregnant-heifer", groups)
+        sections = {section["id"]: section for section in dmi["group_sections"]}
+        in_calf_farms = {farm["id"]: farm for farm in sections["in-calf-heifers"]["farms"]}
+        self.assertEqual(in_calf_farms["ALH"]["group"]["pen_count"], 1)
+        self.assertEqual(in_calf_farms["WWF"]["name"], "WeaverWood")
+        self.assertEqual(in_calf_farms["WWF"]["group"]["pen_count"], 1)
+        self.assertEqual(
+            [pen["name"] for pen in in_calf_farms["WWF"]["group"]["pens"]],
+            ["WW1 Pregnant heifers"],
+        )
+        self.assertEqual(
+            [farm["id"] for farm in sections["bulling-heifer"]["farms"]],
+            ["WWF"],
+        )
+        self.assertEqual(
+            [farm["id"] for farm in sections["youngstock"]["farms"]],
+            ["WWF"],
+        )
+        self.assertTrue(dmi["ww_names_are_weaverwood"])
+
+    def test_saved_dmi_rebuilds_when_ww_names_were_not_weaverwood(self):
+        db = SessionLocal()
+        try:
+            self._add_rate(
+                db,
+                farm_name="ALH Farm",
+                pen_name="WW1 Youngstock",
+                ration_name="WW1 Young calf 1mr",
+            )
+            self._add_dmi(
+                db,
+                farm_name="ALH Farm",
+                pen_id="ww1-young",
+                pen_name="WW1 Youngstock",
+            )
+            db.commit()
+            save_feed_pages(db, today=DAY)
+            row = db.query(AppSetting).filter_by(key="feed.pages.dmi").one()
+            stale = json.loads(row.value)
+            stale.pop("ww_names_are_weaverwood", None)
+            stale["farms"] = [farm for farm in stale["farms"] if farm["id"] != "WWF"]
+            for section in stale.get("group_sections") or []:
+                section["farms"] = [
+                    farm for farm in section.get("farms") or [] if farm["id"] != "WWF"
+                ]
+            stale["group_sections"] = [
+                section for section in stale["group_sections"] if section.get("farms")
+            ]
+            row.value = json.dumps(stale)
+            db.commit()
+            refreshed = stored_dmi_report(db, today=DAY)
+        finally:
+            db.close()
+
+        self.assertEqual([farm["id"] for farm in refreshed["farms"]], ["WWF"])
+        self.assertEqual(refreshed["group_sections"][0]["farms"][0]["name"], "WeaverWood")
+        self.assertEqual(
+            refreshed["group_sections"][0]["farms"][0]["group"]["pen_count"],
+            1,
+        )
+        self.assertTrue(refreshed["ww_names_are_weaverwood"])
