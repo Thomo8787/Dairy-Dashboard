@@ -75,6 +75,7 @@ _HERD = {
         "close_up_split": "lact-1",
         "close_up_rule": "heifer-edat",
         "technician_protein_match": "calf-dam-fresh",
+        "protein_cutoff": "five-and-under",
         "dairy": {
             "days_in_close_up_heifers": None,
             "days_in_close_up_cows": None,

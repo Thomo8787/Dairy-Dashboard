@@ -8,7 +8,7 @@
     <p class="calving-yard-technicians-back">
       <a href="{{ url_for('home', screen='calving-yard') }}">Calving Yard</a>
     </p>
-    <p class="calving-yard-technicians-note">Each tile is the last 7 days, with the last 30 days underneath. Total Protein is the percent of calves under 5 in the last 30 days, with the 30-day average for the 90 days before that underneath. The dam on the birth is matched to the fresh event, and the technician is the one on that fresh. Total Protein uses DairyComp STP tests on calves.</p>
+    <p class="calving-yard-technicians-note">Each tile is the last 7 days, with the last 30 days underneath. Total Protein is the percent of calves 5 and under in the last 30 days, with the 30-day average for the 90 days before that underneath. The dam on the birth is matched to the fresh event, and the technician is the one on that fresh. Total Protein uses DairyComp STP tests on calves.</p>
 
     {% macro figure(value, suffix="") -%}
       {%- if value is none -%}—{%- else -%}{{ "%.1f"|format(value) }}{{ suffix }}{%- endif -%}
