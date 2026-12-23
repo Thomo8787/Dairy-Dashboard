@@ -116,6 +116,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
             "days_in_close_up_heifers": None,
             "days_in_close_up_cows": None,
             "calving_ease": None,
+            "total_protein": None,
             "technicians": [],
             "technician_traits": [_protein_trait_group()],
         }
@@ -193,6 +194,7 @@ def _complete_saved_summary(*, technician_traits: list[dict] | None = None) -> d
                 "days_in_close_up_heifers": None,
                 "days_in_close_up_cows": None,
                 "calving_ease": None,
+                "total_protein": None,
                 "technicians": [],
                 "technician_traits": traits,
             },
@@ -802,6 +804,60 @@ class CalvingYardAverageTests(unittest.TestCase):
         self.assertEqual(beef["ALH"]["calving_ease"], 5.0)
         self.assertEqual(beef["ALH"]["birth_weight"], 50.0)
         self.assertNotIn("BNK", beef)
+
+    def test_total_protein_counts_under_five_and_the_prior_seven_day_average(self):
+        def stp(**kwargs):
+            values = {
+                "event": "STP",
+                "lact": 0,
+                "cbrd": 1,
+                "bdat": _TODAY - dt.timedelta(days=2),
+                "event_date": _TODAY,
+                "remark": "4.8",
+            }
+            values.update(kwargs)
+            if "bdat" not in kwargs:
+                values["bdat"] = values["event_date"] - dt.timedelta(days=2)
+            return _event(**values)
+
+        with get_session() as db:
+            db.add(stp(cow_id="p1", etag="UKP1", remark="4.9"))
+            db.add(stp(cow_id="p2", etag="UKP2", remark="4.2", event_date=_TODAY - dt.timedelta(days=6)))
+            db.add(stp(cow_id="p3", etag="UKP3", remark="5.0"))
+            db.add(stp(cow_id="p4", etag="UKP4", remark="5.4"))
+            db.add(stp(cow_id="p1", etag="UKP1", remark="4.1", event_date=_TODAY - dt.timedelta(days=1)))
+            db.add(stp(cow_id="p5", etag="UKP5", remark="4.7", event_date=_TODAY - dt.timedelta(days=7)))
+            db.add(stp(cow_id="p6", etag="UKP6", remark="4.6", event_date=_TODAY - dt.timedelta(days=20)))
+            db.add(stp(cow_id="p7", etag="UKP7", remark="4.5", event_date=_TODAY - dt.timedelta(days=34)))
+            db.add(stp(cow_id="p8", etag="UKP8", remark="4.4", event_date=_TODAY - dt.timedelta(days=35)))
+            db.add(stp(cow_id="p9", etag="UKP9", remark="4.3", lact=1))
+            db.add(
+                stp(
+                    cow_id="p10",
+                    etag="UKP10",
+                    remark="4.0",
+                    cbrd=110,
+                    farm="BNK",
+                )
+            )
+            db.add(
+                stp(
+                    cow_id="p11",
+                    etag="UKP11",
+                    remark="STP 4.4",
+                    event_date=_TODAY - dt.timedelta(days=10),
+                )
+            )
+        with get_session() as db:
+            tiles = calving_yard_tiles(db, today=_TODAY)
+        dairy = tiles["dairy"]
+        self.assertEqual(dairy["total_protein"], 2)
+        self.assertEqual(dairy["total_protein_count_prior"], 4)
+        self.assertEqual(dairy["total_protein_avg_7"], 1.0)
+        beef = {row["farm"]: row for row in tiles["beef"]}
+        self.assertEqual(beef["ALH"]["total_protein"], 1)
+        self.assertEqual(beef["ALH"]["total_protein_avg_7"], 0)
+        self.assertEqual(beef["COF"]["total_protein"], 0)
 
     def test_sections_keep_dairy_and_each_beef_farm_apart(self):
         with get_session() as db:
@@ -1878,6 +1934,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                             "days_in_close_up_heifers": None,
                             "days_in_close_up_cows": None,
                             "calving_ease": None,
+                            "total_protein": None,
                             "technician_traits": [
                                 {
                                     "metric": "tech_total_protein",
@@ -1889,6 +1946,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                         "beef": [
                             {
                                 "farm": "ALH",
+                                "total_protein": None,
                                 "technician_traits": [
                                     {
                                         "metric": "tech_total_protein",
@@ -1899,6 +1957,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                             },
                             {
                                 "farm": "COF",
+                                "total_protein": None,
                                 "technician_traits": [
                                     {
                                         "metric": "tech_total_protein",
@@ -1909,6 +1968,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                             },
                             {
                                 "farm": "SFR",
+                                "total_protein": None,
                                 "technician_traits": [
                                     {
                                         "metric": "tech_total_protein",
@@ -1919,6 +1979,7 @@ class CalvingYardAverageTests(unittest.TestCase):
                             },
                             {
                                 "farm": "PRK",
+                                "total_protein": None,
                                 "technician_traits": [
                                     {
                                         "metric": "tech_total_protein",
@@ -1943,7 +2004,7 @@ class CalvingYardPageTests(unittest.TestCase):
         create_user(
             email="calving-yard@example.com",
             password="test-pass-123",
-            permissions={"perm_home": True, "perm_events": True},
+            permissions={"perm_home": True, "perm_events": True, "perm_technicians": True},
         )
 
     def setUp(self):
@@ -1996,6 +2057,9 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn("Colostrum Score", yard)
         self.assertIn("Average Birth Weight", yard)
         self.assertIn("Calving Ease", yard)
+        self.assertIn("Total Protein", yard)
+        self.assertIn('data-metric="total_protein"', yard)
+        self.assertIn('href="/events/total-protein"', yard)
         self.assertNotIn(">Technicians</a>", yard)
         self.assertNotIn("calving-yard-toolbar", html)
         row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
@@ -2017,6 +2081,7 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn('days_in_close_up_heifers: "days_in_close_up_heifers_avg_30"', html)
         self.assertIn('days_in_close_up_cows: "days_in_close_up_cows_avg_30"', html)
         self.assertIn('calving_ease: "calving_ease_prior"', html)
+        self.assertIn('total_protein: "total_protein_avg_7"', html)
         self.assertIn('"calving-yard": document.getElementById("home-calving-yard")', html)
 
     def test_technicians_page_groups_traits_in_calving_yard_sections(self):
@@ -2139,6 +2204,95 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn(">40.0<", again)
 
 
+class TechniciansPermissionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        create_user(
+            email="technicians-admin@example.com",
+            password="test-pass-123",
+            is_admin=True,
+        )
+        create_user(
+            email="technicians-off@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+        create_user(
+            email="technicians-on@example.com",
+            password="test-pass-123",
+            permissions={
+                "perm_home": True,
+                "perm_events": True,
+                "perm_technicians": True,
+            },
+        )
+
+    def _login(self, email: str):
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        return client
+
+    def test_user_setup_lists_technicians_as_a_page(self):
+        client = self._login("technicians-admin@example.com")
+        html = client.get("/users").get_data(as_text=True)
+        create = html.split("<h2>Existing users</h2>", 1)[0]
+        pages = create.split("<legend>Pages</legend>", 1)[1].split("</fieldset>", 1)[0]
+        actions = create.split("<legend>Actions</legend>", 1)[1].split("</fieldset>", 1)[0]
+        self.assertIn('name="perm_technicians"', pages)
+        self.assertIn("Technicians", pages)
+        self.assertLess(pages.index("Events"), pages.index("Technicians"))
+        self.assertNotIn('name="perm_technicians" value="1" checked', pages)
+        self.assertNotIn("perm_technicians", actions)
+
+        saved = client.post(
+            "/users/create",
+            data={
+                "email": "technicians-created@example.com",
+                "password": "test-pass-123",
+                "perm_home": "1",
+                "perm_events": "1",
+                "perm_technicians": "1",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+        from services.auth import get_user_by_email
+
+        account = get_user_by_email("technicians-created@example.com")
+        self.assertIsNotNone(account)
+        self.assertTrue(account.perm_technicians)
+        self.assertTrue(account.perm_events)
+
+    def test_technicians_off_hides_the_button_and_blocks_the_page(self):
+        client = self._login("technicians-off@example.com")
+        html = client.get("/").get_data(as_text=True)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        self.assertIn(">Calving Yard<", html)
+        self.assertNotIn('href="/calving-yard/technicians"', row)
+        self.assertNotIn(">Technicians</a>", row)
+        page = client.get("/calving-yard/technicians", follow_redirects=True)
+        self.assertEqual(page.status_code, 200)
+        blocked = page.get_data(as_text=True)
+        self.assertIn("You do not have permission to view that page.", blocked)
+        self.assertNotIn("calving-yard-technicians-page", blocked)
+
+    def test_technicians_on_shows_the_button_and_opens_the_page(self):
+        client = self._login("technicians-on@example.com")
+        html = client.get("/").get_data(as_text=True)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        self.assertIn('class="home-screen-btn" href="/calving-yard/technicians"', row)
+        self.assertIn(">Technicians</a>", row)
+        page = client.get("/calving-yard/technicians")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("calving-yard-technicians-page", page.get_data(as_text=True))
+
+
 class ApplyCalvingYardTests(unittest.TestCase):
     def test_apply_writes_the_saved_shape(self):
         init_db()
@@ -2149,6 +2303,7 @@ class ApplyCalvingYardTests(unittest.TestCase):
         self.assertIn("dairy", summary["calving_yard"])
         self.assertIn("technicians", summary["calving_yard"]["dairy"])
         self.assertIn("technician_traits", summary["calving_yard"]["dairy"])
+        self.assertIn("total_protein", summary["calving_yard"]["dairy"])
         self.assertEqual(summary["calving_yard"]["close_up_split"], "lact-1")
         self.assertEqual(summary["calving_yard"]["close_up_rule"], "heifer-edat")
         self.assertEqual(

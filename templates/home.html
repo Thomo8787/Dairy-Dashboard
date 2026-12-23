@@ -117,7 +117,9 @@
   </div>
   {% endfor %}
   <div class="health-display" data-health-screen="calving-yard" hidden>
+    {% if current_user and current_user.perm_technicians %}
     <a class="home-screen-btn" href="{{ url_for('calving_yard_technicians') }}">Technicians</a>
+    {% endif %}
   </div>
   {% endif %}
   </div>
@@ -627,6 +629,11 @@
         <p class="widget-title" title="Average EASE of calves born in the last 30 days. A blank EASE is left out.">—</p>
         <p class="widget-sub" title="Average EASE of calves born in the 90 days before the last 30 days. A blank EASE is left out.">—</p>
       </a>
+      <a href="{{ url_for('events_total_protein') }}" class="home-widget status-loading" data-scope="calving-yard" data-section="{{ section }}" {% if farm %}data-farm="{{ farm }}"{% endif %} data-metric="total_protein" data-neutral="1" aria-label="{{ prefix }}Total Protein">
+        <p class="widget-kicker">Total Protein</p>
+        <p class="widget-title" title="Calves with total protein under 5 in the last 7 days.">—</p>
+        <p class="widget-sub" title="Under-5 count in the 28 days before the last 7 days, divided by 4.">—</p>
+      </a>
     </div>
     {% endmacro %}
     <div class="home-farm-block">
@@ -790,6 +797,7 @@
     colostrum_score: "colostrum_score_avg_30",
     birth_weight: "birth_weight_avg_30",
     calving_ease: "calving_ease_prior",
+    total_protein: "total_protein_avg_7",
   };
 
   const rateMetrics = new Set(["pregnancy_rate", "heat_detection"]);
@@ -831,6 +839,14 @@
       }
     }
     return Math.round(n).toLocaleString("en-GB") + (suffix || "");
+  }
+
+  function formatProteinAverage(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "—";
+    if (Number.isInteger(n)) return n.toLocaleString("en-GB");
+    return n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
   }
 
   function formatHealthNumber(value) {
@@ -1022,7 +1038,9 @@
         sub.title = rateTip;
         return;
       }
-      const avgText = format(row ? row[subKey] : null, suffix, decimals);
+      const avgText = metric === "total_protein"
+        ? formatProteinAverage(row ? row[subKey] : null)
+        : format(row ? row[subKey] : null, suffix, decimals);
       // The mastitis rate has no comparison. Its half stays empty for the unit above.
       const avgPct = per100
         ? ""
