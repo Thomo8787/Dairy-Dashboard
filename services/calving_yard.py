@@ -42,11 +42,20 @@ colostrum yield, colostrum score, and calving ease by technician all
 use that match. Each of those figures is the last 7 days over the last
 30 days, the same windows as Birth weight by Technician.
 
+Total Protein by technician uses the same DairyComp STP tests as
+Events → Total Protein: calves (LACT 0), age 0–7 days, and the protein
+value already read from the event. Each test is attributed through the
+calf's birth to the technician on that fresh. The main figure is the
+percent of those calves under 5 in the last 30 days. The figure
+underneath is that same share over the 90 days before that, which is
+the 30-day average for those 90 days. A test with no protein value is
+left out.
+
 The Home tile save stores these figures with the other herd tiles,
 including the technician figures. Opening Home reads the saved figures.
 The technician page reads the same saved figures. A snapshot from
-before those technician figures is filled once, then later opens only
-read them.
+before those technician figures, or from before Total Protein, is
+filled once, then later opens only read them.
 """
 
 from __future__ import annotations
@@ -65,6 +74,7 @@ from services.duplicate_animals import ear_tag_key
 from services.events_common import calf_tile_farm
 from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY, category_from_birth
+from services.stp_report import STP_EVENT, STP_MAX_AGE_DAYS, _parse_protein_value, _stp_filters
 
 MOVE_REMARK = re.compile(r"^F(\d{3})T(\d{3})$")
 _RECENT_DAYS = 7
@@ -95,13 +105,24 @@ _TECH_WEIGHT = "tech_birth_weight"
 _TECH_YIELD = "tech_colostrum_yield"
 _TECH_SCORE = "tech_colostrum_score"
 _TECH_EASE = "tech_calving_ease"
+_TECH_PROTEIN = "tech_total_protein"
+_PROTEIN_UNDER = 5.0
+_PROTEIN_RECENT_DAYS = 30
+_PROTEIN_PRIOR_DAYS = 90
 TECHNICIAN_TRAITS: tuple[tuple[str, str], ...] = (
     (_TECH_WEIGHT, "Birth weight"),
     (_TECH_YIELD, "Colostrum yield"),
     (_TECH_SCORE, "Colostrum score"),
     (_TECH_EASE, "Calving ease"),
+    (_TECH_PROTEIN, "Total Protein"),
 )
 BEEF_SECTIONS: tuple[str, ...] = ("ALH", "COF", "SFR", "PRK")
+
+
+def _traits_have_total_protein(traits: Any) -> bool:
+    return isinstance(traits, list) and any(
+        isinstance(row, dict) and row.get("metric") == _TECH_PROTEIN for row in traits
+    )
 
 
 def herd_summary_missing_calving_yard(summary: Any) -> bool:
@@ -119,7 +140,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
         or _CLOSE_UP_COWS not in dairy
         or yard.get("close_up_split") != _CLOSE_UP_SPLIT
         or yard.get("close_up_rule") != _CLOSE_UP_RULE
-        or "technician_traits" not in dairy
+        or not _traits_have_total_protein(dairy.get("technician_traits"))
     ):
         return True
     rows = yard.get("beef")
@@ -133,7 +154,7 @@ def herd_summary_missing_calving_yard(summary: Any) -> bool:
     return any(
         isinstance(row, dict)
         and row.get("farm") in BEEF_SECTIONS
-        and "technician_traits" not in row
+        and not _traits_have_total_protein(row.get("technician_traits"))
         for row in rows
     )
 
@@ -226,6 +247,20 @@ def _tile(
         f"{metric}_count_7": recent_n,
         f"{metric}_count_30": history_n,
     }
+
+
+def _stp_events(db: Session, start: dt.date, today: dt.date) -> list[CowEvent]:
+    return list(
+        db.scalars(
+            select(CowEvent)
+            .where(*_stp_filters())
+            .where(CowEvent.event == STP_EVENT)
+            .where(CowEvent.event_date >= start)
+            .where(CowEvent.event_date <= today)
+            .where(CowEvent.farm.in_(HERD_FARM_OPTIONS))
+            .order_by(CowEvent.event_date, CowEvent.id)
+        ).all()
+    )
 
 
 def _fresh_events(db: Session, start: dt.date, today: dt.date) -> list[CowEvent]:
@@ -514,6 +549,39 @@ def _fresh_lookup(freshes: list[CowEvent]) -> dict[tuple[str, str, dt.date], Cow
     return found
 
 
+def _birth_lookup(
+    births: list[HerdBirth],
+) -> dict[tuple[str, str, dt.date], HerdBirth]:
+    found: dict[tuple[str, str, dt.date], HerdBirth] = {}
+    for birth in births:
+        day = birth.bdat
+        if day is None:
+            continue
+        farm = str(birth.farm or "")
+        for key in _animal_keys(birth.cow_id, birth.etag):
+            found[(farm, key, day)] = birth
+    return found
+
+
+def _match_birth(
+    lookup: dict[tuple[str, str, dt.date], HerdBirth],
+    farm: str,
+    cow_id: Any,
+    etag: Any,
+    born: dt.date,
+) -> HerdBirth | None:
+    keys = _animal_keys(cow_id, etag)
+    farms = [farm]
+    if farm in {"ALH", "BNK"}:
+        farms.extend(code for code in ("ALH", "BNK") if code != farm)
+    for match_farm in farms:
+        for key in keys:
+            birth = lookup.get((match_farm, key, born))
+            if birth is not None:
+                return birth
+    return None
+
+
 def _match_fresh(
     lookup: dict[tuple[str, str, dt.date], CowEvent],
     farm: str,
@@ -594,6 +662,107 @@ def _ease_tile(
     }
 
 
+def _under_share(
+    values: list[tuple[dt.date, float]],
+    start: dt.date,
+    end: dt.date,
+) -> tuple[float | None, int]:
+    chosen = [flag for day, flag in values if start <= day <= end]
+    if not chosen:
+        return None, 0
+    return round(sum(chosen) / len(chosen) * 100, 1), len(chosen)
+
+
+def _protein_tile(
+    values: list[tuple[dt.date, float]],
+    today: dt.date,
+    name: str,
+) -> dict[str, Any]:
+    recent_start = today - dt.timedelta(days=_PROTEIN_RECENT_DAYS - 1)
+    prior_end = recent_start - dt.timedelta(days=1)
+    prior_start = prior_end - dt.timedelta(days=_PROTEIN_PRIOR_DAYS - 1)
+    recent, recent_n = _under_share(values, recent_start, today)
+    prior, prior_n = _under_share(values, prior_start, prior_end)
+    metric = _TECH_PROTEIN
+
+    def filled(pct: float, count: int, window: str) -> str:
+        noun = "calf" if count == 1 else "calves"
+        return (
+            f"{pct:g}% of the {count} {noun} matched to {name} were under 5 "
+            f"total protein {window}. A test with no protein value is left out."
+        )
+
+    return {
+        metric: recent,
+        f"{metric}_title": (
+            f"No STP test stored for {name} in the last 30 days."
+            if recent is None
+            else filled(recent, recent_n, "in the last 30 days")
+        ),
+        f"{metric}_avg_30": prior,
+        f"{metric}_avg_30_title": (
+            f"No STP test stored for {name} in the 90 days before the last 30 days."
+            if prior is None
+            else (
+                filled(
+                    prior,
+                    prior_n,
+                    "in the 90 days before the last 30 days",
+                )
+                + " That share is the 30-day average for those 90 days."
+            )
+        ),
+        f"{metric}_count_30": recent_n,
+        f"{metric}_count_prior": prior_n,
+    }
+
+
+def _protein_section(birth: HerdBirth) -> str | None:
+    if _birth_kind(birth) == CATEGORY_DAIRY:
+        return "dairy"
+    farm = calf_tile_farm(str(birth.farm or ""))
+    if farm in BEEF_SECTIONS:
+        return farm
+    return None
+
+
+def _protein_by_section(
+    stp_rows: list[CowEvent],
+    births: dict[tuple[str, str, dt.date], HerdBirth],
+    lookup: dict[tuple[str, str, dt.date], CowEvent],
+    aliases: dict[str, str],
+) -> dict[str, dict[str, list[tuple[dt.date, float]]]]:
+    found: dict[str, dict[str, list[tuple[dt.date, float]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for row in stp_rows:
+        day = row.event_date
+        born = row.bdat
+        value = _parse_protein_value(row.remark, row.r, row.t)
+        if day is None or born is None or value is None:
+            continue
+        birth = _match_birth(births, str(row.farm or ""), row.cow_id, row.etag, born)
+        if birth is None or birth.bdat is None:
+            continue
+        section = _protein_section(birth)
+        if section is None:
+            continue
+        fresh = _match_fresh(
+            lookup,
+            str(birth.farm or ""),
+            birth.dam_id,
+            birth.dam_etag,
+            birth.bdat,
+        )
+        if fresh is None:
+            continue
+        name = _technician_name(fresh.technician, aliases)
+        if not name:
+            continue
+        found[section][name].append((day, 1.0 if value < _PROTEIN_UNDER else 0.0))
+    return found
+
+
 def _section_tiles(
     *,
     births_30: list[HerdBirth],
@@ -603,6 +772,7 @@ def _section_tiles(
     aliases: dict[str, str],
     today: dt.date,
     history_start: dt.date,
+    protein_by_tech: dict[str, list[tuple[dt.date, float]]] | None = None,
 ) -> dict[str, Any]:
     weights: list[tuple[dt.date, float]] = []
     ease_values: list[tuple[dt.date, float]] = []
@@ -771,8 +941,13 @@ def _section_tiles(
     )
     tiles.update(_ease_tile(ease_values, today))
 
+    protein_by_tech = protein_by_tech or {}
     names = sorted(
-        set(by_tech_weight) | set(by_tech_yield) | set(by_tech_score) | set(by_tech_ease),
+        set(by_tech_weight)
+        | set(by_tech_yield)
+        | set(by_tech_score)
+        | set(by_tech_ease)
+        | set(protein_by_tech),
         key=str.lower,
     )
     technicians: list[dict[str, Any]] = []
@@ -838,6 +1013,7 @@ def _section_tiles(
                 ),
             )
         )
+        row.update(_protein_tile(protein_by_tech.get(name, []), today, name))
         technicians.append(row)
     tiles["technicians"] = technicians
     tiles["technician_traits"] = _technician_traits(technicians)
@@ -915,10 +1091,22 @@ def calving_yard_tiles(
     today = today or dt.date.today()
     history_start = today - dt.timedelta(days=_HISTORY_DAYS - 1)
     ease_start = today - dt.timedelta(days=_EASE_RECENT_DAYS + _EASE_PRIOR_DAYS - 1)
+    protein_start = today - dt.timedelta(
+        days=_PROTEIN_RECENT_DAYS + _PROTEIN_PRIOR_DAYS - 1
+    )
+    # An STP test can be up to 7 days after birth, so load those extra births.
+    birth_start = min(ease_start, protein_start - dt.timedelta(days=STP_MAX_AGE_DAYS))
     # A birth can match a fresh one day either side, so load that extra day.
-    freshes = _fresh_events(db, history_start - dt.timedelta(days=1), today + dt.timedelta(days=1))
+    freshes = _fresh_events(
+        db, birth_start - dt.timedelta(days=1), today + dt.timedelta(days=1)
+    )
+    recent_fresh_start = history_start - dt.timedelta(days=1)
+    recent_fresh_end = today + dt.timedelta(days=1)
     cows: set[tuple[str, str]] = set()
     for fresh in freshes:
+        day = fresh.event_date
+        if day is None or not (recent_fresh_start <= day <= recent_fresh_end):
+            continue
         farm = str(fresh.farm or "")
         for key in _animal_keys(fresh.cow_id, fresh.etag):
             cows.add((farm, key))
@@ -929,14 +1117,26 @@ def calving_yard_tiles(
         db.scalars(
             select(HerdBirth)
             .where(HerdBirth.bdat.isnot(None))
-            .where(HerdBirth.bdat >= ease_start)
+            .where(HerdBirth.bdat >= birth_start)
             .where(HerdBirth.bdat <= today)
             .where(HerdBirth.farm.in_(HERD_FARM_OPTIONS))
         ).all()
     )
+    protein = _protein_by_section(
+        _stp_events(db, protein_start, today),
+        _birth_lookup(births),
+        lookup,
+        aliases,
+    )
 
     def section(name: str) -> dict[str, Any]:
-        chosen = [birth for birth in births if _in_section(birth, name)]
+        chosen = [
+            birth
+            for birth in births
+            if _in_section(birth, name)
+            and birth.bdat is not None
+            and ease_start <= birth.bdat <= today
+        ]
         recent = [
             birth
             for birth in chosen
@@ -950,6 +1150,7 @@ def calving_yard_tiles(
             aliases=aliases,
             today=today,
             history_start=history_start,
+            protein_by_tech=protein.get(name, {}),
         )
 
     beef = []
