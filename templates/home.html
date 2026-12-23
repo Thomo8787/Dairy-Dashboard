@@ -25,7 +25,7 @@
 
   {% if current_user and current_user.perm_events %}
   <div class="home-widgets home-top-pair">
-    <a href="{{ url_for('events_breedings') }}?semen=dairy" class="home-widget home-widget-wide status-loading" id="dairy-semen-widget" aria-label="Dairy semen used in the last 30 days, and expected heifers" aria-live="polite">
+    <a href="{{ url_for('events_breedings') }}?semen=dairy" class="home-widget home-widget-wide status-loading" id="dairy-semen-widget" aria-label="Dairy services in the last 30 days, and expected heifers" aria-live="polite">
       <span class="widget-icon" aria-hidden="true">
         <svg class="icon-ai-gun" viewBox="0 0 64 18">
           <rect x="0.8" y="2" width="8" height="14" rx="2.4" fill="#f0c31a"/>
@@ -38,6 +38,7 @@
           <rect x="57.6" y="7" width="5.4" height="4" rx="0.7" fill="#8e9aa5"/>
         </svg>
       </span>
+      <p class="widget-kicker">Dairy Services - 30 Days</p>
       <div class="dairy-semen-split">
         <div class="dairy-semen-half">
           <p class="widget-sub">Dairy Services</p>
@@ -61,6 +62,7 @@
         </svg>
       </span>
       <p class="widget-kicker">SenseHub</p>
+      <p class="widget-sub sensehub-today-align" aria-hidden="true">&nbsp;</p>
       <p class="widget-title" id="sensehub-today-count" title="Number of animals on today's latest SenseHub sample with a health index of 86 or below">—</p>
       <p class="widget-sub" id="sensehub-today-sub" title="Today's latest stored sample. An older day is not shown.">86 or below</p>
     </a>

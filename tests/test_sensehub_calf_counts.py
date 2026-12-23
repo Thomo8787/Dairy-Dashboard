@@ -750,6 +750,7 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertIn('id="sensehub-today-count"', top)
         self.assertIn('id="dairy-semen-count"', top)
         self.assertIn('id="dairy-semen-heifers"', top)
+        self.assertIn(">Dairy Services - 30 Days<", top)
         self.assertIn(">Dairy Services<", top)
         self.assertIn(">Expected heifers<", top)
         self.assertIn('id="dairy-semen-count-90"', top)
