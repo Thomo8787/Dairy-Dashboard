@@ -91,6 +91,7 @@ class User(Base):
     perm_parlours = Column(Boolean, nullable=False, default=False)
     perm_stock = Column(Boolean, nullable=False, default=False)
     perm_events = Column(Boolean, nullable=False, default=False)
+    perm_technicians = Column(Boolean, nullable=False, default=False)
     perm_genetics = Column(Boolean, nullable=False, default=False)
     perm_milk_quality = Column(Boolean, nullable=False, default=False)
     perm_sensehub = Column(Boolean, nullable=False, default=False)
@@ -1564,6 +1565,7 @@ def _ensure_user_permission_columns(engine) -> None:
     needed = {
         "perm_display": "ALTER TABLE users ADD COLUMN perm_display BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_events": "ALTER TABLE users ADD COLUMN perm_events BOOLEAN NOT NULL DEFAULT FALSE",
+        "perm_technicians": "ALTER TABLE users ADD COLUMN perm_technicians BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_stock": "ALTER TABLE users ADD COLUMN perm_stock BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_genetics": "ALTER TABLE users ADD COLUMN perm_genetics BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_milk_quality": "ALTER TABLE users ADD COLUMN perm_milk_quality BOOLEAN NOT NULL DEFAULT FALSE",

@@ -117,7 +117,9 @@
   </div>
   {% endfor %}
   <div class="health-display" data-health-screen="calving-yard" hidden>
+    {% if current_user and current_user.perm_technicians %}
     <a class="home-screen-btn" href="{{ url_for('calving_yard_technicians') }}">Technicians</a>
+    {% endif %}
   </div>
   {% endif %}
   </div>
