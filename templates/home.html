@@ -25,33 +25,43 @@
 
   {% if current_user and current_user.perm_events %}
   <div class="home-widgets home-top-pair">
-    <a href="{{ url_for('events_breedings') }}?semen=dairy" class="home-widget home-widget-wide status-loading" id="dairy-semen-widget" aria-label="Dairy services in the last 30 days, and expected heifers" aria-live="polite">
-      <span class="widget-icon" aria-hidden="true">
-        <svg class="icon-ai-gun" viewBox="0 0 64 18">
-          <rect x="0.8" y="2" width="8" height="14" rx="2.4" fill="#f0c31a"/>
-          <rect x="2" y="4" width="5.6" height="3" rx="0.8" fill="#ffe58a"/>
-          <rect x="8.2" y="7.2" width="5" height="3.6" rx="0.4" fill="#aeb8c2"/>
-          <rect x="12.4" y="3.2" width="8" height="11.6" rx="1.4" fill="#d7e0e6"/>
-          <rect x="12.4" y="3.2" width="8" height="4" rx="1.4" fill="#f5f8fa"/>
-          <rect x="19.6" y="6.2" width="39.2" height="5.6" rx="1.2" fill="#c3ced6"/>
-          <rect x="19.6" y="6.2" width="39.2" height="1.8" rx="0.8" fill="#f7fafc"/>
-          <rect x="57.6" y="7" width="5.4" height="4" rx="0.7" fill="#8e9aa5"/>
-        </svg>
-      </span>
-      <p class="widget-kicker">Dairy Services - 30 Days</p>
+    <div class="home-widget home-widget-wide status-loading" id="dairy-semen-widget" aria-live="polite">
+      <a href="{{ url_for('events_breedings') }}?semen=dairy" class="dairy-semen-head" id="dairy-semen-head-link" aria-label="Dairy services in the last 30 days, opening Breedings">
+        <span class="widget-icon" aria-hidden="true">
+          <svg class="icon-ai-gun" viewBox="0 0 64 18">
+            <rect x="0.8" y="2" width="8" height="14" rx="2.4" fill="#f0c31a"/>
+            <rect x="2" y="4" width="5.6" height="3" rx="0.8" fill="#ffe58a"/>
+            <rect x="8.2" y="7.2" width="5" height="3.6" rx="0.4" fill="#aeb8c2"/>
+            <rect x="12.4" y="3.2" width="8" height="11.6" rx="1.4" fill="#d7e0e6"/>
+            <rect x="12.4" y="3.2" width="8" height="4" rx="1.4" fill="#f5f8fa"/>
+            <rect x="19.6" y="6.2" width="39.2" height="5.6" rx="1.2" fill="#c3ced6"/>
+            <rect x="19.6" y="6.2" width="39.2" height="1.8" rx="0.8" fill="#f7fafc"/>
+            <rect x="57.6" y="7" width="5.4" height="4" rx="0.7" fill="#8e9aa5"/>
+          </svg>
+        </span>
+        <p class="widget-kicker">Dairy Services - 30 Days</p>
+      </a>
       <div class="dairy-semen-split">
-        <div class="dairy-semen-half">
+        <a href="{{ url_for('events_breedings') }}?semen=dairy" class="dairy-semen-half" id="dairy-semen-services-link" aria-label="Dairy services in the last 30 days, opening Breedings">
           <p class="widget-sub">Dairy Services</p>
           <p class="widget-title" id="dairy-semen-count" title="Dairy semen services in the last 30 days">—</p>
-          <p class="widget-sub" id="dairy-semen-count-90" title="Dairy semen services in the 90 days before the last 30">—</p>
-        </div>
+          <p class="widget-sub" id="dairy-semen-count-90" title="Dairy semen services in the 90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
+        </a>
+        {% if current_user.perm_stock %}
+        <a href="{{ url_for('stock_calves_due', breed='Holstein Heifers') }}" class="dairy-semen-half" id="dairy-semen-heifers-link" aria-label="Expected heifers, opening Calves Due with Holstein Heifers selected for all farms">
+          <p class="widget-sub">Expected heifers</p>
+          <p class="widget-title" id="dairy-semen-heifers" title="Cow dairy services times the last 3 months dairy-semen conception rate on cows, plus Lact=0 dairy services times the last 3 months heifer conception rate, times 0.92">—</p>
+          <p class="widget-sub" id="dairy-semen-heifers-90" title="Same expected-heifer figure for the 90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
+        </a>
+        {% else %}
         <div class="dairy-semen-half">
           <p class="widget-sub">Expected heifers</p>
           <p class="widget-title" id="dairy-semen-heifers" title="Cow dairy services times the last 3 months dairy-semen conception rate on cows, plus Lact=0 dairy services times the last 3 months heifer conception rate, times 0.92">—</p>
-          <p class="widget-sub" id="dairy-semen-heifers-90" title="Same expected-heifer method for dairy services in the 90 days before the last 30, times 0.92">—</p>
+          <p class="widget-sub" id="dairy-semen-heifers-90" title="Same expected-heifer figure for the 90 days before the last 30 ÷ 3 (average per 30 days)">—</p>
         </div>
+        {% endif %}
       </div>
-    </a>
+    </div>
     <a href="{% if current_user.perm_sensehub %}{{ url_for('sensehub') }}{% else %}#{% endif %}" class="home-widget home-widget-wide status-loading" id="sensehub-today-widget" aria-label="Animals with a health index of 86 or below">
       <span class="widget-icon" aria-hidden="true">
         <svg class="icon-neck-collar" viewBox="0 0 40 28">
@@ -656,6 +666,8 @@
   const heifersEl = document.getElementById("dairy-semen-heifers");
   const count90El = document.getElementById("dairy-semen-count-90");
   const heifers90El = document.getElementById("dairy-semen-heifers-90");
+  const servicesLink = document.getElementById("dairy-semen-services-link");
+  const headLink = document.getElementById("dairy-semen-head-link");
   if (!widget || !countEl || !heifersEl || !count90El || !heifers90El) return;
 
   function formatCount(value) {
@@ -663,6 +675,16 @@
     const n = Number(value);
     if (!Number.isFinite(n)) return "—";
     return Math.round(n).toLocaleString("en-GB");
+  }
+
+  function formatPriorAverage(value) {
+    if (value == null || value === "") return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "—";
+    const average = Math.round((n / 3) * 10) / 10;
+    return Number.isInteger(average)
+      ? average.toLocaleString("en-GB")
+      : average.toLocaleString("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   }
 
   async function loadDairySemen() {
@@ -677,9 +699,12 @@
       widget.className = `home-widget home-widget-wide status-${status}`;
       countEl.textContent = formatCount(data.count);
       heifersEl.textContent = formatCount(data.expected_heifers);
-      count90El.textContent = formatCount(data.count_90);
-      heifers90El.textContent = formatCount(data.expected_heifers_90);
-      if (data.href) widget.href = data.href;
+      count90El.textContent = formatPriorAverage(data.count_90);
+      heifers90El.textContent = formatPriorAverage(data.expected_heifers_90);
+      if (data.href) {
+        if (servicesLink) servicesLink.href = data.href;
+        if (headLink) headLink.href = data.href;
+      }
     } catch (_err) {
       widget.className = "home-widget home-widget-wide status-error";
     }
