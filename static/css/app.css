@@ -1707,8 +1707,9 @@ html.is-pwa .pwa-refresh {
   margin: 0 0 0.2rem;
 }
 
-#dairy-semen-widget #dairy-semen-avg {
-  margin-top: 0.28rem;
+#dairy-semen-widget .dairy-semen-half .widget-title + .widget-sub {
+  margin: 0.28rem 0 0;
+  font-size: 0.8rem;
 }
 
 #sensehub-today-widget .widget-icon {

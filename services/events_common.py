@@ -2483,7 +2483,7 @@ def _mean_rounded_dim(earliest: dict[tuple, tuple], farms: list[str]) -> dict[st
 # Sexed dairy calves are female 92% of the time. Males are left out of the
 # expected-heifer figure on the Dairy Semen tile.
 _SEXED_FEMALE_SHARE = Decimal("0.92")
-_DAIRY_SEMEN_SNAPSHOT = "expected-heifers"
+_DAIRY_SEMEN_SNAPSHOT = "expected-heifers-90d"
 
 
 def _expected_heifers(
@@ -2511,6 +2511,8 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
     Expected heifers uses cow dairy services times the last 3 months'
     dairy-semen conception rate on cows, plus lactation-0 dairy services
     times the last 3 months' heifer conception rate, then times 0.92.
+    The figures underneath are the same counts for the 90 days before
+    the last 30.
     """
     from services.conception_report import (
         conception_fraction,
@@ -2530,9 +2532,12 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
     ).all()
 
     count_30 = 0
+    count_90 = 0
     count_120 = 0
     cow_services = 0
     heifer_services = 0
+    cow_services_90 = 0
+    heifer_services_90 = 0
     for remark, event_date, lact in rows:
         if classify_semen_type(remark, overrides) != "dairy":
             continue
@@ -2545,6 +2550,12 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
                 heifer_services += 1
             elif lact is not None and lact > 0:
                 cow_services += 1
+        else:
+            count_90 += 1
+            if lact == 0:
+                heifer_services_90 += 1
+            elif lact is not None and lact > 0:
+                cow_services_90 += 1
 
     cow_counts = last_months_conception_counts(
         db, month_count=3, parities=["cows"], semen=["dairy"]
@@ -2557,14 +2568,21 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
     expected_heifers = _expected_heifers(
         cow_services, heifer_services, cow_rate, heifer_rate
     )
+    expected_heifers_90 = _expected_heifers(
+        cow_services_90, heifer_services_90, cow_rate, heifer_rate
+    )
 
     avg_30d_120 = count_120 / 4.0
     status = _semen_status_band(count_30, avg_30d_120)
     return {
         "count": count_30,
+        "count_90": count_90,
         "cow_services": cow_services,
         "heifer_services": heifer_services,
+        "cow_services_90": cow_services_90,
+        "heifer_services_90": heifer_services_90,
         "expected_heifers": expected_heifers,
+        "expected_heifers_90": expected_heifers_90,
         "cow_conception_rate": None if cow_rate is None else round(cow_rate, 4),
         "heifer_conception_rate": None if heifer_rate is None else round(heifer_rate, 4),
         "avg_30d_120": round(avg_30d_120, 1),

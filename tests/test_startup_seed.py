@@ -156,10 +156,12 @@ class StartupSeedTests(unittest.TestCase):
                     "home.tiles.dairy_semen",
                     {
                         "count": 86,
+                        "count_90": 240,
                         "expected_heifers": 40,
+                        "expected_heifers_90": 110,
                         "avg_30d_120": 21,
                         "status": "unknown",
-                        "snapshot": "expected-heifers",
+                        "snapshot": "expected-heifers-90d",
                     },
                 ),
             ):
@@ -192,7 +194,9 @@ class StartupSeedTests(unittest.TestCase):
         self.assertEqual(body["farms"][0]["d7"]["bactoscan"], 18)
         self.assertEqual(cows.get_json()["farms"][0]["today"], 420)
         self.assertEqual(semen.get_json()["count"], 86)
+        self.assertEqual(semen.get_json()["count_90"], 240)
         self.assertEqual(semen.get_json()["expected_heifers"], 40)
+        self.assertEqual(semen.get_json()["expected_heifers_90"], 110)
         self.assertEqual(semen.get_json()["avg_30d_120"], 21)
         self.assertEqual(page.status_code, 200)
         self.assertIn("BactoScan", page.get_data(as_text=True))
