@@ -147,6 +147,13 @@ def _compute(db: Session, name: str) -> dict[str, Any]:
     raise KeyError(name)
 
 
+def _dairy_semen_missing_heifers(payload: dict[str, Any] | None) -> bool:
+    """True when a saved Dairy Semen snapshot has no expected-heifer figure."""
+    if not isinstance(payload, dict):
+        return True
+    return payload.get("snapshot") != "expected-heifers" or "expected_heifers" not in payload
+
+
 def _ensure(db: Session, name: str) -> dict[str, Any]:
     found = _read(db, name)
     if found is not None:
@@ -229,7 +236,19 @@ def stored_cows_in_milk(db: Session) -> dict[str, Any]:
 
 
 def stored_dairy_semen(db: Session) -> dict[str, Any]:
-    return _public(_ensure(db, "dairy_semen"))
+    """Dairy Semen figures saved by the herd import.
+
+    A snapshot from before expected heifers is rebuilt once and saved.
+    Opening Home after that only reads what was saved.
+    """
+    found = _read(db, "dairy_semen")
+    if found is not None and not _dairy_semen_missing_heifers(found):
+        return _public(found)
+    _write(db, "dairy_semen", build_dairy_semen_30d(db))
+    found = _read(db, "dairy_semen")
+    if found is None:
+        raise RuntimeError("Home tile dairy_semen was not saved")
+    return _public(found)
 
 
 def _empty_herd_summary() -> dict[str, Any]:

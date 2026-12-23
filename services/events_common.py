@@ -2480,14 +2480,49 @@ def _mean_rounded_dim(earliest: dict[tuple, tuple], farms: list[str]) -> dict[st
     }
 
 
+# Sexed dairy calves are female 92% of the time. Males are left out of the
+# expected-heifer figure on the Dairy Semen tile.
+_SEXED_FEMALE_SHARE = Decimal("0.92")
+_DAIRY_SEMEN_SNAPSHOT = "expected-heifers"
+
+
+def _expected_heifers(
+    cow_services: int,
+    heifer_services: int,
+    cow_rate: float | None,
+    heifer_rate: float | None,
+) -> int | None:
+    """Cow and heifer dairy services times their conception rates, then 92% female."""
+    if cow_services and cow_rate is None:
+        return None
+    if heifer_services and heifer_rate is None:
+        return None
+    conceived = (
+        Decimal(cow_services) * Decimal(str(cow_rate or 0))
+        + Decimal(heifer_services) * Decimal(str(heifer_rate or 0))
+    )
+    value = conceived * _SEXED_FEMALE_SHARE
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
 def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
-    """Home widget: dairy BRED events in the last 30 days vs 120-day average."""
+    """Home widget: dairy BRED events in the last 30 days, and expected heifers.
+
+    Expected heifers uses cow dairy services times the last 3 months'
+    dairy-semen conception rate on cows, plus lactation-0 dairy services
+    times the last 3 months' heifer conception rate, then times 0.92.
+    """
+    from services.conception_report import (
+        conception_fraction,
+        last_months_conception_counts,
+    )
+
     today = dt.date.today()
     start_30 = today - dt.timedelta(days=30)
     start_120 = today - dt.timedelta(days=120)
     overrides = load_sire_overrides(db)
     rows = db.execute(
-        select(CowEvent.remark, CowEvent.event_date)
+        select(CowEvent.remark, CowEvent.event_date, CowEvent.lact)
         .where(CowEvent.event == "BRED")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= start_120)
@@ -2496,7 +2531,9 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
 
     count_30 = 0
     count_120 = 0
-    for remark, event_date in rows:
+    cow_services = 0
+    heifer_services = 0
+    for remark, event_date, lact in rows:
         if classify_semen_type(remark, overrides) != "dairy":
             continue
         if hasattr(event_date, "date"):
@@ -2504,15 +2541,37 @@ def build_dairy_semen_30d(db: Session) -> dict[str, Any]:
         count_120 += 1
         if event_date >= start_30:
             count_30 += 1
+            if lact == 0:
+                heifer_services += 1
+            elif lact is not None and lact > 0:
+                cow_services += 1
+
+    cow_counts = last_months_conception_counts(
+        db, month_count=3, parities=["cows"], semen=["dairy"]
+    )
+    heifer_counts = last_months_conception_counts(
+        db, month_count=3, parities=["youngstock"]
+    )
+    cow_rate = conception_fraction(cow_counts)
+    heifer_rate = conception_fraction(heifer_counts)
+    expected_heifers = _expected_heifers(
+        cow_services, heifer_services, cow_rate, heifer_rate
+    )
 
     avg_30d_120 = count_120 / 4.0
     status = _semen_status_band(count_30, avg_30d_120)
     return {
         "count": count_30,
+        "cow_services": cow_services,
+        "heifer_services": heifer_services,
+        "expected_heifers": expected_heifers,
+        "cow_conception_rate": None if cow_rate is None else round(cow_rate, 4),
+        "heifer_conception_rate": None if heifer_rate is None else round(heifer_rate, 4),
         "avg_30d_120": round(avg_30d_120, 1),
         "status": status,
         "avg_status": status,
         "href": "/events/breedings?semen=dairy",
+        "snapshot": _DAIRY_SEMEN_SNAPSHOT,
     }
 
 

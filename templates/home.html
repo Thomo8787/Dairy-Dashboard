@@ -25,7 +25,7 @@
 
   {% if current_user and current_user.perm_events %}
   <div class="home-widgets home-top-pair">
-    <a href="{{ url_for('events_breedings') }}?semen=dairy" class="home-widget home-widget-wide status-loading" id="dairy-semen-widget" aria-label="Dairy semen used in the last 30 days" aria-live="polite">
+    <a href="{{ url_for('events_breedings') }}?semen=dairy" class="home-widget home-widget-wide status-loading" id="dairy-semen-widget" aria-label="Dairy semen used in the last 30 days, and expected heifers" aria-live="polite">
       <span class="widget-icon" aria-hidden="true">
         <svg class="icon-ai-gun" viewBox="0 0 64 18">
           <rect x="0.8" y="2" width="8" height="14" rx="2.4" fill="#f0c31a"/>
@@ -39,8 +39,16 @@
         </svg>
       </span>
       <p class="widget-kicker">Dairy Semen - 30 Days</p>
-      <p class="widget-title" id="dairy-semen-count">—</p>
-      <p class="widget-sub" id="dairy-semen-avg" title="120-day dairy semen ÷ 4 (avg per 30 days)">—</p>
+      <div class="dairy-semen-split">
+        <div class="dairy-semen-half">
+          <p class="widget-title" id="dairy-semen-count" title="Dairy semen services in the last 30 days">—</p>
+          <p class="widget-sub">Services</p>
+        </div>
+        <div class="dairy-semen-half">
+          <p class="widget-title" id="dairy-semen-heifers" title="Cow dairy services times the last 3 months dairy-semen conception rate on cows, plus Lact=0 dairy services times the last 3 months heifer conception rate, times 0.92">—</p>
+          <p class="widget-sub">Expected heifers</p>
+        </div>
+      </div>
     </a>
     <a href="{% if current_user.perm_sensehub %}{{ url_for('sensehub') }}{% else %}#{% endif %}" class="home-widget home-widget-wide status-loading" id="sensehub-today-widget" aria-label="Animals with a health index of 86 or below">
       <span class="widget-icon" aria-hidden="true">
@@ -642,10 +650,11 @@
 (() => {
   const widget = document.getElementById("dairy-semen-widget");
   const countEl = document.getElementById("dairy-semen-count");
-  const avgEl = document.getElementById("dairy-semen-avg");
-  if (!widget || !countEl || !avgEl) return;
+  const heifersEl = document.getElementById("dairy-semen-heifers");
+  if (!widget || !countEl || !heifersEl) return;
 
-  function formatAvg(value) {
+  function formatCount(value) {
+    if (value == null || value === "") return "—";
     const n = Number(value);
     if (!Number.isFinite(n)) return "—";
     return Math.round(n).toLocaleString("en-GB");
@@ -661,10 +670,8 @@
       }
       const status = data.status || "unknown";
       widget.className = `home-widget home-widget-wide status-${status}`;
-      countEl.textContent = Number(data.count || 0).toLocaleString("en-GB");
-      avgEl.textContent = formatAvg(data.avg_30d_120);
-      const avgTone = data.avg_status || "unknown";
-      avgEl.className = `widget-sub tone-${avgTone}`;
+      countEl.textContent = formatCount(data.count);
+      heifersEl.textContent = formatCount(data.expected_heifers);
       if (data.href) widget.href = data.href;
     } catch (_err) {
       widget.className = "home-widget home-widget-wide status-error";

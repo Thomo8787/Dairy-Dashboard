@@ -739,6 +739,56 @@ def conception_tables(
     }
 
 
+def last_months_conception_counts(
+    db: Session,
+    *,
+    month_count: int = 3,
+    parities: list[str] | None = None,
+    semen: list[str] | None = None,
+) -> Counts:
+    """Herd-wide conception counts for the last ``month_count`` cube months.
+
+    Uses the same PD cutoff, sire class, and semen rules as the conception
+    tables. ``semen=None`` keeps beef, dairy, and unclassified sires, matching
+    the conception page with both semen buttons on.
+    """
+    cube = get_conception_cube(db)
+    months: list[str] = cube.get("months") or []
+    if not months or month_count <= 0:
+        return _ZERO
+    end = months[-1]
+    start = _shift_months(end, -(month_count - 1))
+    if start < months[0]:
+        start = months[0]
+    window = set(_months_between(start, end))
+    chosen_parities = _chosen(parities, _PARITIES)
+    chosen_semen = set(_chosen(semen, _SEMEN))
+    classes = sire_class_map(db)
+    sire_matches = load_matches(db, "sire")
+    sire_aliases = match_map(sire_matches)
+    group_classes = match_group_classes(sire_matches, classes, suffix_classes(cube))
+    total = _ZERO
+    allowed = set(HERD_FARM_OPTIONS)
+    for (farm, parity, month, _protocol, suffix, name, _technician), counts in (
+        cube.get("service") or {}
+    ).items():
+        if farm not in allowed or parity not in chosen_parities or month not in window:
+            continue
+        kind = service_semen(name, suffix, classes, sire_aliases, group_classes)
+        if not allows_semen(kind, chosen_semen):
+            continue
+        total = _sum([total, counts])
+    return total
+
+
+def conception_fraction(counts: Counts) -> float | None:
+    """Pregnancies divided by pregnancies plus opens, or None with no diagnoses."""
+    diagnosed = _diagnosed(counts)
+    if diagnosed <= 0:
+        return None
+    return counts[0] / diagnosed
+
+
 def _diagnosed(counts: Counts) -> int:
     return counts[0] + counts[1]
 
