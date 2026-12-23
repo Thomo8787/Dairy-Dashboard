@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from services.database import AppSetting
 from services.feed_cost_per_litre import feed_cost_per_litre_report
 from services.feed_import import (
+    apply_feed_rate_by_day_range,
     feed_dmi_report,
     feed_operator_load_detail,
     feed_operator_low_loads,
@@ -291,8 +292,20 @@ def stored_rate_report(db: Session) -> dict[str, Any]:
     return dict(_ensure(db, "rate", lambda: feed_rate_report(db)))
 
 
-def stored_rate_by_day_report(db: Session) -> dict[str, Any]:
-    return dict(_ensure(db, "rate_by_day", lambda: feed_rate_by_day_report(db)))
+def stored_rate_by_day_report(
+    db: Session,
+    *,
+    date_from: str | dt.date | None = None,
+    date_to: str | dt.date | None = None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    found = dict(_ensure(db, "rate_by_day", lambda: feed_rate_by_day_report(db)))
+    return apply_feed_rate_by_day_range(
+        found,
+        date_from=date_from,
+        date_to=date_to,
+        today=today or uk_today(),
+    )
 
 
 def stored_parameters_sections(db: Session) -> list[dict[str, Any]]:

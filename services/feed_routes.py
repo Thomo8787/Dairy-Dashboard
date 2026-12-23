@@ -85,7 +85,11 @@ def register_feed_routes(app, page_context_fn):
     @permission_required("perm_feed")
     def feed_rate_by_day():
         with get_session() as db:
-            report = stored_rate_by_day_report(db)
+            report = stored_rate_by_day_report(
+                db,
+                date_from=request.args.get("from"),
+                date_to=request.args.get("to"),
+            )
         return render_template(
             "feed/rate_by_day.html",
             report=report,

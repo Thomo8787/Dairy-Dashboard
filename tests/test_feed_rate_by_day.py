@@ -22,17 +22,25 @@ from services.database import (  # noqa: E402
     init_db,
 )
 from services.feed_import import (  # noqa: E402
+    apply_feed_rate_by_day_range,
     feed_rate_by_day_report,
     import_feed_rate,
 )
-from services.feed_pages import clear_saved_feed_pages, save_feed_pages  # noqa: E402
+from services.feed_pages import (  # noqa: E402
+    clear_saved_feed_pages,
+    save_feed_pages,
+    stored_rate_by_day_report,
+)
 
 import app as dashboard  # noqa: E402
 
 
 WHEN = dt.datetime(2026, 12, 14, 8, 0, tzinfo=dt.timezone.utc)
+TODAY = dt.date(2026, 12, 23)
 OLDER = dt.date(2026, 12, 12)
 NEWER = dt.date(2026, 12, 14)
+OUTSIDE = dt.date(2026, 11, 10)
+GAP = dt.date(2026, 12, 13)
 
 
 def _rate_row(**overrides):
@@ -144,10 +152,15 @@ class FeedRateByDayTests(unittest.TestCase):
         self.assertIn('href="/feed/rate-by-day"', rations)
         self.assertIn("Table by Ration", rations)
 
-        page = client.get("/feed/rate-by-day").get_data(as_text=True)
+        with patch("services.feed_pages.uk_today", return_value=TODAY):
+            page = client.get("/feed/rate-by-day").get_data(as_text=True)
         self.assertIn('class="page-title">Table by Day</h1>', page)
         self.assertIn("Milkers", page)
         self.assertIn("ALH High milkers", page)
+        self.assertIn('id="from-slider"', page)
+        self.assertIn('id="to-slider"', page)
+        self.assertIn('aria-label="From date"', page)
+        self.assertIn('aria-label="To date"', page)
         header = page.split("<thead>", 1)[1].split("</thead>", 1)[0]
         self.assertLess(header.index("14 Dec 2026"), header.index("12 Dec 2026"))
         self.assertIn("101.5", page)
@@ -213,3 +226,92 @@ class FeedRateByDayTests(unittest.TestCase):
             )
         finally:
             db.close()
+
+    def test_default_range_is_the_last_thirty_days_and_skips_missing_days(self):
+        db = SessionLocal()
+        try:
+            self._seed_days(db)
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        feed_percent=90.0,
+                        scraped_date=OUTSIDE,
+                        import_timestamp=dt.datetime(
+                            2026, 11, 10, 8, 0, tzinfo=dt.timezone.utc
+                        ),
+                    )
+                )
+            )
+            db.commit()
+            save_feed_pages(db)
+            report = stored_rate_by_day_report(db, today=TODAY)
+            self.assertEqual(report["date_from"], "2026-11-24")
+            self.assertEqual(report["date_to"], "2026-12-23")
+            self.assertEqual(
+                [day["value"] for day in report["dates"]],
+                ["2026-12-14", "2026-12-12"],
+            )
+            self.assertNotIn("2026-11-10", [day["value"] for day in report["dates"]])
+            self.assertNotIn(GAP.isoformat(), [day["value"] for day in report["dates"]])
+            high = next(
+                row
+                for row in report["rations"][0]["rows"]
+                if row["group_name"] == "ALH High milkers"
+            )
+            self.assertEqual(high["feed_percents"], [101.5, 98.0])
+            self.assertEqual(report["slider"]["from"], "2026-11-24")
+            self.assertEqual(report["slider"]["to"], "2026-12-23")
+            self.assertEqual(report["slider"]["days"][0]["value"], "2026-11-10")
+            self.assertEqual(report["slider"]["days"][-1]["value"], "2026-12-23")
+        finally:
+            db.close()
+
+        client = dashboard.app.test_client()
+        self._login(client)
+        with patch("services.feed_pages.uk_today", return_value=TODAY):
+            page = client.get("/feed/rate-by-day").get_data(as_text=True)
+            ranged = client.get(
+                "/feed/rate-by-day?from=2026-11-10&to=2026-12-12"
+            ).get_data(as_text=True)
+        self.assertIn("14 Dec 2026", page)
+        self.assertNotIn("10 Nov 2026", page.split("<thead>", 1)[1].split("</thead>", 1)[0])
+        header = ranged.split("<thead>", 1)[1].split("</thead>", 1)[0]
+        self.assertIn("12 Dec 2026", header)
+        self.assertIn("10 Nov 2026", header)
+        self.assertNotIn("14 Dec 2026", header)
+        self.assertLess(header.index("12 Dec 2026"), header.index("10 Nov 2026"))
+        self.assertNotIn("13 Dec 2026", header)
+
+    def test_range_keeps_the_most_recent_stored_date_on_the_left(self):
+        report = apply_feed_rate_by_day_range(
+            {
+                "dates": [
+                    {"value": "2026-12-14", "label": "14 Dec 2026"},
+                    {"value": "2026-12-12", "label": "12 Dec 2026"},
+                    {"value": "2026-11-10", "label": "10 Nov 2026"},
+                ],
+                "rations": [
+                    {
+                        "farm_name": "Thomasson Farms",
+                        "ration_name": "Milkers",
+                        "rows": [
+                            {
+                                "group_name": "ALH High milkers",
+                                "feed_percents": [101.5, 98.0, 90.0],
+                                "is_total": False,
+                            }
+                        ],
+                    }
+                ],
+                "row_count": 3,
+            },
+            date_from="2026-12-12",
+            date_to="2026-12-14",
+            today=TODAY,
+        )
+        self.assertEqual(
+            [day["label"] for day in report["dates"]],
+            ["14 Dec 2026", "12 Dec 2026"],
+        )
+        self.assertEqual(report["rations"][0]["rows"][0]["feed_percents"], [101.5, 98.0])
+

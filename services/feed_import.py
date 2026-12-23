@@ -1021,6 +1021,103 @@ def _day_feed_percent(rows: list[FeedRateDayRecord]) -> float | None:
     return sum(percents) / len(percents)
 
 
+_LAST_THIRTY_DAYS = 30
+
+
+def last_thirty_day_bounds(today: dt.date) -> tuple[dt.date, dt.date]:
+    """Inclusive last 30 days ending on today."""
+    return today - dt.timedelta(days=_LAST_THIRTY_DAYS - 1), today
+
+
+def parse_feed_rate_by_day_date(value: str | dt.date | None) -> dt.date | None:
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def apply_feed_rate_by_day_range(
+    report: dict[str, Any],
+    *,
+    date_from: str | dt.date | None = None,
+    date_to: str | dt.date | None = None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """Keep stored recipe days inside the selected range.
+
+    The default range is the last 30 days. Days that were never stored are
+    left out. The most recent kept date stays first.
+    """
+    on_date = today or uk_today()
+    default_from, default_to = last_thirty_day_bounds(on_date)
+    start = parse_feed_rate_by_day_date(date_from) or default_from
+    end = parse_feed_rate_by_day_date(date_to) or default_to
+    if start > end:
+        start, end = end, start
+
+    stored: list[tuple[dt.date, dict[str, Any]]] = []
+    for item in report.get("dates") or []:
+        day = parse_feed_rate_by_day_date(item.get("value") if isinstance(item, dict) else None)
+        if day is None:
+            continue
+        stored.append((day, item))
+    stored_days = [day for day, _item in stored]
+    slider_min = min([default_from, *stored_days]) if stored_days else default_from
+    slider_max = max([default_to, *stored_days]) if stored_days else default_to
+    start = min(max(start, slider_min), slider_max)
+    end = min(max(end, slider_min), slider_max)
+    if start > end:
+        start, end = end, start
+
+    keep_indexes = []
+    for index, item in enumerate(report.get("dates") or []):
+        day = parse_feed_rate_by_day_date(item.get("value") if isinstance(item, dict) else None)
+        if day is not None and start <= day <= end:
+            keep_indexes.append(index)
+    out = dict(report)
+    dates = list(report.get("dates") or [])
+    out["dates"] = [dates[index] for index in keep_indexes]
+    rations = []
+    for ration in report.get("rations") or []:
+        rows = []
+        for row in ration.get("rows") or []:
+            percents = list(row.get("feed_percents") or [])
+            rows.append(
+                {
+                    **row,
+                    "feed_percents": [
+                        percents[index] if index < len(percents) else None
+                        for index in keep_indexes
+                    ],
+                }
+            )
+        rations.append({**ration, "rows": rows})
+    out["rations"] = rations
+
+    slider_days = []
+    cursor = slider_min
+    while cursor <= slider_max:
+        slider_days.append(
+            {"value": cursor.isoformat(), "label": cursor.strftime("%d %b %Y")}
+        )
+        cursor += dt.timedelta(days=1)
+    out["slider"] = {
+        "days": slider_days,
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "from_label": start.strftime("%d %b %Y"),
+        "to_label": end.strftime("%d %b %Y"),
+    }
+    out["date_from"] = start.isoformat()
+    out["date_to"] = end.isoformat()
+    return out
+
+
 def feed_rate_by_day_report(db: Session) -> dict[str, Any]:
     """Feed % by ration and pen, with recipe dates across the top.
 
