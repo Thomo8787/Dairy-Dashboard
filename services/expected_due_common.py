@@ -17,7 +17,7 @@ HOLSTEIN_HEIFERS_BREED = "Holstein Heifers"
 HOLST_BULLS_BREED = "Holst Bulls"
 # Sexed Holstein calves are heifers 92% of the time. Holst Bulls are the rest.
 _HOLSTEIN_HEIFER_SHARE = Decimal("0.92")
-_HOLSTEIN_HEIFER_FILTERS = {HOLSTEIN_LSBRD, HOLSTEIN_HEIFERS_BREED}
+_HOLSTEIN_HEIFER_FILTERS = {HOLSTEIN_LSBRD, HOLSTEIN_HEIFERS_BREED, "Holstein Hfrs"}
 _HOLST_BULL_FILTERS = {"Holst Bull", HOLST_BULLS_BREED}
 
 

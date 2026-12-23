@@ -143,6 +143,14 @@ class CalvesDueReportTests(unittest.TestCase):
         self.assertEqual(summary["Wagyu"], 20)
         self.assertEqual(summary["Angus"], 10)
 
+    def test_holstein_hfrs_filter_counts_the_heifer_share(self):
+        report = self._report(breeds=["Holstein Hfrs"])
+        self.assertEqual(report["grand_total"]["total"], 92)
+        self.assertEqual(
+            report["farm_breed_summary"]["breeds"][0]["breed"],
+            "Holstein Heifers",
+        )
+
     def test_holstein_filter_counts_heifers_on_graph_table_and_summary(self):
         report = self._report(breeds=["Holstein Heifers"])
         self.assertEqual(report["grand_total"]["ALH"], 46)
@@ -230,3 +238,12 @@ class CalvesDuePageTests(unittest.TestCase):
         self.assertIn("applyBreedSlicersFromUrl", html)
         self.assertIn("applyFarmSlicersFromUrl", html)
         self.assertIn("REQUESTED_BREEDS.forEach(breed => params.append(\"breed\", breed))", html)
+
+    def test_breed_buttons_use_short_heifer_label_and_stay_side_by_side(self):
+        html = self.client.get("/stock-inventory/calves-due").get_data(as_text=True)
+        self.assertIn('breed === "Holstein Heifers" ? "Holstein Hfrs" : breed', html)
+        self.assertIn("grid-template-columns: repeat(2, 1fr);", html)
+        self.assertIn('button.textContent = "Select all"', html)
+        self.assertIn("selectOnlyBreed", html)
+        self.assertIn("Double-click to show only this breed", html)
+        self.assertIn('data-value="${escapeAttr(breed)}"', html)

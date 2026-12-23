@@ -90,9 +90,25 @@
       color: var(--accent);
     }
     .breed-slicer {
-      grid-template-columns: 1fr;
+      grid-template-columns: repeat(2, 1fr);
       max-height: 260px;
       overflow-y: auto;
+    }
+    .breed-slicer > button.breed-select-all {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      padding: 0.35rem 0.3rem;
+      border: 2px solid var(--line);
+      border-radius: 8px;
+      background: #f3f4f6;
+      color: var(--muted);
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-align: center;
+      cursor: pointer;
     }
     .breed-slicer .slicer-btn {
       flex-direction: row;
@@ -402,6 +418,18 @@
       });
     }
 
+    function setBreedButton(btn, on) {
+      btn.classList.toggle("selected", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+
+    function selectOnlyBreed(btn) {
+      document.querySelectorAll(".breed-slicer .slicer-btn").forEach(other => {
+        setBreedButton(other, other === btn);
+      });
+      loadReport();
+    }
+
     function bindFarmSlicers() {
       document.querySelectorAll(".farm-slicer .slicer-btn").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -417,6 +445,7 @@
 
     function bindBreedSlicers() {
       document.querySelectorAll(".breed-slicer .slicer-btn").forEach(btn => {
+        btn.title = "Double-click to show only this breed";
         btn.addEventListener("click", () => {
           const selected = btn.classList.contains("selected");
           const count = document.querySelectorAll(".breed-slicer .slicer-btn.selected").length;
@@ -425,7 +454,25 @@
           btn.setAttribute("aria-pressed", btn.classList.contains("selected") ? "true" : "false");
           loadReport();
         });
+        btn.addEventListener("dblclick", event => {
+          event.preventDefault();
+          selectOnlyBreed(btn);
+        });
       });
+    }
+
+    function addBreedSelectAll() {
+      const container = document.getElementById("breed-filter");
+      if (!container || container.querySelector(".breed-select-all")) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "breed-select-all";
+      button.textContent = "Select all";
+      button.addEventListener("click", () => {
+        resetBreedSlicers();
+        loadReport();
+      });
+      container.appendChild(button);
     }
 
     function parseIsoDate(iso) {
@@ -573,7 +620,9 @@
 
     function applyBreedSlicersFromUrl() {
       if (!REQUESTED_BREEDS.length) return;
-      const wanted = new Set(REQUESTED_BREEDS);
+      const wanted = new Set(REQUESTED_BREEDS.map(breed => (
+        breed === "Holstein Hfrs" || breed === "Holstein" ? "Holstein Heifers" : breed
+      )));
       document.querySelectorAll(".breed-slicer .slicer-btn").forEach(btn => {
         const on = wanted.has(btn.dataset.value);
         btn.classList.toggle("selected", on);
@@ -601,6 +650,10 @@
     function breedSlicerIcon(breed) {
       const trimmed = String(breed).trim();
       return trimmed ? trimmed.slice(0, 1).toUpperCase() : "?";
+    }
+
+    function breedButtonLabel(breed) {
+      return breed === "Holstein Heifers" ? "Holstein Hfrs" : breed;
     }
 
     function breedColorIndex(breed) {
@@ -642,9 +695,10 @@
           aria-pressed="true"
         >
           <span class="slicer-icon" aria-hidden="true">${breedSlicerIcon(breed)}</span>
-          ${escapeAttr(breed)}
+          ${escapeAttr(breedButtonLabel(breed))}
         </button>
       `).join("");
+      addBreedSelectAll();
       applyBreedSlicersFromUrl();
       bindBreedSlicers();
       breedOptionsInitialized = true;
