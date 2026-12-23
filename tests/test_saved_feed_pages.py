@@ -190,7 +190,7 @@ class SavedFeedPageTests(unittest.TestCase):
             self.assertEqual(stored_rations_report(db)["groups"], live["rations"]["groups"])
             self.assertEqual(stored_rate_report(db)["rations"], live["rate"]["rations"])
             self.assertEqual(
-                stored_rate_by_day_report(db)["rations"],
+                stored_rate_by_day_report(db, today=DAY)["rations"],
                 live["rate_by_day"]["rations"],
             )
             self.assertEqual(
@@ -236,7 +236,8 @@ class SavedFeedPageTests(unittest.TestCase):
         rations = client.get("/feed/rations").get_data(as_text=True)
         self.assertIn("MILKERS", rations)
         self.assertIn("Table by Day", rations)
-        by_day = client.get("/feed/rate-by-day").get_data(as_text=True)
+        with patch("services.feed_pages.uk_today", return_value=DAY):
+            by_day = client.get("/feed/rate-by-day").get_data(as_text=True)
         self.assertIn("ALH High milkers", by_day)
         self.assertIn("100.0", by_day)
         self.assertIn("14 Dec 2026", by_day)
@@ -311,7 +312,8 @@ class SavedFeedPageTests(unittest.TestCase):
         self.assertIn("MILKERS", rations)
         self.assertIn("Table by Ration", rations)
         self.assertIn("Table by Day", rations)
-        by_day = client.get("/feed/rate-by-day").get_data(as_text=True)
+        with patch("services.feed_pages.uk_today", return_value=DAY):
+            by_day = client.get("/feed/rate-by-day").get_data(as_text=True)
         self.assertIn("ALH High milkers", by_day)
         self.assertIn("100.0", by_day)
 
