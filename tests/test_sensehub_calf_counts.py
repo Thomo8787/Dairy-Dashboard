@@ -749,6 +749,9 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertIn(">86 or below<", top)
         self.assertIn('id="sensehub-today-count"', top)
         self.assertIn('id="dairy-semen-count"', top)
+        self.assertIn('id="dairy-semen-heifers"', top)
+        self.assertIn(">Services<", top)
+        self.assertIn(">Expected heifers<", top)
         semen = top.split('id="sensehub-today-widget"', 1)[0]
         sense = top.split('id="sensehub-today-widget"', 1)[1].split("</a>", 1)[0]
         self.assertIn('class="icon-ai-gun"', semen)
@@ -759,7 +762,7 @@ class SenseHubCalfTileTests(unittest.TestCase):
         self.assertNotIn('id="sensehub-today-widget"', html.split('id="home-youngstock-health"', 1)[1])
         anchor = top.split('id="sensehub-today-widget"', 1)[0].rsplit("<a ", 1)[-1]
         self.assertTrue(anchor.startswith('href="#" class='))
-        pair = html.split('class="home-widgets home-top-pair"', 1)[1].split("</div>", 1)[0]
+        pair = html.split('class="home-widgets home-top-pair"', 1)[1].split('id="home-fertility"', 1)[0]
         self.assertIn('id="dairy-semen-widget"', pair)
         self.assertIn('id="sensehub-today-widget"', pair)
 

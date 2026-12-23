@@ -152,7 +152,16 @@ class StartupSeedTests(unittest.TestCase):
                     "home.tiles.cows_in_milk",
                     {"farms": [{"farm": "ALH", "today": 420, "d30": 400}]},
                 ),
-                ("home.tiles.dairy_semen", {"count": 86, "avg_30d_120": 21, "status": "unknown"}),
+                (
+                    "home.tiles.dairy_semen",
+                    {
+                        "count": 86,
+                        "expected_heifers": 40,
+                        "avg_30d_120": 21,
+                        "status": "unknown",
+                        "snapshot": "expected-heifers",
+                    },
+                ),
             ):
                 session.add(AppSetting(key=key, value=json.dumps(payload), updated_at=now))
         dashboard.app._db_initialized = False
@@ -183,6 +192,7 @@ class StartupSeedTests(unittest.TestCase):
         self.assertEqual(body["farms"][0]["d7"]["bactoscan"], 18)
         self.assertEqual(cows.get_json()["farms"][0]["today"], 420)
         self.assertEqual(semen.get_json()["count"], 86)
+        self.assertEqual(semen.get_json()["expected_heifers"], 40)
         self.assertEqual(page.status_code, 200)
         self.assertIn("BactoScan", page.get_data(as_text=True))
         self.assertEqual(full_rows.call_count, 0)

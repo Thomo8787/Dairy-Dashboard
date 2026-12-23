@@ -1667,10 +1667,44 @@ html.is-pwa .pwa-refresh {
   color: #166534;
 }
 
+#dairy-semen-widget {
+  min-width: 16.5rem;
+  padding-left: 0.45rem;
+  padding-right: 0.45rem;
+}
+
 #dairy-semen-widget .widget-icon {
   width: 4.2rem;
   height: 1.35rem;
   margin-bottom: 0.08rem;
+}
+
+#dairy-semen-widget .dairy-semen-split {
+  display: flex;
+  align-self: stretch;
+  width: 100%;
+}
+
+#dairy-semen-widget .dairy-semen-half {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+#dairy-semen-widget .dairy-semen-half + .dairy-semen-half {
+  border-left: 1px solid var(--line);
+}
+
+#dairy-semen-widget .dairy-semen-half .widget-sub {
+  font-size: 0.68rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  line-height: 1.15;
+  margin-top: 0.2rem;
 }
 
 #sensehub-today-widget .widget-icon {
@@ -1696,6 +1730,10 @@ html.is-pwa .pwa-refresh {
     width: auto;
     padding-left: 0.4rem;
     padding-right: 0.4rem;
+  }
+
+  #dairy-semen-widget {
+    min-width: 0;
   }
 
   #dairy-semen-widget .widget-kicker,
