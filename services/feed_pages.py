@@ -219,7 +219,7 @@ def _saved_groups_need_refresh(report: dict[str, Any] | None) -> bool:
     if not isinstance(report, dict):
         return True
     ids = _group_ids(report)
-    if "pregnant-heifer" in ids:
+    if "pregnant-heifer" in ids or "pre-mixes" in ids:
         return True
     rank = {group_id: index for index, group_id in enumerate(DISPLAY_ORDER)}
     herd = [str(group.get("id") or "") for group in report.get("groups") or []]
@@ -288,8 +288,30 @@ def stored_rations_report(
     )
 
 
+def _saved_rate_has_premixes(report: dict[str, Any] | None) -> bool:
+    """Old saved Table by Ration or Table by Day pages can still list Pre-Mixes."""
+    if not isinstance(report, dict):
+        return True
+    from services.feed_rations import feed_percent_pen_is_premix
+
+    for ration in report.get("rations") or []:
+        ration_name = ration.get("ration_name")
+        for row in ration.get("rows") or []:
+            if row.get("is_total"):
+                continue
+            if feed_percent_pen_is_premix(ration_name, row.get("group_name")):
+                return True
+    return False
+
+
 def stored_rate_report(db: Session) -> dict[str, Any]:
-    return dict(_ensure(db, "rate", lambda: feed_rate_report(db)))
+    found = _read(db, "rate")
+    if _saved_rate_has_premixes(found if isinstance(found, dict) else None):
+        found = feed_rate_report(db)
+        with _LOCK:
+            _write(db, "rate", found)
+            db.commit()
+    return dict(found)
 
 
 def stored_rate_by_day_report(
@@ -299,7 +321,13 @@ def stored_rate_by_day_report(
     date_to: str | dt.date | None = None,
     today: dt.date | None = None,
 ) -> dict[str, Any]:
-    found = dict(_ensure(db, "rate_by_day", lambda: feed_rate_by_day_report(db)))
+    found = _read(db, "rate_by_day")
+    if _saved_rate_has_premixes(found if isinstance(found, dict) else None):
+        found = feed_rate_by_day_report(db)
+        with _LOCK:
+            _write(db, "rate_by_day", found)
+            db.commit()
+    found = dict(found)
     return apply_feed_rate_by_day_range(
         found,
         date_from=date_from,

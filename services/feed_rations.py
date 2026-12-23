@@ -233,6 +233,11 @@ def classify_dmi_ration(ration_name: str | None, pen_name: str | None) -> str:
     return classify_ration(ration_name, pen_name, premix_group=False)
 
 
+def feed_percent_pen_is_premix(ration_name: str | None, pen_name: str | None) -> bool:
+    """True when this pen is a Pre-Mix on Feed %'s, Table by Ration, or Table by Day."""
+    return classify_ration(ration_name, pen_name) == "pre-mixes"
+
+
 def dmi_group_rank(group_id: str) -> int:
     """Most specific Feed % heading first, so a pen on two rations keeps one tile."""
     if group_id in _GROUP_ORDER:
@@ -558,9 +563,9 @@ def feed_rations_report(
 ) -> dict[str, Any]:
     """Group the current feed-rate snapshot into herd gauges and one set per farm.
 
-    Herd gauges use every pen. Each farm set uses only pens whose names name
-    that farm. A pen list opens only for a farm and group pair that exists.
-    Pre-Mixes keeps its feed percentage and does not add cows.
+    Herd gauges use every pen except Pre-Mixes. Each farm set uses only pens
+    whose names name that farm. A pen list opens only for a farm and group
+    pair that exists. Pre-Mixes and premix pens stay off this page.
     """
     records = list(
         db.scalars(
@@ -573,7 +578,11 @@ def feed_rations_report(
     )
     herd_buckets: dict[str, list[FeedRateRecord]] = {}
     farm_buckets: dict[str, dict[str, list[FeedRateRecord]]] = {}
+    shown = 0
     for record in records:
+        if feed_percent_pen_is_premix(record.ration_name, record.group_name):
+            continue
+        shown += 1
         group_id = classify_ration(record.ration_name, record.group_name)
         herd_buckets.setdefault(group_id, []).append(record)
         farm_code = feed_farm_code(
@@ -606,7 +615,7 @@ def feed_rations_report(
         "selected_group": selected,
         "selected_farm": farm["id"] if selected else None,
         "farm_label": _farm_label([record.farm_name for record in records]),
-        "row_count": len(records),
+        "row_count": shown if shown else len(records),
         "latest_import": _fmt_when(latest),
         "scraped_date": scraped.strftime("%d %b %Y") if scraped else None,
         "target": TARGET_PERCENT,
