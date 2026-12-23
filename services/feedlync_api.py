@@ -1,6 +1,8 @@
 """Fetch the current Feedlync recipe, monthly Loaded Mixes usage, intake, and operator accuracy.
 
-Feed rate comes from /rations and /rations/{id}. Monthly usage comes from
+Feed rate comes from /rations and /rations/{id}. Dated Feed % for Table by Day
+comes from SyncData/ChangesLogs FeedPlan ration-factor rows, walked back from
+the current feed plans. Monthly usage comes from
 Loads/IngredientSpends, with hand-added ingredients that endpoint omits filled
 from Loads/FeedPlanLoadIngredientSpendsByDate. Dry matter intake is the Intake
 DMI figure, drymatterQuantityPerAnimal, from Loads/SummaryLoadsByPen. Operator
@@ -57,6 +59,17 @@ _OPERATOR_ACCURACY_PATHS = ("Loads/OperatorAccuracy", "loads/operatoraccuracy")
 _OPERATOR_LOAD_PATHS = ("Loads/LoadsWithPagination", "loads/LoadsWithPagination")
 _LOAD_DETAIL_PATHS = ("Loads/{load_id}", "loads/{load_id}")
 _LOAD_PAGE_SIZE = 100
+_CHANGELOG_PATHS = ("SyncData/ChangesLogs", "syncdata/changeslogs")
+# Feedlync refuses an updateTime that is not after 9 Dec 2026 00:00.
+FEED_PERCENT_CHANGELOG_AFTER = "2026-12-09T00:00:01"
+FEED_PERCENT_HISTORY_START = dt.date(2026, 12, 9)
+FEED_PERCENT_HISTORY_END = dt.date(2026, 12, 22)
+_FACTOR_CHANGE = (
+    "Ration factor for Pen {{property}} has changed from "
+    "{{previousValue}} to {{currentValue}}"
+)
+_PEN_ADDED = "Pen {{property}} has been added"
+_FACTOR_MATCH_TOLERANCE = 0.05
 
 
 def month_bounds(year: int, month: int) -> tuple[dt.date, dt.date]:
@@ -554,6 +567,268 @@ def fetch_feed_rate_rows(
         if owns:
             http.close()
     return rows
+
+
+def _changelog_messages(item: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = item.get("changeLogMessage")
+    if isinstance(raw, list):
+        return [row for row in raw if isinstance(row, dict)]
+    if isinstance(raw, dict):
+        return [raw]
+    return []
+
+
+def _changelog_stamp(value: Any) -> dt.datetime | None:
+    if isinstance(value, dt.datetime):
+        stamp = value
+    else:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            stamp = dt.datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=dt.timezone.utc)
+    return stamp
+
+
+def feed_plan_pens_from_ration(
+    ration: dict[str, Any],
+    *,
+    farm_id: str,
+    farm_name: str,
+) -> list[dict[str, Any]]:
+    """Current feed-plan pens, including the plan name used by the change log."""
+    if ration.get("isHidden"):
+        return []
+    rows: list[dict[str, Any]] = []
+    for feed_plan in ration.get("feedPlans") or []:
+        if feed_plan.get("isHidden"):
+            continue
+        plan_name = str(feed_plan.get("name") or "").strip()
+        if not plan_name:
+            continue
+        for feed_plan_pen in feed_plan.get("feedPlanPens") or []:
+            pen = feed_plan_pen.get("pen") or {}
+            group_name = str(pen.get("name") or "").strip()
+            if not group_name or group_name == "N/A":
+                continue
+            factor = _as_float(feed_plan_pen.get("rationsfactor"))
+            if factor == 0:
+                continue
+            rows.append(
+                {
+                    "farm_id": farm_id,
+                    "farm_name": farm_name,
+                    "ration_name": ration.get("name") or "",
+                    "plan_name": plan_name,
+                    "group_name": group_name,
+                    "feed_percent": round(factor * 100, 4),
+                }
+            )
+    return rows
+
+
+def parse_feed_plan_factor_events(payload: Any) -> dict[str, Any]:
+    """Ration-factor changes and pen-added events from ChangesLogs."""
+    items = payload if isinstance(payload, list) else []
+    changes: list[dict[str, Any]] = []
+    added: dict[tuple[str, str], dt.date] = {}
+    for item in items:
+        if not isinstance(item, dict) or item.get("entity") != "FeedPlan":
+            continue
+        stamp = _changelog_stamp(item.get("changeDateTime"))
+        if stamp is None:
+            continue
+        plan_name = str(item.get("entityName") or "").strip()
+        if not plan_name:
+            continue
+        day = stamp.astimezone(_LONDON).date()
+        for message in _changelog_messages(item):
+            template = str(message.get("changeLog") or "")
+            values = message.get("values") if isinstance(message.get("values"), dict) else {}
+            pen = str(values.get("property") or "").strip()
+            if not pen:
+                continue
+            if template == _PEN_ADDED:
+                key = (plan_name, pen)
+                previous = added.get(key)
+                if previous is None or day < previous:
+                    added[key] = day
+                continue
+            if template != _FACTOR_CHANGE:
+                continue
+            previous = _optional_float(values.get("previousValue"))
+            current = _optional_float(values.get("currentValue"))
+            if previous is None or current is None:
+                continue
+            changes.append(
+                {
+                    "plan_name": plan_name,
+                    "group_name": pen,
+                    "previous_percent": previous,
+                    "current_percent": current,
+                    "changed_at": stamp,
+                    "changed_on": day,
+                }
+            )
+    changes.sort(key=lambda row: (row["changed_at"], row["plan_name"], row["group_name"]))
+    return {"changes": changes, "added": added}
+
+
+def reconstruct_feed_percent_days(
+    pens: list[dict[str, Any]],
+    events: dict[str, Any],
+    *,
+    start: dt.date = FEED_PERCENT_HISTORY_START,
+    end: dt.date = FEED_PERCENT_HISTORY_END,
+) -> list[dict[str, Any]]:
+    """End-of-day Feed % for each current pen, from change logs and current plans.
+
+    A pen with no ration-factor change keeps the current plan percent. A pen
+    added to a plan during the window is left empty on earlier days. A chain
+    that does not match the current plan is left empty rather than guessed.
+    """
+    changes_by_pen: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for change in events.get("changes") or []:
+        key = (str(change.get("plan_name") or ""), str(change.get("group_name") or ""))
+        changes_by_pen.setdefault(key, []).append(change)
+    added = events.get("added") or {}
+    rows: list[dict[str, Any]] = []
+    day = start
+    while day <= end:
+        for pen in pens:
+            plan_name = str(pen.get("plan_name") or "")
+            group_name = str(pen.get("group_name") or "")
+            added_on = added.get((plan_name, group_name))
+            if added_on is not None and day < added_on:
+                continue
+            current = pen.get("feed_percent")
+            if current is None:
+                continue
+            value = float(current)
+            history = changes_by_pen.get((plan_name, group_name)) or []
+            if history:
+                last = history[-1]["current_percent"]
+                if abs(float(last) - value) > _FACTOR_MATCH_TOLERANCE:
+                    continue
+                for change in reversed(history):
+                    if change["changed_on"] > day:
+                        value = float(change["previous_percent"])
+            if value == 0:
+                continue
+            rows.append(
+                {
+                    "farm_id": pen.get("farm_id") or "",
+                    "farm_name": pen.get("farm_name") or "",
+                    "ration_name": pen.get("ration_name") or "",
+                    "group_name": group_name,
+                    "feed_percent": round(value, 4),
+                    "scraped_date": day,
+                }
+            )
+        day += dt.timedelta(days=1)
+    return rows
+
+
+def fetch_feed_plan_pens(
+    db: Session,
+    *,
+    client: httpx.Client | None = None,
+) -> list[dict[str, Any]]:
+    """Current feed-plan pens for each farm the login can see."""
+    http, owns = _open_client(client, 60.0)
+    rows: list[dict[str, Any]] = []
+    try:
+        access_token, farms = _farms_for_login(db, http)
+        for farm in farms:
+            response = http.get(
+                f"{FEEDLYNC_API_BASE}/rations",
+                headers=_api_headers(access_token, farm["id"]),
+            )
+            rations = _checked_json(response, "ration list")
+            if not isinstance(rations, list):
+                raise ValueError("Unexpected Feedlync ration list.")
+            for summary in rations:
+                if not isinstance(summary, dict) or not summary.get("id"):
+                    continue
+                detail = http.get(
+                    f"{FEEDLYNC_API_BASE}/rations/{summary['id']}",
+                    headers=_api_headers(access_token, farm["id"]),
+                    params=_RATION_DETAIL_PARAMS,
+                )
+                ration = _checked_json(detail, "ration")
+                if isinstance(ration, dict):
+                    rows.extend(
+                        feed_plan_pens_from_ration(
+                            ration,
+                            farm_id=farm["id"],
+                            farm_name=farm["name"],
+                        )
+                    )
+    finally:
+        if owns:
+            http.close()
+    return rows
+
+
+def fetch_feed_plan_change_logs(
+    db: Session,
+    *,
+    client: httpx.Client | None = None,
+    update_time: str = FEED_PERCENT_CHANGELOG_AFTER,
+) -> list[dict[str, Any]]:
+    """FeedPlan change rows Feedlync still keeps, from the history cutoff."""
+    http, owns = _open_client(client, 120.0)
+    rows: list[dict[str, Any]] = []
+    try:
+        access_token, farms = _farms_for_login(db, http)
+        for farm in farms:
+            payload = _get_first_ok(
+                http,
+                _CHANGELOG_PATHS,
+                headers=_api_headers(access_token, farm["id"]),
+                param_sets=({"updateTime": update_time},),
+                label="change log",
+            )
+            if isinstance(payload, list):
+                rows.extend(item for item in payload if isinstance(item, dict))
+            elif isinstance(payload, dict):
+                nested = payload.get("items") or payload.get("data") or payload.get("results")
+                if isinstance(nested, list):
+                    rows.extend(item for item in nested if isinstance(item, dict))
+    finally:
+        if owns:
+            http.close()
+    return rows
+
+
+def fetch_reconstructed_feed_percent_days(
+    db: Session,
+    *,
+    client: httpx.Client | None = None,
+    start: dt.date = FEED_PERCENT_HISTORY_START,
+    end: dt.date = FEED_PERCENT_HISTORY_END,
+) -> list[dict[str, Any]]:
+    """Daily pen Feed % reconstructed from current plans and change logs."""
+    http, owns = _open_client(client, 120.0)
+    try:
+        pens = fetch_feed_plan_pens(db, client=http)
+        logs = fetch_feed_plan_change_logs(db, client=http)
+        return reconstruct_feed_percent_days(
+            pens,
+            parse_feed_plan_factor_events(logs),
+            start=start,
+            end=end,
+        )
+    finally:
+        if owns:
+            http.close()
+
 
 
 def fetch_usage_rows(

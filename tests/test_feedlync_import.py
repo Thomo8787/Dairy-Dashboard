@@ -522,9 +522,12 @@ class ImportStorageTests(unittest.TestCase):
             self.assertEqual(farm_headers, ["thom-id"])
             self.assertNotIn("cwrt-id", farm_headers)
 
-            with patch(
-                "services.feed_import.fetch_feed_rate_rows",
-                return_value=rows,
+            with (
+                patch(
+                    "services.feed_import.fetch_feed_rate_rows",
+                    return_value=rows,
+                ),
+                patch("services.feed_import.backfill_feed_rate_days_from_changes"),
             ):
                 result = import_feed_rate(db)
             self.assertEqual(result["rows_imported"], 1)

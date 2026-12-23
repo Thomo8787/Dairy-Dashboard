@@ -26,10 +26,13 @@ from services.database import (
     SessionLocal,
 )
 from services.feedlync_api import (
+    FEED_PERCENT_HISTORY_END,
+    FEED_PERCENT_HISTORY_START,
     fetch_feed_rate_rows,
     fetch_dmi_rows,
     fetch_operator_accuracy_rows,
     fetch_operator_load_rows,
+    fetch_reconstructed_feed_percent_days,
     fetch_usage_rows,
     month_bounds,
     previous_calendar_month,
@@ -319,6 +322,14 @@ def import_feed_rate(db: Session) -> dict[str, Any]:
         db.flush()
         keep_feed_rate_day(db)
         db.commit()
+        try:
+            backfill_feed_rate_days_from_changes(db)
+        except Exception as exc:
+            db.rollback()
+            logger.error(
+                "Feed % history from Feedlync change logs failed: %s",
+                public_error(exc),
+            )
         result = {
             "rows_imported": len(rows),
             "ration_names": ration_names,
@@ -336,6 +347,50 @@ def import_feed_rate(db: Session) -> dict[str, Any]:
         db.rollback()
         _fail(_rate_status, exc, rows_imported=0)
         raise
+
+
+def backfill_feed_rate_days_from_changes(
+    db: Session,
+    *,
+    start: dt.date = FEED_PERCENT_HISTORY_START,
+    end: dt.date = FEED_PERCENT_HISTORY_END,
+) -> dict[str, Any]:
+    """Store reconstructed Feed % for 9 Dec 2026 through 22 Dec 2026.
+
+    Days before 9 Dec stay empty because Feedlync does not provide them.
+    23 Dec and any later stored snapshot are left as already saved.
+    """
+    rows = fetch_reconstructed_feed_percent_days(db, start=start, end=end)
+    if not rows:
+        raise ValueError("Feedlync change logs returned no Feed % days.")
+    imported_at = dt.datetime.now(dt.timezone.utc)
+    written_days: set[dt.date] = set()
+    by_date: dict[dt.date, list[dict[str, Any]]] = {}
+    for row in rows:
+        day = row["scraped_date"]
+        if day < start or day > end:
+            continue
+        by_date.setdefault(day, []).append(row)
+    for day, day_rows in by_date.items():
+        db.execute(delete(FeedRateDayRecord).where(FeedRateDayRecord.scraped_date == day))
+        for row in day_rows:
+            db.add(
+                FeedRateDayRecord(
+                    farm_id=row["farm_id"],
+                    farm_name=row["farm_name"],
+                    ration_name=row["ration_name"],
+                    group_name=row["group_name"],
+                    feed_percent=row.get("feed_percent"),
+                    scraped_date=day,
+                    import_timestamp=imported_at,
+                )
+            )
+        written_days.add(day)
+    db.commit()
+    return {
+        "rows_imported": sum(len(day_rows) for day_rows in by_date.values()),
+        "days": sorted(day.isoformat() for day in written_days),
+    }
 
 
 def import_feed_usage(db: Session, *, month: dt.date) -> dict[str, Any]:

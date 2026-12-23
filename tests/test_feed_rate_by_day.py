@@ -23,8 +23,14 @@ from services.database import (  # noqa: E402
 )
 from services.feed_import import (  # noqa: E402
     apply_feed_rate_by_day_range,
+    backfill_feed_rate_days_from_changes,
     feed_rate_by_day_report,
     import_feed_rate,
+)
+from services.feedlync_api import (  # noqa: E402
+    feed_plan_pens_from_ration,
+    parse_feed_plan_factor_events,
+    reconstruct_feed_percent_days,
 )
 from services.feed_pages import (  # noqa: E402
     clear_saved_feed_pages,
@@ -190,6 +196,7 @@ class FeedRateByDayTests(unittest.TestCase):
             db.commit()
             with (
                 patch("services.feed_import.uk_today", return_value=NEWER),
+                patch("services.feed_import.backfill_feed_rate_days_from_changes"),
                 patch(
                     "services.feed_import.fetch_feed_rate_rows",
                     return_value=[
@@ -314,4 +321,219 @@ class FeedRateByDayTests(unittest.TestCase):
             ["14 Dec 2026", "12 Dec 2026"],
         )
         self.assertEqual(report["rations"][0]["rows"][0]["feed_percents"], [101.5, 98.0])
+
+
+_FACTOR_CHANGE = (
+    "Ration factor for Pen {{property}} has changed from "
+    "{{previousValue}} to {{currentValue}}"
+)
+_PEN_ADDED = "Pen {{property}} has been added"
+
+
+def _change_row(*, when, plan, pen, previous, current):
+    return {
+        "entity": "FeedPlan",
+        "entityName": plan,
+        "changeDateTime": when,
+        "changeLogMessage": [
+            {
+                "changeLog": _FACTOR_CHANGE,
+                "values": {
+                    "property": pen,
+                    "previousValue": previous,
+                    "currentValue": current,
+                },
+            }
+        ],
+    }
+
+
+class FeedPercentHistoryTests(unittest.TestCase):
+    def test_reconstructs_end_of_day_percent_from_changes_and_current_plans(self):
+        pens = feed_plan_pens_from_ration(
+            {
+                "name": "Milkers",
+                "isHidden": False,
+                "feedPlans": [
+                    {
+                        "name": "Milkers 1",
+                        "isHidden": False,
+                        "feedPlanPens": [
+                            {
+                                "rationsfactor": 1.04,
+                                "pen": {"name": "High group"},
+                            },
+                            {
+                                "rationsfactor": 1.0,
+                                "pen": {"name": "Low group"},
+                            },
+                            {
+                                "rationsfactor": 0,
+                                "pen": {"name": "Empty"},
+                            },
+                        ],
+                    }
+                ],
+            },
+            farm_id="thom-id",
+            farm_name="ALH Farm",
+        )
+        events = parse_feed_plan_factor_events(
+            [
+                _change_row(
+                    when="2026-12-10T08:00:00Z",
+                    plan="Milkers 1",
+                    pen="High group",
+                    previous=100,
+                    current=102,
+                ),
+                _change_row(
+                    when="2026-12-12T08:00:00Z",
+                    plan="Milkers 1",
+                    pen="High group",
+                    previous=102,
+                    current=104,
+                ),
+                {
+                    "entity": "FeedPlan",
+                    "entityName": "Milkers 1",
+                    "changeDateTime": "2026-12-11T07:00:00Z",
+                    "changeLogMessage": [
+                        {
+                            "changeLog": _PEN_ADDED,
+                            "values": {"property": "Low group"},
+                        }
+                    ],
+                },
+                _change_row(
+                    when="2026-12-23T08:00:00Z",
+                    plan="Milkers 1",
+                    pen="High group",
+                    previous=104,
+                    current=104,
+                ),
+            ]
+        )
+        rows = reconstruct_feed_percent_days(
+            pens,
+            events,
+            start=dt.date(2026, 12, 9),
+            end=dt.date(2026, 12, 12),
+        )
+        by_pen_day = {
+            (row["group_name"], row["scraped_date"]): row["feed_percent"] for row in rows
+        }
+        self.assertEqual(by_pen_day[("High group", dt.date(2026, 12, 9))], 100)
+        self.assertEqual(by_pen_day[("High group", dt.date(2026, 12, 10))], 102)
+        self.assertEqual(by_pen_day[("High group", dt.date(2026, 12, 11))], 102)
+        self.assertEqual(by_pen_day[("High group", dt.date(2026, 12, 12))], 104)
+        self.assertNotIn(("Low group", dt.date(2026, 12, 9)), by_pen_day)
+        self.assertNotIn(("Low group", dt.date(2026, 12, 10)), by_pen_day)
+        self.assertEqual(by_pen_day[("Low group", dt.date(2026, 12, 11))], 100)
+        self.assertEqual(by_pen_day[("Low group", dt.date(2026, 12, 12))], 100)
+        self.assertNotIn(("Empty", dt.date(2026, 12, 12)), by_pen_day)
+        self.assertNotIn(dt.date(2026, 12, 8), {row["scraped_date"] for row in rows})
+        self.assertNotIn(dt.date(2026, 12, 23), {row["scraped_date"] for row in rows})
+
+    def test_unmatched_change_chain_is_left_empty(self):
+        pens = [
+            {
+                "farm_id": "thom-id",
+                "farm_name": "ALH Farm",
+                "ration_name": "Milkers",
+                "plan_name": "Milkers 1",
+                "group_name": "High group",
+                "feed_percent": 110,
+            }
+        ]
+        events = parse_feed_plan_factor_events(
+            [
+                _change_row(
+                    when="2026-12-10T08:00:00Z",
+                    plan="Milkers 1",
+                    pen="High group",
+                    previous=100,
+                    current=102,
+                )
+            ]
+        )
+        rows = reconstruct_feed_percent_days(
+            pens,
+            events,
+            start=dt.date(2026, 12, 9),
+            end=dt.date(2026, 12, 10),
+        )
+        self.assertEqual(rows, [])
+
+    def test_backfill_writes_history_days_and_keeps_23_dec(self):
+        init_db()
+        db = SessionLocal()
+        kept = dt.datetime(2026, 12, 23, 8, 0, tzinfo=dt.timezone.utc)
+        try:
+            db.query(FeedRateDayRecord).delete()
+            db.add(
+                FeedRateDayRecord(
+                    **_rate_row(
+                        feed_percent=101.5,
+                        scraped_date=TODAY,
+                        import_timestamp=kept,
+                    )
+                )
+            )
+            db.commit()
+            reconstructed = [
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "ration_name": "Milkers",
+                    "group_name": "ALH High milkers",
+                    "feed_percent": 98.0,
+                    "scraped_date": dt.date(2026, 12, 9),
+                },
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "ration_name": "Milkers",
+                    "group_name": "ALH High milkers",
+                    "feed_percent": 99.0,
+                    "scraped_date": dt.date(2026, 12, 22),
+                },
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "ration_name": "Milkers",
+                    "group_name": "ALH High milkers",
+                    "feed_percent": 50.0,
+                    "scraped_date": dt.date(2026, 12, 8),
+                },
+                {
+                    "farm_id": "thom-id",
+                    "farm_name": "Thomasson Farms",
+                    "ration_name": "Milkers",
+                    "group_name": "ALH High milkers",
+                    "feed_percent": 12.0,
+                    "scraped_date": TODAY,
+                },
+            ]
+            with patch(
+                "services.feed_import.fetch_reconstructed_feed_percent_days",
+                return_value=reconstructed,
+            ):
+                result = backfill_feed_rate_days_from_changes(db)
+            self.assertEqual(result["days"], ["2026-12-09", "2026-12-22"])
+            stored = {
+                row.scraped_date: row.feed_percent
+                for row in db.query(FeedRateDayRecord).all()
+            }
+            self.assertEqual(stored[dt.date(2026, 12, 9)], 98.0)
+            self.assertEqual(stored[dt.date(2026, 12, 22)], 99.0)
+            self.assertEqual(stored[TODAY], 101.5)
+            self.assertNotIn(dt.date(2026, 12, 8), stored)
+            report = feed_rate_by_day_report(db)
+            self.assertEqual(
+                [day["value"] for day in report["dates"]],
+                ["2026-12-23", "2026-12-22", "2026-12-09"],
+            )
+        finally:
+            db.close()
 
