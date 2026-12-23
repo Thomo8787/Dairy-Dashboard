@@ -330,6 +330,8 @@ def import_feed_rate(db: Session) -> dict[str, Any]:
                 "Feed % history from Feedlync change logs failed: %s",
                 public_error(exc),
             )
+        drop_feed_rate_days_outside_window(db)
+        db.commit()
         result = {
             "rows_imported": len(rows),
             "ration_names": ration_names,
@@ -354,12 +356,19 @@ def backfill_feed_rate_days_from_changes(
     *,
     start: dt.date = FEED_PERCENT_HISTORY_START,
     end: dt.date = FEED_PERCENT_HISTORY_END,
+    today: dt.date | None = None,
 ) -> dict[str, Any]:
     """Store reconstructed Feed % for 9 Dec 2026 through 22 Dec 2026.
 
     Days before 9 Dec stay empty because Feedlync does not provide them.
     23 Dec and any later stored snapshot are left as already saved.
+    History days outside the Table by Day window are not written.
     """
+    window_start, window_end = two_full_months_plus_current_bounds(today or uk_today())
+    start = max(start, window_start)
+    end = min(end, window_end)
+    if start > end:
+        return {"rows_imported": 0, "days": []}
     rows = fetch_reconstructed_feed_percent_days(db, start=start, end=end)
     if not rows:
         raise ValueError("Feedlync change logs returned no Feed % days.")
@@ -1076,12 +1085,30 @@ def _day_feed_percent(rows: list[FeedRateDayRecord]) -> float | None:
     return sum(percents) / len(percents)
 
 
-_LAST_THIRTY_DAYS = 30
+def two_full_months_plus_current_bounds(today: dt.date) -> tuple[dt.date, dt.date]:
+    """Inclusive window: first day of the month two months ago through today."""
+    year = today.year
+    month = today.month - 2
+    while month <= 0:
+        month += 12
+        year -= 1
+    return dt.date(year, month, 1), today
 
 
-def last_thirty_day_bounds(today: dt.date) -> tuple[dt.date, dt.date]:
-    """Inclusive last 30 days ending on today."""
-    return today - dt.timedelta(days=_LAST_THIRTY_DAYS - 1), today
+def drop_feed_rate_days_outside_window(
+    db: Session, *, today: dt.date | None = None
+) -> None:
+    """Remove Table by Day rows older than the last 2 full months plus this month."""
+    start, end = two_full_months_plus_current_bounds(today or uk_today())
+    db.execute(
+        delete(FeedRateDayRecord).where(
+            or_(
+                FeedRateDayRecord.scraped_date < start,
+                FeedRateDayRecord.scraped_date > end,
+            )
+        )
+    )
+    db.flush()
 
 
 def parse_feed_rate_by_day_date(value: str | dt.date | None) -> dt.date | None:
@@ -1105,25 +1132,19 @@ def apply_feed_rate_by_day_range(
 ) -> dict[str, Any]:
     """Keep stored recipe days inside the selected range.
 
-    The default range is the last 30 days. Days that were never stored are
-    left out. The most recent kept date stays first.
+    The default range is the last 2 full months plus the current month.
+    The From and To sliders stay inside that window. Days that were never
+    stored are left out. The most recent kept date stays first.
     """
     on_date = today or uk_today()
-    default_from, default_to = last_thirty_day_bounds(on_date)
+    default_from, default_to = two_full_months_plus_current_bounds(on_date)
     start = parse_feed_rate_by_day_date(date_from) or default_from
     end = parse_feed_rate_by_day_date(date_to) or default_to
     if start > end:
         start, end = end, start
 
-    stored: list[tuple[dt.date, dict[str, Any]]] = []
-    for item in report.get("dates") or []:
-        day = parse_feed_rate_by_day_date(item.get("value") if isinstance(item, dict) else None)
-        if day is None:
-            continue
-        stored.append((day, item))
-    stored_days = [day for day, _item in stored]
-    slider_min = min([default_from, *stored_days]) if stored_days else default_from
-    slider_max = max([default_to, *stored_days]) if stored_days else default_to
+    slider_min = default_from
+    slider_max = default_to
     start = min(max(start, slider_min), slider_max)
     end = min(max(end, slider_min), slider_max)
     if start > end:
@@ -1173,17 +1194,28 @@ def apply_feed_rate_by_day_range(
     return out
 
 
-def feed_rate_by_day_report(db: Session) -> dict[str, Any]:
+def feed_rate_by_day_report(
+    db: Session, *, today: dt.date | None = None
+) -> dict[str, Any]:
     """Feed % by ration and pen, with recipe dates across the top.
 
     The most recent date is first. Each cell is that pen's Feed % on that
     day. The current snapshot is stored under its recipe date when that
-    day is not already kept.
+    day is not already kept. Days older than the last 2 full months plus
+    the current month are dropped.
     """
+    on_date = today or uk_today()
     keep_feed_rate_day(db)
+    drop_feed_rate_days_outside_window(db, today=on_date)
+    window_start, window_end = two_full_months_plus_current_bounds(on_date)
     records = list(
         db.scalars(
-            select(FeedRateDayRecord).order_by(
+            select(FeedRateDayRecord)
+            .where(
+                FeedRateDayRecord.scraped_date >= window_start,
+                FeedRateDayRecord.scraped_date <= window_end,
+            )
+            .order_by(
                 FeedRateDayRecord.farm_name,
                 FeedRateDayRecord.ration_name,
                 FeedRateDayRecord.group_name,

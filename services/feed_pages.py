@@ -145,7 +145,7 @@ def save_feed_pages(db: Session, *, today: dt.date | None = None) -> None:
         _write(db, "dmi", feed_dmi_report(db, today=on_date))
         _write(db, "rations", feed_rations_report(db))
         _write(db, "rate", feed_rate_report(db))
-        _write(db, "rate_by_day", feed_rate_by_day_report(db))
+        _write(db, "rate_by_day", feed_rate_by_day_report(db, today=on_date))
         _write(db, "parameters", {"sections": editor_sections(db)})
         for month_key in usage_month_options(db, today=on_date):
             year, month = month_key.split("-")
@@ -299,7 +299,13 @@ def stored_rate_by_day_report(
     date_to: str | dt.date | None = None,
     today: dt.date | None = None,
 ) -> dict[str, Any]:
-    found = dict(_ensure(db, "rate_by_day", lambda: feed_rate_by_day_report(db)))
+    found = dict(
+        _ensure(
+            db,
+            "rate_by_day",
+            lambda: feed_rate_by_day_report(db, today=today or uk_today()),
+        )
+    )
     return apply_feed_rate_by_day_range(
         found,
         date_from=date_from,
