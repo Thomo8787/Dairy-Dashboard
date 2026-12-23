@@ -590,7 +590,11 @@ def home():
 @permission_required("perm_events")
 def calving_yard_technicians():
     user = current_user()
-    if user is None or not user_has_permission(user, "perm_home"):
+    if (
+        user is None
+        or not user_has_permission(user, "perm_home")
+        or not user_has_permission(user, "perm_technicians")
+    ):
         flash("You do not have permission to view that page.", "error")
         return redirect(url_for(first_allowed_endpoint(user) if user else "login"))
     with get_session() as session:

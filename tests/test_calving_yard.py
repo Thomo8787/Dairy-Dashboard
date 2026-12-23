@@ -1716,7 +1716,7 @@ class CalvingYardPageTests(unittest.TestCase):
         create_user(
             email="calving-yard@example.com",
             password="test-pass-123",
-            permissions={"perm_home": True, "perm_events": True},
+            permissions={"perm_home": True, "perm_events": True, "perm_technicians": True},
         )
 
     def setUp(self):
@@ -1911,6 +1911,95 @@ class CalvingYardPageTests(unittest.TestCase):
         self.assertIn(">40.0<", html)
         self.assertIn(">Ann<", again)
         self.assertIn(">40.0<", again)
+
+
+class TechniciansPermissionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+        create_user(
+            email="technicians-admin@example.com",
+            password="test-pass-123",
+            is_admin=True,
+        )
+        create_user(
+            email="technicians-off@example.com",
+            password="test-pass-123",
+            permissions={"perm_home": True, "perm_events": True},
+        )
+        create_user(
+            email="technicians-on@example.com",
+            password="test-pass-123",
+            permissions={
+                "perm_home": True,
+                "perm_events": True,
+                "perm_technicians": True,
+            },
+        )
+
+    def _login(self, email: str):
+        client = dashboard.app.test_client()
+        login = client.post(
+            "/login",
+            data={"email": email, "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        self.assertEqual(login.status_code, 302)
+        return client
+
+    def test_user_setup_lists_technicians_as_a_page(self):
+        client = self._login("technicians-admin@example.com")
+        html = client.get("/users").get_data(as_text=True)
+        create = html.split("<h2>Existing users</h2>", 1)[0]
+        pages = create.split("<legend>Pages</legend>", 1)[1].split("</fieldset>", 1)[0]
+        actions = create.split("<legend>Actions</legend>", 1)[1].split("</fieldset>", 1)[0]
+        self.assertIn('name="perm_technicians"', pages)
+        self.assertIn("Technicians", pages)
+        self.assertLess(pages.index("Events"), pages.index("Technicians"))
+        self.assertNotIn('name="perm_technicians" value="1" checked', pages)
+        self.assertNotIn("perm_technicians", actions)
+
+        saved = client.post(
+            "/users/create",
+            data={
+                "email": "technicians-created@example.com",
+                "password": "test-pass-123",
+                "perm_home": "1",
+                "perm_events": "1",
+                "perm_technicians": "1",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+        from services.auth import get_user_by_email
+
+        account = get_user_by_email("technicians-created@example.com")
+        self.assertIsNotNone(account)
+        self.assertTrue(account.perm_technicians)
+        self.assertTrue(account.perm_events)
+
+    def test_technicians_off_hides_the_button_and_blocks_the_page(self):
+        client = self._login("technicians-off@example.com")
+        html = client.get("/").get_data(as_text=True)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        self.assertIn(">Calving Yard<", html)
+        self.assertNotIn('href="/calving-yard/technicians"', row)
+        self.assertNotIn(">Technicians</a>", row)
+        page = client.get("/calving-yard/technicians", follow_redirects=True)
+        self.assertEqual(page.status_code, 200)
+        blocked = page.get_data(as_text=True)
+        self.assertIn("You do not have permission to view that page.", blocked)
+        self.assertNotIn("calving-yard-technicians-page", blocked)
+
+    def test_technicians_on_shows_the_button_and_opens_the_page(self):
+        client = self._login("technicians-on@example.com")
+        html = client.get("/").get_data(as_text=True)
+        row = html.split('class="home-screen-row"', 1)[1].split("<section", 1)[0]
+        self.assertIn('class="home-screen-btn" href="/calving-yard/technicians"', row)
+        self.assertIn(">Technicians</a>", row)
+        page = client.get("/calving-yard/technicians")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("calving-yard-technicians-page", page.get_data(as_text=True))
 
 
 class ApplyCalvingYardTests(unittest.TestCase):
