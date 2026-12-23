@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/display.css') }}">
 </head>
-<body>
+<body{% if blue_alert_tiles %} class="alert-tiles-blue"{% endif %}>
   <main class="room" id="room-display" data-api="{{ display_api }}" data-menu="{{ url_for('home', menu='display') }}" data-board-ms="20000" data-refresh-ms="60000">
     <header class="room-head">
       <div class="room-mark">

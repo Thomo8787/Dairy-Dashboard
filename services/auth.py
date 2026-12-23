@@ -186,6 +186,7 @@ def create_user(
     is_active: bool = True,
     permissions: dict[str, bool] | None = None,
     visible_farms: str = "",
+    blue_alert_tiles: bool = False,
 ) -> User:
     email_norm = _normalize_email(email)
     if not email_norm or "@" not in email_norm:
@@ -208,6 +209,7 @@ def create_user(
             is_admin=bool(is_admin),
             is_active=bool(is_active),
             visible_farms=(visible_farms or "").strip().upper(),
+            blue_alert_tiles=bool(blue_alert_tiles),
             **perms,
         )
         db.add(user)
@@ -225,6 +227,7 @@ def update_user(
     permissions: dict[str, bool] | None = None,
     password: str | None = None,
     visible_farms: str | None = None,
+    blue_alert_tiles: bool | None = None,
 ) -> User:
     with get_session() as db:
         user = db.query(User).filter_by(id=user_id).first()
@@ -273,6 +276,8 @@ def update_user(
             user.password_hash = hash_password(password)
         if visible_farms is not None:
             user.visible_farms = visible_farms.strip().upper()
+        if blue_alert_tiles is not None:
+            user.blue_alert_tiles = bool(blue_alert_tiles)
 
         db.flush()
         db.expunge(user)
@@ -493,6 +498,7 @@ def user_to_template(user: User | None) -> dict[str, Any] | None:
         "email": user.email,
         "is_admin": user.is_admin,
         "is_active": user.is_active,
+        "blue_alert_tiles": bool(getattr(user, "blue_alert_tiles", False)),
     }
     for key in PERMISSION_KEYS:
         data[key] = user_has_permission(user, key)

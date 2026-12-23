@@ -107,6 +107,8 @@ class User(Base):
     perm_match_names = Column(Boolean, nullable=False, default=False)
     # Empty shows every farm's issues. NONE hides issues. Otherwise farm codes.
     visible_farms = Column(String(64), nullable=False, default="")
+    # Off keeps Home alert tiles red. On draws those tiles in blue.
+    blue_alert_tiles = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -1578,6 +1580,7 @@ def _ensure_user_permission_columns(engine) -> None:
         "perm_sync_cts": "ALTER TABLE users ADD COLUMN perm_sync_cts BOOLEAN NOT NULL DEFAULT FALSE",
         "perm_match_names": "ALTER TABLE users ADD COLUMN perm_match_names BOOLEAN NOT NULL DEFAULT FALSE",
         "visible_farms": "ALTER TABLE users ADD COLUMN visible_farms VARCHAR(64) NOT NULL DEFAULT ''",
+        "blue_alert_tiles": "ALTER TABLE users ADD COLUMN blue_alert_tiles BOOLEAN NOT NULL DEFAULT FALSE",
     }
     with engine.begin() as conn:
         for column, ddl in needed.items():
