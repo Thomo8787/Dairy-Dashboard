@@ -19,6 +19,7 @@ from services.database import (  # noqa: E402
     AppSetting,
     FeedDmiRecord,
     FeedOperatorRecord,
+    FeedRateDayRecord,
     FeedRateRecord,
     FeedUsageRecord,
     NmlMilkResult,
@@ -29,6 +30,7 @@ from services.feed_cost_per_litre import feed_cost_per_litre_report  # noqa: E40
 from services.feed_import import (  # noqa: E402
     feed_dmi_report,
     feed_operator_report,
+    feed_rate_by_day_report,
     feed_rate_report,
     feed_usage_report,
     run_requested_import,
@@ -42,6 +44,7 @@ from services.feed_pages import (  # noqa: E402
     stored_dmi_report,
     stored_operator_report,
     stored_parameters_sections,
+    stored_rate_by_day_report,
     stored_rate_report,
     stored_rations_report,
     stored_usage_report,
@@ -72,6 +75,7 @@ class SavedFeedPageTests(unittest.TestCase):
         db = SessionLocal()
         try:
             db.query(FeedRateRecord).delete()
+            db.query(FeedRateDayRecord).delete()
             db.query(FeedUsageRecord).delete()
             db.query(FeedDmiRecord).delete()
             db.query(FeedOperatorRecord).delete()
@@ -167,6 +171,7 @@ class SavedFeedPageTests(unittest.TestCase):
                 "dmi": feed_dmi_report(db),
                 "rations": feed_rations_report(db),
                 "rate": feed_rate_report(db),
+                "rate_by_day": feed_rate_by_day_report(db),
                 "usage": feed_usage_report(db, month=dt.date(2026, 11, 1)),
                 "operators": feed_operator_report(db, month=uk_today().replace(day=1)),
                 "parameters": editor_sections(db),
@@ -184,6 +189,10 @@ class SavedFeedPageTests(unittest.TestCase):
             )
             self.assertEqual(stored_rations_report(db)["groups"], live["rations"]["groups"])
             self.assertEqual(stored_rate_report(db)["rations"], live["rate"]["rations"])
+            self.assertEqual(
+                stored_rate_by_day_report(db)["rations"],
+                live["rate_by_day"]["rations"],
+            )
             self.assertEqual(
                 stored_usage_report(db, month=dt.date(2026, 11, 1))["ingredients"],
                 live["usage"]["ingredients"],
@@ -226,6 +235,11 @@ class SavedFeedPageTests(unittest.TestCase):
         self.assertIn("18.50", dmi)
         rations = client.get("/feed/rations").get_data(as_text=True)
         self.assertIn("MILKERS", rations)
+        self.assertIn("Table by Day", rations)
+        by_day = client.get("/feed/rate-by-day").get_data(as_text=True)
+        self.assertIn("ALH High milkers", by_day)
+        self.assertIn("100.0", by_day)
+        self.assertIn("14 Dec 2026", by_day)
         parameters = client.get("/feed/parameters").get_data(as_text=True)
         self.assertIn("ALH High milkers", parameters)
         operators = client.get("/feed/operators").get_data(as_text=True)
@@ -240,7 +254,7 @@ class SavedFeedPageTests(unittest.TestCase):
                 .filter(AppSetting.key.like("feed.pages.%"))
                 .count()
             )
-            self.assertGreaterEqual(saved, 7)
+            self.assertGreaterEqual(saved, 8)
         finally:
             db.close()
 
@@ -293,6 +307,13 @@ class SavedFeedPageTests(unittest.TestCase):
         page = client.get("/feed/rate").get_data(as_text=True)
         self.assertIn("£50.00", page)
         self.assertNotIn("£1,234.50", page)
+        rations = client.get("/feed/rations").get_data(as_text=True)
+        self.assertIn("MILKERS", rations)
+        self.assertIn("Table by Ration", rations)
+        self.assertIn("Table by Day", rations)
+        by_day = client.get("/feed/rate-by-day").get_data(as_text=True)
+        self.assertIn("ALH High milkers", by_day)
+        self.assertIn("100.0", by_day)
 
     def test_scheduled_import_saves_the_feed_pages(self):
         db = SessionLocal()
@@ -325,6 +346,7 @@ class SavedFeedPageTests(unittest.TestCase):
             "feed.pages.dmi",
             "feed.pages.rations",
             "feed.pages.rate",
+            "feed.pages.rate_by_day",
             "feed.pages.parameters",
             "feed.pages.usage.2026-11",
         ):

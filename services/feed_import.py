@@ -20,6 +20,7 @@ from services.database import (
     FeedOperatorLoadIngredientRecord,
     FeedOperatorLoadRecord,
     FeedOperatorRecord,
+    FeedRateDayRecord,
     FeedRateRecord,
     FeedUsageRecord,
     SessionLocal,
@@ -236,8 +237,48 @@ def _num(value: Any) -> float:
     return float(value)
 
 
+def _rate_day_copy(record: FeedRateRecord | FeedRateDayRecord) -> FeedRateDayRecord:
+    return FeedRateDayRecord(
+        farm_id=record.farm_id,
+        farm_name=record.farm_name,
+        ration_name=record.ration_name,
+        group_name=record.group_name,
+        cow_count=record.cow_count,
+        feed_percent=record.feed_percent,
+        total_fresh=record.total_fresh,
+        total_dm=record.total_dm,
+        dm_kg_per_cow=record.dm_kg_per_cow,
+        cost=record.cost,
+        scraped_date=record.scraped_date,
+        import_timestamp=record.import_timestamp,
+    )
+
+
+def keep_feed_rate_day(db: Session) -> None:
+    """Store the current recipe snapshot under its recipe date.
+
+    A later import on the same date replaces that day's rows. Earlier
+    dates stay so Table by Day can show them.
+    """
+    records = list(db.scalars(select(FeedRateRecord)).all())
+    if not records:
+        return
+    by_date: dict[dt.date, list[FeedRateRecord]] = {}
+    for record in records:
+        by_date.setdefault(record.scraped_date, []).append(record)
+    for day, rows in by_date.items():
+        db.execute(delete(FeedRateDayRecord).where(FeedRateDayRecord.scraped_date == day))
+        for row in rows:
+            db.add(_rate_day_copy(row))
+    db.flush()
+
+
 def import_feed_rate(db: Session) -> dict[str, Any]:
-    """Replace the stored recipe snapshot with the current Feedlync rations."""
+    """Replace the stored recipe snapshot with the current Feedlync rations.
+
+    The previous snapshot is kept under its recipe date so Table by Day
+    still has that day after the current figures move on.
+    """
     _set_status(
         _rate_status,
         status="running",
@@ -249,6 +290,7 @@ def import_feed_rate(db: Session) -> dict[str, Any]:
         if not rows:
             raise ValueError("Feedlync returned no feed rate rows.")
         imported_at = dt.datetime.now(dt.timezone.utc)
+        keep_feed_rate_day(db)
         db.execute(delete(FeedRateRecord))
         db.flush()
         ration_names: list[str] = []
@@ -274,6 +316,8 @@ def import_feed_rate(db: Session) -> dict[str, Any]:
             if name not in seen:
                 seen.add(name)
                 ration_names.append(name)
+        db.flush()
+        keep_feed_rate_day(db)
         db.commit()
         result = {
             "rows_imported": len(rows),
@@ -956,6 +1000,98 @@ def feed_rate_report(db: Session) -> dict[str, Any]:
         "row_count": len(records),
         "latest_import": _fmt_when(latest),
         "scraped_date": scraped.strftime("%d %b %Y") if scraped else None,
+    }
+
+
+def _day_feed_percent(rows: list[FeedRateDayRecord]) -> float | None:
+    values = [row for row in rows if row.feed_percent is not None]
+    if not values:
+        return None
+    if len(values) == 1:
+        return float(values[0].feed_percent)
+    cows = 0.0
+    portions = 0.0
+    for row in values:
+        cow_count = _num(row.cow_count)
+        cows += cow_count
+        portions += cow_count * float(row.feed_percent) / 100.0
+    if cows:
+        return portions / cows * 100.0
+    percents = [float(row.feed_percent) for row in values]
+    return sum(percents) / len(percents)
+
+
+def feed_rate_by_day_report(db: Session) -> dict[str, Any]:
+    """Feed % by ration and pen, with recipe dates across the top.
+
+    The most recent date is first. Each cell is that pen's Feed % on that
+    day. The current snapshot is stored under its recipe date when that
+    day is not already kept.
+    """
+    keep_feed_rate_day(db)
+    records = list(
+        db.scalars(
+            select(FeedRateDayRecord).order_by(
+                FeedRateDayRecord.farm_name,
+                FeedRateDayRecord.ration_name,
+                FeedRateDayRecord.group_name,
+                FeedRateDayRecord.scraped_date,
+            )
+        ).all()
+    )
+    dates = sorted({record.scraped_date for record in records}, reverse=True)
+    grouped: dict[tuple[str, str], list[FeedRateDayRecord]] = {}
+    for record in records:
+        grouped.setdefault((record.farm_name or "", record.ration_name or ""), []).append(
+            record
+        )
+
+    rations = []
+    for (farm_name, ration_name), rows in grouped.items():
+        pens: dict[str, dict[dt.date, list[FeedRateDayRecord]]] = {}
+        for row in rows:
+            pens.setdefault(row.group_name or "", {}).setdefault(row.scraped_date, []).append(
+                row
+            )
+        body = []
+        for group_name in pens:
+            cells = []
+            for day in dates:
+                day_rows = pens[group_name].get(day) or []
+                cells.append(_day_feed_percent(day_rows) if day_rows else None)
+            body.append(
+                {
+                    "group_name": group_name,
+                    "feed_percents": cells,
+                    "is_total": False,
+                }
+            )
+        totals = []
+        for day in dates:
+            day_rows = [row for row in rows if row.scraped_date == day]
+            totals.append(_day_feed_percent(day_rows) if day_rows else None)
+        body.append(
+            {
+                "group_name": "Total",
+                "feed_percents": totals,
+                "is_total": True,
+            }
+        )
+        rations.append(
+            {"farm_name": farm_name, "ration_name": ration_name, "rows": body}
+        )
+
+    latest = db.scalar(select(func.max(FeedRateDayRecord.import_timestamp)))
+    if latest is None:
+        latest = db.scalar(select(func.max(FeedRateRecord.import_timestamp)))
+    return {
+        "rations": rations,
+        "dates": [
+            {"value": day.isoformat(), "label": day.strftime("%d %b %Y")} for day in dates
+        ],
+        "farm_label": _farm_label([record.farm_name for record in records]),
+        "row_count": len(records),
+        "latest_import": _fmt_when(latest),
     }
 
 

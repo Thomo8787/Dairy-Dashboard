@@ -1174,6 +1174,8 @@ class FeedPageTests(unittest.TestCase):
         rations = client.get("/feed/rations").get_data(as_text=True)
         self.assertIn("Table by Ration", rations)
         self.assertIn('href="/feed/rate"', rations)
+        self.assertIn("Table by Day", rations)
+        self.assertIn('href="/feed/rate-by-day"', rations)
         rations_nav = rations.split("<nav", 1)[1].split("</nav>", 1)[0]
         self.assertNotIn("Feed Rate", rations_nav)
 

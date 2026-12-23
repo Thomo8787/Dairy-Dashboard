@@ -32,6 +32,7 @@ from services.feed_pages import (
     stored_operator_low_loads,
     stored_operator_report,
     stored_parameters_sections,
+    stored_rate_by_day_report,
     stored_rate_report,
     stored_rations_report,
     stored_usage_report,
@@ -79,6 +80,24 @@ def register_feed_routes(app, page_context_fn):
         if denied:
             return denied
         return jsonify(get_rate_import_status())
+
+    @app.route("/feed/rate-by-day")
+    @permission_required("perm_feed")
+    def feed_rate_by_day():
+        with get_session() as db:
+            report = stored_rate_by_day_report(db)
+        return render_template(
+            "feed/rate_by_day.html",
+            report=report,
+            importing=request.args.get("importing") == "1",
+            **_page(page_context_fn, active_nav="feed-rations", page_heading="Table by Day"),
+        )
+
+    @app.route("/feed/rate-by-day/import", methods=["POST"])
+    @permission_required("perm_feed")
+    def feed_rate_by_day_import():
+        start_feed_rate_import()
+        return redirect(url_for("feed_rate_by_day", importing=1))
 
     @app.route("/feed/rations")
     @permission_required("perm_feed")

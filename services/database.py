@@ -1326,6 +1326,31 @@ class FeedRateRecord(Base):
     import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class FeedRateDayRecord(Base):
+    """One Feedlync recipe snapshot per ration, pen, and recipe date.
+
+    Table by Day reads these rows. The current snapshot stays in
+    feed_rate_records so Feed %'s and Table by Ration keep one day.
+    create_all adds this table on existing databases.
+    """
+
+    __tablename__ = "feed_rate_day_records"
+
+    id = Column(Integer, primary_key=True)
+    farm_id = Column(String(64), nullable=False, default="", index=True)
+    farm_name = Column(String(255), nullable=False, default="")
+    ration_name = Column(String(255), nullable=False, index=True)
+    group_name = Column(String(255), nullable=False, index=True)
+    cow_count = Column(Float)
+    feed_percent = Column(Float)
+    total_fresh = Column(Float)
+    total_dm = Column(Float)
+    dm_kg_per_cow = Column(Float)
+    cost = Column(Float)
+    scraped_date = Column(Date, nullable=False, index=True)
+    import_timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class FeedRationParameter(Base):
     """Band limits for one Feed Rations pen gauge.
 
