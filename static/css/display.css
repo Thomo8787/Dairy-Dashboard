@@ -363,6 +363,13 @@ html, body {
 .room-metric.status-red .room-metric-value,
 .room-metric.status-red .room-metric-label { color: var(--room-red); }
 
+body.alert-tiles-blue .room-metric.status-red {
+  background: #12243f;
+  border-color: #60a5fa;
+}
+body.alert-tiles-blue .room-metric.status-red .room-metric-value,
+body.alert-tiles-blue .room-metric.status-red .room-metric-label { color: #bfdbfe; }
+
 .room-metric.status-yellow {
   background: #3a2a0c;
   border-color: #fbbf24;
@@ -455,6 +462,13 @@ html, body {
 }
 .room-alert.tone-above .room-alert-figure,
 .room-alert.tone-above .room-alert-name { color: var(--room-red); }
+
+body.alert-tiles-blue .room-alert.tone-above {
+  background: #12243f;
+  border-color: #60a5fa;
+}
+body.alert-tiles-blue .room-alert.tone-above .room-alert-figure,
+body.alert-tiles-blue .room-alert.tone-above .room-alert-name { color: #bfdbfe; }
 
 .room-alert.tone-below {
   background: #12243f;

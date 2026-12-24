@@ -449,7 +449,11 @@ def require_login():
 
 @app.context_processor
 def inject_globals():
-    return {"app_name": "Thomasson Farms Dashboard"}
+    user = current_user()
+    return {
+        "app_name": "Thomasson Farms Dashboard",
+        "blue_alert_tiles": bool(getattr(user, "blue_alert_tiles", False)) if user else False,
+    }
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -1357,6 +1361,7 @@ def users_create():
             is_active=True,
             permissions=permissions_from_form(request.form),
             visible_farms=visible_farms_from_form(request.form),
+            blue_alert_tiles=bool(request.form.get("blue_alert_tiles")),
         )
         flash("User created.", "success")
     except ValueError as exc:
@@ -1380,6 +1385,7 @@ def users_update(user_id: int):
             permissions=permissions_from_form(request.form),
             password=password,
             visible_farms=visible_farms_from_form(request.form),
+            blue_alert_tiles=bool(request.form.get("blue_alert_tiles")),
         )
         actor = current_user()
         if actor and actor.id == updated.id:

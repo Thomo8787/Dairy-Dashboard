@@ -59,7 +59,7 @@
   </style>
   {% endblock %}
 </head>
-<body>
+<body{% if blue_alert_tiles %} class="alert-tiles-blue"{% endif %}>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand">

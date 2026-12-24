@@ -621,6 +621,16 @@ html.is-pwa .pwa-refresh {
 .home-widget.status-red .widget-sub { color: var(--muted); }
 .home-widget.status-red .widget-sub.tone-red { color: #b91c1c; }
 
+/* Signed-in users with the blue alert tiles setting see alert tiles in blue. */
+body.alert-tiles-blue .home-widget.status-red {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+body.alert-tiles-blue .home-widget.status-red .widget-title { color: #1e3a8a; }
+body.alert-tiles-blue .home-widget.status-red .widget-kicker { color: #1d4ed8; }
+body.alert-tiles-blue .home-widget.status-red .widget-sub.tone-red { color: #1d4ed8; }
+body.alert-tiles-blue .home-widget .widget-sub.tone-red { color: #1d4ed8; }
+
 .home-widget.status-purple {
   background: #f5f3ff;
   border-color: #c4b5fd;
@@ -848,6 +858,11 @@ html.is-pwa .pwa-refresh {
   border-radius: 12px;
 }
 
+body.alert-tiles-blue .home-issue:not(.is-clear) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
 .home-issues-group {
   margin: 0 0 0.35rem;
 }
@@ -924,6 +939,10 @@ html.is-pwa .pwa-refresh {
   color: #991b1b;
 }
 
+body.alert-tiles-blue #home-issues .home-widget.status-red .widget-sub {
+  color: #1e3a8a;
+}
+
 .home-issues-toolbar {
   display: flex;
   justify-content: flex-start;
@@ -992,6 +1011,10 @@ html.is-pwa .pwa-refresh {
     -webkit-line-clamp: none;
     line-clamp: none;
     overflow: visible;
+  }
+
+  body.alert-tiles-blue .home-issue-more:not([hidden]) {
+    color: #1e3a8a;
   }
 
   .home-issue-more:not([hidden]) {

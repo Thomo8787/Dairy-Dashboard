@@ -74,6 +74,12 @@ class HomeTileColourTests(unittest.TestCase):
         self.assertIn(".home-widget.status-red .widget-sub { color: var(--muted); }", self.css)
         self.assertIn(".home-widget.status-red .widget-sub.tone-red { color: #b91c1c; }", self.css)
 
+    def test_blue_alert_tiles_setting_recolours_red_tiles(self):
+        self.assertIn("body.alert-tiles-blue .home-widget.status-red {", self.css)
+        blue = self.css.split("body.alert-tiles-blue .home-widget.status-red {", 1)[1].split("}", 1)[0]
+        self.assertIn("background: #eff6ff;", blue)
+        self.assertIn("border-color: #93c5fd;", blue)
+
     def test_neutral_tab_tiles_use_the_production_pale_fill_and_border(self):
         block = self.css.split(
             "#home-fertility .home-widget:not(.status-green):not(.status-yellow):not(.status-red):not(.status-purple),",
