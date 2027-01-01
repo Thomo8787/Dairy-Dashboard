@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from services.database import (  # noqa: E402
+    AppSetting,
     CowEvent,
     HerdInventory,
     StockBnameFarm,
@@ -28,7 +29,11 @@ from services.stock_accruals import (  # noqa: E402
     _fetch_purchases_by_month,
     _fetch_sales_by_month,
 )
-from services.stock_bname_transfers import record_bname_transfers  # noqa: E402
+from services.stock_bname_transfers import (  # noqa: E402
+    DECEMBER_CORRECTION_SETTING,
+    DECEMBER_CORRECTION_TAGS,
+    record_bname_transfers,
+)
 
 IMPORT_DAY = dt.date(2027, 1, 1)
 MOVE_DAY = dt.date(2026, 12, 29)
@@ -44,6 +49,7 @@ class StockBnameTransferTests(unittest.TestCase):
         self.db = Session(get_engine())
         for model in (CowEvent, HerdInventory, StockBnameFarm, StockBnameTransfer):
             self.db.execute(delete(model))
+        self.db.execute(delete(AppSetting).where(AppSetting.key == DECEMBER_CORRECTION_SETTING))
         self.db.commit()
 
     def tearDown(self):
@@ -220,3 +226,117 @@ class StockBnameTransferTests(unittest.TestCase):
         stored = self.db.scalar(select(CowEvent.farm).where(CowEvent.event == "FRESH"))
         self.assertEqual(stored, "BNK")
         self.assertEqual(self.db.scalar(select(func.count()).select_from(StockBnameTransfer)), 1)
+
+    def _known_animal(self, tag: str, *, farm: str = "BNK", move: bool = True) -> None:
+        self.db.add(
+            HerdInventory(
+                farm=farm,
+                category="Dairy",
+                gender="Female",
+                cow_id=tag[-4:],
+                etag=tag,
+                lact=1,
+                bdat=dt.date(2024, 6, 1),
+                cbrd=1,
+            )
+        )
+        self.db.add(
+            CowEvent(
+                farm="ALH",
+                etag=tag,
+                cow_id=tag[-4:],
+                event="BRED",
+                event_date=dt.date(2026, 6, 1),
+                lact=0,
+                gndr="F",
+                cbrd=1,
+                bdat=dt.date(2024, 6, 1),
+            )
+        )
+        self.db.add(
+            CowEvent(
+                farm="BNK",
+                etag=tag,
+                cow_id=tag[-4:],
+                event="FRESH",
+                event_date=FRESH_DAY,
+                lact=1,
+                gndr="F",
+                cbrd=1,
+                bdat=dt.date(2024, 6, 1),
+            )
+        )
+        if move:
+            self.db.add(
+                CowEvent(
+                    farm="BNK",
+                    etag=tag,
+                    cow_id=tag[-4:],
+                    event="MOVE",
+                    event_date=MOVE_DAY,
+                    lact=1,
+                    gndr="F",
+                    cbrd=1,
+                    bdat=dt.date(2024, 6, 1),
+                    remark="F001T090",
+                )
+            )
+        self.db.commit()
+
+    def test_known_december_animals_are_corrected_once(self):
+        tag = DECEMBER_CORRECTION_TAGS[0]
+        self._known_animal(tag)
+        record_bname_transfers(self.db, import_day=IMPORT_DAY)
+        self.db.commit()
+        record_bname_transfers(self.db, import_day=IMPORT_DAY)
+        self.db.commit()
+
+        rows = self._transfers()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].etag, tag)
+        self.assertEqual(rows[0].from_farm, "ALH")
+        self.assertEqual(rows[0].to_farm, "BNK")
+        self.assertEqual(rows[0].transfer_date, MOVE_DAY)
+        self.assertEqual(rows[0].stock_group, "cows")
+        self.assertEqual(rows[0].dated_by, "known")
+
+        fresh_alh = _fetch_event_count_by_month(
+            self.db,
+            farm="ALH",
+            stock_group="ys_12_plus",
+            event_type="FRESH",
+            month_from=dt.date(2026, 12, 1),
+            month_to=dt.date(2026, 12, 31),
+            lact_filter="fresh_heifers",
+        )
+        fresh_bnk = _fetch_event_count_by_month(
+            self.db,
+            farm="BNK",
+            stock_group="ys_12_plus",
+            event_type="FRESH",
+            month_from=dt.date(2026, 12, 1),
+            month_to=dt.date(2026, 12, 31),
+            lact_filter="fresh_heifers",
+        )
+        sources = _fetch_purchase_sources_by_month(
+            self.db,
+            farms=["BNK"],
+            stock_group="cows",
+            month_from=dt.date(2026, 12, 1),
+            month_to=dt.date(2026, 12, 31),
+        )
+        self.assertEqual(fresh_alh.get((2026, 12)), 1)
+        self.assertIsNone(fresh_bnk.get((2026, 12)))
+        self.assertEqual(sources[(2026, 12)]["ALH"], 1)
+
+    def test_known_correction_skips_an_animal_whose_records_do_not_fit(self):
+        tag = DECEMBER_CORRECTION_TAGS[1]
+        self._known_animal(tag, move=False)
+        with self.assertLogs("services.stock_bname_transfers", level="INFO") as logged:
+            record_bname_transfers(self.db, import_day=IMPORT_DAY)
+            self.db.commit()
+        self.assertEqual(self._transfers(), [])
+        self.assertTrue(any(tag in line and "skipped" in line for line in logged.output))
+        record_bname_transfers(self.db, import_day=IMPORT_DAY)
+        self.db.commit()
+        self.assertEqual(self._transfers(), [])
