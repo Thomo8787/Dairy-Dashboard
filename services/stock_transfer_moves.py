@@ -102,6 +102,7 @@ def _fetch_cross_group_events(db: Session) -> dict[str, list[dict[str, Any]]]:
                 CowEvent.event_date,
                 CowEvent.lact,
                 CowEvent.edat,
+                CowEvent.fdat,
                 CowEvent.remark,
                 CowEvent.cbrd,
                 CowEvent.gndr,
@@ -165,14 +166,35 @@ def _class_from_leaving_dairy_breed(
         return
     lacts = [event["lact"] for event in to_events if event.get("lact") is not None]
     min_lact = min(lacts) if lacts else purchase.get("lact")
+    max_lact = max(lacts) if lacts else purchase.get("lact")
+    fdats = [event["fdat"] for event in to_events if event.get("fdat") is not None]
+    fdat = min(fdats) if fdats else purchase.get("fdat")
+    edat = purchase.get("edat")
+    arrived_as_cow = edat is not None and fdat is not None and fdat < edat
+    fresh_on_or_after_entry = bool(
+        edat is not None
+        and not arrived_as_cow
+        and (
+            (fdat is not None and fdat >= edat)
+            or any(
+                str(event.get("event") or "").upper() == "FRESH"
+                and event.get("event_date") is not None
+                and event.get("event_date") >= edat
+                for event in to_events
+            )
+        )
+    )
     from services.stock_purchase_derivation import classify_purchase_stock_group
 
     group = classify_purchase_stock_group(
         purchase.get("lact"),
         dairy_code,
         gender,
-        edat=purchase.get("edat"),
+        edat=edat,
+        fdat=fdat,
         min_lact=min_lact,
+        max_lact=max_lact,
+        fresh_on_or_after_entry=fresh_on_or_after_entry,
     )
     if group == STOCK_GROUP_BEEF:
         return
