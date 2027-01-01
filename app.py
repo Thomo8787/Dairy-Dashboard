@@ -131,7 +131,11 @@ from services.herd_sync import (
 from services.sainsburys_report import build_sainsburys_report
 from services.tesco_report import build_tesco_report
 from services.stock_pages import STOCK_PAGES, stock_template_extras
-from services.stock_accruals import build_stock_accruals_report
+from services.stock_accruals import (
+    build_stock_accruals_report,
+    start_stock_accrual_update,
+    stock_accrual_update_status,
+)
 from services.heifer_inventory import (
     build_heifer_inventory_csv,
     build_heifer_inventory_pdf,
@@ -3002,6 +3006,24 @@ def stock_api_stock_accruals():
                 fiscal_year=_parse_int_arg("fiscal_year"),
             )
         )
+
+
+@app.route("/stock-inventory/api/stock-accruals/update", methods=["POST"])
+def stock_api_stock_accruals_update():
+    user, error = _stock_json_user()
+    if error:
+        return error
+    started, status = start_stock_accrual_update()
+    status["started"] = started
+    return jsonify(status)
+
+
+@app.route("/stock-inventory/api/stock-accruals/update-status")
+def stock_api_stock_accruals_update_status():
+    user, error = _stock_json_user()
+    if error:
+        return error
+    return jsonify(stock_accrual_update_status())
 
 
 @app.route("/stock-inventory/api/heifer-inventory")

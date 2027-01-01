@@ -21,6 +21,7 @@ from services.database import (  # noqa: E402
     HerdInventory,
     StockAccrualEventAdjustment,
     StockAccrualFreeze,
+    StockAccrualPage,
     StockAccrualSnapshot,
     StockDcompCount,
     StockOpeningBaseline,
@@ -61,6 +62,7 @@ class StockAccrualFreezeTests(unittest.TestCase):
             HerdInventory,
             StockAccrualEventAdjustment,
             StockAccrualFreeze,
+            StockAccrualPage,
             StockAccrualSnapshot,
             StockDcompCount,
             StockOpeningBaseline,
@@ -385,6 +387,27 @@ class StockAccrualFreezeTests(unittest.TestCase):
         self.assertEqual(merged[0]["closing"], 2)
         self.assertNotIn("frozen_figures", merged[0])
         self.assertNotIn("frozen_closing", merged[0])
+
+    def test_page_open_keeps_saved_figures_when_logic_version_is_old(self):
+        self._alh_closed_month()
+        before = self._report(["ALH"])[THIS_MONTH.isoformat()]["closing"]
+        setting = self.db.scalar(select(AppSetting).where(AppSetting.key == ACCRUAL_LOGIC_SETTING))
+        setting.value = "month-end-freeze-v9"
+        page = self.db.scalar(select(StockAccrualPage).where(StockAccrualPage.farm == "ALH"))
+        page.logic_version = "month-end-freeze-v9"
+        self.db.commit()
+        self._cows("ALH", 3, prefix="N")
+        self.db.commit()
+
+        report = build_stock_accruals_report(
+            self.db, farms=["ALH"], stock_group="cows", month_from=THIS_MONTH, month_to=THIS_MONTH
+        )
+        self.assertEqual(report["rows"][0]["closing"], before)
+        self.assertFalse(report["logic_current"])
+        self.assertEqual(
+            self.db.scalar(select(AppSetting).where(AppSetting.key == ACCRUAL_LOGIC_SETTING)).value,
+            "month-end-freeze-v9",
+        )
 
 
 if __name__ == "__main__":

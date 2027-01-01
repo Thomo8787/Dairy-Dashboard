@@ -743,6 +743,26 @@ class StockAccrualFreeze(Base):
     frozen_at = Column(DateTime(timezone=True))
 
 
+class StockAccrualPage(Base):
+    """Saved Stock Accruals rows for one farm and stock group.
+
+    Opening the page reads these rows. The herd import and the Update button
+    write them, including purchase sources and the late animal lists.
+    """
+
+    __tablename__ = "stock_accrual_pages"
+    __table_args__ = (
+        UniqueConstraint("farm", "stock_group", name="uq_stock_accrual_page_farm_group"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False, index=True)
+    rows = Column(JSON, nullable=False)
+    logic_version = Column(String(64), nullable=False)
+    saved_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class StockPurchaseAnimal(Base):
     """Purchased animals derived from cow events (EDAT != BDAT), rebuilt on herd import."""
 
