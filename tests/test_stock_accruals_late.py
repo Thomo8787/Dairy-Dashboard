@@ -1,4 +1,4 @@
-"""Stock Accruals late badges and the list they open under the table."""
+"""Stock Accruals frozen closing and the list of changes made after month end."""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ class StockAccrualsLateTests(unittest.TestCase):
         assert login.status_code == 302
         cls.html = cls.client.get("/stock-inventory/stock-accruals").get_data(as_text=True)
 
-    def _run(self, row):
+    def _page(self, row):
         scripts = re.findall(r"<script>(.*?)</script>", self.html, flags=re.S)
         page_script = next(s for s in scripts if "/stock-inventory/api/stock-accruals" in s)
         data = {"rows": [row], "stock_group": "cows", "updated_at": "2027-01-01T06:00+00:00"}
@@ -104,14 +104,19 @@ class StockAccrualsLateTests(unittest.TestCase):
                 check=False,
             )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        result = json.loads(completed.stdout)
+        return json.loads(completed.stdout)
+
+    def _run(self, row):
+        result = self._page(row)
         self.assertTrue(result["hiddenAtFirst"])
         self.assertFalse(result["opened"]["hidden"])
         self.assertTrue(result["hiddenAfterSecondClick"])
-        self.assertIn("Dec-26", result["opened"]["html"])
+        self.assertIn("Changed after Dec-26 month end", result["opened"]["html"])
         self.assertNotIn("backfill", result["body"] + result["opened"]["html"])
-        badges = re.findall(r'class="(late-badge|frozen-late)"[^>]*>([^<]*)<', result["body"])
-        return badges, result["opened"]["html"]
+        self.assertNotIn("late-badge", result["body"])
+        self.assertNotIn("animals changed", result["body"])
+        self.assertNotIn(" late", result["body"])
+        return result["body"], result["opened"]["html"]
 
     def test_list_is_outside_the_sideways_scroll(self):
         table_wrap = re.search(r'<div class="table-wrap">.*?</div>', self.html, flags=re.S).group(0)
@@ -119,8 +124,16 @@ class StockAccrualsLateTests(unittest.TestCase):
         self.assertNotIn("late-panel", table_wrap)
         self.assertIn('id="late-panel"', self.html)
 
-    def test_same_count_with_other_animals_says_animals_changed(self):
-        badges, panel = self._run(
+    def test_unchanged_month_keeps_frozen_closing_plain(self):
+        result = self._page(_frozen_row())
+        self.assertTrue(result["hiddenAtFirst"])
+        self.assertTrue(result["opened"]["hidden"])
+        self.assertNotIn("frozen-closing-btn", result["body"])
+        self.assertNotIn("late-badge", result["body"])
+        self.assertRegex(result["body"], r'class="frozen-col">98<')
+
+    def test_same_count_with_other_animals_opens_from_frozen_closing(self):
+        body, panel = self._run(
             _frozen_row(
                 late_events=[
                     _event("sales", -1, "UK1", reason="CULL"),
@@ -128,19 +141,13 @@ class StockAccrualsLateTests(unittest.TestCase):
                 ]
             )
         )
-        self.assertEqual(
-            badges,
-            [
-                ("late-badge", "animals changed"),
-                ("late-badge", "animals changed"),
-                ("frozen-late", "animals changed"),
-            ],
-        )
+        self.assertIn('class="frozen-closing-btn"', body)
+        self.assertNotIn("is-diff", body)
         self.assertIn("Gone: UK1", panel)
         self.assertIn("Added: UK2", panel)
 
-    def test_arrival_from_our_farm_is_transfer_on_and_frozen_closing_matches_closing(self):
-        badges, panel = self._run(
+    def test_arrival_from_our_farm_is_transfer_on_and_frozen_closing_is_orange(self):
+        body, panel = self._run(
             _frozen_row(
                 purchases=2,
                 purchase_sources={"ALH": 1, "OUTSIDE": 1},
@@ -151,16 +158,28 @@ class StockAccrualsLateTests(unittest.TestCase):
                 ],
             )
         )
-        self.assertEqual(badges[-2:], [("late-badge", "+2 late"), ("frozen-late", "+2 late")])
+        self.assertIn('class="frozen-closing-btn is-diff"', body)
         self.assertIn("Transfer On · Added: UK3 · arrived 23 Dec 2026 · from ALH · COF", panel)
         self.assertIn("Purchases · Added: UK4 · PURCHASE 23 Dec 2026 · outside purchase · COF", panel)
 
-    def test_animals_that_cannot_be_listed_are_counted_in_words(self):
-        badges, panel = self._run(_frozen_row(opening=97, closing=94, adjustment=1))
-        self.assertEqual(
-            badges,
-            [("late-badge", "−3 late"), ("late-badge", "−4 late"), ("frozen-late", "−4 late")],
+    def test_sale_to_our_farm_is_transfer_off(self):
+        body, panel = self._run(
+            _frozen_row(
+                sales={"CULL": 2, "Dairy": 1},
+                dairy_destinations={"ALH": 1},
+                sales_total=3,
+                closing=97,
+                late_events=[_event("sales", -1, "UK5", reason="Dairy", dest="ALH", farm="COF")],
+            )
         )
+        self.assertIn('class="frozen-closing-btn is-diff"', body)
+        self.assertIn("Transfer Off · Gone: UK5 · SOLD 23 Dec 2026 · to ALH · COF", panel)
+        self.assertNotIn("Sales · Gone: UK5", panel)
+
+    def test_animals_that_cannot_be_listed_are_counted_in_words(self):
+        body, panel = self._run(_frozen_row(opening=97, closing=94, adjustment=1))
+        self.assertIn('class="frozen-closing-btn is-diff"', body)
+        self.assertNotIn("late-badge", body)
         self.assertIn("3 animals can't be listed here, because the change was in an earlier month.", panel)
         self.assertIn("Opening and Closing are 3 lower because of it.", panel)
         self.assertIn("1 animal can't be listed by ear tag", panel)

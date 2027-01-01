@@ -1,4 +1,4 @@
-/* Runs the Stock Accruals page script against saved rows, then clicks a late badge.
+/* Runs the Stock Accruals page script against saved rows, then clicks Frozen Closing.
    Usage: node stock_accruals_late_client.js <page-script.js> <rows.json> <month> */
 const fs = require("fs");
 
@@ -27,6 +27,7 @@ function element(id) {
 
 const elements = {};
 globalThis.document = {
+  listeners: {},
   getElementById(id) {
     if (!elements[id]) elements[id] = element(id);
     return elements[id];
@@ -35,6 +36,9 @@ globalThis.document = {
   querySelector: () => null,
   querySelectorAll: (selector) =>
     selector === ".farm-slicer .slicer-btn.selected" ? [{ dataset: { value: "COF" } }] : [],
+  addEventListener(type, fn) {
+    (this.listeners[type] = this.listeners[type] || []).push(fn);
+  },
 };
 globalThis.fetch = async () => ({ ok: true, json: async () => data });
 
