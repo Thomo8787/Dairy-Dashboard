@@ -30,7 +30,8 @@ from sqlalchemy.orm import Session
 
 from services.breeding_sires import load_sire_overrides, normalize_sire_code
 from services.conception_matches import active_spellings, load_matches, match_map
-from services.database import CowEvent
+from services.database import CowEvent, StockBnameTransfer
+from services.event_farms import EventFarmHistory
 from services.events_common import (
     _animal_identifier,
     _coerce_date,
@@ -60,7 +61,7 @@ Event = tuple[dt.date, str, str | None, str | None, str | None]
 _ZERO: Counts = (0, 0, 0, 0)
 
 _CACHE: dict[str, Any] = {"stamp": None, "cube": None}
-_CACHE_VERSION = 4
+_CACHE_VERSION = 5
 _LOW_CONCEPTION = 40
 _MIN_CONCEPTION_SERVICES = 50
 _RECENT_CONCEPTION_DAYS = 60
@@ -367,6 +368,7 @@ def _build_cube(db: Session) -> dict[str, Any]:
 
     grouped: dict[tuple[str, str, int], list[Event]] = {}
     fresh_dates: dict[tuple[str, str, int], dt.date] = {}
+    tags: dict[tuple[str, str, int], str] = {}
     allowed = set(HERD_FARM_OPTIONS)
     for farm, cow_id, etag, lact, event, event_date, remark, technician, b_code, fdat in rows:
         if farm not in allowed or lact is None:
@@ -378,6 +380,8 @@ def _build_cube(db: Session) -> dict[str, Any]:
         if animal is None:
             continue
         key = (farm, animal, int(lact))
+        if etag:
+            tags.setdefault(key, etag)
         grouped.setdefault(key, []).append(
             (
                 day,
@@ -393,6 +397,7 @@ def _build_cube(db: Session) -> dict[str, Any]:
                 fresh_dates.setdefault(key, fresh)
 
     cow_cuts, youngstock_cut = _pd_cutoffs(db)
+    history = EventFarmHistory.load(db)
     by_month: dict[tuple[str, str, str], Counts] = {}
     by_sire: dict[tuple[str, str, str, str, str], Counts] = {}
     by_tech: dict[tuple[str, str, str, str], Counts] = {}
@@ -401,13 +406,15 @@ def _build_cube(db: Session) -> dict[str, Any]:
     by_service: dict[tuple[str, str, str, str, str, str, str], Counts] = {}
     seen_months: set[str] = set()
     for key, events in grouped.items():
-        farm = key[0]
         parity = "youngstock" if key[2] == 0 else "cows"
-        cut_off = youngstock_cut if parity == "youngstock" else cow_cuts[farm]
-        recent_start = cut_off - dt.timedelta(days=_RECENT_CONCEPTION_DAYS - 1)
         for day, sire, technician, outcome, semen, protocol in lactation_services(
-            events, fresh_dates.get(key), farm
+            events, fresh_dates.get(key), key[0]
         ):
+            # The service counts on the farm she was served on. The pregnancy
+            # check that settles it can be after a move between ALH and BNK.
+            farm = history.farm_on(tags.get(key), day, key[0]) or key[0]
+            cut_off = youngstock_cut if parity == "youngstock" else cow_cuts[farm]
+            recent_start = cut_off - dt.timedelta(days=_RECENT_CONCEPTION_DAYS - 1)
             if day > cut_off:
                 continue
             month = _month_key(day)
@@ -446,7 +453,9 @@ def _build_cube(db: Session) -> dict[str, Any]:
 
 def get_conception_cube(db: Session) -> dict[str, Any]:
     stamp = db.execute(select(func.max(CowEvent.import_timestamp))).scalar()
-    cache_key = (stamp, _CACHE_VERSION)
+    # Stock Accruals can save a BNAME change after the events were imported.
+    changes = db.execute(select(func.count(), func.max(StockBnameTransfer.id))).one()
+    cache_key = (stamp, tuple(changes), _CACHE_VERSION)
     with _LOCK:
         if _CACHE["cube"] is not None and _CACHE["stamp"] == cache_key:
             return _CACHE["cube"]

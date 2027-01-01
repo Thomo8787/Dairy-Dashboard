@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from services.cattle_sale_pdf import is_rejected_sale, normalize_etag
 from services.database import STOCK_GROUP_CATEGORY, CattleSaleLine, CowEvent
+from services.event_farms import EventFarmHistory
 from services.events_common import (
     SALES_TABLE_REASON_ORDER,
     normalize_farms,
@@ -314,12 +315,13 @@ def _load_sold_events(
     else:
         filters.append(CowEvent.etag.in_(list(normalized_etags)))
     rows = db.scalars(select(CowEvent).where(*filters)).all()
+    history = EventFarmHistory.load(db)
     grouped: dict[tuple[str, str], list[CowEvent]] = {}
     for row in rows:
         etag = normalize_etag(row.etag)
         if not etag or etag not in normalized_etags:
             continue
-        key = (row.farm, etag)
+        key = (history.for_event(row) or "", etag)
         grouped.setdefault(key, []).append(row)
     for events in grouped.values():
         events.sort(key=lambda event: event.event_date or dt.date.min)
@@ -399,6 +401,7 @@ def _match_sale_to_sold_event(
         reference_dates.append(kill_date)
 
     best: CowEvent | None = None
+    best_farm: str | None = None
     best_delta: int | None = None
     for other_farm in HERD_FARM_OPTIONS:
         if other_farm == farm:
@@ -411,20 +414,22 @@ def _match_sale_to_sold_event(
                 continue
             if best is None or best_delta is None or delta < best_delta:
                 best = event
+                best_farm = other_farm
                 best_delta = delta
                 continue
             if delta > best_delta or best.event_date is None:
                 continue
             if event.event_date < best.event_date or (
                 event.event_date == best.event_date
-                and (event.farm or "") < (best.farm or "")
+                and other_farm < (best_farm or "")
             ):
                 best = event
+                best_farm = other_farm
                 best_delta = delta
 
     if best is None:
         return None, None
-    return best, best.farm
+    return best, best_farm
 
 
 def format_cattle_gender(gndr: str | None) -> str | None:
@@ -658,7 +663,7 @@ def list_cattle_sales(
             None if rejected else compute_price_per_kg(amount_gbp, line.cold_weight_kg)
         )
         farm_paid = (line.farm or "").strip()
-        farm_sold = (match.farm or "").strip() if match is not None else ""
+        farm_sold = (dairycomp_farm or farm_paid) if match is not None else ""
         rows.append(
             {
                 "farm": farm_paid,

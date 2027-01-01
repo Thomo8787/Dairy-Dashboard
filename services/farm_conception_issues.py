@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from services.breeding_sires import normalize_sire_code
 from services.conception_matches import NOT_RECORDED, load_matches, match_map
 from services.database import CowEvent, HerdInventory
+from services.event_farms import EventFarmHistory, farms_sharing_file
 from services.events_common import (
     _PREGNANT_RC,
     _add_inventory_conception,
@@ -286,6 +287,8 @@ def _window_services(
     windows: dict[str, tuple[dt.date, dt.date]],
 ) -> dict[str, list[tuple[str, str, bool]]]:
     """Services in each farm's recent conception window, with the tile's success rule."""
+    history = EventFarmHistory.load(db)
+    file_farms = farms_sharing_file(farms)
     query = (
         select(
             CowEvent.farm,
@@ -300,7 +303,7 @@ def _window_services(
         )
         .where(CowEvent.event.in_(("FRESH", "BRED", "PREG", "OPEN", "ABORT", "SOLD", "DIED")))
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(farms))
+        .where(CowEvent.farm.in_(file_farms))
     )
     if lact_min is not None:
         query = query.where(CowEvent.lact >= lact_min)
@@ -309,13 +312,16 @@ def _window_services(
     grouped: dict[tuple, list[tuple[dt.date, str]]] = {}
     bred: dict[tuple, dict[dt.date, tuple[str, str]]] = {}
     fresh_dates: dict[tuple, dt.date] = {}
+    tags: dict[tuple, str] = {}
     for farm, cow_id, etag, lact, event, event_date, remark, technician, fdat in db.execute(query).all():
         animal = _animal_identifier(cow_id, etag)
         day = _coerce_date(event_date)
-        if farm not in windows or animal is None or lact is None or not isinstance(day, dt.date):
+        if animal is None or lact is None or not isinstance(day, dt.date):
             continue
         key = (farm, animal, int(lact))
         grouped.setdefault(key, []).append((day, event))
+        if etag:
+            tags.setdefault(key, etag)
         birth_fresh = _coerce_date(fdat)
         if isinstance(birth_fresh, dt.date):
             fresh_dates.setdefault(key, birth_fresh)
@@ -340,7 +346,7 @@ def _window_services(
             HerdInventory.fdat,
         )
         .where(HerdInventory.rc.in_(_PREGNANT_RC))
-        .where(HerdInventory.farm.in_(farms))
+        .where(HerdInventory.farm.in_(file_farms))
     )
     if lact_min is not None:
         inv = inv.where(HerdInventory.lact >= lact_min)
@@ -348,18 +354,18 @@ def _window_services(
         inv = inv.where(HerdInventory.lact == lact_eq)
     for farm, cow_id, etag, lact, dcc, fdat in db.execute(inv).all():
         animal = _animal_identifier(cow_id, etag)
-        if farm not in windows or animal is None or lact is None:
+        if animal is None or lact is None:
             continue
         key = (farm, animal, int(lact))
         pregnant[key] = dcc
+        if etag:
+            tags.setdefault(key, etag)
         birth_fresh = _coerce_date(fdat)
         if isinstance(birth_fresh, dt.date):
             fresh_dates.setdefault(key, birth_fresh)
 
     by_farm: dict[str, list[tuple[str, str, bool]]] = {farm: [] for farm in windows}
     for key in set(grouped) | set(pregnant):
-        farm = key[0]
-        recent_start, cut_off = windows[farm]
         events = grouped.get(key, [])
         if lact_eq == 0:
             walked = events
@@ -371,6 +377,10 @@ def _window_services(
         seen: set[dt.date] = set()
         names = bred.get(key, {})
         for service in services:
+            farm = history.farm_on(tags.get(key), service, key[0])
+            if farm not in windows:
+                continue
+            recent_start, cut_off = windows[farm]
             if service in seen or service < recent_start or service > cut_off:
                 continue
             seen.add(service)

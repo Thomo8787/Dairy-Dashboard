@@ -79,6 +79,7 @@ from sqlalchemy.orm import Session
 from services.conception_matches import load_matches, match_map
 from services.database import CowEvent, HerdBirth
 from services.duplicate_animals import ear_tag_key
+from services.event_farms import EventFarmHistory, farms_sharing_file
 from services.events_common import calf_tile_farm
 from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import CATEGORY_BEEF, CATEGORY_DAIRY, category_from_birth
@@ -331,17 +332,25 @@ def _fresh_events(db: Session, start: dt.date, today: dt.date) -> list[CowEvent]
     )
 
 
+def _history_farm(row: CowEvent, changes: EventFarmHistory) -> str:
+    """One key for an animal whose BNAME changed, so her earlier pen moves stay with her."""
+    if changes.changed(row.etag):
+        return "ALH"
+    return str(row.farm or "")
+
+
 def _history_for_cows(
     db: Session,
     cows: set[tuple[str, str]],
     today: dt.date,
+    changes: EventFarmHistory,
 ) -> dict[tuple[str, str], list[CowEvent]]:
     if not cows:
         return {}
-    farms = {farm for farm, _key in cows}
+    farms = farms_sharing_file(farm for farm, _key in cows)
     rows = db.scalars(
         select(CowEvent)
-        .where(CowEvent.farm.in_(tuple(farms)))
+        .where(CowEvent.farm.in_(farms))
         .where(CowEvent.event.in_(_PEN_EVENTS))
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date <= today)
@@ -349,7 +358,7 @@ def _history_for_cows(
     ).all()
     grouped: dict[tuple[str, str], list[CowEvent]] = defaultdict(list)
     for row in rows:
-        farm = str(row.farm or "")
+        farm = _history_farm(row, changes)
         for key in _animal_keys(row.cow_id, row.etag):
             ident = (farm, key)
             if ident in cows:
@@ -359,13 +368,13 @@ def _history_for_cows(
 
 def _cow_history(
     grouped: dict[tuple[str, str], list[CowEvent]],
-    farm: str,
-    cow_id: Any,
-    etag: Any,
+    fresh: CowEvent,
+    changes: EventFarmHistory,
 ) -> list[CowEvent]:
     seen: set[int] = set()
     rows: list[CowEvent] = []
-    for key in _animal_keys(cow_id, etag):
+    farm = _history_farm(fresh, changes)
+    for key in _animal_keys(fresh.cow_id, fresh.etag):
         for row in grouped.get((farm, key), []):
             if row.id in seen:
                 continue
@@ -551,6 +560,7 @@ def _lact_number(value: Any) -> int | None:
 def _days_in_close_up(
     freshes: list[CowEvent],
     grouped: dict[tuple[str, str], list[CowEvent]],
+    changes: EventFarmHistory,
 ) -> tuple[list[tuple[dt.date, float]], list[tuple[dt.date, float]]]:
     heifers: list[tuple[dt.date, float]] = []
     cows: list[tuple[dt.date, float]] = []
@@ -561,7 +571,7 @@ def _days_in_close_up(
         lact = _lact_number(fresh.lact)
         if lact is None:
             continue
-        history = _cow_history(grouped, str(fresh.farm or ""), fresh.cow_id, fresh.etag)
+        history = _cow_history(grouped, fresh, changes)
         close_up = _close_up_pens(fresh.farm)
         heifer_edat = lact == 1 and close_up is not None
         if close_up is not None and heifer_edat:
@@ -934,6 +944,7 @@ def _section_tiles(
     births_ease: list[HerdBirth],
     lookup: dict[tuple[str, str, dt.date], CowEvent],
     grouped: dict[tuple[str, str], list[CowEvent]],
+    changes: EventFarmHistory,
     aliases: dict[str, str],
     today: dt.date,
     history_start: dt.date,
@@ -993,7 +1004,7 @@ def _section_tiles(
             by_tech_score[name].append((day, dcol))
 
     matched = list(freshes.values())
-    close_up_heifers, close_up_cows = _days_in_close_up(matched, grouped)
+    close_up_heifers, close_up_cows = _days_in_close_up(matched, grouped, changes)
     yields: list[tuple[dt.date, float]] = []
     scores: list[tuple[dt.date, float]] = []
     for fresh in matched:
@@ -1270,15 +1281,16 @@ def calving_yard_tiles(
     )
     recent_fresh_start = history_start - dt.timedelta(days=1)
     recent_fresh_end = today + dt.timedelta(days=1)
+    changes = EventFarmHistory.load(db)
     cows: set[tuple[str, str]] = set()
     for fresh in freshes:
         day = fresh.event_date
         if day is None or not (recent_fresh_start <= day <= recent_fresh_end):
             continue
-        farm = str(fresh.farm or "")
+        farm = _history_farm(fresh, changes)
         for key in _animal_keys(fresh.cow_id, fresh.etag):
             cows.add((farm, key))
-    grouped = _history_for_cows(db, cows, today)
+    grouped = _history_for_cows(db, cows, today, changes)
     lookup = _fresh_lookup(freshes)
     aliases = match_map(load_matches(db, "technician"))
     births = list(
@@ -1316,6 +1328,7 @@ def calving_yard_tiles(
             births_ease=chosen,
             lookup=lookup,
             grouped=grouped,
+            changes=changes,
             aliases=aliases,
             today=today,
             history_start=history_start,

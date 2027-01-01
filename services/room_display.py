@@ -28,6 +28,7 @@ from services.ad_plant import heat_balance_chart, reading_dashboard
 from services.auth import user_has_permission
 from services.conception_report import _rate, get_conception_cube
 from services.database import CowEvent, HerdPregRate
+from services.event_farms import event_farm, event_farm_in, moved_animals_too
 from services.events_common import (
     DEFAULT_DISEASE_EPISODE_GAP_DAYS,
     _animal_identifier,
@@ -406,23 +407,34 @@ def _series_chart(label: str, points: list, key: str, places: int) -> dict[str, 
 
 def _first_service_points(db: Session, code: str, start: dt.date, today: dt.date, months: list[dt.date]):
     rows = db.execute(
-        select(CowEvent.cow_id, CowEvent.etag, CowEvent.lact, CowEvent.dim, CowEvent.event_date)
-        .where(CowEvent.farm == code)
+        select(
+            CowEvent.farm,
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.lact,
+            CowEvent.dim,
+            CowEvent.event_date,
+            event_farm(db),
+        )
+        .where(moved_animals_too(db, CowEvent, [code]))
         .where(CowEvent.event == "BRED")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date <= today)
         .where(CowEvent.lact >= 1)
     ).all()
     earliest: dict[tuple, tuple] = {}
-    for cow_id, etag, lact, dim, event_date in rows:
+    service_farms: dict[tuple, str] = {}
+    for file_farm, cow_id, etag, lact, dim, event_date, farm in rows:
         day = _coerce_date(event_date)
         animal = _animal_identifier(cow_id, etag)
         if not isinstance(day, dt.date) or animal is None or not lact or lact < 1:
             continue
-        _remember_earliest_service(earliest, (code, animal, lact), day, dim)
+        key = (file_farm, animal, lact)
+        service_farms[(key, day)] = farm
+        _remember_earliest_service(earliest, key, day, dim)
     buckets: dict[str, list[float]] = {}
-    for (_farm, _animal, _lact), (day, dim) in earliest.items():
-        if day < start or day > today or dim is None:
+    for key, (day, dim) in earliest.items():
+        if service_farms[(key, day)] != code or day < start or day > today or dim is None:
             continue
         try:
             number = float(dim)
@@ -444,7 +456,7 @@ def _cow_health_months(db: Session, code: str, start: dt.date, today: dt.date) -
     lookback = start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
     deaths = db.execute(
         select(CowEvent.lact, CowEvent.remark, CowEvent.dest, CowEvent.event_date)
-        .where(CowEvent.farm == code)
+        .where(event_farm_in(db, [code]))
         .where(CowEvent.event == "DIED")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= start)
@@ -466,8 +478,9 @@ def _cow_health_months(db: Session, code: str, start: dt.date, today: dt.date) -
             CowEvent.event_date,
             CowEvent.farm,
             CowEvent.lact,
+            event_farm(db),
         )
-        .where(CowEvent.farm == code)
+        .where(moved_animals_too(db, CowEvent, [code]))
         .where(CowEvent.event.in_(("MAST", "LAME")))
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= lookback)
@@ -481,13 +494,16 @@ def _cow_health_months(db: Session, code: str, start: dt.date, today: dt.date) -
                 "event": event,
                 "event_date": event_date,
                 "farm": farm,
+                "file_farm": file_farm,
                 "lact": lact,
             }
-            for cow_id, etag, event, event_date, farm, lact in disease_rows
+            for cow_id, etag, event, event_date, file_farm, lact, farm in disease_rows
         ]
     )
     for record in kept:
         day = _coerce_date(record.get("event_date"))
+        if record.get("farm") != code:
+            continue
         if not isinstance(day, dt.date) or day < start or not _is_cow_lact(record.get("lact")):
             continue
         code_name = disease_episode_code(record.get("event"))
