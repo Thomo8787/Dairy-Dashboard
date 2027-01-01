@@ -38,9 +38,11 @@ logger = logging.getLogger(__name__)
 _BATCH_SIZE = 2000
 _CSV_CHUNK_SIZE = 25_000
 _EVENT_DATE_COLUMNS = ("BDAT", "FDAT", "EDAT", "Date")
-# Bump this when the date parser, ALH/BNK BNAME split, or stored columns change
-# so cron reimports. calving-v1 keeps PEN, COLYD, and DCOL.
-_EVENTS_DATE_PARSER = "yy-yyyy-bname-calving-v1"
+# Bump this when the date parser, ALH/BNK BNAME split, stored columns, or the
+# pre-entry MOVE keep rule change so cron reimports. calving-v1 keeps PEN,
+# COLYD, and DCOL. pre-entry-move-v1 keeps a MOVE dated before EDAT when that
+# animal has no event on or after entry.
+_EVENTS_DATE_PARSER = "yy-yyyy-bname-pre-entry-move-v1"
 
 
 def events_source_fingerprint(source_file: str, last_modified: str) -> str:
@@ -55,7 +57,52 @@ _EVENT_OPTIONAL_COLUMNS = {
 }
 
 
-def _clean_events_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+def _event_animal_key(etag, cow_id) -> str:
+    tag = str(etag or "").strip()
+    if tag and tag.lower() not in {"nan", "none", "<na>"}:
+        return tag
+    return str(cow_id or "").strip()
+
+
+def _animals_with_event_on_or_after_entry(path: str) -> set[str]:
+    """Ear tags, or cow ids when the tag is blank, that still have an event on or after EDAT."""
+    found: set[str] = set()
+    for chunk in pd.read_csv(
+        path,
+        encoding=_EVENT_ENCODING,
+        dayfirst=True,
+        on_bad_lines="skip",
+        chunksize=_CSV_CHUNK_SIZE,
+        usecols=lambda name: str(name).strip().lstrip("\ufeff").upper() in {"ID", "ETAG", "EDAT", "DATE"},
+    ):
+        rename = {
+            col: str(col).strip().lstrip("\ufeff").upper()
+            for col in chunk.columns
+            if str(col).strip().lstrip("\ufeff").upper() in {"ID", "ETAG", "EDAT", "DATE"}
+        }
+        chunk = chunk.rename(columns=rename)
+        if "DATE" in chunk.columns:
+            chunk["DATE"] = parse_date_series(chunk["DATE"])
+        if "EDAT" in chunk.columns:
+            chunk["EDAT"] = parse_date_series(chunk["EDAT"])
+        ids = chunk["ID"] if "ID" in chunk.columns else pd.Series([""] * len(chunk), index=chunk.index)
+        etags = chunk["ETAG"] if "ETAG" in chunk.columns else pd.Series([""] * len(chunk), index=chunk.index)
+        dates = chunk["DATE"] if "DATE" in chunk.columns else pd.Series([pd.NaT] * len(chunk), index=chunk.index)
+        edats = chunk["EDAT"] if "EDAT" in chunk.columns else pd.Series([pd.NaT] * len(chunk), index=chunk.index)
+        later = dates.isna() | edats.isna() | (dates >= edats)
+        for cow_id, etag, keep in zip(ids, etags, later):
+            if not keep:
+                continue
+            key = _event_animal_key(etag, cow_id)
+            if key:
+                found.add(key)
+    return found
+
+
+def _clean_events_dataframe(
+    df: pd.DataFrame,
+    animals_with_later_event: set[str] | None = None,
+) -> pd.DataFrame:
     rename: dict[Any, str] = {}
     present = {str(col) for col in df.columns}
     for col in df.columns:
@@ -123,6 +170,19 @@ def _clean_events_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
     if {"Date", "EDAT"}.issubset(df.columns):
         invalid_edat = df["Date"].notna() & df["EDAT"].notna() & (df["Date"] < df["EDAT"])
+        if animals_with_later_event is not None and "Event" in df.columns:
+            ids = df["ID"] if "ID" in df.columns else pd.Series([""] * len(df), index=df.index)
+            etags = df["ETAG"] if "ETAG" in df.columns else pd.Series([""] * len(df), index=df.index)
+            keys = [
+                _event_animal_key(etag, cow_id)
+                for cow_id, etag in zip(ids, etags)
+            ]
+            orphan_move = (
+                event.str.upper().eq("MOVE")
+                & pd.Series(keys, index=df.index).ne("")
+                & ~pd.Series(keys, index=df.index).isin(animals_with_later_event)
+            )
+            invalid_edat = invalid_edat & ~orphan_move
         df = df.loc[~invalid_edat]
 
     df, _ = dedupe_fresh_event_rows(df)
@@ -285,6 +345,7 @@ def _import_events_from_path(
     rows_by_farm: dict[str, int] = {}
     replaced: set[str] = set()
     split_mode = False
+    animals_with_later_event = _animals_with_event_on_or_after_entry(path)
     for chunk in pd.read_csv(
         path,
         encoding=_EVENT_ENCODING,
@@ -293,7 +354,7 @@ def _import_events_from_path(
         chunksize=_CSV_CHUNK_SIZE,
     ):
         chunk["Farm"] = farm
-        chunk = _clean_events_dataframe(chunk)
+        chunk = _clean_events_dataframe(chunk, animals_with_later_event)
         if chunk.empty:
             continue
         parts = split_dataframe_by_bname(chunk, source_farm=farm)
