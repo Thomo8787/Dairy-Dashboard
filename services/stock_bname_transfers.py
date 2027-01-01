@@ -110,7 +110,7 @@ def _move_onto_farm(db: Session, etag: str, to_farm: str, after: dt.date | None)
     return db.scalar(query)
 
 
-def _correction_done(db: Session) -> bool:
+def december_correction_done(db: Session) -> bool:
     row = db.scalar(select(AppSetting).where(AppSetting.key == DECEMBER_CORRECTION_SETTING))
     return row is not None and (row.value or "").strip() == "done"
 
@@ -169,7 +169,7 @@ def apply_december_bname_correction(db: Session) -> dict[str, Any]:
     Runs once. A later import does not add the same transfer again. An animal
     who is missing, or whose records no longer fit, is left alone and logged.
     """
-    if _correction_done(db):
+    if december_correction_done(db):
         return {"applied": 0, "skipped": 0, "already_done": True}
 
     inventory_rows = db.scalars(

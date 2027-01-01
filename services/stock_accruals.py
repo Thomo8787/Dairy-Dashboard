@@ -55,6 +55,7 @@ from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import BEEF_CBREED_MIN, CATEGORY_BEEF, CATEGORY_DAIRY
 from services.stock_bname_transfers import (
     accrual_farm_clause,
+    december_correction_done,
     record_bname_transfers,
     transfers_for_farm,
 )
@@ -1904,6 +1905,9 @@ def _refreeze_december_once(db: Session, anchor_ts: dt.datetime) -> dict[str, li
     )
     todo = [farm for farm in HERD_FARM_OPTIONS if _refreeze_setting(farm) not in recorded]
     if not todo:
+        return result
+    if not december_correction_done(db):
+        logger.info("Dec-26 refreeze waits for the December BNAME correction")
         return result
     events_by_etag = _event_farms_by_etag(db)
     for farm in todo:

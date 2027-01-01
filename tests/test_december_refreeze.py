@@ -24,6 +24,8 @@ from services.database import (  # noqa: E402
     StockAccrualFreezeCopy,
     StockAccrualPage,
     StockAccrualSnapshot,
+    StockBnameFarm,
+    StockBnameTransfer,
     StockDcompCount,
     StockOpeningBaseline,
     StockPurchaseAnimal,
@@ -37,6 +39,10 @@ from services.stock_accruals import (  # noqa: E402
     rebuild_stock_accrual_snapshots,
     rebuild_stock_purchases,
     undo_december_refreeze,
+)
+from services.stock_bname_transfers import (  # noqa: E402
+    DECEMBER_CORRECTION_SETTING,
+    DECEMBER_CORRECTION_TAGS,
 )
 
 NOV = dt.date(2026, 11, 1)
@@ -59,6 +65,8 @@ class DecemberRefreezeTests(unittest.TestCase):
             StockAccrualFreezeCopy,
             StockAccrualPage,
             StockAccrualSnapshot,
+            StockBnameFarm,
+            StockBnameTransfer,
             StockDcompCount,
             StockOpeningBaseline,
             StockPurchaseAnimal,
@@ -67,15 +75,22 @@ class DecemberRefreezeTests(unittest.TestCase):
         self.db.commit()
         for farm in ("COF", "SFR"):
             self._freeze_november_and_december(farm)
+        self._set_correction("done")
 
     def tearDown(self):
         self.db.close()
 
-    def _event(self, farm: str, etag: str, event: str, day: dt.date, **extra) -> None:
+    def _set_correction(self, value: str | None) -> None:
+        self.db.execute(delete(AppSetting).where(AppSetting.key == DECEMBER_CORRECTION_SETTING))
+        if value is not None:
+            self.db.add(AppSetting(key=DECEMBER_CORRECTION_SETTING, value=value))
+        self.db.commit()
+
+    def _event(self, farm: str, animal: str, event: str, day: dt.date, **extra) -> None:
         values = dict(
             farm=farm,
-            etag=f"{farm}{etag}",
-            cow_id=etag,
+            etag=f"{farm}{animal}",
+            cow_id=animal,
             event=event,
             event_date=day,
             lact=2,
@@ -174,6 +189,45 @@ class DecemberRefreezeTests(unittest.TestCase):
         self.assertEqual(rows[DEC]["frozen_closing"], rows[DEC]["closing"])
         self.assertEqual(rows[DEC]["closing"], rows[DEC]["dcomp"])
         self.assertEqual(rows[DEC]["adjustment"], 0)
+
+    def test_it_waits_until_the_december_bname_correction_has_run(self):
+        self._set_correction(None)
+        before = self._freeze("COF", DEC)
+        # No ALH or BNK animals yet, so the correction puts itself off.
+        self.assertEqual(self._rebuild()["refreeze"], {"done": [], "failed": []})
+        self.assertEqual(self._freeze("COF", DEC), before)
+
+        tag = DECEMBER_CORRECTION_TAGS[0]
+        self.db.add(
+            HerdInventory(
+                farm="BNK", category="Dairy", gender="Female", cow_id="B1", etag=tag, lact=1,
+                bdat=dt.date(2024, 12, 1),
+            )
+        )
+        heifer = dict(etag=tag, cow_id="B1", bdat=dt.date(2024, 12, 1))
+        self._event("ALH", "", "MOVE", dt.date(2026, 6, 1), lact=0, **heifer)
+        self._event("BNK", "", "FRESH", dt.date(2026, 12, 6), lact=1, **heifer)
+        self._event("BNK", "", "MOVE", dt.date(2026, 12, 29), lact=1, **{**heifer, "remark": "F001T090"})
+        self._event("BNK", "S0", "SOLD", dt.date(2026, 9, 5), remark="CULL")
+        for farm in ("ALH", "BNK"):
+            for month in (NOV, DEC):
+                self.db.add(
+                    StockAccrualFreeze(
+                        farm=farm, stock_group="ys_12_plus", month_start=month, status="frozen",
+                        opening_count=9, closing_count=9, adjustment=0, sales_total=0,
+                        deaths=0, births=0, calvings=0, purchases=0, turned_12=0,
+                        requested_at=dt.datetime(2026, 12, 31, tzinfo=dt.timezone.utc),
+                        frozen_at=dt.datetime(2026, 12, 31, tzinfo=dt.timezone.utc),
+                    )
+                )
+        self.db.commit()
+
+        # The next rebuild corrects her farm and then freezes December from it.
+        self.assertEqual(self._rebuild()["refreeze"]["failed"], [])
+        self.assertEqual(self._freeze("COF", DEC)["closing_count"], self._rows("COF")[DEC]["closing"])
+        alh, bnk = (self._freeze(farm, DEC, "ys_12_plus") for farm in ("ALH", "BNK"))
+        self.assertEqual((alh["opening_count"], alh["calvings"], alh["closing_count"]), (1, -1, 0))
+        self.assertEqual((bnk["opening_count"], bnk["calvings"], bnk["closing_count"]), (0, 0, 0))
 
     def test_a_later_december_change_is_late_and_is_not_absorbed(self):
         self._rebuild()
