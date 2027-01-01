@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import and_, case, delete, extract, func, literal, or_, select
+from sqlalchemy import and_, case, delete, extract, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from services.database import (
@@ -33,9 +33,11 @@ from services.database import (
     StockAccrualFreezeCopy,
     StockAccrualPage,
     StockAccrualSnapshot,
+    StockAccrualUpdate,
     StockDcompCount,
     StockOpeningBaseline,
     StockPurchaseAnimal,
+    get_session,
 )
 from services.events_common import (
     SALES_BEEF_REMARKS,
@@ -64,6 +66,11 @@ from services.stock_purchase_derivation import (
     ensure_stock_purchases,
     rebuild_stock_purchases,
 )
+from services.stock_rebuild_lock import (
+    claim_stock_update,
+    stock_rebuild_in_progress,
+    wait_for_stock_rebuild,
+)
 from services.stock_transfer_moves import (
     ADJUST_FRESH_BEFORE_ARRIVAL,
     ADJUST_FRESH_IGNORED,
@@ -85,12 +92,11 @@ REFREEZE_MONTH = dt.date(2026, 12, 1)
 REFREEZE_SETTING = "stock_accruals.refreeze.2026-12"
 logger = logging.getLogger(__name__)
 _UPDATE_LOCK = threading.Lock()
-_UPDATE_STATE: dict[str, Any] = {
-    "running": False,
-    "started_at": None,
-    "finished_at": None,
-    "error": None,
-}
+# Long enough to wait for the overnight import's rebuild and then run.
+_UPDATE_LIMIT = dt.timedelta(minutes=10)
+# The rebuild process needs this long at most to start and take the rebuild lock.
+_UPDATE_START_GRACE = dt.timedelta(minutes=1)
+_UPDATE_STOPPED = "The rebuild stopped before it finished."
 # Cull remarks that are a beef sale only when CBRD is a beef breed (105 and above).
 # A blank remark is included. CAR16, BLADE, DRAYTON and WARREN stay Beef for every breed.
 ACCRUAL_BEEF_BREED_REMARKS: tuple[str, ...] = (
@@ -2018,6 +2024,7 @@ def undo_december_refreeze(db: Session) -> int:
 
     The record that the refreeze was done stays, so a later rebuild does not repeat it.
     """
+    wait_for_stock_rebuild(db)
     copies = db.scalars(
         select(StockAccrualFreezeCopy).where(StockAccrualFreezeCopy.month_start == REFREEZE_MONTH)
     ).all()
@@ -2353,6 +2360,7 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     Called on every herd import, including repeat runs of fetch-one-drive-data
     on the same day. There is no once-a-day skip.
     """
+    wait_for_stock_rebuild(db)
     ensure_stock_purchases(db)
     anchor_ts = _accrual_anchor_ts(db)
     # Farm history has to be saved before openings are reverse-rolled, or the
@@ -2493,6 +2501,7 @@ def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) 
     """
     if inventory_date.day != 1 or not farms:
         return 0
+    wait_for_stock_rebuild(db)
     month = inventory_date.replace(day=1)
     closed = _previous_month(month)
     captured_at = dt.datetime.now(dt.timezone.utc)
@@ -2805,69 +2814,100 @@ def build_stock_accruals_report(
     }
 
 
-def stock_accrual_update_status() -> dict[str, Any]:
-    with _UPDATE_LOCK:
-        state = dict(_UPDATE_STATE)
-    for key in ("started_at", "finished_at"):
-        value = state.get(key)
-        state[key] = value.isoformat(timespec="seconds") if value else None
+def _utc(value: dt.datetime) -> dt.datetime:
+    """SQLite hands datetimes back without their time zone."""
+    return value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
+
+
+def _update_state(row: StockAccrualUpdate | None, *, rebuilding: bool | None) -> dict[str, Any]:
+    state: dict[str, Any] = {"running": False, "started_at": None, "finished_at": None, "error": None}
+    if row is None:
+        return state
+    state["started_at"] = _utc(row.started_at).isoformat(timespec="seconds")
+    if row.finished_at is not None:
+        state["finished_at"] = _utc(row.finished_at).isoformat(timespec="seconds")
+        state["error"] = row.error
+        return state
+    age = dt.datetime.now(dt.timezone.utc) - _utc(row.started_at)
+    state["running"] = age < _UPDATE_LIMIT and (
+        age < _UPDATE_START_GRACE or rebuilding is not False
+    )
+    if not state["running"]:
+        state["error"] = _UPDATE_STOPPED
     return state
 
 
+def _current_update_state(db: Session) -> dict[str, Any]:
+    # The lock first: a rebuild saves its end before it lets go of the lock, so
+    # one that ends between the two reads is seen as finished, not as stopped.
+    rebuilding = stock_rebuild_in_progress(db)
+    newest = db.scalar(select(StockAccrualUpdate).order_by(StockAccrualUpdate.id.desc()).limit(1))
+    return _update_state(newest, rebuilding=rebuilding)
+
+
+def stock_accrual_update_status() -> dict[str, Any]:
+    with get_session() as db:
+        return _current_update_state(db)
+
+
 def start_stock_accrual_update() -> tuple[bool, dict[str, Any]]:
-    """Start one background rebuild. A second call while it runs does not start another."""
-    with _UPDATE_LOCK:
-        if _UPDATE_STATE["running"]:
-            state = dict(_UPDATE_STATE)
-            started = False
-        else:
-            _UPDATE_STATE.update(
-                {
-                    "running": True,
-                    "started_at": dt.datetime.now(dt.timezone.utc),
-                    "finished_at": None,
-                    "error": None,
-                }
-            )
-            state = dict(_UPDATE_STATE)
-            started = True
-    if started:
-        thread = threading.Thread(target=_run_stock_accrual_update, name="stock-accrual-update", daemon=True)
-        thread.start()
-    for key in ("started_at", "finished_at"):
-        value = state.get(key)
-        state[key] = value.isoformat(timespec="seconds") if hasattr(value, "isoformat") else value
-    return started, state
+    """Start one background rebuild. A click while one runs joins it, whichever web worker answers."""
+    with _UPDATE_LOCK, get_session() as db:
+        claim_stock_update(db)
+        state = _current_update_state(db)
+        if state["running"]:
+            return False, state
+        row = StockAccrualUpdate(started_at=dt.datetime.now(dt.timezone.utc))
+        db.add(row)
+        db.flush()
+        update_id = int(row.id)
+        state = _update_state(row, rebuilding=True)
+    threading.Thread(
+        target=_run_stock_accrual_update, args=(update_id,), name="stock-accrual-update", daemon=True
+    ).start()
+    return True, state
 
 
-def _run_stock_accrual_update() -> None:
-    """Rebuild in a child process so the web worker can keep answering."""
+def finish_stock_accrual_update(db: Session, update_id: int, error: str | None = None) -> None:
+    """Record how an update ended. The first record stands."""
+    db.execute(
+        update(StockAccrualUpdate)
+        .where(StockAccrualUpdate.id == update_id)
+        .where(StockAccrualUpdate.finished_at.is_(None))
+        .values(finished_at=dt.datetime.now(dt.timezone.utc), error=error)
+    )
+
+
+def _run_stock_accrual_update(update_id: int) -> None:
+    """Rebuild in a child process so the web worker can keep answering.
+
+    The child records its own end, because this worker may be replaced first.
+    This records only what the child could not, such as being killed.
+    """
     error = None
     script = Path(__file__).resolve().parents[1] / "scripts" / "rebuild_stock_accruals.py"
     try:
         completed = subprocess.run(
-            [sys.executable, str(script)],
+            [sys.executable, str(script), "--update-id", str(update_id)],
             cwd=str(script.parents[1]),
             env=os.environ.copy(),
             capture_output=True,
             text=True,
-            timeout=170,
+            timeout=_UPDATE_LIMIT.total_seconds(),
             check=False,
         )
+        output = f"{completed.stdout or ''}{completed.stderr or ''}".strip()
         if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "Update failed").strip()
-            error = detail[-500:] or "Update failed"
-            logger.error("Stock Accruals update failed: %s", error)
+            error = f"Rebuild process ended with code {completed.returncode}"
+            logger.error("Stock Accruals update failed: %s", output[-4000:] or error)
         else:
-            output = f"{completed.stdout or ''}{completed.stderr or ''}".strip()
             logger.info("Stock Accruals update finished: %s", output[-4000:])
     except Exception as exc:
         logger.exception("Stock Accruals update failed")
         error = str(exc)
-    with _UPDATE_LOCK:
-        _UPDATE_STATE["running"] = False
-        _UPDATE_STATE["finished_at"] = dt.datetime.now(dt.timezone.utc)
-        _UPDATE_STATE["error"] = error
+    if error:
+        with get_session() as db:
+            finish_stock_accrual_update(db, update_id, error)
 
 
 def refresh_stock_accruals_after_herd_import(db: Session) -> dict[str, Any]:

@@ -768,6 +768,17 @@ class StockAccrualFreezeCopy(Base):
     copied_at = Column(DateTime(timezone=True), nullable=False)
 
 
+class StockAccrualUpdate(Base):
+    """One click on Update. Every web worker reads the newest row to know if a rebuild is running."""
+
+    __tablename__ = "stock_accrual_updates"
+
+    id = Column(Integer, primary_key=True)
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True))
+    error = Column(Text)
+
+
 class StockAccrualPage(Base):
     """Saved Stock Accruals rows for one farm and stock group.
 
