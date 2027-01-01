@@ -135,24 +135,35 @@
       text-transform: uppercase;
       letter-spacing: 0.02em;
     }
-    #accruals-table .late-badge,
-    #accruals-table .frozen-late {
-      margin-left: 0.35rem;
-      padding: 0.05rem 0.35rem;
-      border: none;
-      border-radius: 4px;
-      background: #fff4e5;
-      color: #9a4d00;
-      font: inherit;
-      font-size: 0.75rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    #accruals-table .frozen-late { background: #fdecea; color: #b42318; }
     #accruals-table th.frozen-col { background: #2a4a73; }
     #accruals-table td.frozen-col { color: #1e3a5f; }
-    #accruals-table .late-badge[aria-expanded="true"],
-    #accruals-table .frozen-late[aria-expanded="true"] { box-shadow: 0 0 0 1px currentColor; }
+    #accruals-table .frozen-closing-btn {
+      margin: 0;
+      padding: 0.35rem 0.45rem;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: #1e3a5f;
+      font: inherit;
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 0.15em;
+      cursor: pointer;
+      min-height: 2.25rem;
+    }
+    #accruals-table .frozen-closing-btn.is-diff {
+      background: #fff4e5;
+      color: #9a4d00;
+    }
+    #accruals-table .frozen-closing-btn[aria-expanded="true"] { box-shadow: 0 0 0 1px currentColor; }
+    #accruals-table .frozen-closing-btn:focus-visible {
+      outline: 2px solid #1e3a5f;
+      outline-offset: 2px;
+    }
+    @media (max-width: 900px) {
+      #accruals-table .frozen-closing-btn { min-height: 2.75rem; min-width: 2.75rem; }
+      .late-panel { font-size: 0.9375rem; }
+    }
     .late-panel {
       margin-top: 0.75rem;
       padding: 0.75rem 1rem;
@@ -903,50 +914,32 @@
       return parseIsoDate(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
     }
 
+    function ownFarmSale(event) {
+      return event.column === "sales" && (event.reason === "Transfer" || OUR_FARM_DESTS.has(event.dest));
+    }
+
     function describeLateEvent(event) {
       const animal = event.etag || event.cow_id || "unknown animal";
       const transferOn = transferOnCount(lateEventRow(event)) > 0;
+      const transferOff = ownFarmSale(event);
       const parts = [`${event.change > 0 ? "Added" : "Gone"}: ${animal}`];
       if (event.cow_id && event.etag) parts[0] += ` (cow ${event.cow_id})`;
       parts.push(`${transferOn ? "arrived" : event.event || ""} ${formatEventDate(event.date)}`.trim());
-      if (event.reason) parts.push(salesReasonHeading(event.reason) + (event.dest ? ` to ${event.dest}` : ""));
+      if (transferOff) parts.push(event.dest ? `to ${event.dest}` : "Transfer Off");
+      else if (event.reason) parts.push(salesReasonHeading(event.reason) + (event.dest ? ` to ${event.dest}` : ""));
       if (event.source) parts.push(event.source === "OUTSIDE" ? "outside purchase" : `from ${event.source}`);
       if (event.remark) parts.push(`remark ${event.remark}`);
-      const column = transferOn ? "Transfer On" : LATE_COLUMN_LABELS[event.column] || event.column;
+      const column = transferOn ? "Transfer On" : transferOff ? "Transfer Off" : LATE_COLUMN_LABELS[event.column] || event.column;
       return `${column} · ${parts.join(" · ")}${event.farm ? ` · ${event.farm}` : ""}`;
-    }
-
-    function lateEventsFor(row, count) {
-      return (row.late_events || []).filter(event => count(lateEventRow(event)) !== 0);
     }
 
     function frozenFigures(row) {
       return row.frozen_figures || null;
     }
 
-    function lateLabel(diff) {
-      if (!diff) return "animals changed";
-      return `${diff > 0 ? "+" : "−"}${Math.abs(diff).toLocaleString("en-GB")} late`;
-    }
-
-    function lateBadge(row, diff, lines, className) {
-      const open = openLateMonth === row.month_start;
-      return `<button type="button" class="${className}" data-month="${row.month_start}" aria-controls="late-panel" aria-expanded="${open}" title="${escapeHtml(lines.join("\n"))}">${lateLabel(diff)}</button>`;
-    }
-
-    function lateMark(row, count) {
-      const frozen = frozenFigures(row);
-      if (!frozen) return "";
-      const diff = count(row) - count(frozen);
-      const events = lateEventsFor(row, count);
-      if (!diff && !events.length) return "";
-      const lines = events.length ? events.map(describeLateEvent) : [carriedNote(row)];
-      return lateBadge(row, diff, lines, "late-badge");
-    }
-
     function countCell(row, count, className) {
       const cls = className ? ` class="${className}"` : "";
-      return `<td${cls}>${count(row).toLocaleString("en-GB")}${lateMark(row, count)}</td>`;
+      return `<td${cls}>${count(row).toLocaleString("en-GB")}</td>`;
     }
 
     function animalCount(n) {
@@ -970,23 +963,28 @@
       return [carriedNote(row), unlistedNote(row)].filter(Boolean);
     }
 
-    // Closing and Frozen Closing share this badge, so their numbers always agree.
-    function closingLateBadge(row, className) {
+    function monthChangedAfterFreeze(row) {
       const frozen = frozenFigures(row);
-      if (!frozen) return "";
-      const diff = row.closing - frozen.closing;
-      const events = row.late_events || [];
-      if (!diff && !events.length && !row.adjustment) return "";
-      return lateBadge(row, diff, [...events.map(describeLateEvent), ...lateNotes(row)], className);
+      if (!row.frozen || !frozen || row.frozen_closing == null) return false;
+      if ((row.late_events || []).length) return true;
+      if (row.adjustment) return true;
+      if (row.opening !== frozen.opening) return true;
+      return Number(row.closing) !== Number(row.frozen_closing);
     }
 
     function closingCell(row) {
-      return `<td>${row.closing.toLocaleString("en-GB")}${closingLateBadge(row, "late-badge")}</td>`;
+      return `<td>${row.closing.toLocaleString("en-GB")}</td>`;
     }
 
     function frozenClosingCell(row) {
       if (!row.frozen || row.frozen_closing == null) return `<td class="frozen-col"></td>`;
-      return `<td class="frozen-col">${Number(row.frozen_closing).toLocaleString("en-GB")}${closingLateBadge(row, "frozen-late")}</td>`;
+      const figure = Number(row.frozen_closing).toLocaleString("en-GB");
+      if (!monthChangedAfterFreeze(row)) return `<td class="frozen-col">${figure}</td>`;
+      const differs = Number(row.closing) !== Number(row.frozen_closing);
+      const open = openLateMonth === row.month_start;
+      const cls = differs ? "frozen-closing-btn is-diff" : "frozen-closing-btn";
+      const title = `Changed after ${row.event_month} month end`;
+      return `<td class="frozen-col"><button type="button" class="${cls}" data-month="${row.month_start}" aria-controls="late-panel" aria-expanded="${open}" title="${escapeHtml(title)}">${figure}</button></td>`;
     }
 
     function frozenDcompCell(row) {
@@ -1016,7 +1014,7 @@
       const row = cachedRows.find(item => item.month_start === openLateMonth);
       const events = row?.late_events || [];
       const notes = row ? lateNotes(row) : [];
-      const open = Boolean(row?.frozen && (events.length || notes.length));
+      const open = Boolean(row && monthChangedAfterFreeze(row));
       panel.hidden = !open;
       if (!open) {
         panel.innerHTML = "";
@@ -1026,11 +1024,11 @@
       const items = events.map(event => `<li>${escapeHtml(describeLateEvent(event))}</li>`).join("");
       panel.innerHTML = `
         <div class="late-panel-head">
-          <h3 id="late-panel-title">Late changes for ${month}</h3>
+          <h3 id="late-panel-title">Changed after ${month} month end</h3>
           <button type="button" class="secondary small" id="late-panel-close">Close</button>
         </div>
         ${notes.map(note => `<p>${escapeHtml(note)}</p>`).join("")}
-        ${items ? `<p class="late-note">Changed in DairyComp after ${month} was frozen. The month columns are the current recount. Frozen Closing and Frozen DComp are the figures saved at freeze.</p><ul>${items}</ul>` : ""}`;
+        ${items ? `<p class="late-note">These changes were made after ${month} month end. The month columns are the current recount. Frozen Closing and Frozen DComp are the figures saved at month end.</p><ul>${items}</ul>` : ""}`;
     }
 
     function setOpenLateMonth(month) {
@@ -1043,7 +1041,7 @@
 
     function bindLateToggle() {
       document.getElementById("table-body").addEventListener("click", event => {
-        const btn = event.target.closest(".late-badge, .frozen-late");
+        const btn = event.target.closest(".frozen-closing-btn");
         if (!btn) return;
         const month = btn.dataset.month;
         setOpenLateMonth(openLateMonth === month ? null : month);
@@ -1054,6 +1052,12 @@
         const badge = document.querySelector(`#table-body [data-month="${openLateMonth}"]`);
         setOpenLateMonth(null);
         badge?.focus({ preventScroll: true });
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !openLateMonth) return;
+        const button = document.querySelector(`#table-body [data-month="${openLateMonth}"]`);
+        setOpenLateMonth(null);
+        button?.focus({ preventScroll: true });
       });
     }
 
