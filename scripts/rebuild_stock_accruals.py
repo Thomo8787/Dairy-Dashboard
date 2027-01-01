@@ -29,6 +29,11 @@ def main() -> int:
         result.get("pages_saved", 0),
         "page results",
     )
+    refreeze = result.get("refreeze") or {}
+    if refreeze.get("done"):
+        print("Dec-26 frozen again for", ", ".join(refreeze["done"]))
+    if refreeze.get("failed"):
+        print("Dec-26 refreeze failed, old freeze kept, for", ", ".join(refreeze["failed"]))
     return 0
 
 

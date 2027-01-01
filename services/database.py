@@ -743,6 +743,31 @@ class StockAccrualFreeze(Base):
     frozen_at = Column(DateTime(timezone=True))
 
 
+class StockAccrualFreezeCopy(Base):
+    """A frozen month's figures as they were before a refreeze replaced them.
+
+    figures holds every StockAccrualFreeze column by name.
+    scripts/undo_december_refreeze.py puts them back.
+    """
+
+    __tablename__ = "stock_accrual_freeze_copies"
+    __table_args__ = (
+        UniqueConstraint(
+            "farm",
+            "stock_group",
+            "month_start",
+            name="uq_stock_accrual_freeze_copy_farm_group_month",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False)
+    month_start = Column(Date, nullable=False)
+    figures = Column(JSON, nullable=False)
+    copied_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class StockAccrualPage(Base):
     """Saved Stock Accruals rows for one farm and stock group.
 

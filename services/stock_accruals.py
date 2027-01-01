@@ -30,6 +30,7 @@ from services.database import (
     HerdInventory,
     StockAccrualEventAdjustment,
     StockAccrualFreeze,
+    StockAccrualFreezeCopy,
     StockAccrualPage,
     StockAccrualSnapshot,
     StockDcompCount,
@@ -72,6 +73,10 @@ ACCRUAL_LOGIC_VERSION = "month-end-freeze-v10"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
+# Dec-26 froze before PR 305 corrected which arrivals count. Each farm's December
+# is frozen again once; the setting for that farm records that it was done.
+REFREEZE_MONTH = dt.date(2026, 12, 1)
+REFREEZE_SETTING = "stock_accruals.refreeze.2026-12"
 logger = logging.getLogger(__name__)
 _UPDATE_LOCK = threading.Lock()
 _UPDATE_STATE: dict[str, Any] = {
@@ -1785,6 +1790,169 @@ def _freeze_farm_group(
     return len(todo)
 
 
+_FREEZE_COPY_FIELDS = (
+    "status",
+    "opening_count",
+    "sales",
+    "dairy_destinations",
+    "purchase_sources",
+    "sales_total",
+    "deaths",
+    "births",
+    "calvings",
+    "purchases",
+    "turned_12",
+    "closing_count",
+    "adjustment",
+    "events",
+)
+
+
+def _refreeze_setting(farm: str) -> str:
+    return f"{REFREEZE_SETTING}.{farm}"
+
+
+def _refreeze_december_once(db: Session, anchor_ts: dt.datetime) -> dict[str, list[str]]:
+    """Freeze Dec-26 again for each farm that has not had it done.
+
+    Each farm is one savepoint holding its record, its copies and all its
+    groups, so a failure leaves that farm's old freeze whole and the next
+    rebuild tries it again.
+    """
+    result: dict[str, list[str]] = {"done": [], "failed": []}
+    recorded = set(
+        db.scalars(select(AppSetting.key).where(AppSetting.key.startswith(REFREEZE_SETTING))).all()
+    )
+    todo = [farm for farm in HERD_FARM_OPTIONS if _refreeze_setting(farm) not in recorded]
+    if not todo:
+        return result
+    events_by_etag = _event_farms_by_etag(db)
+    for farm in todo:
+        try:
+            with db.begin_nested():
+                # Written first: the unique key makes a second rebuild running at
+                # the same time wait here, then fail instead of refreezing again.
+                record = AppSetting(key=_refreeze_setting(farm), value="started")
+                db.add(record)
+                db.flush()
+                groups = _refreeze_farm(
+                    db, farm=farm, anchor_ts=anchor_ts, events_by_etag=events_by_etag
+                )
+                record.value = f"{groups} groups frozen again"
+        except Exception:
+            logger.exception("Dec-26 refreeze failed for %s; its old freeze is kept", farm)
+            result["failed"].append(farm)
+            continue
+        result["done"].append(farm)
+    return result
+
+
+def _refreeze_farm(
+    db: Session,
+    *,
+    farm: str,
+    anchor_ts: dt.datetime,
+    events_by_etag: dict[str, dict[str, dt.date | None]],
+) -> int:
+    """Replace every group's Dec-26 freeze with the current recount, keeping a copy.
+
+    Opening is the recount the page shows, which carries the late changes of
+    earlier frozen months. The earlier freezes and the DComp count are not touched.
+    """
+    now = dt.datetime.now(dt.timezone.utc)
+    month = REFREEZE_MONTH
+    month_to = _last_day_of_month(month)
+    refrozen = 0
+    for stock_group in STOCK_GROUP_OPTIONS:
+        # Not _load_freezes: it answers a database error with a full rollback.
+        freezes = {
+            freeze.month_start: freeze
+            for freeze in db.scalars(
+                select(StockAccrualFreeze)
+                .where(StockAccrualFreeze.farm == farm)
+                .where(StockAccrualFreeze.stock_group == stock_group)
+                .where(StockAccrualFreeze.frozen_at.isnot(None))
+            ).all()
+        }
+        freeze = freezes.get(month)
+        if freeze is None:
+            continue
+        rows = _farm_rows_from_snapshots(
+            db,
+            anchor_ts=anchor_ts,
+            farm=farm,
+            stock_group=stock_group,
+            month_from=min(freezes),
+            month_to=month,
+        )
+        if not rows or rows[-1]["month_start"] != month.isoformat():
+            raise ValueError(f"No Dec-26 recount for {farm} {stock_group}")
+        opening, _closing = _recount_balances(rows, freezes)[-1]
+        sources = _fetch_purchase_sources_by_month(
+            db,
+            farms=[farm],
+            stock_group=stock_group,
+            month_from=month,
+            month_to=month_to,
+            events=events_by_etag,
+        )
+        details = _month_event_details(
+            db,
+            farm=farm,
+            stock_group=stock_group,
+            month_from=month,
+            month_to=month_to,
+            events_by_etag=events_by_etag,
+        )
+        figures = {field: getattr(freeze, field) for field in _FREEZE_COPY_FIELDS}
+        figures["frozen_at"] = freeze.frozen_at.isoformat()
+        db.add(
+            StockAccrualFreezeCopy(
+                farm=farm,
+                stock_group=stock_group,
+                month_start=month,
+                figures=figures,
+                copied_at=now,
+            )
+        )
+        freeze.status = FREEZE_FROZEN
+        _fill_freeze(
+            freeze,
+            row=rows[-1],
+            opening=opening,
+            purchase_sources=sources.get(_month_key(month), {}),
+            events=details.get(_month_key(month), {}),
+            frozen_at=now,
+        )
+        db.flush()
+        refrozen += 1
+    return refrozen
+
+
+def undo_december_refreeze(db: Session) -> int:
+    """Put back the Dec-26 freezes saved before the refreeze, and save the page rows.
+
+    The record that the refreeze was done stays, so a later rebuild does not repeat it.
+    """
+    copies = db.scalars(
+        select(StockAccrualFreezeCopy).where(StockAccrualFreezeCopy.month_start == REFREEZE_MONTH)
+    ).all()
+    for copy in copies:
+        freeze = db.scalars(
+            select(StockAccrualFreeze)
+            .where(StockAccrualFreeze.farm == copy.farm)
+            .where(StockAccrualFreeze.stock_group == copy.stock_group)
+            .where(StockAccrualFreeze.month_start == copy.month_start)
+        ).one()
+        for field in _FREEZE_COPY_FIELDS:
+            setattr(freeze, field, copy.figures[field])
+        freeze.frozen_at = dt.datetime.fromisoformat(copy.figures["frozen_at"])
+    if copies:
+        db.flush()
+        save_stock_accrual_pages(db)
+    return len(copies)
+
+
 def _load_freezes(
     db: Session, farms: list[str], stock_group: str
 ) -> dict[str, dict[dt.date, StockAccrualFreeze]]:
@@ -1833,6 +2001,27 @@ def _row_from_freeze(freeze: StockAccrualFreeze, month_start: str, event_month: 
     }
 
 
+def _recount_balances(
+    rows: list[dict[str, Any]], freezes: dict[dt.date, StockAccrualFreeze]
+) -> list[tuple[int, int]]:
+    """Live Opening and Closing for each row.
+
+    The first frozen month opens on its frozen Opening. Every later month opens
+    on the live Closing before it.
+    """
+    balances: list[tuple[int, int]] = []
+    carried: int | None = None
+    for row in rows:
+        freeze = freezes.get(dt.date.fromisoformat(row["month_start"]))
+        if carried is None and freeze is None:
+            balances.append((row["opening"], row["closing"]))
+            continue
+        opening = carried if carried is not None else int(freeze.opening_count)
+        carried = opening + _net_movement(row)
+        balances.append((opening, carried))
+    return balances
+
+
 def _apply_month_end_freezes(
     db: Session,
     *,
@@ -1865,13 +2054,10 @@ def _apply_month_end_freezes(
         )
 
     shown: list[dict[str, Any]] = []
-    carried_live: int | None = None
-    for month, row in zip(months, rows):
+    for month, row, balance in zip(months, rows, _recount_balances(rows, freezes)):
         freeze = freezes.get(month)
-        net = _net_movement(row)
+        live_opening, live_closing = balance
         if freeze is not None:
-            live_opening = carried_live if carried_live is not None else int(freeze.opening_count)
-            live_closing = live_opening + net
             frozen_figures = _row_from_freeze(freeze, row["month_start"], row["event_month"])
             shown.append(
                 {
@@ -1903,24 +2089,17 @@ def _apply_month_end_freezes(
                     ),
                 }
             )
-            carried_live = live_closing
             continue
-        if carried_live is not None:
-            opening = carried_live
-            closing = opening + net
-            shown.append(
-                {
-                    **row,
-                    "farm": farm,
-                    "frozen": False,
-                    "opening": opening,
-                    "closing": closing,
-                    "warning": opening < 0 or closing < 0,
-                }
-            )
-            carried_live = closing
-            continue
-        shown.append({**row, "farm": farm, "frozen": False})
+        shown.append(
+            {
+                **row,
+                "farm": farm,
+                "frozen": False,
+                "opening": live_opening,
+                "closing": live_closing,
+                "warning": live_opening < 0 or live_closing < 0,
+            }
+        )
     return shown
 
 
@@ -2172,12 +2351,14 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     )
     db.flush()
     gc.collect()
+    refreeze = _refreeze_december_once(db, anchor_ts)
     pages = save_stock_accrual_pages(db)
     _store_accrual_logic_version(db)
     return {
         "anchor_import_timestamp": anchor_ts.isoformat(timespec="seconds"),
         "rows_written": rows_written,
         "months_frozen": months_frozen,
+        "refreeze": refreeze,
         "pages_saved": pages,
     }
 
@@ -2583,6 +2764,9 @@ def _run_stock_accrual_update() -> None:
             detail = (completed.stderr or completed.stdout or "Update failed").strip()
             error = detail[-500:] or "Update failed"
             logger.error("Stock Accruals update failed: %s", error)
+        else:
+            output = f"{completed.stdout or ''}{completed.stderr or ''}".strip()
+            logger.info("Stock Accruals update finished: %s", output[-4000:])
     except Exception as exc:
         logger.exception("Stock Accruals update failed")
         error = str(exc)
