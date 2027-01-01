@@ -52,6 +52,11 @@ from services.events_common import (
 )
 from services.farms import HERD_FARM_OPTIONS
 from services.herd_import_utils import BEEF_CBREED_MIN, CATEGORY_BEEF, CATEGORY_DAIRY
+from services.stock_bname_transfers import (
+    accrual_farm_clause,
+    record_bname_transfers,
+    transfers_for_farm,
+)
 from services.stock_group import normalize_stock_group
 from services.stock_purchase_derivation import (
     ensure_stock_purchases,
@@ -68,7 +73,7 @@ from services.stock_transfer_moves import (
 ACCRUAL_SALES_REASONS: tuple[str, ...] = tuple(SALES_TABLE_REASON_ORDER) + ("Transfer",)
 _ZERO_SALES = {reason: 0 for reason in ACCRUAL_SALES_REASONS}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "month-end-freeze-v10"
+ACCRUAL_LOGIC_VERSION = "month-end-freeze-v12"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
@@ -281,6 +286,19 @@ def _fetch_purchase_sources_by_month(
         arrived = record["arrived"]
         bucket = pivot.setdefault((arrived.year, arrived.month), {})
         bucket[record["source"]] = bucket.get(record["source"], 0) + 1
+    for farm in farms:
+        for transfer in transfers_for_farm(
+            db,
+            farm=farm,
+            stock_group=stock_group,
+            month_from=month_from,
+            month_to=month_to,
+            direction="on",
+        ):
+            bucket = pivot.setdefault(
+                (transfer.transfer_date.year, transfer.transfer_date.month), {}
+            )
+            bucket[transfer.from_farm] = bucket.get(transfer.from_farm, 0) + 1
     return pivot
 
 
@@ -482,7 +500,7 @@ def _sales_scope(query, *, farm: str, stock_group: str, month_from: dt.date, mon
         _join_sale_moves(query)
         .where(sales_classified_event_clause())
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm == farm)
+        .where(accrual_farm_clause(farm))
         .where(sale_date >= month_from)
         .where(sale_date <= month_to)
     )
@@ -536,6 +554,17 @@ def _fetch_sales_by_month(
         reason_key = str(reason)
         if reason_key in pivot[key]:
             pivot[key][reason_key] = int(count)
+    for transfer in transfers_for_farm(
+        db,
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+        direction="off",
+    ):
+        key = (transfer.transfer_date.year, transfer.transfer_date.month)
+        pivot.setdefault(key, dict(_ZERO_SALES))
+        pivot[key]["Transfer"] = pivot[key].get("Transfer", 0) + 1
     return pivot
 
 
@@ -630,7 +659,7 @@ def _event_scope(
 ):
     query = (
         query.where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm == farm)
+        .where(accrual_farm_clause(farm))
         .where(CowEvent.event_date >= month_from)
         .where(CowEvent.event_date <= month_to)
     )
@@ -798,11 +827,22 @@ def _fetch_purchases_by_month(
             extract("month", joined),
         )
     ).all()
-    return {
+    counts = {
         (int(year), int(month)): int(count)
         for year, month, count in rows
         if year is not None and month is not None
     }
+    for transfer in transfers_for_farm(
+        db,
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+        direction="on",
+    ):
+        key = (transfer.transfer_date.year, transfer.transfer_date.month)
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def _animal_key(etag: str | None, cow_id: str | None) -> str | None:
@@ -905,7 +945,7 @@ def _turned_12_animals(
 
     exits = db.execute(
         select(CowEvent.cow_id, CowEvent.etag, CowEvent.event_date)
-        .where(CowEvent.farm == farm)
+        .where(accrual_farm_clause(farm))
         .where(CowEvent.event_date.isnot(None))
         .where(
             or_(
@@ -1141,7 +1181,7 @@ def _youngstock_age_inventory_count(
 
 
 def _baseline_month_for_farm(db: Session, farm: str) -> dt.date | None:
-    min_event = db.scalar(select(func.min(CowEvent.event_date)).where(CowEvent.farm == farm))
+    min_event = db.scalar(select(func.min(CowEvent.event_date)).where(accrual_farm_clause(farm)))
     min_birth = db.scalar(select(func.min(HerdBirth.bdat)).where(HerdBirth.farm == farm))
     dates = [value for value in (min_event, min_birth) if value is not None]
     today = dt.date.today()
@@ -1550,6 +1590,26 @@ def _month_event_details(
                 dest=dest,
             ),
         )
+    for transfer in transfers_for_farm(
+        db,
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+        direction="off",
+    ):
+        add(
+            transfer.transfer_date,
+            "sales",
+            _event_item(
+                cow_id=transfer.cow_id,
+                etag=transfer.etag,
+                event="TRANSFER",
+                day=transfer.transfer_date,
+                reason="Transfer",
+                dest=transfer.to_farm,
+            ),
+        )
 
     event_columns: list[tuple[str, str, str | None]] = [("deaths", "DIED", None)]
     if stock_group in _youngstock_groups():
@@ -1614,6 +1674,25 @@ def _month_event_details(
                 event="PURCHASE",
                 day=record["arrived"],
                 source=record["source"],
+            ),
+        )
+    for transfer in transfers_for_farm(
+        db,
+        farm=farm,
+        stock_group=stock_group,
+        month_from=month_from,
+        month_to=month_to,
+        direction="on",
+    ):
+        add(
+            transfer.transfer_date,
+            "purchases",
+            _event_item(
+                cow_id=transfer.cow_id,
+                etag=transfer.etag,
+                event="TRANSFER",
+                day=transfer.transfer_date,
+                source=transfer.from_farm,
             ),
         )
 
@@ -2091,9 +2170,16 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     on the same day. There is no once-a-day skip.
     """
     ensure_stock_purchases(db)
+    anchor_ts = _accrual_anchor_ts(db)
+    # Farm history has to be saved before openings are reverse-rolled, or the
+    # first rebuild counts a corrected freshening on the old farm and still
+    # opens from the uncorrected recount.
+    record_bname_transfers(
+        db,
+        import_day=anchor_ts.date() if anchor_ts is not None else None,
+    )
     ensure_stock_opening_baselines(db)
 
-    anchor_ts = _accrual_anchor_ts(db)
     if anchor_ts is None:
         db.execute(delete(StockAccrualSnapshot))
         db.flush()

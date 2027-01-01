@@ -810,6 +810,49 @@ class StockAccrualEventAdjustment(Base):
     )
 
 
+class StockBnameFarm(Base):
+    """Farm an ALH or BNK animal was on at the last herd import.
+
+    create_all adds this table on existing databases. The next import compares
+    this saved farm with the new inventory BNAME.
+    """
+
+    __tablename__ = "stock_bname_farms"
+
+    etag = Column(String(64), primary_key=True)
+    farm = Column(String(8), nullable=False)
+    stock_group = Column(String(16), nullable=False)
+    seen_on = Column(Date, nullable=False)
+
+
+class StockBnameTransfer(Base):
+    """One BNAME change between ALH and BNK, counted once.
+
+    create_all adds this table on existing databases. A later upload of the
+    same file does not add the same change again.
+    """
+
+    __tablename__ = "stock_bname_transfers"
+    __table_args__ = (
+        UniqueConstraint(
+            "etag",
+            "from_farm",
+            "to_farm",
+            "transfer_date",
+            name="uq_stock_bname_transfer",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    etag = Column(String(64), nullable=False, index=True)
+    cow_id = Column(String(64))
+    from_farm = Column(String(8), nullable=False)
+    to_farm = Column(String(8), nullable=False)
+    transfer_date = Column(Date, nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False)
+    dated_by = Column(String(16), nullable=False)
+
+
 class CtsSyncRun(Base):
     """One CTS GetHolding sync attempt for a farm."""
 
