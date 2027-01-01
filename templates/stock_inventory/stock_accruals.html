@@ -152,7 +152,7 @@
     #accruals-table th.frozen-col { background: #2a4a73; }
     #accruals-table td.frozen-col { color: #1e3a5f; }
     #accruals-table .late-badge[aria-expanded="true"],
-    #accruals-table .frozen-late[aria-expanded="true"] { box-shadow: 0 0 0 2px currentColor; }
+    #accruals-table .frozen-late[aria-expanded="true"] { box-shadow: 0 0 0 1px currentColor; }
     .late-panel {
       margin-top: 0.75rem;
       padding: 0.75rem 1rem;
@@ -1053,7 +1053,7 @@
         if (!event.target.closest("#late-panel-close")) return;
         const badge = document.querySelector(`#table-body [data-month="${openLateMonth}"]`);
         setOpenLateMonth(null);
-        badge?.focus();
+        badge?.focus({ preventScroll: true });
       });
     }
 
