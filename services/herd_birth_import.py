@@ -13,6 +13,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from services.database import HerdBirth
+from services.duplicate_ear_tag_issues import (
+    clear_shared_birth_ear_tags,
+    replace_shared_birth_ear_tags,
+)
 from services.herd_onedrive import (
     KIND_BIRTHS,
     download_dcexport_file,
@@ -72,7 +76,9 @@ _BIRTH_HEADER_NAMES = {
 _BLANK_PARENT = {"", "NAN", "NONE", "<NA>", "NAT", "NULL", "0"}
 # Bump when birth parsing changes so Update herd files re-reads a file it already stored.
 # ease-v1 keeps EASE from the BORN file as well as COLBX, BRTHW, DREG, DID, and SID.
-_BIRTHS_SPLITTER = "bname-dam-brthw-colbx-ease-v1"
+# shared-etag-v1 stores every animal id that shares a farm and ear tag, including
+# a later birth row that import still drops from herd_births.
+_BIRTHS_SPLITTER = "bname-dam-brthw-colbx-ease-shared-etag-v1"
 
 
 def _normalize_birth_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -156,7 +162,7 @@ def _record_is_blank(row: dict[str, Any]) -> bool:
     return all(_value_missing(row.get(field)) for field in _BIRTH_VALUE_FIELDS)
 
 
-def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+def _prepare_birth_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     df = _normalize_birth_columns(drop_unnamed_columns(df))
 
     missing = [col for col in _BIRTH_REQUIRED_COLUMNS if col not in df.columns]
@@ -207,8 +213,11 @@ def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     df["Fiscal Year"] = fiscal_year_from_dates(df["BDAT"])
     df["CBRD"] = pd.to_numeric(df["CBRD"], errors="coerce").astype("Int64")
     df["Category"] = birth_category_series(df["CBRD"], df["GNDR"])
+    return df
 
-    return dedupe_birth_rows(df)
+
+def _clean_birth_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    return dedupe_birth_rows(_prepare_birth_dataframe(df))
 
 
 def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[dict[str, Any]]:
@@ -295,21 +304,25 @@ def _import_farm_file(
 
     for target_farm, part in parts.items():
         part["Farm"] = target_farm
-        cleaned, dropped = _clean_birth_dataframe(part)
+        prepared = _prepare_birth_dataframe(part)
+        cleaned, dropped = dedupe_birth_rows(prepared)
         duplicates_dropped += dropped
         if cleaned.empty:
             rows_by_farm[target_farm] = 0
             continue
         db.execute(delete(HerdBirth).where(HerdBirth.farm == target_farm))
         bulk_insert_dataframe(db, HerdBirth, cleaned, _dataframe_to_mappings, import_time)
+        replace_shared_birth_ear_tags(db, target_farm, prepared)
         rows_by_farm[target_farm] = len(cleaned)
         del cleaned
+        del prepared
 
     total = sum(rows_by_farm.values())
     if split_mode and total > 0:
         for target_farm in SHARED_HERD_SPLIT_FARMS:
             if rows_by_farm.get(target_farm, 0) == 0:
                 db.execute(delete(HerdBirth).where(HerdBirth.farm == target_farm))
+                clear_shared_birth_ear_tags(db, target_farm)
                 rows_by_farm.setdefault(target_farm, 0)
 
     gc.collect()
