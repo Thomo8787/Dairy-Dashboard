@@ -1849,7 +1849,9 @@ def _apply_month_end_freezes(
     the current recount, so the row adds up. frozen_closing is the Closing
     saved when the month was frozen. late_events lists the animals behind
     each difference from that freeze. Live Closing carries into the next
-    month's Opening.
+    month's Opening, and into the first frozen month too, because its saved
+    Opening was counted under the rules and files of the day it was saved.
+    The saved Opening is used only when no earlier month is shown.
     """
     months = [dt.date.fromisoformat(row["month_start"]) for row in rows]
     frozen_months = [month for month in months if month in freezes]
@@ -1921,6 +1923,7 @@ def _apply_month_end_freezes(
             carried_live = closing
             continue
         shown.append({**row, "farm": farm, "frozen": False})
+        carried_live = int(row["closing"])
     return shown
 
 

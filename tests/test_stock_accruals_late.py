@@ -185,6 +185,14 @@ class StockAccrualsLateTests(unittest.TestCase):
         self.assertIn("1 animal can't be listed by ear tag", panel)
         self.assertIn("Closing is 1 lower because of it.", panel)
 
+    def test_a_corrected_opening_that_leaves_closing_alone_is_one_sentence(self):
+        body, panel = self._run(_frozen_row(opening=94, adjustment=-6))
+        self.assertIn('class="frozen-closing-btn"', body)
+        self.assertNotIn("is-diff", body)
+        self.assertIn("Opening is 6 lower than the Opening saved for", panel)
+        self.assertIn("This does not change Closing.", panel)
+        self.assertNotIn("can't be listed", panel)
+
 
 if __name__ == "__main__":
     unittest.main()

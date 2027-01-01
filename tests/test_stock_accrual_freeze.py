@@ -322,6 +322,59 @@ class StockAccrualFreezeTests(unittest.TestCase):
         self.assertEqual(nxt.opening_count, 98)
         self.assertEqual(nxt.closing_count, 98)
 
+    def test_first_frozen_month_opens_on_the_closing_before_it(self):
+        before = (CLOSED - dt.timedelta(days=1)).replace(day=1)
+        self._event("ALH", "UKS0", "SOLD", before.replace(day=5), remark="CULL")
+        self._alh_closed_month()
+        freeze = self.db.scalar(
+            select(StockAccrualFreeze).where(
+                StockAccrualFreeze.farm == "ALH",
+                StockAccrualFreeze.stock_group == "cows",
+                StockAccrualFreeze.month_start == CLOSED,
+            )
+        )
+        # Six animals were already in the Opening when it was saved, and now count as arrivals too.
+        freeze.opening_count = 105
+        self.db.commit()
+        self._rebuild()
+
+        report = build_stock_accruals_report(
+            self.db, farms=["ALH"], stock_group="cows", month_from=before, month_to=THIS_MONTH
+        )
+        rows = {row["month_start"]: row for row in report["rows"]}
+        closed = rows[CLOSED.isoformat()]
+        self.assertEqual(closed["opening"], rows[before.isoformat()]["closing"])
+        self.assertEqual(closed["opening"], 99)
+        self.assertEqual(
+            closed["closing"],
+            closed["opening"] - closed["sales_total"] - closed["deaths"] + closed["calvings"],
+        )
+        self.assertEqual(closed["closing"], 100)
+        self.assertEqual(rows[THIS_MONTH.isoformat()]["opening"], 100)
+        self.assertEqual(closed["frozen_closing"], 100)
+        self.assertEqual(closed["frozen_dcomp"], 100)
+        self.assertEqual(closed["frozen_figures"]["opening"], 105)
+        self.db.expire_all()
+        self.assertEqual(freeze.opening_count, 105)
+        self.assertEqual(freeze.closing_count, 100)
+
+    def test_first_frozen_month_keeps_its_saved_opening_when_no_month_is_before_it(self):
+        self._alh_closed_month()
+        freeze = self.db.scalar(
+            select(StockAccrualFreeze).where(
+                StockAccrualFreeze.farm == "ALH",
+                StockAccrualFreeze.stock_group == "cows",
+                StockAccrualFreeze.month_start == CLOSED,
+            )
+        )
+        freeze.opening_count = 105
+        self.db.commit()
+        self._rebuild()
+
+        rows = self._report(["ALH"])
+        self.assertEqual(rows[CLOSED.isoformat()]["opening"], 105)
+        self.assertEqual(rows[THIS_MONTH.isoformat()]["opening"], rows[CLOSED.isoformat()]["closing"])
+
     def test_two_farms_merge_frozen_and_live_figures(self):
         self._alh_closed_month()
         self._event("ALH", "UKD2", "DIED", _in_closed(20))

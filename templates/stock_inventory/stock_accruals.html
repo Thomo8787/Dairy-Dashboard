@@ -961,6 +961,12 @@
     }
 
     function lateNotes(row) {
+      const frozen = frozenFigures(row);
+      const carried = frozen ? row.opening - frozen.opening : 0;
+      // The saved Opening was off by exactly what the saved Closing was corrected by.
+      if (carried && carried === row.adjustment) {
+        return [`Opening is ${Math.abs(carried).toLocaleString("en-GB")} ${carried > 0 ? "higher" : "lower"} than the Opening saved for ${row.event_month}, because it now follows the Closing of the month before. This does not change Closing.`];
+      }
       return [carriedNote(row), unlistedNote(row)].filter(Boolean);
     }
 
