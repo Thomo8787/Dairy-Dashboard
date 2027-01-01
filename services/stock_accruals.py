@@ -11,6 +11,7 @@ import sys
 import threading
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, delete, extract, func, literal, or_, select
 from sqlalchemy.orm import Session
@@ -71,11 +72,13 @@ from services.stock_transfer_moves import (
     etag_key,
 )
 
+_UK = ZoneInfo("Europe/London")
+
 # Transfer is a Stock Accruals column only. Cattle sales keeps its own reason list.
 ACCRUAL_SALES_REASONS: tuple[str, ...] = tuple(SALES_TABLE_REASON_ORDER) + ("Transfer",)
 _ZERO_SALES = {reason: 0 for reason in ACCRUAL_SALES_REASONS}
 _BASELINE_FISCAL_YEARS = 3
-ACCRUAL_LOGIC_VERSION = "month-end-freeze-v12"
+ACCRUAL_LOGIC_VERSION = "month-end-freeze-v13"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
@@ -145,6 +148,10 @@ def _completed_months(born: dt.date, on: dt.date) -> int:
     if on.day < born.day:
         months -= 1
     return months
+
+
+def _uk_today() -> dt.date:
+    return dt.datetime.now(_UK).date()
 
 
 def _add_months(value: dt.date, months: int) -> dt.date:
@@ -867,18 +874,20 @@ def _fetch_turned_12_by_month(
     farm: str,
     month_from: dt.date,
     month_to: dt.date,
+    as_of: dt.date | None = None,
 ) -> dict[tuple[int, int], int]:
-    """Heifers who reach 12 months while still on the farm.
+    """Heifers who have reached 12 months by as_of while still on the farm.
 
     Closing uses the same age as DComp, which reads the herd on the morning
     of the 1st. A 12-month birthday on that morning has already moved her
-    into 12+ on the closing of the month before. A heifer bought already 12
-    months or older enters through Purchases. One who leaves before her
-    12-month birthday does not move bands.
+    into 12+ on the closing of the month before. She is counted there once that
+    morning has come, so a month that has ended is complete. A heifer bought
+    already 12 months or older enters through Purchases. One who leaves before
+    her 12-month birthday does not move bands.
     """
     counts: dict[tuple[int, int], int] = {}
     for _key, counted in _turned_12_animals(
-        db, farm=farm, month_from=month_from, month_to=month_to
+        db, farm=farm, month_from=month_from, month_to=month_to, as_of=as_of
     ):
         month = (counted.year, counted.month)
         counts[month] = counts.get(month, 0) + 1
@@ -891,8 +900,13 @@ def _turned_12_animals(
     farm: str,
     month_from: dt.date,
     month_to: dt.date,
+    as_of: dt.date | None = None,
 ) -> list[tuple[str, dt.date]]:
-    """Animal key and the date her band change is counted on."""
+    """Animal key and the date her band change is counted on.
+
+    as_of is today in the UK unless given. Later birthdays are left out.
+    """
+    as_of = as_of or _uk_today()
     animals: dict[str, dict[str, dt.date | None]] = {}
     born_here: set[str] = set()
 
@@ -985,6 +999,8 @@ def _turned_12_animals(
         if bdat is None or arrived is None:
             continue
         birthday = _add_months(bdat, 12)
+        if birthday > as_of:
+            continue
         # The 1st is DComp's age date for the month just closed. She is already
         # 12 months that morning, so the band change belongs to the month before.
         counted = birthday - dt.timedelta(days=1) if birthday.day == 1 else birthday
@@ -1080,7 +1096,7 @@ def _movement_totals(
         )
         turned_12 = -_sum_month_counts(
             _fetch_turned_12_by_month(
-                db, farm=farm, month_from=month_from, month_to=month_to
+                db, farm=farm, month_from=month_from, month_to=month_to, as_of=month_to
             )
         )
     elif stock_group == STOCK_GROUP_YOUNGSTOCK_12_PLUS:
@@ -1097,7 +1113,7 @@ def _movement_totals(
         )
         turned_12 = _sum_month_counts(
             _fetch_turned_12_by_month(
-                db, farm=farm, month_from=month_from, month_to=month_to
+                db, farm=farm, month_from=month_from, month_to=month_to, as_of=month_to
             )
         )
     elif stock_group == STOCK_GROUP_BEEF:
@@ -1163,7 +1179,7 @@ def _youngstock_age_inventory_count(
     db: Session, farm: str, stock_group: str, on_date: dt.date | None = None
 ) -> int:
     """Current dairy heifers split at the 12-month birthday."""
-    as_of = on_date or dt.date.today()
+    as_of = on_date or _uk_today()
     rows = db.execute(
         select(HerdInventory.bdat, HerdInventory.months_old)
         .where(HerdInventory.farm == farm)
@@ -1190,7 +1206,7 @@ def _baseline_month_for_farm(db: Session, farm: str) -> dt.date | None:
     min_event = db.scalar(select(func.min(CowEvent.event_date)).where(accrual_farm_clause(farm)))
     min_birth = db.scalar(select(func.min(HerdBirth.bdat)).where(HerdBirth.farm == farm))
     dates = [value for value in (min_event, min_birth) if value is not None]
-    today = dt.date.today()
+    today = _uk_today()
     if not dates:
         has_inventory = db.scalar(
             select(HerdInventory.id).where(HerdInventory.farm == farm).limit(1)
@@ -1202,13 +1218,13 @@ def _baseline_month_for_farm(db: Session, farm: str) -> dt.date | None:
     return max(earliest, cap)
 
 
-def ensure_stock_opening_baselines(db: Session) -> dict[str, Any]:
+def ensure_stock_opening_baselines(db: Session, today: dt.date | None = None) -> dict[str, Any]:
     """Reverse-roll current inventory through events and store that opening.
 
     Existing openings are replaced. The roll only anchors the latest closing to
     today's inventory; earlier months stay a running total and may be negative.
     """
-    today = dt.date.today()
+    today = today or _uk_today()
     created = 0
     updated = 0
     for farm in HERD_FARM_OPTIONS:
@@ -1216,7 +1232,7 @@ def ensure_stock_opening_baselines(db: Session) -> dict[str, Any]:
         if baseline_month is None:
             continue
         for stock_group in STOCK_GROUP_OPTIONS:
-            inventory = _inventory_count(db, farm, stock_group)
+            inventory = _inventory_count(db, farm, stock_group, today)
             movements = _movement_totals(
                 db,
                 farm=farm,
@@ -1264,6 +1280,7 @@ def _compute_farm_rows(
     stock_group: str,
     display_from: dt.date,
     display_to: dt.date,
+    as_of: dt.date | None = None,
 ) -> list[dict[str, Any]]:
     baseline = _get_baseline(db, farm, stock_group)
     if baseline is None:
@@ -1329,7 +1346,7 @@ def _compute_farm_rows(
         turned_12 = {
             key: -count
             for key, count in _fetch_turned_12_by_month(
-                db, farm=farm, month_from=baseline_month, month_to=calc_end
+                db, farm=farm, month_from=baseline_month, month_to=calc_end, as_of=as_of
             ).items()
         }
     elif stock_group == STOCK_GROUP_YOUNGSTOCK_12_PLUS:
@@ -1343,7 +1360,7 @@ def _compute_farm_rows(
             lact_filter="fresh_heifers",
         )
         turned_12 = _fetch_turned_12_by_month(
-            db, farm=farm, month_from=baseline_month, month_to=calc_end
+            db, farm=farm, month_from=baseline_month, month_to=calc_end, as_of=as_of
         )
     elif stock_group == STOCK_GROUP_BEEF:
         births = _fetch_beef_births_by_month(
@@ -2214,7 +2231,7 @@ def _accrual_bounds_for_farms(
     db: Session, farms: list[str], baselines: list[StockOpeningBaseline]
 ) -> tuple[dt.date, dt.date]:
     bounds_min = min(_month_start(b.month_start) for b in baselines)
-    bounds_max = dt.date.today().replace(day=1)
+    bounds_max = _uk_today().replace(day=1)
 
     latest_event = db.scalar(
         select(func.max(CowEvent.event_date)).where(CowEvent.farm.in_(farms))
@@ -2362,7 +2379,9 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
         db,
         import_day=anchor_ts.date() if anchor_ts is not None else None,
     )
-    ensure_stock_opening_baselines(db)
+    # One day for the whole rebuild, so a run over midnight cannot split the two age bands.
+    today = _uk_today()
+    ensure_stock_opening_baselines(db, today)
 
     if anchor_ts is None:
         db.execute(delete(StockAccrualSnapshot))
@@ -2376,7 +2395,7 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
         }
 
     farms = list(HERD_FARM_OPTIONS)
-    bounds_max = dt.date.today().replace(day=1)
+    bounds_max = today.replace(day=1)
     latest_event = db.scalar(select(func.max(CowEvent.event_date)))
     latest_birth = db.scalar(select(func.max(HerdBirth.bdat)))
     for candidate in (latest_event, latest_birth):
@@ -2407,6 +2426,7 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
                 stock_group=stock_group,
                 display_from=baseline_month,
                 display_to=bounds_max,
+                as_of=today,
             )
             db.execute(
                 delete(StockAccrualSnapshot).where(
@@ -2605,7 +2625,7 @@ def _farm_page_rows(
         return []
     anchor_ts = _accrual_anchor_ts(db)
     use_snapshot = anchor_ts is not None and _accrual_snapshot_has_data(db, anchor_ts)
-    display_to = dt.date.today().replace(day=1)
+    display_to = _uk_today().replace(day=1)
     latest_event = db.scalar(select(func.max(CowEvent.event_date)))
     latest_birth = db.scalar(select(func.max(HerdBirth.bdat)))
     for candidate in (latest_event, latest_birth):
