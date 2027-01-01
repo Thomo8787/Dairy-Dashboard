@@ -1882,7 +1882,8 @@ def _refreeze_farm(
             anchor_ts=anchor_ts,
             farm=farm,
             stock_group=stock_group,
-            month_from=min(freezes),
+            # The month before too, because the first frozen month opens on its Closing.
+            month_from=_month_start(min(freezes) - dt.timedelta(days=1)),
             month_to=month,
         )
         if not rows or rows[-1]["month_start"] != month.isoformat():
@@ -2006,15 +2007,16 @@ def _recount_balances(
 ) -> list[tuple[int, int]]:
     """Live Opening and Closing for each row.
 
-    The first frozen month opens on its frozen Opening. Every later month opens
-    on the live Closing before it.
+    Every month opens on the live Closing before it. A frozen month with no
+    earlier row opens on its frozen Opening.
     """
     balances: list[tuple[int, int]] = []
     carried: int | None = None
     for row in rows:
         freeze = freezes.get(dt.date.fromisoformat(row["month_start"]))
         if carried is None and freeze is None:
-            balances.append((row["opening"], row["closing"]))
+            carried = int(row["closing"])
+            balances.append((int(row["opening"]), carried))
             continue
         opening = carried if carried is not None else int(freeze.opening_count)
         carried = opening + _net_movement(row)
@@ -2038,7 +2040,9 @@ def _apply_month_end_freezes(
     the current recount, so the row adds up. frozen_closing is the Closing
     saved when the month was frozen. late_events lists the animals behind
     each difference from that freeze. Live Closing carries into the next
-    month's Opening.
+    month's Opening, and into the first frozen month too, because its saved
+    Opening was counted under the rules and files of the day it was saved.
+    The saved Opening is used only when no earlier month is shown.
     """
     months = [dt.date.fromisoformat(row["month_start"]) for row in rows]
     frozen_months = [month for month in months if month in freezes]

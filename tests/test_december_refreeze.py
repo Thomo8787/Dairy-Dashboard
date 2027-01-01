@@ -155,6 +155,26 @@ class DecemberRefreezeTests(unittest.TestCase):
         self.assertEqual(after[NOV], before[NOV])
         self.assertEqual(len(after[NOV]["late_events"]), 1)
 
+    def test_december_opens_on_the_corrected_november_not_its_saved_opening(self):
+        self._event("COF", "S0", "SOLD", dt.date(2026, 10, 5), remark="CULL")
+        november = self.db.scalars(
+            select(StockAccrualFreeze)
+            .where(StockAccrualFreeze.farm == "COF")
+            .where(StockAccrualFreeze.stock_group == "cows")
+            .where(StockAccrualFreeze.month_start == NOV)
+        ).one()
+        # Six animals were already in November's Opening when it was saved.
+        november.opening_count += 6
+        self.db.commit()
+        self._rebuild()
+
+        rows = self._rows("COF")
+        self.assertEqual(rows[NOV]["opening"], rows[dt.date(2026, 10, 1)]["closing"])
+        self.assertEqual(rows[DEC]["frozen_figures"]["opening"], rows[NOV]["closing"])
+        self.assertEqual(rows[DEC]["frozen_closing"], rows[DEC]["closing"])
+        self.assertEqual(rows[DEC]["closing"], rows[DEC]["dcomp"])
+        self.assertEqual(rows[DEC]["adjustment"], 0)
+
     def test_a_later_december_change_is_late_and_is_not_absorbed(self):
         self._rebuild()
         frozen = self._rows("COF")[DEC]["frozen_closing"]
