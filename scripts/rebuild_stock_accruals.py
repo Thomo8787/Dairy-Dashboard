@@ -34,6 +34,13 @@ def main() -> int:
         print("Dec-26 frozen again for", ", ".join(refreeze["done"]))
     if refreeze.get("failed"):
         print("Dec-26 refreeze failed, old freeze kept, for", ", ".join(refreeze["failed"]))
+    december_animals = result.get("december_animals") or {}
+    if december_animals.get("saved"):
+        print("Dec-26 DComp animals saved for", ", ".join(december_animals["saved"]))
+    if december_animals.get("skipped"):
+        print("Dec-26 DComp animals not saved for", ", ".join(december_animals["skipped"]))
+    if december_animals.get("failed"):
+        print("Dec-26 DComp animals failed for", ", ".join(december_animals["failed"]))
     return 0
 
 

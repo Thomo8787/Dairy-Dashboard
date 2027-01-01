@@ -136,6 +136,11 @@ from services.stock_accruals import (
     start_stock_accrual_update,
     stock_accrual_update_status,
 )
+from services.stock_dcomp_animals import (
+    dcomp_animals_csv,
+    load_december_copy_from_inventory_file,
+)
+from services.stock_group import normalize_stock_group
 from services.heifer_inventory import (
     build_heifer_inventory_csv,
     build_heifer_inventory_pdf,
@@ -3024,6 +3029,57 @@ def stock_api_stock_accruals_update_status():
     if error:
         return error
     return jsonify(stock_accrual_update_status())
+
+
+@app.route("/stock-inventory/api/stock-accruals/dcomp-animals.csv")
+def stock_api_dcomp_animals_csv():
+    user, error = _stock_json_user()
+    if error:
+        return error
+    farms = _selected_stock_farms()
+    closed_month = _parse_date_arg("month")
+    stock_group = normalize_stock_group(request.args.get("stock_group"))
+    if not farms or closed_month is None:
+        return jsonify({"error": "Choose a farm and a month."}), 400
+    with get_session() as session:
+        content = dcomp_animals_csv(
+            session,
+            farms=farms,
+            stock_group=stock_group,
+            closed_month=closed_month,
+        )
+    if content is None:
+        return jsonify({"error": "No saved DComp animals for that month."}), 404
+    farm_label = "-".join(farms)
+    filename = f"dcomp-animals-{farm_label}-{stock_group}-{closed_month.strftime('%Y-%m')}.csv"
+    return Response(
+        content,
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.route("/stock-inventory/api/stock-accruals/dcomp-animals/upload", methods=["POST"])
+def stock_api_dcomp_animals_upload():
+    user, error = _stock_json_user()
+    if error:
+        return error
+    upload = request.files.get("file")
+    if upload is None or not (upload.filename or "").strip():
+        return jsonify({"error": "Choose a 1 January inventory file."}), 400
+    content = upload.read()
+    if len(content) > 8 * 1024 * 1024:
+        return jsonify({"error": "That inventory file is larger than 8 MB."}), 400
+    try:
+        with get_session() as session:
+            result = load_december_copy_from_inventory_file(
+                session,
+                filename=upload.filename,
+                file_bytes=content,
+            )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(result)
 
 
 @app.route("/stock-inventory/api/heifer-inventory")
