@@ -50,19 +50,7 @@ class Turned12ByTodayTests(unittest.TestCase):
 
     def setUp(self):
         self.db = Session(get_engine())
-        for model in (
-            AppSetting,
-            CowEvent,
-            HerdBirth,
-            HerdInventory,
-            StockAccrualFreeze,
-            StockAccrualPage,
-            StockAccrualSnapshot,
-            StockDcompCount,
-            StockOpeningBaseline,
-            StockPurchaseAnimal,
-        ):
-            self.db.execute(delete(model))
+        self._clear()
         for farm in ("ALH", "SFR"):
             for name, born in BORN.items():
                 tag = f"UK{farm}{name}"
@@ -79,7 +67,25 @@ class Turned12ByTodayTests(unittest.TestCase):
         self.db.commit()
 
     def tearDown(self):
+        # Other test files share this database in one run, and not all of them clear births.
+        self._clear()
+        self.db.commit()
         self.db.close()
+
+    def _clear(self):
+        for model in (
+            AppSetting,
+            CowEvent,
+            HerdBirth,
+            HerdInventory,
+            StockAccrualFreeze,
+            StockAccrualPage,
+            StockAccrualSnapshot,
+            StockDcompCount,
+            StockOpeningBaseline,
+            StockPurchaseAnimal,
+        ):
+            self.db.execute(delete(model))
 
     def _rebuild(self, today: dt.date, farm: str = "ALH") -> dict[str, dict[str, dict]]:
         """Rebuild on that day, and return each age band's page rows by month."""
