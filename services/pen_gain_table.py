@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from services.cows_in_milk import MOVE_REMARK, pen_number
 from services.database import CowEvent, HerdBirth, HerdInventory
+from services.event_farms import event_farm, moved_animals_too
 from services.events_common import (
     _animal_identifier,
     _coerce_date,
@@ -76,6 +77,7 @@ class _Weight:
     day: dt.date
     kg: float
     event_id: int
+    farm: str
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,7 @@ def build_pen_gain_table(
     selected = normalize_farms(farms)
     if not selected:
         return []
+    # A calf's pens and birth can be on the other half of the ALH and BNK file.
     births = _births(db, selected)
     inventory = _inventory_pens(db, selected)
     moves, weights, cases, deaths, fallback_born = _events(db, selected)
@@ -124,7 +127,7 @@ def build_pen_gain_table(
         current = inventory.get(key)
         if birth_kg is not None:
             later = _latest_weight(weights.get(key, []), born)
-            if later is not None:
+            if later is not None and later.farm in selected:
                 pen = _listed_pen(_pen_on(ordered, current, later.day))
                 if pen is not None:
                     gain_rows.setdefault(pen, []).append(
@@ -324,7 +327,7 @@ def _births(
             HerdBirth.bdat,
             HerdBirth.birth_weight_kg,
         )
-        .where(HerdBirth.farm.in_(farms))
+        .where(moved_animals_too(db, HerdBirth, farms))
         .where(HerdBirth.bdat.isnot(None))
         .order_by(HerdBirth.id)
     ).all()
@@ -342,7 +345,7 @@ def _inventory_pens(db: Session, farms: list[str]) -> dict[tuple[str, str], int]
     """Current pen, used only when the calf has no MOVE line."""
     rows = db.execute(
         select(HerdInventory.farm, HerdInventory.cow_id, HerdInventory.etag, HerdInventory.pen)
-        .where(HerdInventory.farm.in_(farms))
+        .where(moved_animals_too(db, HerdInventory, farms))
         .order_by(HerdInventory.id)
     ).all()
     found: dict[tuple[str, str], int] = {}
@@ -376,10 +379,11 @@ def _events(
             CowEvent.dest,
             CowEvent.bdat,
             CowEvent.id,
+            event_farm(db),
         )
         .where(CowEvent.event.in_(_EVENT_NAMES))
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(farms))
+        .where(moved_animals_too(db, CowEvent, farms))
         # Pens 100–136 are calves. Lactation 2 and above is a cow. Those
         # moves are not on this table, and loading every one of them on the
         # only web worker is enough for Render to return 502.
@@ -391,7 +395,7 @@ def _events(
     cases: dict[tuple[str, str], list[_Case]] = {}
     deaths: dict[tuple[str, str], list[_Death]] = {}
     fallback_born: dict[tuple[str, str], dt.date] = {}
-    for farm, cow_id, etag, event, event_date, remark, dest, bdat, event_id in rows:
+    for farm, cow_id, etag, event, event_date, remark, dest, bdat, event_id, on_farm in rows:
         key = _animal_key(farm, cow_id, etag)
         day = _coerce_date(event_date)
         if key is None or not isinstance(day, dt.date):
@@ -412,7 +416,9 @@ def _events(
             kg = _weight_kg(remark)
             if kg is None:
                 continue
-            weights.setdefault(key, []).append(_Weight(day=day, kg=kg, event_id=int(event_id)))
+            weights.setdefault(key, []).append(_Weight(day=day, kg=kg, event_id=int(event_id), farm=on_farm))
+            continue
+        if on_farm not in farms:
             continue
         if name == "DIED":
             deaths.setdefault(key, []).append(_Death(day=day, remark=remark, dest=dest))

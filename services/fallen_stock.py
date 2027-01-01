@@ -10,10 +10,11 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import Row, and_, func, select
 from sqlalchemy.orm import Session
 
 from services.database import CowEvent, FallenStockCheck
+from services.event_farms import event_farm, event_farm_in, farms_sharing_file
 from services.events_common import ofs_sales_clause
 from services.farms import HERD_FARM_OPTIONS
 
@@ -50,10 +51,11 @@ def _animal_key(cow_id: str, etag: str) -> str:
 
 
 def _row_key(farm: str, cow_id: str, etag: str, event_date: dt.date) -> tuple[str, str, str, dt.date]:
-    return (farm, cow_id, etag, event_date)
+    """One death. ALH and BNK share a key, so a tick survives a BNAME change."""
+    return ("ALH" if farm == "BNK" else farm, cow_id, etag, event_date)
 
 
-def _event_row(event: CowEvent, checked_on: dt.date | None) -> dict[str, Any]:
+def _event_row(event: Row, checked_on: dt.date | None) -> dict[str, Any]:
     cow_id = _normalize(event.cow_id)
     etag = _normalize(event.etag)
     event_date = event.event_date
@@ -69,7 +71,7 @@ def _event_row(event: CowEvent, checked_on: dt.date | None) -> dict[str, Any]:
     }
 
 
-def _check_row(check: FallenStockCheck, event: CowEvent | None) -> dict[str, Any]:
+def _check_row(check: FallenStockCheck, event: Row | None) -> dict[str, Any]:
     if event is not None:
         return _event_row(event, check.checked_on)
     return {
@@ -84,9 +86,9 @@ def _check_row(check: FallenStockCheck, event: CowEvent | None) -> dict[str, Any
     }
 
 
-def _deduped_deaths(events: list[CowEvent]) -> list[CowEvent]:
+def _deduped_deaths(events: list[Row]) -> list[Row]:
     """One row per farm, animal, and death date. Keep the latest stored event."""
-    chosen: dict[tuple[str, str, dt.date], CowEvent] = {}
+    chosen: dict[tuple[str, str, dt.date], Row] = {}
     for event in events:
         if event.event_date is None:
             continue
@@ -97,11 +99,21 @@ def _deduped_deaths(events: list[CowEvent]) -> list[CowEvent]:
     return list(chosen.values())
 
 
-def _load_deaths(db: Session, farms: list[str]) -> list[CowEvent]:
+def _load_deaths(db: Session, farms: list[str]) -> list[Row]:
+    """On-farm deaths, each with the farm the animal was on that day."""
     if not farms:
         return []
-    events = db.scalars(
-        select(CowEvent).where(_on_farm_death_clause(), CowEvent.farm.in_(farms))
+    events = db.execute(
+        select(
+            CowEvent.id,
+            event_farm(db).label("farm"),
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event_date,
+            CowEvent.bdat,
+            CowEvent.dest,
+            CowEvent.remark,
+        ).where(_on_farm_death_clause(), event_farm_in(db, farms))
     ).all()
     return _deduped_deaths(list(events))
 
@@ -124,8 +136,9 @@ def list_fallen_stock(
 ) -> dict[str, Any]:
     selected = _farms(farms)
     view = "archived" if status == "archived" else "active"
-    deaths = _load_deaths(db, selected)
-    checks = _load_checks(db, selected)
+    both = farms_sharing_file(selected)
+    deaths = _load_deaths(db, both)
+    checks = _load_checks(db, both)
     death_by_key = {
         _row_key(event.farm, _normalize(event.cow_id), _normalize(event.etag), event.event_date): event
         for event in deaths
@@ -137,12 +150,13 @@ def list_fallen_stock(
             _check_row(check, death_by_key.get(key))
             for key, check in checks.items()
         ]
+        rows = [row for row in rows if row["farm"] in selected]
         rows.sort(key=lambda row: (row["checked_on"] or "", row["event_date"]), reverse=True)
     else:
         rows = [
             _event_row(event, None)
             for key, event in death_by_key.items()
-            if key not in checks
+            if key not in checks and event.farm in selected
         ]
         rows.sort(key=lambda row: (row["event_date"], row["cow_id"], row["etag"]), reverse=True)
 
@@ -185,7 +199,7 @@ def check_off_fallen_stock(
         event = db.scalars(
             select(CowEvent).where(
                 _on_farm_death_clause(),
-                CowEvent.farm == farm,
+                event_farm_in(db, [farm]),
                 CowEvent.event_date == event_date,
                 func.trim(func.coalesce(CowEvent.cow_id, "")) == cow_id,
                 func.trim(func.coalesce(CowEvent.etag, "")) == etag,
@@ -195,7 +209,7 @@ def check_off_fallen_stock(
             continue
         existing = db.scalars(
             select(FallenStockCheck).where(
-                FallenStockCheck.farm == farm,
+                FallenStockCheck.farm.in_(farms_sharing_file([farm])),
                 FallenStockCheck.cow_id == cow_id,
                 FallenStockCheck.etag == etag,
                 FallenStockCheck.event_date == event_date,
@@ -231,7 +245,7 @@ def unarchive_fallen_stock(
         farm, cow_id, etag, event_date = parsed
         existing = db.scalars(
             select(FallenStockCheck).where(
-                FallenStockCheck.farm == farm,
+                FallenStockCheck.farm.in_(farms_sharing_file([farm])),
                 FallenStockCheck.cow_id == cow_id,
                 FallenStockCheck.etag == etag,
                 FallenStockCheck.event_date == event_date,

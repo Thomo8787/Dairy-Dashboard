@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from services.database import CowEvent
+from services.event_farms import event_farm, event_farm_in
 from services.farms import HERD_FARM_OPTIONS
 from services.events_common import normalize_farms
 from services.herd_import_utils import BEEF_CBREED_MIN
@@ -198,18 +199,17 @@ def build_stp_report(
     if birth_to is not None:
         query = query.where(CowEvent.bdat <= birth_to)
     if selected_farms:
-        query = query.where(CowEvent.farm.in_(selected_farms))
+        query = query.where(event_farm_in(db, selected_farms))
 
-    rows = list(db.scalars(query).all())
+    rows = db.execute(query.add_columns(event_farm(db))).all()
 
     by_farm: dict[str, dict[str, int]] = {
         farm: _empty_counts() for farm in HERD_FARM_OPTIONS
     }
     total = _empty_counts()
 
-    for row in rows:
-        farm = row.farm if row.farm in HERD_FARM_OPTIONS else None
-        if farm is None:
+    for row, farm in rows:
+        if farm not in HERD_FARM_OPTIONS:
             continue
         breed = classify_stp_breed(row.cbrd)
         if breed not in selected_breeds:

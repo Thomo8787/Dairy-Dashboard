@@ -25,6 +25,7 @@ from services.cattle_sales import (
     cattle_sales_exit_event_clause,
 )
 from services.database import CattleSaleLine, CowEvent
+from services.event_farms import EventFarmHistory
 from services.farms import HERD_FARM_OPTIONS
 from services.market_drayton_pdf import looks_like_market_drayton_pdf, parse_market_drayton_pdf
 from services.mold_pdf import looks_like_mold_pdf, parse_mold_pdf
@@ -193,7 +194,7 @@ def _farm_for_etag(
         best = fallback
     if best is None:
         return None
-    farm = (best.farm or "").strip().upper()
+    farm = (EventFarmHistory.load(db).for_event(best) or "").strip().upper()
     return farm if farm in HERD_FARM_OPTIONS else None
 
 

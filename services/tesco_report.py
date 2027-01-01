@@ -16,11 +16,18 @@ import datetime as dt
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from services.cows_in_milk import _animal_key, _as_date, _transfer_event, load_transfer_dates
-from services.database import CowEvent, HerdBirth, HerdInventory, StockPurchaseAnimal
+from services.database import (
+    CowEvent,
+    HerdBirth,
+    HerdInventory,
+    StockBnameTransfer,
+    StockPurchaseAnimal,
+)
+from services.event_farms import event_farm, event_farm_in
 from services.events_common import (
     OFS_DEST_PREFIXES,
     SALES_DAIRY_REMARKS,
@@ -214,8 +221,16 @@ def _add(counts: dict[dt.date, int], month: dt.date, seen: set[tuple[Any, ...]],
     counts[month] += 1
 
 
-def _load_events(db: Session, farm: str) -> list[CowEvent]:
-    return list(db.scalars(select(CowEvent).where(CowEvent.farm == farm)).all())
+def _load_events(db: Session, farm: str) -> tuple[list[CowEvent], list[CowEvent]]:
+    """Events that happened on this farm, then every event its animals have.
+
+    They differ only for an animal who changed between ALH and BNK. Monthly
+    figures count the first list. The second works out which animals were here.
+    """
+    rows = db.execute(
+        select(CowEvent, event_farm(db)).where(or_(CowEvent.farm == farm, event_farm_in(db, [farm])))
+    ).all()
+    return [row for row, on_farm in rows if on_farm == farm], [row for row, _on_farm in rows]
 
 
 def _commercial_animals(db: Session, farm: str, events: list[CowEvent], transfers: Any) -> set[tuple[dt.date, str]]:
@@ -429,6 +444,24 @@ def _fill_from_events(
             animal["entry"] = day
 
 
+def _apply_bname_changes(db: Session, animals: dict[str, dict[str, Any]], farm: str) -> None:
+    """An animal who came from or went to the other half of the ALH file."""
+    rows = db.scalars(
+        select(StockBnameTransfer)
+        .where(or_(StockBnameTransfer.from_farm == farm, StockBnameTransfer.to_farm == farm))
+        .order_by(StockBnameTransfer.transfer_date, StockBnameTransfer.id)
+    ).all()
+    for row in rows:
+        animal = animals.get(_identity(row.cow_id, row.etag) or "")
+        if animal is None:
+            continue
+        if row.to_farm == farm:
+            animal["born_here"] = False
+            animal["entry"] = row.transfer_date
+        elif animal["left"] is None or row.transfer_date < animal["left"]:
+            animal["left"] = row.transfer_date
+
+
 def _replacement_start(animal: dict[str, Any]) -> dt.date | None:
     born = animal["bdat"]
     entry = animal["entry"]
@@ -482,6 +515,7 @@ def _replacement_counts(
     over = _zero(months)
     animals = _animals(db, farm)
     _fill_from_events(animals, events, transfers, farm)
+    _apply_bname_changes(db, animals, farm)
     facts, _pens, _bulls = _calf_context(db, [farm], today)
     for animal in animals.values():
         if not _is_dairy_replacement(farm, animal, facts):
@@ -512,6 +546,7 @@ def _measure_counts(
     months: list[dt.date],
     transfers: Any,
     today: dt.date,
+    animal_events: list[CowEvent],
 ) -> dict[str, dict[dt.date, int]]:
     counts = {key: _zero(months) for _label, key, blank in ROW_SPECS if not blank}
     seen: dict[str, set[tuple[Any, ...]]] = defaultdict(set)
@@ -596,7 +631,7 @@ def _measure_counts(
         if month in counts["stillborn"]:
             counts["stillborn"][month] += count
 
-    under, over = _replacement_counts(db, farm, events, months, transfers, today)
+    under, over = _replacement_counts(db, farm, animal_events, months, transfers, today)
     counts["replacements_under_6"] = under
     counts["replacements_over_6"] = over
     return counts
@@ -626,7 +661,7 @@ def build_tesco_report(
     if farm not in TESCO_FARMS:
         raise ValueError("Tesco is reported for BNK, SFR, and PRK.")
     today = today or dt.date.today()
-    events = _load_events(db, farm)
+    events, animal_events = _load_events(db, farm)
     birth_days = [
         day
         for day in db.scalars(select(HerdBirth.bdat).where(HerdBirth.farm == farm, HerdBirth.bdat.isnot(None))).all()
@@ -645,7 +680,7 @@ def build_tesco_report(
     months = _iter_months(selected_from, selected_to)
     shown_months = list(reversed(months))
     transfers = load_transfer_dates(db)
-    values = _measure_counts(db, farm, events, months, transfers, today)
+    values = _measure_counts(db, farm, events, months, transfers, today, animal_events)
 
     rows = []
     for label, key, blank in ROW_SPECS:

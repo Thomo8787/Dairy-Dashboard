@@ -9,7 +9,20 @@ from typing import Any
 from sqlalchemy import Date, String, and_, bindparam, case, cast, func, literal, or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
-from services.database import BreedingSireClassification, CowEvent, HerdBirth, HerdInventory
+from services.database import (
+    BreedingSireClassification,
+    CowEvent,
+    HerdBirth,
+    HerdInventory,
+    StockBnameTransfer,
+)
+from services.event_farms import (
+    EventFarmHistory,
+    event_farm,
+    event_farm_in,
+    farms_sharing_file,
+    moved_animals_too,
+)
 from services.farms import HERD_FARM_OPTIONS
 from services.breeding_sires import classify_semen_type, load_sire_overrides, normalize_sire_code
 from services.conception_matches import load_matches
@@ -582,7 +595,7 @@ def _get_fiscal_year_options(
         select(CowEvent.fiscal_year)
         .where(CowEvent.event.in_(list(event_types)))
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.fiscal_year.isnot(None))
         .distinct()
         .order_by(CowEvent.fiscal_year.desc())
@@ -620,19 +633,19 @@ def _build_sales_table_rows(
         select(
             CowEvent.month_label,
             reason_expr.label("reason"),
-            CowEvent.farm,
+            event_farm(db),
             func.count(),
         )
         .where(sales_classified_event_clause())
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
     counts_query = _apply_parity_groups(counts_query, selected_parity_groups, split_beef=True)
     counts_query = _apply_fiscal_year(counts_query, fiscal_year)
     counts = db.execute(
-        counts_query.group_by(CowEvent.month_label, reason_expr, CowEvent.farm).order_by(
+        counts_query.group_by(CowEvent.month_label, reason_expr, "event_farm").order_by(
             func.min(CowEvent.sort_key), reason_expr
         )
     ).all()
@@ -688,7 +701,7 @@ def _get_date_bounds(
         )
         .where(CowEvent.event.in_(list(event_types)))
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
     ).one()
     min_date = row[0]
     max_date = row[1]
@@ -750,13 +763,17 @@ def _disease_event_date(record: dict[str, Any]) -> dt.date | None:
 def filter_disease_episode_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop repeat disease rows within each disease-specific episode gap for one animal.
 
+    ``file_farm``, when a record has it, is the farm on the herd file and
+    follows one animal across a move between ALH and BNK. ``farm`` is where
+    that row is counted.
+
     SCOUR and SCOURS share that gap, so a treatment of either code inside 7
     days is the same scours episode. The row keeps the code that was recorded.
     """
     sorted_records = sorted(
         records,
         key=lambda record: (
-            record.get("farm") or "",
+            record.get("file_farm") or record.get("farm") or "",
             _animal_identifier(record.get("cow_id"), record.get("etag")) or "",
             disease_episode_code(record.get("event")),
             _disease_event_date(record) or dt.date.min,
@@ -766,7 +783,7 @@ def filter_disease_episode_records(records: list[dict[str, Any]]) -> list[dict[s
     kept: list[dict[str, Any]] = []
     for record in sorted_records:
         event_date = _disease_event_date(record)
-        farm = record.get("farm")
+        farm = record.get("file_farm") or record.get("farm")
         event = disease_episode_code(record.get("event"))
         if event_date is None or not farm or not event:
             continue
@@ -844,6 +861,11 @@ def _fetch_disease_event_records(
     fiscal_year: int | None,
     selected_stock_groups: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    """Disease rows for the selected farms.
+
+    ALH and BNK are both read when either is selected, so an episode that
+    spans a move is still one episode. The caller keeps the selected farms.
+    """
     db_event_types = disease_db_event_types(event_types)
     include_gut_upset = GUT_UPSET_EVENT in db_event_types
     if include_gut_upset:
@@ -866,7 +888,7 @@ def _fetch_disease_event_records(
     else:
         event_clause = None
     if include_gut_upset:
-        gut_clause = gut_upset_event_clause(selected_farms)
+        gut_clause = gut_upset_event_clause(farms_sharing_file(selected_farms))
         event_clause = gut_clause if event_clause is None else or_(event_clause, gut_clause)
     events_query = (
         select(
@@ -882,10 +904,11 @@ def _fetch_disease_event_records(
             CowEvent.remark,
             CowEvent.cbrd,
             CowEvent.gndr,
+            event_farm(db),
         )
         .where(event_clause)
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(moved_animals_too(db, CowEvent, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
@@ -922,7 +945,8 @@ def _fetch_disease_event_records(
                 "fdat": row[4],
                 "bdat": bdat,
                 "lact": lact,
-                "farm": row[7],
+                "farm": row[12],
+                "file_farm": row[7],
                 "month_label": row[8],
                 "remark": remark,
                 "cbrd": row[10],
@@ -1057,10 +1081,10 @@ def _fetch_cow_cohort_rows(
     selected_farms: list[str],
 ) -> list[tuple[str, str | None, str | None, dt.date]]:
     fresh_rows = db.execute(
-        select(CowEvent.farm, CowEvent.cow_id, CowEvent.etag, CowEvent.fdat)
+        select(event_farm(db), CowEvent.cow_id, CowEvent.etag, CowEvent.fdat)
         .where(CowEvent.event == "FRESH")
         .where(CowEvent.fdat.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
     ).all()
     if fresh_rows:
         return [(str(r[0]), r[1], r[2], r[3]) for r in fresh_rows]
@@ -1090,13 +1114,13 @@ def _fetch_youngstock_cohort_rows(
     has_births = db.scalar(
         select(HerdBirth.id)
         .where(HerdBirth.bdat.isnot(None))
-        .where(HerdBirth.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms, HerdBirth))
         .limit(1)
     )
     birth_query = (
-        select(HerdBirth.farm, HerdBirth.cow_id, HerdBirth.etag, HerdBirth.bdat)
+        select(event_farm(db, HerdBirth), HerdBirth.cow_id, HerdBirth.etag, HerdBirth.bdat)
         .where(HerdBirth.bdat.isnot(None))
-        .where(HerdBirth.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms, HerdBirth))
     )
     if born_from is not None:
         birth_query = birth_query.where(HerdBirth.bdat >= born_from)
@@ -1148,6 +1172,11 @@ def _build_disease_incidence(
     effective_to: dt.date,
     use_age: bool,
 ) -> dict[str, Any]:
+    """Share of each month's calvings or births that had a case.
+
+    A case is set against the farm she calved or was born on, so an animal who
+    moves between ALH and BNK afterwards stays with the group it is divided by.
+    """
     x_axis_label = "Birth month" if use_age else "Calving month"
     cohort_label = "Births" if use_age else "Calvings"
     if use_age:
@@ -1161,10 +1190,16 @@ def _build_disease_incidence(
         cohort_rows = _fetch_cow_cohort_rows(db, selected_farms)
 
     denominators = _build_cohort_denominators(cohort_rows, selected_farms)
+    history = EventFarmHistory.load(db)
     affected: dict[str, dict[str, set[str]]] = {}
     for record in filtered_records:
-        farm = record.get("farm")
         cohort_date = _cohort_date_for_record(record, use_age=use_age)
+        farm = history.farm_on(
+            record.get("etag"),
+            cohort_date,
+            record.get("file_farm"),
+            row_day=_coerce_date(record.get("event_date")),
+        )
         animal = _animal_identifier(record.get("cow_id"), record.get("etag"))
         if not farm or cohort_date is None or animal is None:
             continue
@@ -1343,7 +1378,7 @@ def _build_deaths_pivot(
     query = (
         select(
             CowEvent.month_label,
-            CowEvent.farm,
+            event_farm(db),
             CowEvent.lact,
             CowEvent.remark,
             CowEvent.event_date,
@@ -1352,10 +1387,11 @@ def _build_deaths_pivot(
             CowEvent.etag,
             CowEvent.cbrd,
             CowEvent.gndr,
+            CowEvent.farm,
         )
         .where(death_report_event_clause())
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
@@ -1365,10 +1401,24 @@ def _build_deaths_pivot(
     if lact_clause is not None:
         query = query.where(lact_clause)
     rows = db.execute(query).all()
-    facts = _facts_for_health_stock(db, selected_farms, selected_stock_groups)
+    facts = _facts_for_health_stock(
+        db, farms_sharing_file(selected_farms), selected_stock_groups
+    )
 
     pivot: dict[str, dict[str, int]] = {}
-    for month_label, farm, lact, remark, event_date, bdat, cow_id, etag, cbrd, gndr in rows:
+    for (
+        month_label,
+        farm,
+        lact,
+        remark,
+        event_date,
+        bdat,
+        cow_id,
+        etag,
+        cbrd,
+        gndr,
+        file_farm,
+    ) in rows:
         if not month_label or farm not in selected_farms:
             continue
         if lact == 0 and _exclude_youngstock_death(remark, event_date, bdat):
@@ -1380,7 +1430,7 @@ def _build_deaths_pivot(
             on=event_date,
             cbrd=cbrd,
             gndr=gndr,
-            farm=farm,
+            farm=file_farm,
             cow_id=cow_id,
             etag=etag,
             facts=facts,
@@ -1409,11 +1459,11 @@ def _build_standard_event_pivot(
     counts_query = (
         select(
             CowEvent.month_label,
-            CowEvent.farm,
+            event_farm(db),
             func.count(),
         )
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
@@ -1427,7 +1477,7 @@ def _build_standard_event_pivot(
     )
     counts_query = _apply_fiscal_year(counts_query, fiscal_year)
     counts = db.execute(
-        counts_query.group_by(CowEvent.month_label, CowEvent.farm).order_by(
+        counts_query.group_by(CowEvent.month_label, "event_farm").order_by(
             func.min(CowEvent.sort_key)
         )
     ).all()
@@ -1470,7 +1520,9 @@ def _build_disease_episode_bundle(
     # in a stock group. The age or DIM box narrows that group afterwards.
     kept_records = filter_disease_episode_records(raw_records)
     if selected_stock_groups:
-        facts = _facts_for_health_stock(db, selected_farms, selected_stock_groups)
+        facts = _facts_for_health_stock(
+            db, farms_sharing_file(selected_farms), selected_stock_groups
+        )
         kept_records = [
             record
             for record in kept_records
@@ -1481,17 +1533,19 @@ def _build_disease_episode_bundle(
                 on=record.get("event_date"),
                 cbrd=record.get("cbrd"),
                 gndr=record.get("gndr"),
-                farm=record.get("farm"),
+                farm=record.get("file_farm"),
                 cow_id=record.get("cow_id"),
                 etag=record.get("etag"),
                 facts=facts,
             )
         ]
     use_age = report_uses_age_axis(selected_parity_groups, selected_stock_groups)
-    y_bounds = _disease_y_bounds(kept_records, use_age=use_age)
-    filtered_records = _apply_y_range_filter(
-        kept_records, y_min, y_max, use_age=use_age
+    chosen = set(selected_farms)
+    y_bounds = _disease_y_bounds(
+        [record for record in kept_records if record.get("farm") in chosen], use_age=use_age
     )
+    in_range = _apply_y_range_filter(kept_records, y_min, y_max, use_age=use_age)
+    filtered_records = [record for record in in_range if record.get("farm") in chosen]
     pivot = _episode_pivot_from_records(filtered_records, selected_farms)
     scatter = _build_disease_scatter(
         filtered_records,
@@ -1500,7 +1554,7 @@ def _build_disease_episode_bundle(
     )
     incidence = _build_disease_incidence(
         db,
-        filtered_records=filtered_records,
+        filtered_records=in_range,
         selected_farms=selected_farms,
         effective_from=effective_from,
         effective_to=effective_to,
@@ -1583,7 +1637,7 @@ def _fetch_breeding_counts(
     query = (
         select(
             CowEvent.month_label,
-            CowEvent.farm,
+            event_farm(db),
             semen_type,
             stock_group,
             func.count(),
@@ -1597,10 +1651,10 @@ def _fetch_breeding_counts(
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.month_label.isnot(None))
         .where(CowEvent.month_label != "")
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
-        .group_by(CowEvent.month_label, CowEvent.farm, semen_type, stock_group)
+        .group_by(CowEvent.month_label, "event_farm", semen_type, stock_group)
     )
     query = _apply_parity_groups(query, selected_parity_groups)
     query = _apply_fiscal_year(query, fiscal_year)
@@ -1695,7 +1749,7 @@ def _list_available_lame_protocols(
         select(CowEvent.protocols, func.count())
         .where(CowEvent.event == "LAME")
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
@@ -1725,18 +1779,18 @@ def _build_lame_month_pivot(
     query = (
         select(
             CowEvent.month_label,
-            CowEvent.farm,
+            event_farm(db),
             func.count(),
         )
         .where(CowEvent.event == "LAME")
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
     query = _apply_fiscal_year(query, fiscal_year)
     query = _apply_lame_protocol_filter(query, selected_protocols)
-    counts = db.execute(query.group_by(CowEvent.month_label, CowEvent.farm)).all()
+    counts = db.execute(query.group_by(CowEvent.month_label, "event_farm")).all()
 
     pivot: dict[str, dict[str, int]] = {}
     for month_label, farm, count in counts:
@@ -1799,18 +1853,18 @@ def _build_lame_protocol_rows(
     query = (
         select(
             CowEvent.protocols,
-            CowEvent.farm,
+            event_farm(db),
             func.count(),
         )
         .where(CowEvent.event == "LAME")
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
     query = _apply_fiscal_year(query, fiscal_year)
     query = _apply_lame_protocol_filter(query, selected_protocols)
-    rows = db.execute(query.group_by(CowEvent.protocols, CowEvent.farm)).all()
+    rows = db.execute(query.group_by(CowEvent.protocols, "event_farm")).all()
 
     pivot: dict[str, dict[str, int]] = {}
     for protocols, farm, count in rows:
@@ -1839,12 +1893,12 @@ def _build_lame_dim_rows(
     query = (
         select(
             CowEvent.dim,
-            CowEvent.farm,
+            event_farm(db),
         )
         .where(CowEvent.event == "LAME")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.dim.isnot(None))
-        .where(CowEvent.farm.in_(selected_farms))
+        .where(event_farm_in(db, selected_farms))
         .where(CowEvent.event_date >= effective_from)
         .where(CowEvent.event_date <= effective_to)
     )
@@ -2462,6 +2516,14 @@ def _remember_earliest_service(
         earliest[key] = (event_day, dim)
 
 
+def _on_service_farm(earliest: dict[tuple, tuple], service_farms: dict[tuple, str]) -> dict[tuple, tuple]:
+    """Put each cow's first service on the farm she was on that day."""
+    return {
+        (service_farms[(key, found[0])], key[:2], key[2]): found
+        for key, found in earliest.items()
+    }
+
+
 def _mean_rounded_dim(earliest: dict[tuple, tuple], farms: list[str]) -> dict[str, int | None]:
     buckets: dict[str, list[float]] = {code: [] for code in farms}
     for (farm, _animal, _lact), (_event_day, dim) in earliest.items():
@@ -2938,7 +3000,7 @@ def _last_main_pd_day(
         select(CowEvent.event_date, func.count())
         .where(CowEvent.event.in_(_PD_EVENTS))
         .where(CowEvent.event_date.isnot(None))
-        .where(CowEvent.farm.in_(farms))
+        .where(event_farm_in(db, farms))
         .group_by(CowEvent.event_date)
     )
     if lact_eq is not None:
@@ -3194,7 +3256,13 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
     before each farm's last main PD session so pregnancy checks have time to
     land. The top figure is the last 30 eligible days; the bottom is the 90
     days before that. Days open uses the last 30 against the last 120.
+
+    A lactation is followed by the farm on the herd file. Each figure then
+    goes to the farm she was on that day: the service for conception rate,
+    the pregnancy check for days open, and day 100 or day 200 itself.
     """
+    history = EventFarmHistory.load(db)
+    file_farms = farms_sharing_file(farms)
     start_30 = today - dt.timedelta(days=30)
     start_120 = today - dt.timedelta(days=120)
     conception_windows = {
@@ -3231,6 +3299,7 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
     }
     grouped: dict[tuple[str, str, int], list[tuple[dt.date, str]]] = {}
     fresh_dates: dict[tuple[str, str, int], dt.date] = {}
+    tags: dict[tuple[str, str, int], str] = {}
     event_rows = _fertility_events(
         db,
         (
@@ -3242,17 +3311,19 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
             CowEvent.event_date,
             CowEvent.fdat,
         ),
-        farms=farms,
+        farms=file_farms,
         floor=_fertility_event_floor(min(window[2] for window in conception_windows.values())),
         cows=True,
     )
     for farm, cow_id, etag, lact, event, event_date, fdat in event_rows:
         animal = _animal_identifier(cow_id, etag)
         day = _coerce_date(event_date)
-        if farm not in result or animal is None or lact is None or not isinstance(day, dt.date):
+        if farm not in file_farms or animal is None or lact is None or not isinstance(day, dt.date):
             continue
         key = (farm, animal, int(lact))
         grouped.setdefault(key, []).append((day, event))
+        if etag:
+            tags.setdefault(key, etag)
         birth_fresh = _coerce_date(fdat)
         if isinstance(birth_fresh, dt.date):
             fresh_dates.setdefault(key, birth_fresh)
@@ -3268,22 +3339,25 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
         )
         .where(HerdInventory.rc.in_(_PREGNANT_RC))
         .where(HerdInventory.lact >= 1)
-        .where(HerdInventory.farm.in_(farms))
+        .where(HerdInventory.farm.in_(file_farms))
     ).all()
     pregnant: dict[tuple[str, str, int], float | None] = {}
     for farm, cow_id, etag, lact, dcc, fdat in pregnant_rows:
         animal = _animal_identifier(cow_id, etag)
-        if farm not in result or animal is None or lact is None:
+        if farm not in file_farms or animal is None or lact is None:
             continue
         key = (farm, animal, int(lact))
         pregnant[key] = dcc
+        if etag:
+            tags.setdefault(key, etag)
         birth_fresh = _coerce_date(fdat)
         if isinstance(birth_fresh, dt.date):
             fresh_dates.setdefault(key, birth_fresh)
 
     keys = set(grouped) | set(pregnant)
-    for farm, animal, lact in keys:
-        key = (farm, animal, lact)
+    for key in keys:
+        file_farm = key[0]
+        etag = tags.get(key)
         # Prefer a real FRESH event; otherwise use fdat (common after a
         # move when the calving was recorded on another farm).
         # require_fresh=False still matches DairyComp when both are missing.
@@ -3295,13 +3369,16 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
             conceptions,
             services,
             today=today,
-            dcc=pregnant.get((farm, animal, lact)),
+            dcc=pregnant.get(key),
         )
-        bucket = result[farm]
-        recent_start, cut_off, prior_start, _last_pd = conception_windows[farm]
         seen_services: set[dt.date] = set()
         conceived = {service for service, _confirmed, _ended in conceptions}
         for service in services:
+            farm = history.farm_on(etag, service, file_farm)
+            if farm not in result:
+                continue
+            bucket = result[farm]
+            recent_start, cut_off, prior_start, _last_pd = conception_windows[farm]
             if service in seen_services or service > cut_off or service < prior_start:
                 continue
             seen_services.add(service)
@@ -3314,53 +3391,38 @@ def _build_fertility_outcomes(db: Session, farms: list[str], today: dt.date) -> 
                 bucket["conception_total_prior"] += 1
                 if success:
                     bucket["conception_success_prior"] += 1
-        if fresh is not None:
-            def latest_days_open(start: dt.date) -> int | None:
-                latest: dt.date | None = None
-                value: int | None = None
-                for service, confirmed, _ended in conceptions:
-                    days_open = (service - fresh).days
-                    if confirmed < start or confirmed > today or days_open < 0:
-                        continue
-                    if latest is None or confirmed > latest:
-                        latest = confirmed
-                        value = days_open
-                return value
+        if fresh is None:
+            continue
+        for start, window in ((start_120, "days_open_120"), (start_30, "days_open_30")):
+            latest: dt.date | None = None
+            value: int | None = None
+            for service, confirmed, _ended in conceptions:
+                days_open = (service - fresh).days
+                if confirmed < start or confirmed > today or days_open < 0:
+                    continue
+                if latest is None or confirmed > latest:
+                    latest = confirmed
+                    value = days_open
+            farm = history.farm_on(etag, latest, file_farm, row_day=fresh)
+            if value is not None and farm in result:
+                result[farm][window].append(value)
 
-            days_120 = latest_days_open(start_120)
-            days_30 = latest_days_open(start_30)
-            if days_120 is not None:
-                bucket["days_open_120"].append(days_120)
-            if days_30 is not None:
-                bucket["days_open_30"].append(days_30)
-
-            # 100-day in calf uses the same PD lag window as conception rate.
-            day_100 = fresh + dt.timedelta(days=100)
-            if (
-                prior_start <= day_100 <= cut_off
-                and (exit_day is None or exit_day >= day_100)
-            ):
-                hit = 1 if _in_calf_on(conceptions, day_100) else 0
-                if day_100 >= recent_start:
-                    bucket["in_calf_100_total_30"] += 1
-                    bucket["in_calf_100_success_30"] += hit
-                else:
-                    bucket["in_calf_100_total_prior"] += 1
-                    bucket["in_calf_100_success_prior"] += hit
-
-            # 200-day not in calf uses the same PD lag window as conception rate.
-            day_200 = fresh + dt.timedelta(days=200)
-            if (
-                prior_start <= day_200 <= cut_off
-                and (exit_day is None or exit_day >= day_200)
-            ):
-                hit = 0 if _in_calf_on(conceptions, day_200) else 1
-                if day_200 >= recent_start:
-                    bucket["empty_200_total_30"] += 1
-                    bucket["empty_200_30"] += hit
-                else:
-                    bucket["empty_200_total_prior"] += 1
-                    bucket["empty_200_prior"] += hit
+        # Both use the same PD lag window as conception rate.
+        for days, wants_in_calf, total_key, hit_key in (
+            (100, True, "in_calf_100_total", "in_calf_100_success"),
+            (200, False, "empty_200_total", "empty_200"),
+        ):
+            reached = fresh + dt.timedelta(days=days)
+            farm = history.farm_on(etag, reached, file_farm, row_day=fresh)
+            if farm not in result:
+                continue
+            recent_start, cut_off, prior_start, _last_pd = conception_windows[farm]
+            if not prior_start <= reached <= cut_off or (exit_day is not None and exit_day < reached):
+                continue
+            window = "30" if reached >= recent_start else "prior"
+            result[farm][f"{total_key}_{window}"] += 1
+            if _in_calf_on(conceptions, reached) == wants_in_calf:
+                result[farm][f"{hit_key}_{window}"] += 1
 
     output: dict[str, dict[str, Any]] = {}
     for farm, bucket in result.items():
@@ -3521,6 +3583,7 @@ def herd_summary_missing_tai_services(summary: Any) -> bool:
 
 
 def _cow_bred_rows_120(db: Session, farms: list[str], today: dt.date):
+    """Cow services in the last 120 days, with the farm on the service date last."""
     start_120 = today - dt.timedelta(days=120)
     return db.execute(
         select(
@@ -3531,20 +3594,21 @@ def _cow_bred_rows_120(db: Session, farms: list[str], today: dt.date):
             CowEvent.dim,
             CowEvent.event_date,
             CowEvent.b,
+            event_farm(db),
         )
         .where(CowEvent.event == "BRED")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= start_120)
         .where(CowEvent.event_date <= today)
         .where(CowEvent.lact >= 1)
-        .where(CowEvent.farm.in_(farms))
+        .where(moved_animals_too(db, CowEvent, farms))
     ).all()
 
 
 def _tai_service_counts(bred_rows, farms: list[str], start_30: dt.date) -> dict[str, tuple[int, int]]:
     """Timed AI cow services per farm: (last 30 days, last 120 days)."""
     counts = {farm: [0, 0] for farm in farms}
-    for farm, _cow, _etag, _lact, _dim, event_date, breed_code in bred_rows:
+    for _file_farm, _cow, _etag, _lact, _dim, event_date, breed_code, farm in bred_rows:
         if farm not in counts or not is_timed_ai_service(farm, breed_code):
             continue
         counts[farm][1] += 1
@@ -3993,7 +4057,7 @@ def _count_home_health(
     start_120 = today - dt.timedelta(days=120)
     health_30 = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
     health_prior = {code: {metric: 0 for metric in _HOME_HEALTH_METRICS} for code in farms}
-    facts, _pen_counts, _bull_counts = _calf_context(db, farms, today)
+    facts, _pen_counts, _bull_counts = _calf_context(db, farms_sharing_file(farms), today)
 
     death_rows = db.execute(
         select(
@@ -4007,14 +4071,27 @@ def _count_home_health(
             CowEvent.bdat,
             CowEvent.cbrd,
             CowEvent.gndr,
+            event_farm(db),
         )
         .where(CowEvent.event == "DIED")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= start_120)
         .where(CowEvent.event_date <= today)
-        .where(CowEvent.farm.in_(farms))
+        .where(event_farm_in(db, farms))
     ).all()
-    for farm, cow_id, etag, lact, remark, dest, event_date, bdat, cbrd, gndr in death_rows:
+    for (
+        file_farm,
+        cow_id,
+        etag,
+        lact,
+        remark,
+        dest,
+        event_date,
+        bdat,
+        cbrd,
+        gndr,
+        farm,
+    ) in death_rows:
         if farm not in health_30:
             continue
         event_day = _coerce_date(event_date)
@@ -4027,7 +4104,7 @@ def _count_home_health(
             on=event_day,
             cbrd=cbrd,
             gndr=gndr,
-            farm=farm,
+            farm=file_farm,
             cow_id=cow_id,
             etag=etag,
             facts=facts,
@@ -4090,6 +4167,7 @@ def _count_home_health(
             CowEvent.fdat,
             CowEvent.cbrd,
             CowEvent.gndr,
+            event_farm(db),
         )
         .where(
             CowEvent.event.in_(
@@ -4108,7 +4186,7 @@ def _count_home_health(
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= lookback)
         .where(CowEvent.event_date <= today)
-        .where(CowEvent.farm.in_(farms))
+        .where(moved_animals_too(db, CowEvent, farms))
     ).all()
     kept = filter_disease_episode_records(
         [
@@ -4118,6 +4196,7 @@ def _count_home_health(
                 "event": event,
                 "event_date": event_date,
                 "farm": farm,
+                "file_farm": file_farm,
                 "lact": lact,
                 "bdat": bdat,
                 "remark": remark,
@@ -4126,7 +4205,21 @@ def _count_home_health(
                 "cbrd": cbrd,
                 "gndr": gndr,
             }
-            for cow_id, etag, event, event_date, farm, lact, bdat, remark, dim, fdat, cbrd, gndr in disease_rows
+            for (
+                cow_id,
+                etag,
+                event,
+                event_date,
+                file_farm,
+                lact,
+                bdat,
+                remark,
+                dim,
+                fdat,
+                cbrd,
+                gndr,
+                farm,
+            ) in disease_rows
         ]
     )
     mastitis_episodes = {code: [] for code in farms}
@@ -4171,7 +4264,7 @@ def _count_home_health(
             on=event_day,
             cbrd=record.get("cbrd"),
             gndr=record.get("gndr"),
-            farm=farm,
+            farm=record.get("file_farm"),
             cow_id=record.get("cow_id"),
             etag=record.get("etag"),
             facts=facts,
@@ -4287,12 +4380,13 @@ def _clinical_mastitis_cases(
             CowEvent.event_date,
             CowEvent.farm,
             CowEvent.lact,
+            event_farm(db),
         )
         .where(CowEvent.event == "MAST")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= lookback)
         .where(CowEvent.event_date <= today)
-        .where(CowEvent.farm.in_(farms))
+        .where(moved_animals_too(db, CowEvent, farms))
     ).all()
     kept = filter_disease_episode_records(
         [
@@ -4302,9 +4396,10 @@ def _clinical_mastitis_cases(
                 "event": event,
                 "event_date": event_date,
                 "farm": farm,
+                "file_farm": file_farm,
                 "lact": lact,
             }
-            for cow_id, etag, event, event_date, farm, lact in rows
+            for cow_id, etag, event, event_date, file_farm, lact, farm in rows
         ]
     )
     for record in kept:
@@ -4402,6 +4497,8 @@ def _sql_disease_episodes(
     is never loaded into Python. Rows with no animal always count. Only
     episodes on a cow from ``start`` are returned. The lactation bounds
     default to every cow lactation. Heifer metritis asks for lactation 1.
+    The few animals who changed between ALH and BNK are walked in Python, so
+    each episode goes to the farm they were on that day.
     """
     counts: dict[str, dict[str, int]] = {farm: {} for farm in farms}
     if not farms:
@@ -4424,6 +4521,7 @@ def _sql_disease_episodes(
                   AND event_date >= :lookback
                   AND event_date <= :today
                   AND farm IN :farms
+                  AND (etag IS NULL OR etag NOT IN (SELECT etag FROM stock_bname_transfers))
             ) raw
             WHERE animal IS NOT NULL
         ),
@@ -4460,14 +4558,14 @@ def _sql_disease_episodes(
         bindparam("start", type_=Date),
         bindparam("today", type_=Date),
     )
+    wanted = list(dict.fromkeys(codes or (*_HOME_HERD_DISEASE_KEYS, *gut_upset_event_codes())))
+    lookback = start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS)
     rows = db.execute(
         sql,
         {
-            "codes": list(
-                dict.fromkeys(codes or (*_HOME_HERD_DISEASE_KEYS, *gut_upset_event_codes()))
-            ),
+            "codes": wanted,
             "farms": list(farms),
-            "lookback": start - dt.timedelta(days=DEFAULT_DISEASE_EPISODE_GAP_DAYS),
+            "lookback": lookback,
             "start": start,
             "today": today,
             "gap": DEFAULT_DISEASE_EPISODE_GAP_DAYS,
@@ -4478,6 +4576,28 @@ def _sql_disease_episodes(
     for farm, event, count in rows:
         if farm in counts:
             counts[farm][event] = counts[farm].get(event, 0) + int(count or 0)
+
+    moved = db.execute(
+        select(
+            CowEvent.cow_id,
+            CowEvent.etag,
+            CowEvent.event,
+            CowEvent.event_date,
+            CowEvent.lact,
+            CowEvent.farm.label("file_farm"),
+            event_farm(db).label("farm"),
+        )
+        .where(CowEvent.etag.in_(select(StockBnameTransfer.etag)))
+        .where(CowEvent.event.in_(wanted))
+        .where(CowEvent.event_date >= lookback)
+        .where(CowEvent.event_date <= today)
+    ).mappings()
+    for record in filter_disease_episode_records([dict(row) for row in moved]):
+        farm, event, lact = record["farm"], record["event"], record["lact"]
+        if farm not in counts or lact is None or not lact_min <= lact <= lact_max:
+            continue
+        if _disease_event_date(record) >= start:
+            counts[farm][event] = counts[farm].get(event, 0) + 1
     return counts
 
 
@@ -4509,18 +4629,18 @@ def cow_health_12_month_counts(
         CowEvent.event_date.isnot(None),
         CowEvent.event_date >= start,
         CowEvent.event_date <= today,
-        CowEvent.farm.in_(list(farms)),
+        event_farm_in(db, farms),
         CowEvent.lact >= 1,
     )
     death_rows = db.execute(
         select(
-            CowEvent.farm,
+            event_farm(db),
             func.sum(case((cert, 1), else_=0)),
             func.sum(case((and_(~cert, remark.notin_(SALES_TB_REMARKS)), 1), else_=0)),
         )
         .where(CowEvent.event == "DIED")
         .where(in_year)
-        .group_by(CowEvent.farm)
+        .group_by("event_farm")
     ).all()
     for farm, certs, deaths in death_rows:
         if farm in counts:
@@ -4533,10 +4653,10 @@ def cow_health_12_month_counts(
         literal("event:").concat(cast(CowEvent.id, String)),
     )
     trim_rows = db.execute(
-        select(CowEvent.farm, func.count(func.distinct(trim_animal)))
+        select(event_farm(db), func.count(func.distinct(trim_animal)))
         .where(CowEvent.event.in_(("FOOTRIM", "LAME")))
         .where(in_year)
-        .group_by(CowEvent.farm)
+        .group_by("event_farm")
     ).all()
     for farm, trimmed in trim_rows:
         if farm in counts:
@@ -4816,7 +4936,8 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
     served_before_30 = set(prior_before_120)
     window_30: list[tuple] = []
     earliest_120: dict[tuple, tuple] = {}
-    for farm, cow_id, etag, lact, dim, event_date, _breed_code in bred_rows:
+    service_farms: dict[tuple, str] = {}
+    for file_farm, cow_id, etag, lact, dim, event_date, _breed_code, farm in bred_rows:
         if farm not in rows:
             continue
         event_day = _coerce_date(event_date)
@@ -4827,7 +4948,8 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         # Days to first service is days after calving. Lact 0 is a heifer service.
         if not isinstance(event_day, dt.date) or animal is None or not lact or lact < 1:
             continue
-        key = (farm, animal, lact)
+        key = (file_farm, animal, lact)
+        service_farms[(key, event_day)] = farm
         if key not in prior_before_120:
             _remember_earliest_service(earliest_120, key, event_day, dim)
         if event_day < start_30:
@@ -4841,8 +4963,8 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
             continue
         _remember_earliest_service(earliest_30, key, event_day, dim)
 
-    means_30 = _mean_rounded_dim(earliest_30, farms)
-    means_120 = _mean_rounded_dim(earliest_120, farms)
+    means_30 = _mean_rounded_dim(_on_service_farm(earliest_30, service_farms), farms)
+    means_120 = _mean_rounded_dim(_on_service_farm(earliest_120, service_farms), farms)
     for farm in farms:
         average = services_120[farm] / 4.0
         rows[farm]["services_avg_30d_120"] = round(average, 1)
@@ -4863,7 +4985,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
 
     trim_rows = db.execute(
         select(
-            CowEvent.farm,
+            event_farm(db),
             CowEvent.cow_id,
             CowEvent.etag,
             CowEvent.lact,
@@ -4875,7 +4997,7 @@ def build_home_herd_summary(db: Session) -> dict[str, Any]:
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= start_120)
         .where(CowEvent.event_date <= today)
-        .where(CowEvent.farm.in_(farms))
+        .where(event_farm_in(db, farms))
     ).all()
     trim_30, trim_prior = _trimmed_animal_counts(trim_rows, farms, start_30)
 
@@ -5094,6 +5216,7 @@ def _health_episode(record: dict[str, Any]) -> dict[str, Any]:
     event_day = _disease_event_date(record)
     return {
         "farm": record.get("farm"),
+        "file_farm": record.get("file_farm"),
         "animal": _animal_identifier(record.get("cow_id"), record.get("etag")),
         "date": event_day,
         "remark": record.get("remark"),
@@ -5402,8 +5525,9 @@ def _mastitis_history(
 
 
 def _animal_key(episode: dict[str, Any]) -> tuple[str, str] | None:
+    """Key for her herd-file row and her earlier events."""
     animal = episode.get("animal")
-    farm = episode.get("farm")
+    farm = episode.get("file_farm") or episode.get("farm")
     if not animal or not farm:
         return None
     return (str(farm), str(animal))
@@ -5696,7 +5820,7 @@ def _calf_context(
 
 def _case_kind(episode: dict[str, Any], facts: dict[tuple[str, str], _AnimalFact]) -> str | None:
     return _recorded_calf_kind(
-        episode.get("farm"),
+        episode.get("file_farm") or episode.get("farm"),
         episode.get("animal"),
         None,
         episode.get("cbrd"),

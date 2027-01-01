@@ -30,6 +30,7 @@ from services.database import (
     SalesPaymentRecord,
     User,
 )
+from services.event_farms import SHARED_FILE, event_farm, event_farm_in, farms_sharing_file
 from services.events_common import (
     OFS_DEST_PREFIXES,
     SALES_BEEF_REMARKS,
@@ -97,7 +98,11 @@ def _age_months_at_sale(bdat: dt.date | None, event_date: dt.date) -> int | None
 
 def _payment_match_conditions():
     return and_(
-        SalesPaymentRecord.farm == CowEvent.farm,
+        # A payment confirmed before a BNAME change keeps the farm it had then.
+        or_(
+            SalesPaymentRecord.farm == CowEvent.farm,
+            and_(SalesPaymentRecord.farm.in_(SHARED_FILE), CowEvent.farm.in_(SHARED_FILE)),
+        ),
         SalesPaymentRecord.cow_id == CowEvent.cow_id,
         SalesPaymentRecord.etag == CowEvent.etag,
         SalesPaymentRecord.event_date == CowEvent.event_date,
@@ -243,6 +248,7 @@ def _dests_match(row_dest: str | None, selected: str | None) -> bool:
 
 
 def _apply_sold_event_filters(
+    db: Session,
     query,
     *,
     farms: list[str],
@@ -255,7 +261,7 @@ def _apply_sold_event_filters(
     query = query.where(cattle_sales_exit_event_clause()).where(
         CowEvent.event_date.isnot(None)
     )
-    query = query.where(CowEvent.farm.in_(farms))
+    query = query.where(event_farm_in(db, farms))
     reason_filter = _reason_filter_conditions(reasons)
     if reason_filter is not None:
         query = query.where(reason_filter)
@@ -291,6 +297,7 @@ def _exact_cow_id_in_view(
         return db.scalar(query.limit(1)) is not None
     query = select(CowEvent.id)
     query = _apply_sold_event_filters(
+        db,
         query,
         farms=farms,
         reasons=reasons,
@@ -695,7 +702,9 @@ def _payment_flags_by_key(
     min_date: dt.date | None,
     max_date: dt.date | None,
 ) -> dict[tuple[str, str, str, dt.date], SalesPaymentRecord]:
-    query = select(SalesPaymentRecord).where(SalesPaymentRecord.farm.in_(farms))
+    query = select(SalesPaymentRecord).where(
+        SalesPaymentRecord.farm.in_(farms_sharing_file(farms))
+    )
     if min_date is not None:
         query = query.where(SalesPaymentRecord.event_date >= min_date)
     if max_date is not None:
@@ -1020,6 +1029,7 @@ def _compute_date_bounds(
             func.min(CowEvent.event_date), func.max(CowEvent.event_date)
         ).select_from(CowEvent)
         bounds_query = _apply_sold_event_filters(
+            db,
             bounds_query,
             farms=farms,
             reasons=reasons,
@@ -1118,7 +1128,7 @@ def list_sales_payments(
     if status == "archived":
         query = (
             select(
-                CowEvent.farm,
+                event_farm(db),
                 CowEvent.cow_id,
                 CowEvent.etag,
                 CowEvent.event_date,
@@ -1135,7 +1145,7 @@ def list_sales_payments(
         )
     else:
         query = select(
-            CowEvent.farm,
+            event_farm(db),
             CowEvent.cow_id,
             CowEvent.etag,
             CowEvent.event_date,
@@ -1149,6 +1159,7 @@ def list_sales_payments(
         )
 
     query = _apply_sold_event_filters(
+        db,
         query,
         farms=selected_farms,
         reasons=reasons,
@@ -1410,7 +1421,7 @@ def list_dest_filter_options(
     event_dests = db.scalars(
         select(func.distinct(CowEvent.dest)).where(
             cattle_sales_exit_event_clause(),
-            CowEvent.farm.in_(selected_farms),
+            event_farm_in(db, selected_farms),
             CowEvent.dest.isnot(None),
             func.trim(CowEvent.dest) != "",
         )
@@ -1641,7 +1652,9 @@ def _payment_record_key(
     etag: str,
     event_date: dt.date,
 ) -> tuple[str, str, str, dt.date]:
-    return (farm, _normalize_key_part(cow_id), _normalize_key_part(etag), event_date)
+    """One sale. ALH and BNK share a key, so a confirmation survives a BNAME change."""
+    file_farm = "ALH" if farm == "BNK" else farm
+    return (file_farm, _normalize_key_part(cow_id), _normalize_key_part(etag), event_date)
 
 
 def _parse_payment_item(item: dict[str, Any]) -> tuple[str, str, str, dt.date]:
@@ -1664,7 +1677,7 @@ def _load_payment_records_for_items(
 
     conditions = [
         and_(
-            SalesPaymentRecord.farm == farm,
+            SalesPaymentRecord.farm.in_(farms_sharing_file([farm])),
             func.coalesce(SalesPaymentRecord.cow_id, "") == cow_id,
             func.coalesce(SalesPaymentRecord.etag, "") == etag,
             SalesPaymentRecord.event_date == event_date,

@@ -43,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from services.database import CowEvent, HerdBirth
+from services.event_farms import EventFarmHistory, event_farm, event_farm_in, moved_animals_too
 from services.events_common import _animal_identifier, _coerce_date, _lact_number, normalize_farms
 from services.herd_import_utils import BEEF_CBREED_MIN
 
@@ -100,6 +101,7 @@ class _Birth:
     born: dt.date
     kg: float | None
     dairy: bool
+    farm: str
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,7 @@ class _Sample:
     kg: float
     born: dt.date | None
     event_id: int
+    farm: str
 
 
 @dataclass(frozen=True)
@@ -224,8 +227,11 @@ def _births(
 
     Birth dates reach back far enough to age a 14-month weight taken at the
     start of the 12-month window. Only a positive weight inside the window
-    can be the birth point.
+    can be the birth point, and only on a selected farm. The row is still
+    kept for a heifer born on the other half of the ALH and BNK file, because
+    it dates a weight taken after she moved.
     """
+    history = EventFarmHistory.load(db)
     earliest = window_start - dt.timedelta(days=_OLDEST_PLOTTED_DAY)
     rows = db.execute(
         select(
@@ -238,7 +244,7 @@ def _births(
             HerdBirth.birth_weight_kg,
             HerdBirth.id,
         )
-        .where(HerdBirth.farm.in_(farms))
+        .where(moved_animals_too(db, HerdBirth, farms))
         .where(HerdBirth.bdat.isnot(None))
         .where(HerdBirth.bdat >= earliest)
         .where(HerdBirth.bdat <= today)
@@ -253,10 +259,14 @@ def _births(
         weight = _weight_kg(kg)
         if weight is not None and not (window_start <= born <= today):
             weight = None
+        born_on = history.farm_on(etag, born, farm) or farm
+        if born_on not in farms:
+            weight = None
         found[key] = _Birth(
             born=born,
             kg=weight,
             dairy=_is_female(gndr) and _is_dairy_breed(cbrd),
+            farm=born_on,
         )
     return found
 
@@ -279,16 +289,17 @@ def _measures(
             CowEvent.cbrd,
             CowEvent.gndr,
             CowEvent.id,
+            event_farm(db),
         )
         .where(CowEvent.event == "MEASURE")
         .where(CowEvent.event_date.isnot(None))
         .where(CowEvent.event_date >= window_start)
         .where(CowEvent.event_date <= today)
-        .where(CowEvent.farm.in_(farms))
+        .where(event_farm_in(db, farms))
         .order_by(CowEvent.id)
     ).all()
     grouped: dict[tuple[str, str], list[_Sample]] = {}
-    for farm, cow_id, etag, event_date, remark, lact, bdat, cbrd, gndr, event_id in rows:
+    for farm, cow_id, etag, event_date, remark, lact, bdat, cbrd, gndr, event_id, weighed_on in rows:
         if _lact_number(lact) != 0 or not _is_female(gndr) or not _is_dairy_breed(cbrd):
             continue
         kg = _weight_kg(remark)
@@ -303,6 +314,7 @@ def _measures(
                 kg=kg,
                 born=born if isinstance(born, dt.date) else None,
                 event_id=int(event_id),
+                farm=weighed_on,
             )
         )
     return grouped
@@ -390,10 +402,12 @@ def _scatter_points(
 ) -> list[dict[str, Any]]:
     """Every birth weight and every MEASURE, with age in days."""
     rows: list[tuple[int, int, float, str, str, int, dict[str, Any]]] = []
-    for (farm, animal), birth in births.items():
+    for (_file_farm, animal), birth in births.items():
         if not birth.dairy or birth.kg is None or birth.born < window_start:
             continue
-        rows.append((0, 0, birth.kg, farm, animal, 0, _scatter_point("birth", 0, birth.kg, farm, animal)))
+        rows.append(
+            (0, 0, birth.kg, birth.farm, animal, 0, _scatter_point("birth", 0, birth.kg, birth.farm, animal))
+        )
     for (farm, animal), samples in measures.items():
         birth = births.get((farm, animal))
         birth_day = birth.born if birth is not None else None
@@ -407,10 +421,10 @@ def _scatter_points(
                     1,
                     age_days,
                     sample.kg,
-                    farm,
+                    sample.farm,
                     animal,
                     sample.event_id,
-                    _scatter_point("measure", age_days, sample.kg, farm, animal),
+                    _scatter_point("measure", age_days, sample.kg, sample.farm, animal),
                 )
             )
     rows.sort()

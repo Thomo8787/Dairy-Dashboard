@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from services.database import HerdBirth
+from services.event_farms import event_farm, event_farm_in
 from services.farms import HERD_FARM_OPTIONS
 from services.events_common import (
     _build_range_summary,
@@ -112,6 +113,7 @@ def _get_birth_fiscal_year_options(db: Session) -> list[int]:
 
 
 def _birth_base_filters(
+    db: Session,
     selected_farms: list[str],
     selected_categories: list[str],
     effective_from: dt.date,
@@ -121,7 +123,7 @@ def _birth_base_filters(
     category_expr = _effective_category_expression()
     filters = [
         HerdBirth.bdat.isnot(None),
-        HerdBirth.farm.in_(selected_farms),
+        event_farm_in(db, selected_farms, HerdBirth),
         HerdBirth.bdat >= effective_from,
         HerdBirth.bdat <= effective_to,
         category_expr.in_(selected_categories),
@@ -144,12 +146,14 @@ def _build_farm_pivot(
     effective_to: dt.date,
     fiscal_year: int | None,
 ) -> dict[str, dict[str, int]]:
+    farm_expr = event_farm(db, HerdBirth)
     year_expr = extract("year", HerdBirth.bdat)
     month_expr = extract("month", HerdBirth.bdat)
     counts = db.execute(
-        select(year_expr, month_expr, HerdBirth.farm, func.count())
+        select(year_expr, month_expr, farm_expr, func.count())
         .where(
             *_birth_base_filters(
+                db,
                 selected_farms,
                 selected_categories,
                 effective_from,
@@ -157,7 +161,7 @@ def _build_farm_pivot(
                 fiscal_year,
             )
         )
-        .group_by(year_expr, month_expr, HerdBirth.farm)
+        .group_by(year_expr, month_expr, farm_expr)
         .order_by(year_expr, month_expr)
     ).all()
 
@@ -188,6 +192,7 @@ def _build_category_pivot(
         select(year_expr, month_expr, category_expr, func.count())
         .where(
             *_birth_base_filters(
+                db,
                 selected_farms,
                 selected_categories,
                 effective_from,
@@ -218,13 +223,15 @@ def _build_farm_category_pivot(
     effective_to: dt.date,
     fiscal_year: int | None,
 ) -> dict[str, dict[str, dict[str, int]]]:
+    farm_expr = event_farm(db, HerdBirth)
     year_expr = extract("year", HerdBirth.bdat)
     month_expr = extract("month", HerdBirth.bdat)
     category_expr = _effective_category_expression()
     counts = db.execute(
-        select(year_expr, month_expr, HerdBirth.farm, category_expr, func.count())
+        select(year_expr, month_expr, farm_expr, category_expr, func.count())
         .where(
             *_birth_base_filters(
+                db,
                 selected_farms,
                 selected_categories,
                 effective_from,
@@ -232,7 +239,7 @@ def _build_farm_category_pivot(
                 fiscal_year,
             )
         )
-        .group_by(year_expr, month_expr, HerdBirth.farm, category_expr)
+        .group_by(year_expr, month_expr, farm_expr, category_expr)
         .order_by(year_expr, month_expr)
     ).all()
 
