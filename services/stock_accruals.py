@@ -1428,10 +1428,12 @@ def _merge_farm_rows(farm_rows: list[list[dict[str, Any]]]) -> list[dict[str, An
             merged["late_events"] = [
                 event for row in frozen_rows for event in row.get("late_events", [])
             ]
-            live = _empty_figures()
-            for row in rows:
-                _add_figures(live, row.get("live") or row)
-            merged["live"] = live
+            if merged["frozen"]:
+                merged["frozen_closing"] = sum(int(row["frozen_closing"]) for row in rows)
+                frozen_figures = _empty_figures()
+                for row in rows:
+                    _add_figures(frozen_figures, row["frozen_figures"])
+                merged["frozen_figures"] = frozen_figures
         merged_rows.append(merged)
     return merged_rows
 
@@ -1825,13 +1827,14 @@ def _apply_month_end_freezes(
     freezes: dict[dt.date, StockAccrualFreeze],
     events_by_etag: dict[str, dict[str, dt.date | None]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Show frozen months as frozen, and carry the frozen Closing into later months.
+    """Show the current recount on every month, and keep the saved freeze beside it.
 
     rows are live rows for one farm and must start at or before the first
-    frozen month shown. A frozen row carries its live figures in "live" and
-    the animals behind each difference in "late_events". Its live Opening is
-    the previous frozen month's live Closing, so every live difference is an
-    animal in the list (or the backfill adjustment).
+    frozen month shown. A frozen row keeps Opening, movements, and Closing as
+    the current recount, so the row adds up. frozen_closing is the Closing
+    saved when the month was frozen. late_events lists the animals behind
+    each difference from that freeze. Live Closing carries into the next
+    month's Opening.
     """
     months = [dt.date.fromisoformat(row["month_start"]) for row in rows]
     frozen_months = [month for month in months if month in freezes]
@@ -1847,29 +1850,30 @@ def _apply_month_end_freezes(
         )
 
     shown: list[dict[str, Any]] = []
-    carried_closing: int | None = None
     carried_live: int | None = None
     for month, row in zip(months, rows):
         freeze = freezes.get(month)
         net = _net_movement(row)
         if freeze is not None:
             live_opening = carried_live if carried_live is not None else int(freeze.opening_count)
-            live = {
-                "opening": live_opening,
-                "sales": dict(row["sales"]),
-                "dairy_destinations": dict(row.get("dairy_destinations") or {}),
-                "purchase_sources": dict(row.get("purchase_sources") or {}),
-                "sales_total": row["sales_total"],
-                "deaths": row["deaths"],
-                "births": row["births"],
-                "calvings": row["calvings"],
-                "purchases": row["purchases"],
-                "turned_12": row.get("turned_12", 0),
-                "closing": live_opening + net,
-            }
-            frozen = _row_from_freeze(freeze, row["month_start"], row["event_month"])
-            frozen.update(
+            live_closing = live_opening + net
+            frozen_figures = _row_from_freeze(freeze, row["month_start"], row["event_month"])
+            shown.append(
                 {
+                    "month_start": row["month_start"],
+                    "event_month": row["event_month"],
+                    "opening": live_opening,
+                    "sales": dict(row["sales"]),
+                    "dairy_destinations": dict(row.get("dairy_destinations") or {}),
+                    "purchase_sources": dict(row.get("purchase_sources") or {}),
+                    "sales_total": row["sales_total"],
+                    "deaths": row["deaths"],
+                    "births": row["births"],
+                    "calvings": row["calvings"],
+                    "purchases": row["purchases"],
+                    "turned_12": row.get("turned_12", 0),
+                    "closing": live_closing,
+                    "warning": live_opening < 0 or live_closing < 0,
                     "farm": farm,
                     "frozen": True,
                     "frozen_status": freeze.status,
@@ -1877,18 +1881,17 @@ def _apply_month_end_freezes(
                     if freeze.frozen_at
                     else None,
                     "adjustment": int(freeze.adjustment or 0),
-                    "live": live,
+                    "frozen_closing": int(freeze.closing_count),
+                    "frozen_figures": frozen_figures,
                     "late_events": _late_events(
                         freeze.events or {}, live_details.get(_month_key(month), {}), farm
                     ),
                 }
             )
-            shown.append(frozen)
-            carried_closing = int(freeze.closing_count)
-            carried_live = live["closing"]
+            carried_live = live_closing
             continue
-        if carried_closing is not None:
-            opening = carried_closing
+        if carried_live is not None:
+            opening = carried_live
             closing = opening + net
             shown.append(
                 {
@@ -1900,8 +1903,7 @@ def _apply_month_end_freezes(
                     "warning": opening < 0 or closing < 0,
                 }
             )
-            carried_closing = closing
-            carried_live = (carried_live or 0) + net
+            carried_live = closing
             continue
         shown.append({**row, "farm": farm, "frozen": False})
     return shown
@@ -2260,8 +2262,10 @@ def _attach_dcomp(
         inventory_month = _following_month(month)
         if any((farm, inventory_month) not in by_farm_month for farm in farms):
             row["dcomp"] = None
+            row["frozen_dcomp"] = None
             continue
         row["dcomp"] = sum(by_farm_month[(farm, inventory_month)] for farm in farms)
+        row["frozen_dcomp"] = row["dcomp"] if row.get("frozen") else None
 
 
 def _empty_report(stock_group: str, fiscal_year: int | None) -> dict[str, Any]:

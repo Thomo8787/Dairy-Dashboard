@@ -155,9 +155,14 @@ class StockAccrualFreezeTests(unittest.TestCase):
 
         row = self._report(["ALH"])[CLOSED.isoformat()]
         self.assertTrue(row["frozen"])
+        self.assertEqual(row["opening"], 99)
+        self.assertEqual(row["sales_total"], 2)
+        self.assertEqual(row["deaths"], 1)
+        self.assertEqual(row["calvings"], 4)
         self.assertEqual(row["closing"], 100)
         self.assertEqual(row["dcomp"], 100)
-        self.assertEqual(row["live"]["closing"], 100)
+        self.assertEqual(row["frozen_closing"], 100)
+        self.assertEqual(row["frozen_dcomp"], 100)
         self.assertEqual(row["late_events"], [])
 
     def test_later_file_on_the_first_keeps_the_first_count(self):
@@ -176,7 +181,7 @@ class StockAccrualFreezeTests(unittest.TestCase):
         )
         self.assertEqual(count, 100)
 
-    def test_late_events_show_as_live_difference_and_frozen_figures_stay(self):
+    def test_late_events_show_on_the_live_row_and_frozen_columns_keep_the_save(self):
         self._alh_closed_month()
 
         # A death entered after the 1st but dated in the closed month.
@@ -192,17 +197,21 @@ class StockAccrualFreezeTests(unittest.TestCase):
         closed = rows[CLOSED.isoformat()]
         self.assertTrue(closed["frozen"])
         self.assertEqual(closed["opening"], 99)
-        self.assertEqual(closed["deaths"], 1)
-        self.assertEqual(closed["sales"]["CULL"], 2)
-        self.assertEqual(closed["closing"], 100)
+        self.assertEqual(closed["deaths"], 2)
+        self.assertEqual(closed["sales"]["CULL"], 1)
+        self.assertEqual(closed["sales"]["Dairy"], 1)
+        self.assertEqual(closed["dairy_destinations"], {"COF": 1})
+        self.assertEqual(closed["closing"], 99)
+        self.assertEqual(
+            closed["closing"],
+            closed["opening"] - closed["sales_total"] - closed["deaths"] + closed["calvings"],
+        )
         self.assertEqual(closed["dcomp"], 100)
-
-        live = closed["live"]
-        self.assertEqual(live["deaths"], 2)
-        self.assertEqual(live["sales"]["CULL"], 1)
-        self.assertEqual(live["sales"]["Dairy"], 1)
-        self.assertEqual(live["dairy_destinations"], {"COF": 1})
-        self.assertEqual(live["closing"], 99)
+        self.assertEqual(closed["frozen_closing"], 100)
+        self.assertEqual(closed["frozen_dcomp"], 100)
+        self.assertEqual(closed["frozen_figures"]["deaths"], 1)
+        self.assertEqual(closed["frozen_figures"]["sales"]["CULL"], 2)
+        self.assertEqual(closed["frozen_figures"]["closing"], 100)
 
         late = {(e["column"], e["etag"], e.get("reason"), e["change"]) for e in closed["late_events"]}
         self.assertEqual(
@@ -216,8 +225,10 @@ class StockAccrualFreezeTests(unittest.TestCase):
 
         current = rows[THIS_MONTH.isoformat()]
         self.assertFalse(current["frozen"])
-        self.assertEqual(current["opening"], 100)
-        self.assertEqual(current["closing"], 100)
+        self.assertEqual(current["opening"], 99)
+        self.assertEqual(current["closing"], 99)
+        self.assertIsNone(current.get("frozen_closing"))
+        self.assertIsNone(current.get("frozen_dcomp"))
 
     def test_month_counted_before_freezing_existed_is_backfilled_from_dcomp(self):
         self._cows("SFR", 50)
@@ -252,11 +263,13 @@ class StockAccrualFreezeTests(unittest.TestCase):
 
         rows = self._report(["SFR"])
         closed = rows[CLOSED.isoformat()]
-        self.assertEqual(closed["closing"], 53)
+        self.assertEqual(closed["closing"], 50)
         self.assertEqual(closed["dcomp"], 53)
-        self.assertEqual(closed["live"]["closing"], 50)
+        self.assertEqual(closed["frozen_closing"], 53)
+        self.assertEqual(closed["frozen_dcomp"], 53)
         self.assertEqual(closed["adjustment"], 3)
-        self.assertEqual(rows[THIS_MONTH.isoformat()]["opening"], 53)
+        self.assertEqual(rows[THIS_MONTH.isoformat()]["opening"], 50)
+        self.assertIsNone(rows[THIS_MONTH.isoformat()].get("frozen_closing"))
 
         # Rebuilding again leaves the backfill alone.
         self._rebuild()
@@ -318,10 +331,9 @@ class StockAccrualFreezeTests(unittest.TestCase):
         closed = self._report(["ALH", "SFR"])[CLOSED.isoformat()]
         self.assertFalse(closed["frozen"])
         self.assertEqual(closed["frozen_farms"], ["ALH"])
-        self.assertEqual(closed["deaths"], 1)
-        self.assertEqual(closed["live"]["deaths"], 2)
-        self.assertEqual(closed["closing"], 110)
-        self.assertEqual(closed["live"]["closing"], 109)
+        self.assertEqual(closed["deaths"], 2)
+        self.assertEqual(closed["closing"], 109)
+        self.assertIsNone(closed.get("frozen_closing"))
         self.assertEqual([e["etag"] for e in closed["late_events"]], ["UKD2"])
 
     def test_every_group_has_no_late_events_straight_after_freezing(self):
@@ -350,7 +362,8 @@ class StockAccrualFreezeTests(unittest.TestCase):
             for row in report["rows"]:
                 if row.get("frozen"):
                     self.assertEqual(row["late_events"], [], group)
-                    self.assertEqual(row["live"]["closing"], row["closing"], group)
+                    self.assertEqual(row["frozen_closing"], row["closing"], group)
+                    self.assertEqual(row["frozen_dcomp"], row["dcomp"], group)
 
     def test_merge_of_unfrozen_rows_has_no_live_figures(self):
         row = {
@@ -370,7 +383,8 @@ class StockAccrualFreezeTests(unittest.TestCase):
         }
         merged = _merge_farm_rows([[dict(row)], [dict(row)]])
         self.assertEqual(merged[0]["closing"], 2)
-        self.assertNotIn("live", merged[0])
+        self.assertNotIn("frozen_figures", merged[0])
+        self.assertNotIn("frozen_closing", merged[0])
 
 
 if __name__ == "__main__":
