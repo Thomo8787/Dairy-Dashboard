@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 from services.database import (  # noqa: E402
     AppSetting,
     HerdInventory,
+    StockAccrualFreeze,
     StockDcompAnimal,
     StockDcompCopy,
     StockDcompCount,
@@ -26,10 +27,12 @@ from services.database import (  # noqa: E402
 )
 from services.stock_accruals import capture_stock_dcomp, rebuild_stock_accrual_snapshots  # noqa: E402
 from services.stock_dcomp_animals import (  # noqa: E402
+    DECEMBER_CLOSED_MONTH,
     DECEMBER_COPY_SETTING,
     DECEMBER_INVENTORY_MONTH,
     dcomp_animals_csv,
     farm_from_inventory_filename,
+    farms_missing_fillable_dcomp_copy,
     load_december_copy_from_inventory_file,
     save_december_dcomp_animals,
 )
@@ -71,6 +74,7 @@ class StockDcompAnimalTests(unittest.TestCase):
         self.db = Session(get_engine())
         for model in (
             HerdInventory,
+            StockAccrualFreeze,
             StockDcompAnimal,
             StockDcompCopy,
             StockDcompCount,
@@ -392,6 +396,56 @@ class StockDcompAnimalTests(unittest.TestCase):
         self.assertEqual(cows[0]["reason"], "mismatch")
         self.assertEqual(self._copy_count("SFR", "cows"), 0)
         self.assertEqual(self._copy_count("SFR", "youngstock"), 0)
+        self.assertIn("SFR Cows was not saved", result["message"])
+        self.assertIn("file has 1", result["message"])
+        self.assertIn("December DComp count is 5", result["message"])
+        self.assertIn("1 January inventory file", result["message"])
+
+    def test_upload_row_lists_frozen_december_farms_still_missing_a_copy(self):
+        self._save_december_counts(
+            "SFR",
+            {
+                "cows": 1,
+                "youngstock": 0,
+                "ys_0_12": 0,
+                "ys_12_plus": 0,
+                "beef": 0,
+                "dairy_bull": 0,
+            },
+        )
+        self.db.add(
+            StockDcompCount(
+                farm="COF",
+                stock_group="cows",
+                month_start=dt.date(2026, 12, 1),
+                animal_count=4,
+                captured_at=DEC_CAPTURED,
+            )
+        )
+        self.db.add(
+            StockAccrualFreeze(
+                farm="SFR",
+                stock_group="cows",
+                month_start=DECEMBER_CLOSED_MONTH,
+                status="frozen",
+                adjustment=0,
+                requested_at=DEC_CAPTURED,
+                frozen_at=DEC_CAPTURED,
+            )
+        )
+        self.db.add(
+            StockAccrualFreeze(
+                farm="COF",
+                stock_group="cows",
+                month_start=dt.date(2026, 11, 1),
+                status="frozen",
+                adjustment=0,
+                requested_at=DEC_CAPTURED,
+                frozen_at=DEC_CAPTURED,
+            )
+        )
+        self.db.commit()
+        self.assertEqual(farms_missing_fillable_dcomp_copy(self.db), ["SFR"])
 
     def test_csv_download_lists_saved_animals(self):
         self._add_inventory(

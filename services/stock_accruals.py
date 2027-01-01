@@ -61,6 +61,7 @@ from services.stock_bname_transfers import (
 )
 from services.stock_dcomp_animals import (
     farms_have_dcomp_copy,
+    farms_missing_fillable_dcomp_copy,
     save_december_dcomp_animals,
     save_dcomp_animals,
 )
@@ -2760,7 +2761,9 @@ def build_stock_accruals_report(
     group = normalize_stock_group(stock_group)
 
     if not selected_farms:
-        return _empty_report(group, fiscal_year)
+        report = _empty_report(group, fiscal_year)
+        report["missing_dcomp_copy_farms"] = farms_missing_fillable_dcomp_copy(db)
+        return report
 
     baselines = list(
         db.scalars(
@@ -2774,6 +2777,7 @@ def build_stock_accruals_report(
         report = _empty_report(group, fiscal_year)
         report["updated_at"] = None
         report["logic_current"] = _saved_accrual_logic_version(db) == ACCRUAL_LOGIC_VERSION
+        report["missing_dcomp_copy_farms"] = farms_missing_fillable_dcomp_copy(db)
         return report
 
     fiscal_year_options = _fiscal_year_options_for_farms(db, selected_farms)
@@ -2824,6 +2828,7 @@ def build_stock_accruals_report(
         "updated_at": saved_at.isoformat(timespec="minutes") if saved_at else None,
         "logic_current": saved_logic == ACCRUAL_LOGIC_VERSION,
         "saved_logic_version": saved_logic,
+        "missing_dcomp_copy_farms": farms_missing_fillable_dcomp_copy(db),
     }
 
 

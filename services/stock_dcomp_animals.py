@@ -28,6 +28,7 @@ from services.database import (
     STOCK_GROUP_YOUNGSTOCK_12_PLUS,
     AppSetting,
     HerdInventory,
+    StockAccrualFreeze,
     StockDcompAnimal,
     StockDcompCopy,
     StockDcompCount,
@@ -55,6 +56,15 @@ CSV_COLUMNS = (
 )
 _BROWSER_COPY_SUFFIX = re.compile(r"\s*\(\d+\)\s*$")
 _INVENTORY_NAME = re.compile(r"^([A-Z]{3})INV$", re.IGNORECASE)
+STOCK_GROUP_LABELS = {
+    "cows": "Cows",
+    "youngstock": "Youngstock",
+    "ys_0_12": "Youngstock 0-12",
+    "ys_12_plus": "Youngstock 12+",
+    "beef": "Beef",
+    "dairy_bull": "Dairy bulls",
+}
+_FILLED_FREEZE = ("frozen", "backfilled")
 
 
 def _completed_months(born: dt.date, on: dt.date) -> int:
@@ -139,6 +149,33 @@ def copy_exists(db: Session, farm: str, stock_group: str, inventory_month: dt.da
         )
     )
     return found is not None
+
+
+def farms_missing_fillable_dcomp_copy(db: Session) -> list[str]:
+    """Farms whose frozen December DComp copy is still missing and a file could fill.
+
+    November is left out: no file kept now can fill that month.
+    """
+    missing: list[str] = []
+    for farm in HERD_FARM_OPTIONS:
+        counts = _december_counts(db, farm)
+        if not counts:
+            continue
+        frozen = db.scalar(
+            select(StockAccrualFreeze.id).where(
+                StockAccrualFreeze.farm == farm,
+                StockAccrualFreeze.month_start == DECEMBER_CLOSED_MONTH,
+                StockAccrualFreeze.status.in_(_FILLED_FREEZE),
+            )
+        )
+        if frozen is None:
+            continue
+        if any(
+            not copy_exists(db, farm, stock_group, DECEMBER_INVENTORY_MONTH)
+            for stock_group in counts
+        ):
+            missing.append(farm)
+    return missing
 
 
 def farms_have_dcomp_copy(
@@ -463,7 +500,29 @@ def load_december_copy_from_inventory_file(
         "source_farm": farm,
         "saved": saved,
         "skipped": skipped,
+        "message": _load_message(saved, skipped),
     }
+
+
+def _load_message(saved: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    if saved:
+        names = []
+        for item in saved:
+            label = STOCK_GROUP_LABELS.get(item["stock_group"], item["stock_group"])
+            names.append(f"{item['farm']} {label}")
+        parts.append("Saved the December copy for " + ", ".join(names) + ".")
+    mismatches = [item for item in skipped if item.get("reason") == "mismatch"]
+    for item in mismatches:
+        label = STOCK_GROUP_LABELS.get(item["stock_group"], item["stock_group"])
+        parts.append(
+            f"{item['farm']} {label} was not saved. The file has {item['file_count']:,} "
+            f"and the December DComp count is {item['dcomp_count']:,}. "
+            "Use the 1 January inventory file for that farm."
+        )
+    if not saved and not mismatches:
+        parts.append("No December copy was saved from that file.")
+    return " ".join(parts)
 
 
 def _csv_lactation(value: Any) -> str:
