@@ -28,6 +28,9 @@ from services.stock_accruals import (  # noqa: E402
     _fetch_purchase_sources_by_month,
     _fetch_purchases_by_month,
     _fetch_sales_by_month,
+    _inventory_count,
+    build_stock_accruals_report,
+    rebuild_stock_accrual_snapshots,
 )
 from services.stock_bname_transfers import (  # noqa: E402
     DECEMBER_CORRECTION_SETTING,
@@ -328,6 +331,25 @@ class StockBnameTransferTests(unittest.TestCase):
         self.assertEqual(fresh_alh.get((2026, 12)), 1)
         self.assertIsNone(fresh_bnk.get((2026, 12)))
         self.assertEqual(sources[(2026, 12)]["ALH"], 1)
+
+    def test_first_rebuild_closes_on_the_corrected_farm(self):
+        tag = DECEMBER_CORRECTION_TAGS[2]
+        self._known_animal(tag)
+        animal = self.db.scalar(select(HerdInventory).where(HerdInventory.etag == tag))
+        animal.import_timestamp = dt.datetime(2027, 1, 1, 6, 0, tzinfo=dt.timezone.utc)
+        self.db.commit()
+        rebuild_stock_accrual_snapshots(self.db)
+        self.db.commit()
+        report = build_stock_accruals_report(
+            self.db,
+            farms=["BNK"],
+            stock_group="ys_12_plus",
+            month_from=dt.date(2026, 12, 1),
+            month_to=dt.date(2026, 12, 1),
+        )
+        december = next(row for row in report["rows"] if row["month_start"].startswith("2026-12"))
+        self.assertEqual(december["calvings"], 0)
+        self.assertEqual(december["closing"], _inventory_count(self.db, "BNK", "ys_12_plus"))
 
     def test_known_correction_skips_an_animal_whose_records_do_not_fit(self):
         tag = DECEMBER_CORRECTION_TAGS[1]

@@ -2170,12 +2170,15 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     on the same day. There is no once-a-day skip.
     """
     ensure_stock_purchases(db)
-    ensure_stock_opening_baselines(db)
     anchor_ts = _accrual_anchor_ts(db)
+    # Farm history has to be saved before openings are reverse-rolled, or the
+    # first rebuild counts a corrected freshening on the old farm and still
+    # opens from the uncorrected recount.
     record_bname_transfers(
         db,
         import_day=anchor_ts.date() if anchor_ts is not None else None,
     )
+    ensure_stock_opening_baselines(db)
 
     if anchor_ts is None:
         db.execute(delete(StockAccrualSnapshot))
