@@ -501,6 +501,24 @@ class HerdBirth(Base):
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class HerdSharedBirthEarTag(Base):
+    """Birth animals that share a farm and ear tag with a different animal id.
+
+    Birth import keeps the first row for that farm and ear tag. These rows keep
+    the later animal ids so Issues can still name every animal.
+    """
+
+    __tablename__ = "herd_shared_birth_ear_tags"
+    __table_args__ = (
+        UniqueConstraint("farm", "cow_id", "etag", name="uq_herd_shared_birth_ear_tag"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    cow_id = Column(String(64), nullable=False, index=True)
+    etag = Column(String(64), nullable=False, index=True)
+
+
 class HerdInventory(Base):
     """Current herd snapshot from DairyComp DCEXPORT *INV.CSV files."""
 

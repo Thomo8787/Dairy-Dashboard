@@ -2751,7 +2751,7 @@ _BEEF_CALF_DISEASE_ISSUES = (
 # Issue metrics the Issues page files under Health. Mastitis stays one issue
 # per farm. Cow pneumonia is one issue per farm. The note names the split.
 HEALTH_ISSUE_METRICS = frozenset(
-    {"mastitis", "pneumonia", "unweighed_pen", "pen_57_unweighed", *(item[3] for item in _CALF_DISEASE_ISSUES)}
+    {"mastitis", "pneumonia", "unweighed_pen", "pen_57_unweighed", "duplicate_ear_tag", *(item[3] for item in _CALF_DISEASE_ISSUES)}
     | {item[2] for item in _BEEF_CALF_DISEASE_ISSUES}
     | {item[4] for item in _YOUNGSTOCK_MEASURES}
 )
@@ -6043,6 +6043,7 @@ def health_issues(db: Session, today: dt.date | None = None) -> list[dict[str, A
             notes,
         )
         + _unweighed_pen_issues(db, today)
+        + _duplicate_ear_tag_issues(db)
     )
 
 
@@ -6050,6 +6051,12 @@ def _unweighed_pen_issues(db: Session, today: dt.date) -> list[dict[str, Any]]:
     from services.health_weight_tiles import unweighed_pen_issues
 
     return unweighed_pen_issues(db, today)
+
+
+def _duplicate_ear_tag_issues(db: Session) -> list[dict[str, Any]]:
+    from services.duplicate_ear_tag_issues import duplicate_ear_tag_issues
+
+    return duplicate_ear_tag_issues(db)
 
 
 def youngstock_health_snapshot_is_split(youngstock: Any) -> bool:
