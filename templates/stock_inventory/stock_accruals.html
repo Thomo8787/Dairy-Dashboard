@@ -127,7 +127,7 @@
       letter-spacing: 0.02em;
     }
     #accruals-table .late-badge,
-    #accruals-table .live-closing {
+    #accruals-table .frozen-late {
       margin-left: 0.35rem;
       padding: 0.05rem 0.35rem;
       border: none;
@@ -139,7 +139,9 @@
       font-weight: 600;
       cursor: pointer;
     }
-    #accruals-table .live-closing { background: #fdecea; color: #b42318; }
+    #accruals-table .frozen-late { background: #fdecea; color: #b42318; }
+    #accruals-table th.frozen-col { background: #2a4a73; }
+    #accruals-table td.frozen-col { color: #1e3a5f; }
     #accruals-table tr.late-detail td {
       text-align: left;
       white-space: normal;
@@ -884,9 +886,14 @@
       return (row.late_events || []).filter(event => count(lateEventRow(event)) !== 0);
     }
 
+    function frozenFigures(row) {
+      return row.frozen_figures || null;
+    }
+
     function lateMark(row, count) {
-      if (!row.live) return "";
-      const diff = count(row.live) - count(row);
+      const frozen = frozenFigures(row);
+      if (!frozen) return "";
+      const diff = count(row) - count(frozen);
       const events = lateEventsFor(row, count);
       if (!diff && !events.length) return "";
       const label = diff ? `${diff > 0 ? "+" : "−"}${Math.abs(diff).toLocaleString("en-GB")} late` : "late";
@@ -908,15 +915,39 @@
     }
 
     function closingCell(row) {
-      const frozenClosing = row.closing.toLocaleString("en-GB");
-      if (!row.live) return `<td>${frozenClosing}</td>`;
-      const diff = row.live.closing - row.closing;
-      if (!diff && !(row.late_events || []).length) return `<td>${frozenClosing}</td>`;
-      const sign = diff > 0 ? "+" : diff < 0 ? "−" : "±";
+      const closing = row.closing.toLocaleString("en-GB");
+      const frozen = frozenFigures(row);
+      if (!frozen) return `<td>${closing}</td>`;
+      const diff = row.closing - frozen.closing;
+      if (!diff && !(row.late_events || []).length && !row.adjustment) return `<td>${closing}</td>`;
       const lines = (row.late_events || []).map(describeLateEvent);
       const note = adjustmentNote(row);
       if (note) lines.push(note);
-      return `<td>${frozenClosing}<button type="button" class="live-closing" data-month="${row.month_start}" title="${escapeHtml(lines.join("\n"))}">live ${row.live.closing.toLocaleString("en-GB")} (${sign}${Math.abs(diff).toLocaleString("en-GB")})</button></td>`;
+      const sign = diff > 0 ? "+" : diff < 0 ? "−" : "±";
+      const label = diff
+        ? `${sign}${Math.abs(diff).toLocaleString("en-GB")} late`
+        : "late";
+      return `<td>${closing}<button type="button" class="late-badge" data-month="${row.month_start}" title="${escapeHtml(lines.join("\n"))}">${label}</button></td>`;
+    }
+
+    function frozenClosingCell(row) {
+      if (!row.frozen || row.frozen_closing == null) return `<td class="frozen-col"></td>`;
+      const frozenClosing = Number(row.frozen_closing).toLocaleString("en-GB");
+      const events = row.late_events || [];
+      const note = adjustmentNote(row);
+      if (!events.length && !note && Number(row.closing) === Number(row.frozen_closing)) {
+        return `<td class="frozen-col">${frozenClosing}</td>`;
+      }
+      const lines = events.map(describeLateEvent);
+      if (note) lines.push(note);
+      return `<td class="frozen-col">${frozenClosing}<button type="button" class="frozen-late" data-month="${row.month_start}" title="${escapeHtml(lines.join("\n"))}">late</button></td>`;
+    }
+
+    function frozenDcompCell(row) {
+      if (!row.frozen || row.frozen_dcomp == null || row.frozen_dcomp === "") {
+        return `<td class="frozen-col"></td>`;
+      }
+      return `<td class="frozen-col">${Number(row.frozen_dcomp).toLocaleString("en-GB")}</td>`;
     }
 
     function monthCell(row) {
@@ -924,10 +955,10 @@
       if (row.frozen || (row.frozen_farms || []).length) {
         const when = row.frozen_at ? ` on ${formatEventDate(row.frozen_at.slice(0, 10))}` : "";
         let title = row.frozen
-          ? `Figures fixed at month end${when}, when DComp was counted`
-          : `Fixed at month end for ${row.frozen_farms.join(", ")}; other farms are live`;
+          ? `Frozen Closing and Frozen DComp saved at month end${when}, when DComp was counted`
+          : `Frozen at month end for ${row.frozen_farms.join(", ")}; other farms are live`;
         if (row.frozen_status === "backfilled") {
-          title = "Closing taken from that month's DComp count; the other figures are as they stood when the freeze was added";
+          title = "Frozen Closing taken from that month's DComp count; the month columns are the current recount";
         }
         tag = `<span class="frozen-tag" title="${escapeHtml(title)}">${row.frozen ? "frozen" : "part frozen"}</span>`;
       }
@@ -937,18 +968,18 @@
     function lateDetailRow(row) {
       const events = row.late_events || [];
       const note = adjustmentNote(row);
-      if (!row.live || (!events.length && !note)) return "";
+      if (!row.frozen || (!events.length && !note)) return "";
       const hidden = openLateMonths.has(row.month_start) ? "" : " hidden";
       const items = events.map(event => `<li>${escapeHtml(describeLateEvent(event))}</li>`).join("");
       const intro = events.length
-        ? `<p class="late-note">Changed in DairyComp after ${escapeHtml(row.event_month)} was frozen. The frozen figures stay; the live difference is shown beside them.</p>`
+        ? `<p class="late-note">Changed in DairyComp after ${escapeHtml(row.event_month)} was frozen. The month columns are the current recount. Frozen Closing and Frozen DComp are the figures saved at freeze.</p>`
         : "";
       return `<tr class="late-detail" data-month="${row.month_start}"${hidden}><td colspan="99">${intro}${note ? `<p class="late-note">${escapeHtml(note)}</p>` : ""}${items ? `<ul>${items}</ul>` : ""}</td></tr>`;
     }
 
     function bindLateToggle() {
       document.getElementById("table-body").addEventListener("click", event => {
-        const btn = event.target.closest(".late-badge, .live-closing");
+        const btn = event.target.closest(".late-badge, .frozen-late");
         if (!btn) return;
         const month = btn.dataset.month;
         const detail = document.querySelector(`#table-body tr.late-detail[data-month="${month}"]`);
@@ -1006,6 +1037,8 @@
           ${purchaseHeaderCells(rows)}
           <th>Closing</th>
           <th>DComp</th>
+          <th class="frozen-col">Frozen Closing</th>
+          <th class="frozen-col">Frozen DComp</th>
         </tr>
       `;
       document.getElementById("table-body").innerHTML = rows.map(row => `
@@ -1019,6 +1052,8 @@
           ${purchaseBodyCells(row, rows)}
           ${closingCell(row)}
           ${dcompCell(row.dcomp, row.closing)}
+          ${frozenClosingCell(row)}
+          ${frozenDcompCell(row)}
         </tr>
         ${lateDetailRow(row)}
       `).join("");
@@ -1041,6 +1076,8 @@
           ${purchaseFooterCells(rows, false)}
           <td>—</td>
           <td>—</td>
+          <td class="frozen-col">—</td>
+          <td class="frozen-col">—</td>
         </tr>
         <tr class="average-row">
           <td>Average</td>
@@ -1052,6 +1089,8 @@
           ${purchaseFooterCells(rows, true)}
           <td>—</td>
           <td>—</td>
+          <td class="frozen-col">—</td>
+          <td class="frozen-col">—</td>
         </tr>
       `;
       renderSummaryPanel(stats);
@@ -1080,6 +1119,8 @@
           ${showTurned ? `<td>${formatTotal(stats.turned12)}</td>` : ""}
           <td>—</td>
           <td>—</td>
+          <td class="frozen-col">—</td>
+          <td class="frozen-col">—</td>
         </tr>
         <tr class="average-row">
           <td>Average</td>
@@ -1092,6 +1133,8 @@
           ${showTurned ? `<td>${formatAverage(stats.turned12_avg)}</td>` : ""}
           <td>—</td>
           <td>—</td>
+          <td class="frozen-col">—</td>
+          <td class="frozen-col">—</td>
         </tr>
       `;
       renderSummaryPanel(stats);
@@ -1133,6 +1176,8 @@
           ${showTurned12Column(stockGroup) ? "<th>Turned 12</th>" : ""}
           <th>Closing</th>
           <th>DComp</th>
+          <th class="frozen-col">Frozen Closing</th>
+          <th class="frozen-col">Frozen DComp</th>
         </tr>
       `;
     }
@@ -1159,6 +1204,8 @@
           ${showTurned ? countCell(row, item => item.turned_12 || 0) : ""}
           ${closingCell(row)}
           ${dcompCell(row.dcomp, row.closing)}
+          ${frozenClosingCell(row)}
+          ${frozenDcompCell(row)}
         </tr>
         ${lateDetailRow(row)}
       `).join("");
