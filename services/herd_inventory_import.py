@@ -123,6 +123,7 @@ def _dataframe_to_mappings(df: pd.DataFrame, import_time: dt.datetime) -> list[d
             "sort_key": series_int("Sort Key"),
             "expected_month": series_str("Expected Month"),
             "value": series_float("Value"),
+            "bname": series_str("BNAME"),
             "import_timestamp": import_time,
         }
     )

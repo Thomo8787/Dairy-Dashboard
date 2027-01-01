@@ -137,6 +137,11 @@
     }
     #accruals-table th.frozen-col { background: #2a4a73; }
     #accruals-table td.frozen-col { color: #1e3a5f; }
+    #accruals-table .frozen-dcomp-link {
+      color: #1e3a5f;
+      font-weight: 700;
+      text-decoration: underline;
+    }
     #accruals-table .frozen-closing-btn {
       margin: 0;
       padding: 0.35rem 0.45rem;
@@ -256,6 +261,16 @@
       border: 1px solid var(--line);
       border-radius: 8px;
     }
+    .dcomp-copy-upload {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 0.75rem;
+      align-items: center;
+      margin: 0 0 0.75rem;
+    }
+    .dcomp-copy-upload label { font-size: 0.875rem; }
+    .dcomp-copy-upload[hidden] { display: none; }
+    #dcomp-copy-status:empty { display: none; }
   </style>
 {% endblock %}
 
@@ -310,6 +325,12 @@
         <button class="btn" type="button" id="update-accruals">Update</button>
         <p class="meta-line" id="updated-line">Figures have not been saved yet.</p>
       </div>
+      <form class="dcomp-copy-upload" id="dcomp-copy-upload" hidden>
+        <label for="dcomp-copy-file" id="dcomp-copy-label">Load a missing December DComp copy from a 1 January inventory file</label>
+        <input type="file" id="dcomp-copy-file" name="file" accept=".csv,text/csv">
+        <button class="btn" type="submit">Load copy</button>
+      </form>
+      <p class="meta-line" id="dcomp-copy-status"></p>
       <p class="meta-line" id="meta-line">Loading stock accruals…</p>
       <div id="empty-state" class="empty-state" style="display:none;"></div>
       <div id="table-section" style="display:none;">
@@ -998,7 +1019,12 @@
       if (!row.frozen || row.frozen_dcomp == null || row.frozen_dcomp === "") {
         return `<td class="frozen-col"></td>`;
       }
-      return `<td class="frozen-col">${Number(row.frozen_dcomp).toLocaleString("en-GB")}</td>`;
+      const figure = Number(row.frozen_dcomp).toLocaleString("en-GB");
+      if (!row.dcomp_copy) return `<td class="frozen-col">${figure}</td>`;
+      const params = buildParams();
+      params.set("month", row.month_start);
+      const href = `/stock-inventory/api/stock-accruals/dcomp-animals.csv?${params.toString()}`;
+      return `<td class="frozen-col"><a class="frozen-dcomp-link" href="${href}" title="Download the animals behind this DComp count">${figure}</a></td>`;
     }
 
     function monthCell(row) {
@@ -1299,6 +1325,7 @@
         empty.style.display = "";
         empty.textContent = "Please select at least one farm.";
         wrap.style.display = "none";
+        showDcompCopyUpload([]);
         return;
       }
 
@@ -1316,6 +1343,7 @@
           initialBoundsSynced = true;
         }
         showUpdated(data);
+        showDcompCopyUpload(data.missing_dcomp_copy_farms || []);
 
         const rows = rowsInSelectedMonths(data.rows || []);
         const groupLabel = stockGroupLabel(data.stock_group);
@@ -1354,6 +1382,17 @@
       const from = toIsoDate(monthList[minIdx]);
       const to = toIsoDate(monthList[maxIdx]);
       return rows.filter(row => row.month_start >= from && row.month_start <= to);
+    }
+
+    function showDcompCopyUpload(farms) {
+      const form = document.getElementById("dcomp-copy-upload");
+      const label = document.getElementById("dcomp-copy-label");
+      if (!farms.length) {
+        form.hidden = true;
+        return;
+      }
+      label.textContent = `December DComp copy still missing for ${farms.join(", ")}. Load a 1 January inventory file.`;
+      form.hidden = false;
     }
 
     function showUpdated(data) {
@@ -1449,6 +1488,29 @@
       loadReport();
     });
     document.getElementById("update-accruals").addEventListener("click", startUpdate);
+    document.getElementById("dcomp-copy-upload").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("dcomp-copy-file");
+      const status = document.getElementById("dcomp-copy-status");
+      if (!input.files || !input.files[0]) {
+        status.textContent = "Choose a 1 January inventory file.";
+        return;
+      }
+      const body = new FormData();
+      body.append("file", input.files[0], input.files[0].name);
+      status.textContent = "Loading December copy…";
+      const response = await fetch("/stock-inventory/api/stock-accruals/dcomp-animals/upload", {
+        method: "POST",
+        body,
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        status.textContent = data.error || "The December copy could not be loaded.";
+        return;
+      }
+      status.textContent = data.message || "The December copy could not be loaded.";
+      loadReport();
+    });
     loadReport();
   </script>
 {% endblock %}

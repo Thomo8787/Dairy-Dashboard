@@ -559,6 +559,7 @@ class HerdInventory(Base):
     sort_key = Column(Integer, index=True)
     expected_month = Column(String(16))
     value = Column(Float)
+    bname = Column(String(32))
     import_timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
@@ -699,6 +700,48 @@ class StockDcompCount(Base):
     month_start = Column(Date, nullable=False, index=True)
     animal_count = Column(Integer, nullable=False)
     captured_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class StockDcompCopy(Base):
+    """A saved month-end DComp animal list. Later herd imports leave it alone.
+
+    month_start is the inventory file's own month, the same key as the DComp count.
+    """
+
+    __tablename__ = "stock_dcomp_copies"
+    __table_args__ = (
+        UniqueConstraint(
+            "farm",
+            "stock_group",
+            "month_start",
+            name="uq_stock_dcomp_copy_farm_group_month",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False, index=True)
+    month_start = Column(Date, nullable=False, index=True)
+    animal_count = Column(Integer, nullable=False)
+    saved_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class StockDcompAnimal(Base):
+    """One animal from the herd file behind a saved DComp count."""
+
+    __tablename__ = "stock_dcomp_animals"
+
+    id = Column(Integer, primary_key=True)
+    farm = Column(String(8), nullable=False, index=True)
+    stock_group = Column(String(16), nullable=False, index=True)
+    month_start = Column(Date, nullable=False, index=True)
+    etag = Column(String(64), index=True)
+    cow_id = Column(String(64))
+    bdat = Column(Date)
+    lact = Column(Float)
+    sex = Column(String(8))
+    pen = Column(String(32))
+    bname = Column(String(32))
 
 
 class StockAccrualFreeze(Base):
@@ -1721,6 +1764,7 @@ def _ensure_herd_inventory_columns(engine) -> None:
         "sort_key": "ALTER TABLE herd_inventory ADD COLUMN sort_key INTEGER",
         "expected_month": "ALTER TABLE herd_inventory ADD COLUMN expected_month VARCHAR(16)",
         "value": "ALTER TABLE herd_inventory ADD COLUMN value FLOAT",
+        "bname": "ALTER TABLE herd_inventory ADD COLUMN bname VARCHAR(32)",
     }
     with engine.begin() as conn:
         for column, ddl in needed.items():

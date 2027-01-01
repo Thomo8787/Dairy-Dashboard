@@ -59,6 +59,12 @@ from services.stock_bname_transfers import (
     record_bname_transfers,
     transfers_for_farm,
 )
+from services.stock_dcomp_animals import (
+    farms_have_dcomp_copy,
+    farms_missing_fillable_dcomp_copy,
+    save_december_dcomp_animals,
+    save_dcomp_animals,
+)
 from services.stock_group import normalize_stock_group
 from services.stock_purchase_derivation import (
     ensure_stock_purchases,
@@ -2367,12 +2373,14 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     if anchor_ts is None:
         db.execute(delete(StockAccrualSnapshot))
         db.flush()
+        december_animals = save_december_dcomp_animals(db)
         pages = save_stock_accrual_pages(db)
         _store_accrual_logic_version(db)
         return {
             "anchor_import_timestamp": None,
             "rows_written": 0,
             "pages_saved": pages,
+            "december_animals": december_animals,
         }
 
     farms = list(HERD_FARM_OPTIONS)
@@ -2446,6 +2454,7 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     db.flush()
     gc.collect()
     refreeze = _refreeze_december_once(db, anchor_ts)
+    december_animals = save_december_dcomp_animals(db)
     pages = save_stock_accrual_pages(db)
     _store_accrual_logic_version(db)
     return {
@@ -2453,6 +2462,7 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
         "rows_written": rows_written,
         "months_frozen": months_frozen,
         "refreeze": refreeze,
+        "december_animals": december_animals,
         "pages_saved": pages,
     }
 
@@ -2518,6 +2528,14 @@ def capture_stock_dcomp(db: Session, farms: list[str], inventory_date: dt.date) 
                     captured_at=captured_at,
                 )
             )
+            save_dcomp_animals(
+                db,
+                farm=farm,
+                stock_group=stock_group,
+                inventory_month=month,
+                expected_count=count,
+                on_date=inventory_date,
+            )
             freeze = db.scalar(
                 select(StockAccrualFreeze).where(
                     StockAccrualFreeze.farm == farm,
@@ -2575,9 +2593,14 @@ def _attach_dcomp(
         if any((farm, inventory_month) not in by_farm_month for farm in farms):
             row["dcomp"] = None
             row["frozen_dcomp"] = None
+            row["dcomp_copy"] = False
             continue
         row["dcomp"] = sum(by_farm_month[(farm, inventory_month)] for farm in farms)
         row["frozen_dcomp"] = row["dcomp"] if row.get("frozen") else None
+        row["dcomp_copy"] = bool(
+            row["frozen_dcomp"] is not None
+            and farms_have_dcomp_copy(db, farms, stock_group, month)
+        )
 
 
 def _empty_report(stock_group: str, fiscal_year: int | None) -> dict[str, Any]:
@@ -2738,7 +2761,9 @@ def build_stock_accruals_report(
     group = normalize_stock_group(stock_group)
 
     if not selected_farms:
-        return _empty_report(group, fiscal_year)
+        report = _empty_report(group, fiscal_year)
+        report["missing_dcomp_copy_farms"] = farms_missing_fillable_dcomp_copy(db)
+        return report
 
     baselines = list(
         db.scalars(
@@ -2752,6 +2777,7 @@ def build_stock_accruals_report(
         report = _empty_report(group, fiscal_year)
         report["updated_at"] = None
         report["logic_current"] = _saved_accrual_logic_version(db) == ACCRUAL_LOGIC_VERSION
+        report["missing_dcomp_copy_farms"] = farms_missing_fillable_dcomp_copy(db)
         return report
 
     fiscal_year_options = _fiscal_year_options_for_farms(db, selected_farms)
@@ -2802,6 +2828,7 @@ def build_stock_accruals_report(
         "updated_at": saved_at.isoformat(timespec="minutes") if saved_at else None,
         "logic_current": saved_logic == ACCRUAL_LOGIC_VERSION,
         "saved_logic_version": saved_logic,
+        "missing_dcomp_copy_farms": farms_missing_fillable_dcomp_copy(db),
     }
 
 
