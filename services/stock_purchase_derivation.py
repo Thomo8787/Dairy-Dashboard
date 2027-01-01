@@ -18,6 +18,7 @@ from services.database import (
     StockPurchaseAnimal,
 )
 from services.herd_import_utils import BEEF_CBREED_MIN, CATEGORY_DAIRY, category_from_birth
+from services.stock_rebuild_lock import wait_for_stock_rebuild
 from services.stock_transfer_moves import derive_transfer_adjustments
 
 
@@ -190,6 +191,7 @@ def _fetch_purchase_status(
 
 def rebuild_stock_purchases(db: Session) -> dict[str, Any]:
     """Replace derived purchase animals from current cow_events."""
+    wait_for_stock_rebuild(db)
     import_time = datetime.now(timezone.utc)
     source_rows = _fetch_purchase_source_rows(db)
     min_lact_by_animal = _fetch_min_lact_by_purchase(db)
