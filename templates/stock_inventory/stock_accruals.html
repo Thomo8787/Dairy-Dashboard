@@ -78,6 +78,15 @@
     .content-panel { min-width: 0; }
     .meta-line { color: var(--muted); font-size: 0.875rem; margin-bottom: 0.75rem; }
     .meta-line.is-loading { font-style: italic; }
+    .accrual-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .accrual-toolbar .meta-line { margin-bottom: 0; }
+    .accrual-toolbar .btn { min-height: 2.25rem; }
     .table-wrap {
       overflow: auto;
       max-height: calc(100vh - 14rem);
@@ -269,6 +278,10 @@
     </div>
 
     <section class="content-panel">
+      <div class="accrual-toolbar">
+        <button class="btn" type="button" id="update-accruals">Update</button>
+        <p class="meta-line" id="updated-line">Figures have not been saved yet.</p>
+      </div>
       <p class="meta-line" id="meta-line">Loading stock accruals…</p>
       <div id="empty-state" class="empty-state" style="display:none;"></div>
       <div class="table-wrap" id="table-wrap" style="display:none;">
@@ -313,6 +326,7 @@
     let cachedRows = [];
     let cachedStockGroup = "cows";
     let salesToggleBound = false;
+    let updatePoll = null;
 
     function selectedFarms() {
       return [...document.querySelectorAll(".farm-slicer .slicer-btn.selected")]
@@ -1237,17 +1251,18 @@
         if (data.date_bounds && !initialBoundsSynced) {
           syncDateBounds(data.date_bounds);
           initialBoundsSynced = true;
-          await loadReport.now();
-          return;
         }
+        showUpdated(data);
 
-        const rows = data.rows || [];
+        const rows = rowsInSelectedMonths(data.rows || []);
         const groupLabel = stockGroupLabel(data.stock_group);
         meta.textContent = `${farms.join(" + ")} · ${groupLabel}: ${rows.length.toLocaleString("en-GB")} months`;
 
         if (!rows.length) {
           empty.style.display = "";
-          empty.textContent = "No stock accrual data for the selected filters.";
+          empty.textContent = data.updated_at
+            ? "No stock accrual data for the selected filters."
+            : "No saved figures yet. Use Update to rebuild them.";
           wrap.style.display = "none";
           document.getElementById("summary-panel").style.display = "none";
           return;
@@ -1268,6 +1283,66 @@
         if (!signal.aborted) meta.classList.remove("is-loading");
       }
     });
+
+    function rowsInSelectedMonths(rows) {
+      if (!monthList.length) return rows;
+      const minIdx = parseInt(document.getElementById("min-date-range").value, 10);
+      const maxIdx = parseInt(document.getElementById("max-date-range").value, 10);
+      const from = toIsoDate(monthList[minIdx]);
+      const to = toIsoDate(monthList[maxIdx]);
+      return rows.filter(row => row.month_start >= from && row.month_start <= to);
+    }
+
+    function showUpdated(data) {
+      const line = document.getElementById("updated-line");
+      if (!data.updated_at) {
+        line.textContent = "Figures have not been saved yet.";
+        return;
+      }
+      const when = new Date(data.updated_at);
+      const label = Number.isNaN(when.getTime())
+        ? data.updated_at
+        : when.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+      line.textContent = data.logic_current === false
+        ? `Last updated ${label}. These are the last saved figures.`
+        : `Last updated ${label}.`;
+    }
+
+    function setUpdateBusy(busy) {
+      const button = document.getElementById("update-accruals");
+      button.disabled = busy;
+      button.textContent = busy ? "Updating…" : "Update";
+    }
+
+    async function pollUpdate() {
+      const res = await fetch("/stock-inventory/api/stock-accruals/update-status");
+      if (!res.ok) throw new Error("status failed");
+      const status = await res.json();
+      if (status.running) return;
+      if (updatePoll) {
+        clearInterval(updatePoll);
+        updatePoll = null;
+      }
+      setUpdateBusy(false);
+      if (status.error) {
+        document.getElementById("updated-line").textContent = "Update failed. The last saved figures are still shown.";
+        return;
+      }
+      loadReport.now();
+    }
+
+    async function startUpdate() {
+      setUpdateBusy(true);
+      try {
+        const res = await fetch("/stock-inventory/api/stock-accruals/update", { method: "POST" });
+        if (!res.ok) throw new Error("update failed");
+        if (!updatePoll) updatePoll = setInterval(() => { pollUpdate().catch(() => {}); }, 1000);
+        await pollUpdate();
+      } catch (err) {
+        setUpdateBusy(false);
+        document.getElementById("updated-line").textContent = "Update could not be started.";
+      }
+    }
 
     function scheduleLoad() {
       loadReport();
@@ -1307,8 +1382,10 @@
     bindLateToggle();
     document.getElementById("fiscal-year-select").addEventListener("change", () => {
       initialBoundsSynced = false;
+      monthList = [];
       loadReport();
     });
+    document.getElementById("update-accruals").addEventListener("click", startUpdate);
     loadReport();
   </script>
 {% endblock %}

@@ -1,0 +1,36 @@
+"""Rebuild saved Stock Accruals figures.
+
+The Update button starts this in a child process so the website worker can
+keep answering other pages while the rebuild runs.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from services.database import get_session, init_db
+from services.stock_accruals import rebuild_stock_accrual_snapshots, rebuild_stock_purchases
+
+
+def main() -> int:
+    init_db()
+    with get_session() as session:
+        rebuild_stock_purchases(session)
+        result = rebuild_stock_accrual_snapshots(session)
+    print(
+        "saved",
+        result.get("rows_written", 0),
+        "snapshot rows and",
+        result.get("pages_saved", 0),
+        "page results",
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

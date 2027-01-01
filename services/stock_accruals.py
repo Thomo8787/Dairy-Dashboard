@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import datetime as dt
 import gc
+import logging
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import and_, case, delete, extract, func, literal, or_, select
@@ -24,6 +30,7 @@ from services.database import (
     HerdInventory,
     StockAccrualEventAdjustment,
     StockAccrualFreeze,
+    StockAccrualPage,
     StockAccrualSnapshot,
     StockDcompCount,
     StockOpeningBaseline,
@@ -65,6 +72,14 @@ ACCRUAL_LOGIC_VERSION = "month-end-freeze-v10"
 DAIRY_DEST_OTHER = "Other"
 OUTSIDE_PURCHASE = "OUTSIDE"
 ACCRUAL_LOGIC_SETTING = "stock_accruals.logic_version"
+logger = logging.getLogger(__name__)
+_UPDATE_LOCK = threading.Lock()
+_UPDATE_STATE: dict[str, Any] = {
+    "running": False,
+    "started_at": None,
+    "finished_at": None,
+    "error": None,
+}
 # Cull remarks that are a beef sale only when CBRD is a beef breed (105 and above).
 # A blank remark is included. CAR16, BLADE, DRAYTON and WARREN stay Beef for every breed.
 ACCRUAL_BEEF_BREED_REMARKS: tuple[str, ...] = (
@@ -2039,18 +2054,31 @@ def _farm_rows_from_snapshots(
     return [_snapshot_from_row(snapshot) for snapshot in snapshots]
 
 
-def _ensure_accrual_logic_version(db: Session) -> None:
-    """Rebuild snapshots when the accrual rules change."""
+def _store_accrual_logic_version(db: Session) -> None:
     row = db.scalar(select(AppSetting).where(AppSetting.key == ACCRUAL_LOGIC_SETTING))
-    if row is not None and row.value == ACCRUAL_LOGIC_VERSION:
-        return
-    rebuild_stock_purchases(db)
-    rebuild_stock_accrual_snapshots(db)
     if row is None:
         db.add(AppSetting(key=ACCRUAL_LOGIC_SETTING, value=ACCRUAL_LOGIC_VERSION))
     else:
         row.value = ACCRUAL_LOGIC_VERSION
     db.flush()
+
+
+def _saved_accrual_logic_version(db: Session) -> str | None:
+    row = db.scalar(select(AppSetting).where(AppSetting.key == ACCRUAL_LOGIC_SETTING))
+    if row is None or not (row.value or "").strip():
+        return None
+    return str(row.value)
+
+
+def _ensure_accrual_logic_version(db: Session) -> None:
+    """Rebuild snapshots when the accrual rules change.
+
+    The herd import and the Update button call this. Opening the page does not.
+    """
+    if _saved_accrual_logic_version(db) == ACCRUAL_LOGIC_VERSION:
+        return
+    rebuild_stock_purchases(db)
+    rebuild_stock_accrual_snapshots(db)
 
 
 def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
@@ -2066,7 +2094,13 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     if anchor_ts is None:
         db.execute(delete(StockAccrualSnapshot))
         db.flush()
-        return {"anchor_import_timestamp": None, "rows_written": 0}
+        pages = save_stock_accrual_pages(db)
+        _store_accrual_logic_version(db)
+        return {
+            "anchor_import_timestamp": None,
+            "rows_written": 0,
+            "pages_saved": pages,
+        }
 
     farms = list(HERD_FARM_OPTIONS)
     bounds_max = dt.date.today().replace(day=1)
@@ -2138,10 +2172,13 @@ def rebuild_stock_accrual_snapshots(db: Session) -> dict[str, Any]:
     )
     db.flush()
     gc.collect()
+    pages = save_stock_accrual_pages(db)
+    _store_accrual_logic_version(db)
     return {
         "anchor_import_timestamp": anchor_ts.isoformat(timespec="seconds"),
         "rows_written": rows_written,
         "months_frozen": months_frozen,
+        "pages_saved": pages,
     }
 
 
@@ -2280,6 +2317,138 @@ def _empty_report(stock_group: str, fiscal_year: int | None) -> dict[str, Any]:
     }
 
 
+def _farm_page_rows(
+    db: Session,
+    *,
+    farm: str,
+    stock_group: str,
+    events_by_etag: dict[str, dict[str, dt.date | None]],
+) -> list[dict[str, Any]]:
+    """Full saved history for one farm, including freezes, late animals, and purchase sources."""
+    baseline = _get_baseline(db, farm, stock_group)
+    if baseline is None:
+        return []
+    anchor_ts = _accrual_anchor_ts(db)
+    use_snapshot = anchor_ts is not None and _accrual_snapshot_has_data(db, anchor_ts)
+    display_to = dt.date.today().replace(day=1)
+    latest_event = db.scalar(select(func.max(CowEvent.event_date)))
+    latest_birth = db.scalar(select(func.max(HerdBirth.bdat)))
+    for candidate in (latest_event, latest_birth):
+        if candidate is not None and _month_start(candidate) > display_to:
+            display_to = _month_start(candidate)
+    freezes = _load_freezes(db, [farm], stock_group).get(farm, {})
+    load_from = _month_start(baseline.month_start)
+    if use_snapshot:
+        try:
+            rows = _farm_rows_from_snapshots(
+                db,
+                anchor_ts=anchor_ts,
+                farm=farm,
+                stock_group=stock_group,
+                month_from=load_from,
+                month_to=display_to,
+            )
+        except Exception:
+            logger.exception("Saved accrual snapshots could not be read for %s %s", farm, stock_group)
+            rows = _compute_farm_rows(
+                db,
+                farm=farm,
+                stock_group=stock_group,
+                display_from=load_from,
+                display_to=display_to,
+            )
+    else:
+        rows = _compute_farm_rows(
+            db,
+            farm=farm,
+            stock_group=stock_group,
+            display_from=load_from,
+            display_to=display_to,
+        )
+    _attach_purchase_sources(
+        db,
+        farms=[farm],
+        stock_group=stock_group,
+        rows=rows,
+        month_from=load_from,
+        month_to=_last_day_of_month(display_to),
+        events=events_by_etag,
+    )
+    rows = _apply_month_end_freezes(
+        db,
+        farm=farm,
+        stock_group=stock_group,
+        rows=rows,
+        freezes=freezes,
+        events_by_etag=events_by_etag,
+    )
+    _attach_dcomp(db, farms=[farm], stock_group=stock_group, rows=rows)
+    return rows
+
+
+def save_stock_accrual_pages(db: Session) -> int:
+    """Save the rows the Stock Accruals page reads, for every farm and stock group."""
+    events_by_etag = _event_farms_by_etag(db)
+    saved_at = dt.datetime.now(dt.timezone.utc)
+    written = 0
+    for farm in HERD_FARM_OPTIONS:
+        for stock_group in STOCK_GROUP_OPTIONS:
+            rows = _farm_page_rows(
+                db,
+                farm=farm,
+                stock_group=stock_group,
+                events_by_etag=events_by_etag,
+            )
+            existing = db.scalar(
+                select(StockAccrualPage).where(
+                    StockAccrualPage.farm == farm,
+                    StockAccrualPage.stock_group == stock_group,
+                )
+            )
+            if existing is None:
+                db.add(
+                    StockAccrualPage(
+                        farm=farm,
+                        stock_group=stock_group,
+                        rows=rows,
+                        logic_version=ACCRUAL_LOGIC_VERSION,
+                        saved_at=saved_at,
+                    )
+                )
+            else:
+                existing.rows = rows
+                existing.logic_version = ACCRUAL_LOGIC_VERSION
+                existing.saved_at = saved_at
+            written += 1
+            db.flush()
+    return written
+
+
+def _saved_page_rows(db: Session, farms: list[str], stock_group: str) -> tuple[list[list[dict[str, Any]]], dt.datetime | None, str | None]:
+    pages = list(
+        db.scalars(
+            select(StockAccrualPage).where(
+                StockAccrualPage.farm.in_(farms),
+                StockAccrualPage.stock_group == stock_group,
+            )
+        ).all()
+    )
+    by_farm = {page.farm: page for page in pages}
+    per_farm: list[list[dict[str, Any]]] = []
+    saved_at: dt.datetime | None = None
+    logic_version: str | None = None
+    for farm in farms:
+        page = by_farm.get(farm)
+        if page is None:
+            continue
+        rows = page.rows if isinstance(page.rows, list) else []
+        per_farm.append([dict(row) for row in rows if isinstance(row, dict)])
+        if page.saved_at is not None and (saved_at is None or page.saved_at > saved_at):
+            saved_at = page.saved_at
+        logic_version = page.logic_version
+    return per_farm, saved_at, logic_version
+
+
 def build_stock_accruals_report(
     db: Session,
     *,
@@ -2289,14 +2458,12 @@ def build_stock_accruals_report(
     month_to: dt.date | None = None,
     fiscal_year: int | None = None,
 ) -> dict[str, Any]:
+    """Read the saved Stock Accruals rows. Opening the page does not rebuild them."""
     selected_farms = normalize_farms(farms)
     group = normalize_stock_group(stock_group)
 
     if not selected_farms:
         return _empty_report(group, fiscal_year)
-
-    ensure_stock_purchases(db)
-    _ensure_accrual_logic_version(db)
 
     baselines = list(
         db.scalars(
@@ -2307,7 +2474,10 @@ def build_stock_accruals_report(
         ).all()
     )
     if not baselines:
-        return _empty_report(group, fiscal_year)
+        report = _empty_report(group, fiscal_year)
+        report["updated_at"] = None
+        report["logic_current"] = _saved_accrual_logic_version(db) == ACCRUAL_LOGIC_VERSION
+        return report
 
     fiscal_year_options = _fiscal_year_options_for_farms(db, selected_farms)
     bounds_min, bounds_max = _accrual_bounds_for_farms(db, selected_farms, baselines)
@@ -2326,70 +2496,23 @@ def build_stock_accruals_report(
     if effective_from > effective_to:
         effective_from, effective_to = effective_to, effective_from
 
-    anchor_ts = _accrual_anchor_ts(db)
-    use_snapshot = anchor_ts is not None and _accrual_snapshot_has_data(db, anchor_ts)
-    freezes = _load_freezes(db, selected_farms, group)
-    events_by_etag = _event_farms_by_etag(db)
+    per_farm, saved_at, saved_version = _saved_page_rows(db, selected_farms, group)
+    filtered: list[list[dict[str, Any]]] = []
+    for rows in per_farm:
+        filtered.append(
+            [
+                row
+                for row in rows
+                if effective_from
+                <= dt.date.fromisoformat(str(row["month_start"]))
+                <= effective_to
+            ]
+        )
+    rows = _merge_farm_rows(filtered) if filtered else []
+    if rows:
+        _attach_dcomp(db, farms=selected_farms, stock_group=group, rows=rows)
 
-    def live_rows(farm: str, load_from: dt.date) -> tuple[list[dict[str, Any]], bool]:
-        if use_snapshot:
-            try:
-                return (
-                    _farm_rows_from_snapshots(
-                        db,
-                        anchor_ts=anchor_ts,
-                        farm=farm,
-                        stock_group=group,
-                        month_from=load_from,
-                        month_to=effective_to,
-                    ),
-                    True,
-                )
-            except Exception:
-                db.rollback()
-        return (
-            _compute_farm_rows(
-                db,
-                farm=farm,
-                stock_group=group,
-                display_from=load_from,
-                display_to=effective_to,
-            ),
-            False,
-        )
-
-    from_snapshot = use_snapshot
-    per_farm: list[list[dict[str, Any]]] = []
-    for farm in selected_farms:
-        farm_freezes = freezes.get(farm, {})
-        # A frozen Closing before the window still sets the first Opening shown.
-        earlier = [month for month in farm_freezes if month < effective_from]
-        load_from = max(earlier) if earlier else effective_from
-        rows, snapshot_used = live_rows(farm, load_from)
-        from_snapshot = from_snapshot and snapshot_used
-        _attach_purchase_sources(
-            db,
-            farms=[farm],
-            stock_group=group,
-            rows=rows,
-            month_from=load_from,
-            month_to=_last_day_of_month(effective_to),
-            events=events_by_etag,
-        )
-        rows = _apply_month_end_freezes(
-            db,
-            farm=farm,
-            stock_group=group,
-            rows=rows,
-            freezes=farm_freezes,
-            events_by_etag=events_by_etag,
-        )
-        per_farm.append(
-            [row for row in rows if dt.date.fromisoformat(row["month_start"]) >= effective_from]
-        )
-    rows = _merge_farm_rows(per_farm)
-    _attach_dcomp(db, farms=selected_farms, stock_group=group, rows=rows)
-
+    saved_logic = saved_version or _saved_accrual_logic_version(db)
     return {
         "rows": rows,
         "sales_reasons": list(ACCRUAL_SALES_REASONS),
@@ -2400,5 +2523,77 @@ def build_stock_accruals_report(
         },
         "fiscal_year_options": fiscal_year_options,
         "selected_fiscal_year": fiscal_year,
-        "from_snapshot": from_snapshot,
+        "from_snapshot": bool(per_farm),
+        "updated_at": saved_at.isoformat(timespec="minutes") if saved_at else None,
+        "logic_current": saved_logic == ACCRUAL_LOGIC_VERSION,
+        "saved_logic_version": saved_logic,
     }
+
+
+def stock_accrual_update_status() -> dict[str, Any]:
+    with _UPDATE_LOCK:
+        state = dict(_UPDATE_STATE)
+    for key in ("started_at", "finished_at"):
+        value = state.get(key)
+        state[key] = value.isoformat(timespec="seconds") if value else None
+    return state
+
+
+def start_stock_accrual_update() -> tuple[bool, dict[str, Any]]:
+    """Start one background rebuild. A second call while it runs does not start another."""
+    with _UPDATE_LOCK:
+        if _UPDATE_STATE["running"]:
+            state = dict(_UPDATE_STATE)
+            started = False
+        else:
+            _UPDATE_STATE.update(
+                {
+                    "running": True,
+                    "started_at": dt.datetime.now(dt.timezone.utc),
+                    "finished_at": None,
+                    "error": None,
+                }
+            )
+            state = dict(_UPDATE_STATE)
+            started = True
+    if started:
+        thread = threading.Thread(target=_run_stock_accrual_update, name="stock-accrual-update", daemon=True)
+        thread.start()
+    for key in ("started_at", "finished_at"):
+        value = state.get(key)
+        state[key] = value.isoformat(timespec="seconds") if hasattr(value, "isoformat") else value
+    return started, state
+
+
+def _run_stock_accrual_update() -> None:
+    """Rebuild in a child process so the web worker can keep answering."""
+    error = None
+    script = Path(__file__).resolve().parents[1] / "scripts" / "rebuild_stock_accruals.py"
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=str(script.parents[1]),
+            env=os.environ.copy(),
+            capture_output=True,
+            text=True,
+            timeout=170,
+            check=False,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "Update failed").strip()
+            error = detail[-500:] or "Update failed"
+            logger.error("Stock Accruals update failed: %s", error)
+    except Exception as exc:
+        logger.exception("Stock Accruals update failed")
+        error = str(exc)
+    with _UPDATE_LOCK:
+        _UPDATE_STATE["running"] = False
+        _UPDATE_STATE["finished_at"] = dt.datetime.now(dt.timezone.utc)
+        _UPDATE_STATE["error"] = error
+
+
+def refresh_stock_accruals_after_herd_import(db: Session) -> dict[str, Any]:
+    """Save Stock Accruals after a herd import, rebuilding when the logic version changed."""
+    if _saved_accrual_logic_version(db) != ACCRUAL_LOGIC_VERSION:
+        rebuild_stock_purchases(db)
+    return rebuild_stock_accrual_snapshots(db)
